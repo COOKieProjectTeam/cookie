@@ -1,5 +1,25 @@
 # Identity / Notification recovery and signing-key compatibility
 
+## Integration with User and the shared platform, 2026-12-09
+
+Merged main `ad7e2b7` into PR head `ed9d7cb`. Notification keeps the shared
+Identity verifier used by User. The verifier applies the issuer's key policy
+to the JWT header, each public key ID and the number of published keys.
+The shared pull consumer retains connection rebinding and equal-jitter retries
+up to 300 seconds. Notification counts failed recovery operations. Interruption
+stops batch traversal and preserves the thread flag. The Notification recovery
+test supplies a batch through the broker interface and injects failed NAKs
+independently of the randomized delay.
+
+Local verification on the merged tree passed for all four platform checks,
+the Identity, Notification, User and Nutrition service unit test tasks, service
+descriptor validation and KMP public client compilation. Notification's
+regressions exercised failed quarantine, failed quarantine ACK, failed delayed
+NAK and interruption during polling. Atlas freshness, 14 generator tests and
+70 UI tests passed. Edge rendered the updated recovery and key-bound facts.
+Docker was offline locally. Linux integration results belong to the CI run
+for this merge commit.
+
 ## Main integration, 2026-10-25
 
 Merged main `32007973b28d15834b002421e571cc790970ce4a` into the previously

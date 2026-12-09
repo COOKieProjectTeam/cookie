@@ -1,6 +1,9 @@
 package com.cookie.notification.messaging
 
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry
+import io.nats.client.Connection
+import io.nats.client.JetStream
+import io.nats.client.PullSubscribeOptions
 import io.nats.client.JetStreamSubscription
 import io.nats.client.Message
 import io.nats.client.impl.NatsJetStreamMetaData
@@ -9,7 +12,6 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import org.mockito.Mockito.*
-import org.springframework.test.util.ReflectionTestUtils
 import java.time.Duration
 
 class NotificationRecoveryTest {
@@ -19,7 +21,8 @@ class NotificationRecoveryTest {
     private val handler=mock(NotificationEventHandler::class.java)
     private val quarantine=mock(NotificationQuarantine::class.java)
     private val registry=SimpleMeterRegistry()
-    private val consumer=NotificationConsumer(mock(NotificationNatsConnection::class.java),NotificationMessagingProperties(),handler,quarantine,registry)
+    private val nats = mock(NotificationNatsConnection::class.java)
+    private val consumer=NotificationConsumer(nats,NotificationMessagingProperties(),handler,quarantine,registry)
     private fun message(data:ByteArray):Message = mock(Message::class.java).also { message ->
         `when`(message.subject).thenReturn(subject);`when`(message.data).thenReturn(data)
         val metadata=mock(NatsJetStreamMetaData::class.java)
@@ -30,7 +33,11 @@ class NotificationRecoveryTest {
         val sub=mock(JetStreamSubscription::class.java)
         `when`(sub.isActive).thenReturn(true)
         `when`(sub.fetch(20,Duration.ofSeconds(1))).thenReturn(messages.toList())
-        ReflectionTestUtils.setField(consumer,"subscription",sub)
+        val connection = mock(Connection::class.java)
+        val jetStream = mock(JetStream::class.java)
+        `when`(nats.connection()).thenReturn(connection)
+        `when`(connection.jetStream()).thenReturn(jetStream)
+        `when`(jetStream.subscribe(isNull<String>(), any(PullSubscribeOptions::class.java))).thenReturn(sub)
     }
 
     @ParameterizedTest
@@ -39,7 +46,7 @@ class NotificationRecoveryTest {
         val bad=message(badData);val good=message(goodData);batch(bad,good)
         if(fault=="nak") {
             doThrow(IllegalStateException("handler unavailable")).`when`(handler).handle(subject,badData)
-            doThrow(IllegalStateException("NAK unavailable")).`when`(bad).nakWithDelay(Duration.ofSeconds(2))
+            doThrow(IllegalStateException("NAK unavailable")).`when`(bad).nakWithDelay(any(Duration::class.java))
         } else {
             doThrow(InvalidNotificationEvent("invalid_json")).`when`(handler).handle(subject,badData)
             if(fault=="quarantine") doThrow(IllegalStateException("quarantine unavailable")).`when`(quarantine).record(subject,badData,23,"invalid_json")
@@ -59,7 +66,7 @@ class NotificationRecoveryTest {
             consumer.poll()
             assertThat(Thread.currentThread().isInterrupted).isTrue()
             verify(handler,never()).handle(subject,goodData)
-            verify(bad,never()).ack();verify(bad,never()).nakWithDelay(Duration.ofSeconds(2))
+            verify(bad,never()).ack();verify(bad,never()).nakWithDelay(any(Duration::class.java))
         } finally { Thread.interrupted() }
     }
 }
