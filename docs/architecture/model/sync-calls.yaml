@@ -31,7 +31,7 @@ calls:
 
   - caller: meal_planner
     callee: shopping
-    purpose: import distinct planned cooks for a selected date range; poll import job
+    purpose: look up an import by account and request key, submit pinned cooks with full servings, and poll job status
   - caller: meal_planner
     callee: recipe
     purpose: resolve versioned author variants and filter candidates for plan generation

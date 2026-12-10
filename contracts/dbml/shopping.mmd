@@ -18,7 +18,7 @@ erDiagram
     uuid planned_cook_id
     jsonb available_prep_line_ids
     varchar recipe_title_snapshot
-    decimal servings
+    numeric servings
     timestamptz created_at
     timestamptz updated_at
   }
@@ -36,6 +36,16 @@ erDiagram
     varchar error_code
     timestamptz created_at
     timestamptz completed_at
+  }
+
+  CartImportJobCooks {
+    uuid job_id PK
+    uuid planned_cook_id PK
+    uuid recipe_id
+    integer recipe_version
+    uuid variant_id
+    jsonb excluded_line_ids
+    numeric servings
   }
 
   CartRecipeIngredients {
@@ -58,5 +68,6 @@ erDiagram
 
   Carts ||--o{ CartRecipeItems : "cart_id"
   Carts |o--o{ CartImportJobs : "cart_id"
+  CartImportJobs ||--o{ CartImportJobCooks : "job_id"
   CartRecipeItems ||--o{ CartRecipeIngredients : "cart_recipe_item_id"
   Carts ||--o{ Adjustments : "cart_id"

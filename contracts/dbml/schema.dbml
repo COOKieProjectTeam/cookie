@@ -617,7 +617,7 @@ Table shopping_cart_recipe_items as SCR {
   planned_cook_id uuid [note: 'Logical ref to Meal Planner; absent for direct catalog adds']
   available_prep_line_ids jsonb [not null, note: 'Cart-only subset of subrecipe lines already prepared']
   recipe_title_snapshot varchar [not null]
-  servings decimal(6,2) [not null]
+  servings numeric [not null, check: `servings BETWEEN 0.10 AND 9999.99 AND servings = trunc(servings, 2)`]
   created_at timestamptz [not null]
   updated_at timestamptz [not null]
 
@@ -647,7 +647,23 @@ Table shopping_cart_import_jobs as SCIJ {
     (user_id, created_at) [name: 'idx_cart_import_jobs_user_created']
   }
 
-  Note: 'Service: Shopping. Tracks asynchronous imports from Meal Planner and provides a pollable result'
+  Note: 'Service: Shopping. Commit the job and its cook rows together before acknowledging the import.'
+}
+
+Table shopping_cart_import_job_cooks as SCIC {
+  job_id uuid [not null, ref: > SCIJ.id]
+  planned_cook_id uuid [not null, note: 'Logical ref to Meal Planner']
+  recipe_id uuid [not null]
+  recipe_version integer [not null, check: `recipe_version >= 1`]
+  variant_id uuid [not null]
+  excluded_line_ids jsonb [not null]
+  servings numeric [not null, check: `servings BETWEEN 0.10 AND 9999.99 AND servings = trunc(servings, 2)`]
+
+  indexes {
+    (job_id, planned_cook_id) [pk]
+  }
+
+  Note: 'Immutable input from Meal Planner. Each row pins the selected recipe and the full cook volume in standard servings.'
 }
 
 Table shopping_cart_recipe_ingredients as SCI {

@@ -1174,7 +1174,7 @@ paths:
               required: [selection, servings]
               properties:
                 selection: {$ref: '#/components/schemas/RecipeSelection'}
-                servings: {type: number, minimum: 0, exclusiveMinimum: true}
+                servings: {$ref: '#/components/schemas/CartServings'}
       responses:
         "201":
           description: Рецепт добавлен в корзину
@@ -1214,10 +1214,7 @@ paths:
               additionalProperties: false
               properties:
                 availablePrepLineIds: {type: array, uniqueItems: true, items: {type: string, format: uuid}}
-                servings:
-                  type: number
-                  format: double
-                  minimum: 0.1
+                servings: {$ref: '#/components/schemas/CartServings'}
       responses:
         "200":
           description: Обновлённая позиция корзины
@@ -1868,6 +1865,7 @@ paths:
       tags: [meal-plan]
       operationId: getMealPlanIngredients
       summary: Предпросмотр покупки на полные объёмы уникальных запланированных готовок за диапазон дней
+      description: Для каждой готовки применяется тот же расчёт полного числа стандартных порций (CartServings), что при импорте.
       parameters:
         - name: from
           in: query
@@ -1893,6 +1891,8 @@ paths:
                     type: array
                     items:
                       $ref: "#/components/schemas/PlanIngredient"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "404":
@@ -1910,7 +1910,12 @@ paths:
       tags: [meal-plan]
       operationId: addMealPlanToCart
       summary: Добавить в корзину каждую запланированную готовку из диапазона один раз
-      description: Идентичный повтор ключа возвращает ту же задачу. Другой диапазон с тем же ключом даёт 409. Пересечение разных запросов дедуплицируется по паре корзина и plannedCookId.
+      description: |
+        До ответа 202 Shopping сохраняет задачу и исходные готовки одной транзакцией.
+        Для каждой готовки закреплены plannedCookId, RecipeSelection и полный объём в CartServings.
+        Если объём хотя бы одной готовки нельзя представить точно, запрос завершается с 400 до создания задачи.
+        Повтор clientGeneratedId своего аккаунта с теми же planId, from и to возвращает исходную задачу даже после изменения плана.
+        Другой план или диапазон с этим ключом даёт 409. Пересечение разных запросов дедуплицируется по паре корзина и plannedCookId.
       requestBody:
         required: true
         content:
@@ -1928,11 +1933,13 @@ paths:
                   format: date
       responses:
         "202":
-          description: Создана отслеживаемая задача импорта в корзину
+          description: Задача импорта и её неизменяемый вход сохранены
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/CartImportJob"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "409":
           $ref: "#/components/responses/Conflict"
         "401":
@@ -3197,6 +3204,13 @@ components:
         completedAt: {type: string, format: date-time}
 
     # ------------------------------------------------------------ shopping
+    CartServings:
+      type: number
+      minimum: 0.10
+      maximum: 9999.99
+      multipleOf: 0.01
+      description: Количество стандартных порций выбранного варианта. При добавлении, импорте и изменении Shopping проверяет точное десятичное значение до записи.
+
     CartRecipe:
       type: object
       required: [id, selection, title, servings, availablePrepLineIds]
@@ -3206,7 +3220,7 @@ components:
         availablePrepLineIds: {type: array, uniqueItems: true, items: {type: string, format: uuid}}
         plannedCookId: {type: string, format: uuid}
         title: {type: string}
-        servings: {type: number, minimum: 0, exclusiveMinimum: true}
+        servings: {$ref: '#/components/schemas/CartServings'}
 
     ShoppingListItem:
       type: object
