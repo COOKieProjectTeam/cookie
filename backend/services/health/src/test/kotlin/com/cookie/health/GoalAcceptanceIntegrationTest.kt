@@ -1,5 +1,14 @@
 package com.cookie.health
 
+import com.cookie.mobile.generated.api.HealthApi
+import com.cookie.mobile.generated.model.HealthBatch
+import com.cookie.mobile.generated.model.HealthBatchResult
+import com.cookie.mobile.generated.model.HealthConnectionInput
+import com.cookie.mobile.generated.model.HealthImportItem
+import com.cookie.platform.messaging.DevelopmentJetStreamTopology
+import io.nats.client.api.ConsumerConfiguration
+import io.ktor.client.engine.cio.CIO
+import kotlinx.coroutines.runBlocking
 import org.assertj.core.api.Assertions.assertThat
 import org.awaitility.Awaitility.await
 import org.junit.jupiter.api.AfterAll
@@ -42,6 +51,52 @@ import java.time.temporal.ChronoUnit
 @Testcontainers
 class GoalAcceptanceIntegrationTest {
     @Test
+    fun generatedClientImportsUnknownActivityMetrics() = runBlocking<Unit> {
+        val token = createAccount()
+        val port = gateway.getMappedPort(8085)
+        val engine = CIO.create()
+        try {
+            val client = HealthApi(baseUrl = "http://localhost:$port/v1", httpClientEngine = engine)
+            client.setBearerToken(token)
+            val connection = client.registerHealthConnection(UUID.randomUUID().toString(),
+                HealthConnectionInput(HealthConnectionInput.Platform.HEALTH_CONNECT, "UTC")).body()
+            val snapshot = HealthImportItem(HealthImportItem.Op.ACTIVITY_SNAPSHOT, localDate = connection.initialTo, timezone = "UTC")
+            val items = listOf(snapshot.copy(steps = 42), snapshot.copy(activeKcal = 12.5), snapshot)
+            for ((index, item) in items.withIndex()) {
+                val batch = HealthBatch(connection.generation, index + 1L, listOf(item))
+                val response = client.importHealthBatch(connection.connectionId, UUID.randomUUID().toString(), batch)
+                assertThat(response.status).isEqualTo(200)
+                assertThat(response.body().status).isEqualTo(HealthBatchResult.Status.COMMITTED)
+            }
+            val explicitNulls = """{"generation":${connection.generation},"seq":4,"items":[{"op":"ACTIVITY_SNAPSHOT",
+                "localDate":"${connection.initialTo}","timezone":"UTC","steps":null,"activeKcal":null}]}"""
+            val response = request(port, "POST", "/v1/health/connections/${connection.connectionId}/batches",
+                explicitNulls, token, keyed(UUID.randomUUID()))
+            assertThat(response.statusCode()).isEqualTo(200)
+            assertThat(mapper.readTree(response.body()).path("items")[0].path("status").asString()).isEqualTo("UNCHANGED")
+
+            DriverManager.getConnection(database("health"), postgres.username, postgres.password).use { db ->
+                db.prepareStatement("SELECT payload FROM outbox_events WHERE connection_id=? ORDER BY aggregate_version").use { query ->
+                    query.setObject(1, UUID.fromString(connection.connectionId))
+                    query.executeQuery().use { rows ->
+                        for (item in items) {
+                            assertThat(rows.next()).isTrue()
+                            val payload = mapper.readTree(rows.getString(1))
+                            assertThat(payload.get("steps")).isEqualTo(mapper.valueToTree<JsonNode>(item.steps))
+                            val kcal = payload.get("activeKcal")
+                            if (item.activeKcal == null) assertThat(kcal.isNull).isTrue()
+                            else assertThat(kcal.asDouble()).isEqualTo(item.activeKcal)
+                        }
+                        assertThat(rows.next()).isFalse()
+                    }
+                }
+            }
+        } finally {
+            engine.close()
+        }
+    }
+
+    @Test
     fun identityUserHealthRestartE2E() {
         assertThat(get(gateway.getMappedPort(8085),"/healthz").statusCode()).isEqualTo(404)
         assertThat(get(gateway.getMappedPort(8085),"/readyz").statusCode()).isEqualTo(404)
@@ -73,7 +128,7 @@ class GoalAcceptanceIntegrationTest {
         assertThat(secondKey.headers().firstValue("Location").orElseThrow()).isEqualTo(statusUrl)
         assertThat(count("user_service","goal_attempts")).isEqualTo(1)
         // The command must be durable in JetStream before the producer stops.
-        Nats.connect("nats://${nats.host}:${nats.getMappedPort(4222)}").use { connection ->
+        Nats.connect(brokerUrl("admin")).use { connection ->
             val manager = connection.jetStreamManagement()
             await().atMost(Duration.ofSeconds(15)).until {
                 runCatching {
@@ -87,7 +142,7 @@ class GoalAcceptanceIntegrationTest {
         healthProcess = start("health",healthEnvironment)
         awaitService(healthPort)
         // Simulate the result leaving broker retention while User is down.
-        Nats.connect("nats://${nats.host}:${nats.getMappedPort(4222)}").use { connection ->
+        Nats.connect(brokerUrl("admin")).use { connection ->
             val manager = connection.jetStreamManagement()
             val subject = "cookie.events.health.goal_assessment.resolved.v1"
             await().atMost(Duration.ofSeconds(25)).until {
@@ -184,7 +239,26 @@ class GoalAcceptanceIntegrationTest {
         private const val PASSWORD = "Integration-Strong-Password-2026"
         class ServiceContainer(image: String) : GenericContainer<ServiceContainer>(image)
         @Container @JvmStatic val postgres = PostgreSQLContainer("postgres:18.6-alpine3.24").withDatabaseName("identity")
-        @Container @JvmStatic val nats = ServiceContainer("nats:2.14.6-alpine3.22").withCommand("-js").withExposedPorts(4222)
+        private fun operatorConfig(name: String): String =
+            Files.readString(Path.of(requireNotNull(System.getProperty("cookie.test.broker-config")), name))
+
+        private val brokerConfig = """
+            jetstream {}
+            no_auth_user: identity
+            authorization {
+              users: [
+                {user: identity, permissions: {
+                  publish: ["cookie.events.account.activated.v1", "cookie.events.account.deletion.requested.v1",
+                    "cookie.events.notification.email.requested.v1", "${'$'}JS.API.STREAM.INFO.COOKIE_EVENTS"],
+                  subscribe: ["_INBOX.cookie.identity.>"]
+                }},
+                {user: admin, password: fixture-only},
+                {user: user, password: fixture-only, permissions: ${operatorConfig("user-nats-permissions.json")}}
+              ]
+            }
+        """.trimIndent()
+        @Container @JvmStatic val nats = ServiceContainer("nats:2.14.6-alpine3.22").withExposedPorts(4222)
+            .withCopyToContainer(Transferable.of(brokerConfig), "/etc/nats/test.conf").withCommand("-c", "/etc/nats/test.conf")
         @Container @JvmStatic val redis = ServiceContainer("redis:8.2-alpine").withExposedPorts(6379)
         @Container @JvmStatic val mailpit = ServiceContainer("axllent/mailpit:v1.31.0").withExposedPorts(1025, 8025)
         private val mapper = JsonMapper.builder().findAndAddModules().build()
@@ -211,8 +285,15 @@ class GoalAcceptanceIntegrationTest {
             }
             identityPort = freePort()
             val key = temporary.resolve("notification-private.jwk")
-            val common = mapOf("SPRING_PROFILES_ACTIVE" to "test", "COOKIE_NATS_URL" to "nats://${nats.host}:${nats.getMappedPort(4222)}")
+            Nats.connect(brokerUrl("admin")).use { admin ->
+                DevelopmentJetStreamTopology.ensure(admin, "COOKIE_EVENTS", "health-lifecycle-v1",
+                    listOf("cookie.events.account.deletion.requested.v1", "cookie.events.user.goal_assessment.requested.v1"))
+                val userConsumer = ConsumerConfiguration.builder().json(operatorConfig("user-consumer.json")).build()
+                admin.jetStreamManagement().addOrUpdateConsumer("COOKIE_EVENTS", userConsumer)
+            }
+            val common = mapOf("SPRING_PROFILES_ACTIVE" to "test", "COOKIE_NATS_URL" to brokerUrl("admin"))
             start("identity", common + mapOf("PORT" to identityPort.toString(),
+                "COOKIE_NATS_URL" to "nats://${nats.host}:${nats.getMappedPort(4222)}",
                 "COOKIE_IDENTITY_DATABASE_URL" to postgres.jdbcUrl, "COOKIE_IDENTITY_DATABASE_USER" to postgres.username,
                 "COOKIE_IDENTITY_DATABASE_PASSWORD" to postgres.password,
                 "COOKIE_DEV_NOTIFICATION_PRIVATE_KEY_OUTPUT_PATH" to key.toString()))
@@ -246,6 +327,7 @@ class GoalAcceptanceIntegrationTest {
             val userCrypto = RSAKeyGenerator(2048).keyID("user-decrypt").generate()
             fun keyFile(name: String, contents: String): String = Files.writeString(temporary.resolve(name), contents).toString()
             val assessment = common + mapOf(
+                "COOKIE_NATS_PROVISION_LOCAL" to "false",
                 "COOKIE_IDENTITY_JWKS_URL" to "http://localhost:$identityPort/v1/auth/jwks",
                 "COOKIE_HEALTH_RECEIPT_VERIFICATION_KEYS" to keyFile("signing-public.json", JWKSet(signing.toPublicJWK()).toString()),
                 "COOKIE_HEALTH_ASSESSMENT_ENCRYPTION_KEYS" to keyFile("health-public.json", JWKSet(healthCrypto.toPublicJWK()).toString()),
@@ -256,6 +338,7 @@ class GoalAcceptanceIntegrationTest {
             migrate("user","user_service")
             migrate("health","health")
             userEnvironment = assessment + mapOf(
+                "COOKIE_NATS_URL" to brokerUrl("user"),
                 "PORT" to userPort.toString(), "COOKIE_USER_DATABASE_URL" to database("user_service"),
                 "COOKIE_USER_DATABASE_USER" to "user_app", "COOKIE_USER_DATABASE_PASSWORD" to "runtime-test-only",
                 "COOKIE_USER_ASSESSMENT_DECRYPTION_KEYS" to keyFile("user-private.json", JWKSet(userCrypto).toString(false)),
@@ -280,6 +363,7 @@ class GoalAcceptanceIntegrationTest {
             gateway.start()
         }
 
+        private fun brokerUrl(user: String) = "nats://$user:fixture-only@${nats.host}:${nats.getMappedPort(4222)}"
         private fun database(name: String) = postgres.jdbcUrl.replace("/identity","/$name")
 
         private fun migrate(service: String, database: String) {

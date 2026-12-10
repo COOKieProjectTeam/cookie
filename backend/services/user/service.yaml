@@ -43,6 +43,8 @@ ci: {
     "contracts/openapi/generation.yaml"
   ],
   "test_inputs": [
+    "deploy/production/config/user-consumer.json",
+    "deploy/production/config/user-nats-permissions.json",
     "backend/platform/starter-testing/**",
     "backend/services/notification/**",
     "backend/services/identity/**/src/main/**",

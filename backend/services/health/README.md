@@ -61,6 +61,12 @@ accepts 1–100 operations and up to 256 KiB. An invalid operation rolls back th
 batch. Deleted weight identities remain terminal until the connection is purged.
 Disconnection preserves history.
 
+An activity snapshot replaces both metrics for its local day. An omitted or
+explicitly null metric is unknown. Zero is a known value. For a day without
+an assignment, the highest primary revision whose effective instant has passed
+and whose start date covers the day supplies the source and timezone. Later
+imports keep that assignment, including after a change of timezone.
+
 ## Verification
 
 ```bash

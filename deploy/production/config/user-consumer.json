@@ -1,0 +1,13 @@
+{
+  "durable_name": "user-lifecycle-v1",
+  "deliver_policy": "all",
+  "ack_policy": "explicit",
+  "ack_wait": 60000000000,
+  "max_ack_pending": 100,
+  "max_deliver": -1,
+  "filter_subjects": [
+    "cookie.events.account.activated.v1",
+    "cookie.events.account.deletion.requested.v1",
+    "cookie.events.health.goal_assessment.resolved.v1"
+  ]
+}

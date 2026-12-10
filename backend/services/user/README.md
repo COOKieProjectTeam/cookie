@@ -60,14 +60,31 @@ exists. If the role is created later, the owner runs
 receive the owner credential. A failed migration blocks runtime rollout.
 Production deployment/ingress is intentionally not activated by this release.
 
-Production broker administration must provision COOKIE_EVENTS and durable
-`user-lifecycle-v1` with explicit ACK, DeliverAll, ackWait 60s, maxAckPending 100,
-maxDeliver -1 and filters for account.activated.v1/account.deletion.requested.v1.
-User runtime publishes only the four `cookie.events.user.*.v1` subjects declared
-in service.yaml. Its other publish grants are consumer INFO/NEXT and ACK subjects
-for this durable; subscription is `_INBOX.cookie.user.>`. No STREAM.MSG.GET,
-stream/consumer administration or foreign event publishing is authorized.
-Dev/test alone provisions its bounded seven-day stream and durable automatically.
+### Operator-managed JetStream
+
+With the `COOKIE_EVENTS` stream provisioned, use a NATS CLI context with
+consumer administration rights. From the repository root, create the User
+durable with the checked-in [consumer configuration](../../../deploy/production/config/user-consumer.json).
+
+```sh
+nats consumer add COOKIE_EVENTS --config deploy/production/config/user-consumer.json
+```
+
+For an existing durable, update its filters in place to preserve the cursor.
+
+```sh
+nats consumer edit COOKIE_EVENTS user-lifecycle-v1 --config deploy/production/config/user-consumer.json
+nats consumer info COOKIE_EVENTS user-lifecycle-v1
+```
+
+The durable receives Identity activation and deletion requests and
+`cookie.events.health.goal_assessment.resolved.v1`, which completes a pending
+goal attempt. Apply the [User runtime permissions](../../../deploy/production/config/user-nats-permissions.json)
+when issuing the workload credential. They cover every publish subject in
+[service.yaml](service.yaml), including the assessment request and v2 goal
+events, plus INFO, NEXT and ACK for the User durable and the User reply inbox.
+Use `COOKIE_NATS_PROVISION_LOCAL=false` in User and Health when testing
+operator-managed topology. Production always binds to pre-provisioned durables.
 
 ## Operational limits
 

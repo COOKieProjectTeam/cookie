@@ -18,7 +18,7 @@
       "description": "The import transaction checks source generation and a contiguous sequence.",
       "source": {
         "path": "backend/services/health/src/main/kotlin/com/cookie/health/persistence/HealthImports.kt",
-        "line": 119
+        "line": 122
       }
     }
   ],
@@ -106,7 +106,7 @@
           "detail": "Generation, sequence, data and events commit together.",
           "source": {
             "path": "backend/services/health/src/main/kotlin/com/cookie/health/persistence/HealthImports.kt",
-            "line": 114
+            "line": 117
           }
         }
       ]

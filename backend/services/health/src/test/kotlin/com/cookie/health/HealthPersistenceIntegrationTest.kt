@@ -135,6 +135,45 @@ class HealthPersistenceIntegrationTest {
     }
 
     @Test
+    fun newestEffectiveRevisionSelectsUnassignedDaysAcrossDateLine() {
+        val user = UUID.randomUUID()
+        val east = "Pacific/Kiritimati"
+        val west = "Pacific/Pago_Pago"
+        fun at(instant: String) = HealthImports(measurements, Clock.fixed(Instant.parse(instant), ZoneOffset.UTC))
+        val before = at("2026-12-07T09:00:00Z")
+        fun register(timezone: String) = UUID.fromString(
+            before.register(user, UUID.randomUUID(), "HEALTH_CONNECT", timezone).path("connectionId").asString(),
+        )
+        fun snapshot(day: String, zone: String, steps: Int) = read(
+            """{"op":"ACTIVITY_SNAPSHOT","localDate":"$day","timezone":"$zone","steps":$steps,"activeKcal":null}""",
+        )
+        val first = register(east)
+        val second = register(west)
+        val third = register(west)
+        val pinned = "2026-12-07"
+        val unassigned = "2026-12-08"
+        before.applyBatch(user, first, UUID.randomUUID(), batch(1, 1, snapshot(pinned, east, 10)))
+        assertThat(before.setPrimary(user, UUID.randomUUID(), second, 1, west).path("effectiveFrom").asString())
+            .isEqualTo(unassigned)
+        val between = at("2026-12-07T10:30:00Z")
+        assertThat(between.setPrimary(user, UUID.randomUUID(), third, 2, west).path("effectiveFrom").asString())
+            .isEqualTo(pinned)
+
+        val after = at("2026-12-08T11:30:00Z")
+        after.applyBatch(user, third, UUID.randomUUID(), batch(1, 1, snapshot(unassigned, west, 30), snapshot(pinned, west, 31)))
+        after.applyBatch(user, second, UUID.randomUUID(), batch(1, 1, snapshot(unassigned, west, 20)))
+        after.applyBatch(user, first, UUID.randomUUID(), batch(1, 2, snapshot(pinned, east, 11)))
+        fun publishedSteps(day: String, source: UUID) = owner.queryForList(
+            """SELECT (payload->>'steps')::int FROM outbox_events WHERE user_id=? AND connection_id=?
+                AND payload->>'localDate'=? ORDER BY aggregate_version""", Int::class.javaObjectType, user, source, day,
+        )
+        assertThat(publishedSteps(unassigned, third)).containsExactly(30)
+        assertThat(publishedSteps(unassigned, second)).isEmpty()
+        assertThat(publishedSteps(pinned, first)).containsExactly(10, 11)
+        assertThat(publishedSteps(pinned, third)).isEmpty()
+    }
+
+    @Test
     fun cleanupRetainsEvidenceAndRejectsEarlyPrimaryChange() {
         val user = UUID.randomUUID()
         val old = connection(user, "APPLE_HEALTH")

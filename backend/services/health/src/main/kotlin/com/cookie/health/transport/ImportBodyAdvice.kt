@@ -14,7 +14,7 @@ import tools.jackson.databind.ObjectMapper
 import java.io.ByteArrayInputStream
 import java.lang.reflect.Type
 
-/** Preserve the distinction between omitted and explicitly unknown activity metrics. */
+/** Validate the wire shape and retain the original batch for item checks and idempotent replay. */
 @ControllerAdvice(assignableTypes = [AssessmentController::class])
 class ImportBodyAdvice(private val mapper: ObjectMapper, private val request: HttpServletRequest) : RequestBodyAdviceAdapter() {
     override fun supports(parameter: MethodParameter, targetType: Type,

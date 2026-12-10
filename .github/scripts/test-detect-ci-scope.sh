@@ -369,4 +369,12 @@ expect_flag health true
 expect_flag user true
 expect_flag identity false
 
+for config in user-consumer user-nats-permissions; do
+  classify "deploy/production/config/${config}.json"
+  expect_flag health true
+  expect_flag user true
+done
+classify apps/mobile/shared/src/commonMain/kotlin/Transport.kt
+expect_flag health true
+
 echo "CI scope mapping tests passed."
