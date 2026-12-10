@@ -1,6 +1,7 @@
 package com.cookie.platform.web.security
 
 import com.cookie.platform.web.BoundedHttpExchange
+import com.cookie.platform.web.IdentityAccessKeyPolicy
 import com.nimbusds.jose.JOSEObjectType
 import com.nimbusds.jose.JWSAlgorithm
 import com.nimbusds.jose.crypto.ECDSAVerifier
@@ -66,11 +67,11 @@ class IdentityAccessTokenVerifier(
         var completed = claimed.copy(succeeded = false)
         try {
             val parsed = JWKSet.parse(source()).keys
-            require(parsed.size in 1..16)
+            IdentityAccessKeyPolicy.requireKeyCount(parsed.size)
             val keys = parsed.map { raw ->
                 require(raw is ECKey && !raw.isPrivate && raw.curve == Curve.P_256)
                 require(raw.algorithm == JWSAlgorithm.ES256 && raw.keyUse == KeyUse.SIGNATURE)
-                require(!raw.keyID.isNullOrBlank() && raw.keyID.length <= 128)
+                IdentityAccessKeyPolicy.requireKeyId(raw.keyID)
                 raw.keyID to raw.toECPublicKey()
             }
             require(keys.map { it.first }.distinct().size == keys.size)
@@ -91,7 +92,7 @@ class IdentityAccessTokenVerifier(
                 require(it.header.algorithm == JWSAlgorithm.ES256 && it.header.type == JOSEObjectType("at+jwt"))
                 require(it.header.criticalParams.isNullOrEmpty())
                 require(it.header.jwk == null && it.header.getJWKURL() == null && it.header.x509CertURL == null)
-                require(!it.header.keyID.isNullOrBlank() && it.header.keyID.length <= 128)
+                IdentityAccessKeyPolicy.requireKeyId(it.header.keyID)
             }
         } catch (_: Exception) { throw InvalidIdentityAccessToken() }
         val initial = state.get().snapshot

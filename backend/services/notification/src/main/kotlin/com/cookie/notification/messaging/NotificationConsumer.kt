@@ -22,6 +22,7 @@ class NotificationConsumer(
 ) {
     private val processed=registry.counter("notification.inbox.processed")
     private val failures=registry.counter("notification.inbox.failures")
+    private val recoveryFailures = registry.counter("notification.inbox.recovery.failures")
     private val quarantined=registry.counter("notification.inbox.quarantined")
     private val runner = JetStreamPullConsumer(
         connection = nats::connection,
@@ -34,6 +35,7 @@ class NotificationConsumer(
         processed = { processed.increment() },
         quarantined = { quarantined.increment() },
         failed = { failures.increment() },
+        recoveryFailed = { recoveryFailures.increment() },
     )
     @Scheduled(fixedDelayString="\${cookie.notification.consumer-poll-millis:100}")
     fun poll() {
