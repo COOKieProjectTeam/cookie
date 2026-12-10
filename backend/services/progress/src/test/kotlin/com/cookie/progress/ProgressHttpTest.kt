@@ -59,7 +59,8 @@ class ProgressHttpTest {
         val timestamp = Instant.now().toString()
         val daySubject = "nutrition.day.changed"
         ingest(user, daySubject, 3, "nutrition_day", "$user:$day", timestamp, 1, mapOf(
-            "localDate" to day, "sourceSeq" to 1, "mealCount" to 1, "zoneProvenance" to mapOf("state" to "EMPTY"),
+            "localDate" to day, "sourceSeq" to 1, "mealCount" to 1, "hasFoodEntries" to true,
+            "zoneProvenance" to mapOf("state" to "SINGLE", "timezone" to "UTC"),
             "nutritionTotals" to mapOf("calories" to "9000000000000.001".toBigDecimal(), "proteinG" to null,
                 "fatG" to 0, "carbsG" to 0, "fiberG" to null),
         ))

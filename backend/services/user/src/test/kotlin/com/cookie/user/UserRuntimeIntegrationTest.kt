@@ -151,6 +151,29 @@ class UserRuntimeIntegrationTest {
             """{"type":"CHEAT_DAY","unlimitedCalories":true,"calories":2000}""",UUID.randomUUID())
         assertThat(response.statusCode()).isEqualTo(400)
     }
+    @Test fun `override dates outside the Progress range leave the next sequence available`() {
+        val user = id()
+        activate(user)
+        val jwt = token(user)
+        val body = """{"type":"CHEAT_DAY","unlimitedCalories":true}"""
+        for (date in listOf("0000-12-31", "+10000-01-01")) {
+            val path = "/v1/me/goals/overrides/$date"
+            assertThat(send("PUT", path, jwt, body, UUID.randomUUID()).statusCode()).isEqualTo(400)
+            assertThat(send("GET", path, jwt).statusCode()).isEqualTo(400)
+            assertThat(send("DELETE", path, jwt, key = UUID.randomUUID()).statusCode()).isEqualTo(400)
+        }
+        val boundaryDates = listOf("0001-01-01", "9999-12-31")
+        for (date in boundaryDates) {
+            val response = send("PUT", "/v1/me/goals/overrides/$date", jwt, body, UUID.randomUUID())
+            assertThat(response.statusCode()).withFailMessage(response.body()).isEqualTo(200)
+        }
+        val facts = jdbc.query(
+            "SELECT source_seq, envelope->'payload'->>'localDate' FROM progress_source_facts WHERE user_id=? ORDER BY source_seq",
+            { row, _ -> row.getLong(1) to row.getString(2) }, user,
+        )
+        // Account activation is the first fact.
+        assertThat(facts).containsExactly(1L to null, 2L to boundaryDates.first(), 3L to boundaryDates.last())
+    }
     @Test fun `consumer recovers from replaced connection and invalid event quarantine does not block healthy event`() {
         val before=jdbc.queryForObject("SELECT count(*) FROM message_quarantine",Long::class.java)!!
         context.getBean(UserBroker::class.java).close()

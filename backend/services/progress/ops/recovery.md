@@ -15,7 +15,8 @@ and owner journals in both development and operator-managed environments.
    a detectable gap. If WAL is unavailable, retain affected days in
    CLOSING and investigate from the source backup and retained raw fault rows.
 2. Restore Progress and JetStream consistently. Preserve both broker epochs,
-   stream and delivery ACK floors, broker receipts, application inbox, projected facts and account
+   stream and delivery ACK floors, verified stream prefix, unfinished retention sample,
+   epoch-scoped broker receipts, application inbox, projected facts and account
    tombstones. Test a cut/replay request for missing User and Nutrition
    versions. Confirm the source sends original event IDs and Progress
    advances only after all required groups arrive.
@@ -26,18 +27,31 @@ and owner journals in both development and operator-managed environments.
    Specifically confirm Identity deletion and Health measurement/activity
    tombstones, reopen any missing owner group through authorized replay,
    and validate that pending requests and day results agree.
-4. After the owner reconciliation, record the verified stream and durable creation
-   timestamps, durable ACK floor, backup/replay positions and the checks
-   used. Only a database operator may clear `reconciliation_required`
-   and repin the broker epochs. Restart or allow the monitor to revalidate
-   before enabling ingress. Keep Progress workers behind the readiness
-   guard during reconciliation.
+4. Pause Progress intake and owner publishers while installing the reconciled
+   checkpoint. Record both creation timestamps, both ACK floors, the verified
+   stream position, backup/replay positions and the evidence used. For each
+   matching message still retained through that verified position, restore
+   its receipt only after confirming its effect or quarantine record. Resolve
+   any interior deletion by restoring the stream or waiting until the hole
+   leaves retention. In one operator transaction, install the reconciled
+   receipts and checkpoint for those epochs, clear the superseded sample and
+   release the latch. As an alternative, restore the coordinated broker and
+   database backup. Restart intake and let the monitor validate the restored
+   interval before enabling ingress and resuming publication.
 
-The guard checks both epochs, the exact filter and ACK policies, the broker
-retention boundary and a local receipt committed before ACK. A receipt for
-the ACK floor alone cannot certify arbitrary point-in-time restores with
-earlier concurrently processed messages. Use the coordinated restore and
-reconciliation steps whenever a backup is restored.
+The monitor reads the retained counts for the durable's subjects and the
+first and last stream positions. It compares that bounded sample with
+distinct stream positions committed by intake or quarantine in the same
+stream and consumer generation. Redelivery uses the original position.
+An unfinished sample survives restart, and its receipts survive retention
+until the comparison completes. A completed sample certifies its whole
+interval, including unrelated publications. Receipts for its retained
+messages remain available for overlapping samples.
+
+If retention passes an interval before the monitor can sample it, the
+broker can no longer identify its subjects. Reconcile this unknown prefix
+before resuming reads. Interior message deletion also requires operator
+reconciliation. Use a coordinated restore for every backup recovery.
 
 Observe age and count of CLOSING days, deadline backlog, oldest outbox age,
 readiness gate, source account capture faults and quarantine/retry events.

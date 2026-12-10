@@ -18,13 +18,14 @@ class AchievementsTest {
     )
     private val food = FoodFacts(
         mealCount = 1,
+        hasFoodEntries = true,
         calories = "1800.000".toBigDecimal(),
         protein = "110.00".toBigDecimal(),
         fat = "55.00".toBigDecimal(),
         carbs = "100.000".toBigDecimal(),
     )
     private val missedDinner = food.copy(calories = "2200.0001".toBigDecimal())
-    private val empty = FoodFacts(0, null, null, null, null)
+    private val empty = FoodFacts(0, false, null, null, null, null)
 
     @Test
     fun onlyClosingChangesTheConfirmedStreakAndRecord() {
@@ -54,10 +55,10 @@ class AchievementsTest {
     }
 
     @Test
-    fun everyMacroMustBeKnownAndAtLeastOneMealMustExist() {
+    fun everyMacroMustBeKnownAndAtLeastOneFoodEntryMustExist() {
         val insufficient = Achievement(DayOutcome.INSUFFICIENT_DATA, 0, null)
         val missing = listOf(
-            food.copy(mealCount = 0),
+            food.copy(hasFoodEntries = false),
             food.copy(calories = null),
             food.copy(protein = null),
             food.copy(fat = null),

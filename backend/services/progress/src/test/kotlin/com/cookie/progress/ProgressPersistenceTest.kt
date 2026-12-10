@@ -73,34 +73,37 @@ class ProgressPersistenceTest {
     fun `retention gaps latch reconciliation across restart and block reads`() {
         val operator = JdbcTemplate(DriverManagerDataSource(postgres.jdbcUrl, postgres.username, postgres.password))
         val birth = Instant.parse("2026-11-18T19:00:00Z")
-        val genesis = ProgressEvidenceGate.BrokerState(birth, birth, firstAvailable = 1, ackFloor = 0, ackDeliveryFloor = 0)
+        val genesis = ProgressEvidenceGate.BrokerState(birth, birth, ProgressEvidenceGate.Sample(1, 0, 0), 0, 0, 0)
+        val drained = genesis.copy(retained = ProgressEvidenceGate.Sample(1, 10, 1), ackFloor = 9, ackDeliveryFloor = 3)
         val gate = ProgressEvidenceGate(store)
         fun resetAsOperator() {
             operator.execute("TRUNCATE progress_broker_checkpoint, progress_broker_receipts")
         }
         for (mismatch in listOf(
-            genesis.copy(firstAvailable = 15),
-            genesis.copy(ackFloor = 11, ackDeliveryFloor = 4),
-            genesis.copy(configurationMatches = false),
-            genesis.copy(consumerCreated = birth.plusSeconds(1)),
+            drained.copy(retained = ProgressEvidenceGate.Sample(15, 15, 0)),
+            drained.copy(retained = ProgressEvidenceGate.Sample(1, 11, 2), ackFloor = 11, ackDeliveryFloor = 4),
+            drained.copy(ackDeliveryFloor = 2),
+            drained.copy(retained = ProgressEvidenceGate.Sample(1, 9, 1)),
+            drained.copy(configurationMatches = false),
+            drained.copy(consumerCreated = birth.plusSeconds(1)),
         )) {
             resetAsOperator()
             gate.inspect { genesis }
-            store.recordBrokerReceipt(9, 3)
-            gate.inspect { genesis.copy(ackFloor = 10, ackDeliveryFloor = 3) }
+            store.recordBrokerReceipt(9)
+            gate.inspect { drained }
             assertTrue(gate.ready())
-            gate.inspect { mismatch.copy(ackFloor = maxOf(10, mismatch.ackFloor), ackDeliveryFloor = maxOf(3, mismatch.ackDeliveryFloor)) }
+            gate.inspect { mismatch }
             assertFalse(gate.ready())
             assertThrows(DataAccessException::class.java) {
                 store.jdbc.update("UPDATE progress_broker_checkpoint SET reconciliation_required=false")
             }
             val restart = ProgressEvidenceGate(store)
-            restart.inspect { genesis.copy(ackFloor = 10, ackDeliveryFloor = 3) }
+            restart.inspect { drained }
             assertFalse(restart.ready())
             assertThrows(ProgressFailure::class.java) { restart.requireReadable() }
         }
         resetAsOperator()
-        gate.inspect { genesis.copy(ackFloor = 10, ackDeliveryFloor = 3) }
+        gate.inspect { drained }
         assertFalse(gate.ready())
     }
 
@@ -244,6 +247,61 @@ class ProgressPersistenceTest {
     }
 
     @Test
+    fun `water target follows the effective date in the diary and notification across midnight`() {
+        val user = UUID.randomUUID()
+        val boundary = Instant.parse("2026-12-07T05:00:00Z")
+        val newYork = "America/New_York"
+        fun profile(seq: Long, zone: String) = receive(user, "user.profile.updated", "user", revision = seq, data = mapOf(
+            "sourceSeq" to seq, "timezone" to zone, "baseline" to (seq == 1L), "hasAcceptedGoal" to false, "goalRevision" to 0,
+        ))
+        fun hydration(seq: Long, revision: Long, effective: String, ml: Int) =
+            receive(user, "user.hydration_goal.changed", "user", revision = seq, data = mapOf(
+                "sourceSeq" to seq, "revision" to revision, "id" to UUID.randomUUID(), "effectiveFrom" to effective, "targetMl" to ml,
+            ))
+        profile(1, newYork)
+        group(user, "user", 1, 1, "2026-12-06T20:00:00Z", "0/A200")
+        profile(2, "UTC")
+        hydration(3, 1, "2026-12-07", 2000)
+        hydration(4, 2, "2026-12-07", 2100)
+        profile(5, newYork)
+        hydration(6, 3, "2026-12-06", 2200)
+        group(user, "user", 2, 6, "2026-12-07T01:00:00Z", "0/A201")
+
+        fun publishedTarget(date: LocalDate) = store.jdbc.queryForObject(
+            """SELECT (envelope->'payload'->'water'->>'targetMl')::bigint
+                FROM outbox_events WHERE user_id=? AND subject='cookie.events.progress.day.updated.v2'
+                AND envelope->'payload'->>'localDate'=? AND envelope->'payload'->>'timezone'=?
+                ORDER BY (envelope->>'aggregate_version')::bigint DESC LIMIT 1""", Long::class.java, user, date.toString(), newYork,
+        )
+        fun assertTargets(now: Instant, date: LocalDate, target: Long): ProgressReads {
+            val clock = Clock.fixed(now, java.time.ZoneOffset.UTC)
+            val snapshots = ProgressNotificationSnapshots(store, mapper)
+            val calendar = ProgressCalendar(store, mapper, clock, snapshots::emit)
+            calendar.run(user)
+            calendar.run(user)
+            val reads = ProgressReads(store, calendar, clock, mapper)
+            val today = mapper.valueToTree<tools.jackson.databind.JsonNode>(reads.today(user))
+            val day = mapper.valueToTree<tools.jackson.databind.JsonNode>(reads.day(user, date))
+            assertEquals(date.toString(), today.path("date").asString())
+            assertEquals(target, day.path("goal").path("waterTargetMl").longValue())
+            assertEquals(target, today.path("goal").path("waterTargetMl").longValue())
+            assertEquals(target, publishedTarget(date))
+            return reads
+        }
+        val previous = LocalDate.parse("2026-12-06")
+        assertTargets(boundary.minusSeconds(1), previous, 2200)
+        // The last write starts before midnight and commits exactly at the boundary.
+        hydration(7, 4, "2026-12-06", 2300)
+        group(user, "user", 7, 7, boundary.toString(), "0/A202")
+        cut(user, "user", boundary, 6, 7, "0/A204")
+        cut(user, "nutrition", boundary, 0, 0, "0/A203")
+        val reads = assertTargets(boundary, previous.plusDays(1), 2100)
+        val closed = mapper.valueToTree<tools.jackson.databind.JsonNode>(reads.day(user, previous))
+        assertEquals(2200L, closed.path("goal").path("waterTargetMl").longValue())
+        assertEquals(2200L, publishedTarget(previous))
+    }
+
+    @Test
     fun `local midnight follows the opening timezone across daylight saving time`() {
         listOf(
             Triple("2026-03-08T05:00:00Z", "2026-03-09T04:00:00Z", 23L),
@@ -282,7 +340,8 @@ class ProgressPersistenceTest {
         food(user, beginning.toString(), 1, 1, calories = "1800.000", protein = "80")
         food(user, beginning.plusDays(1).toString(), 2, 1, calories = "2100.000", protein = "100")
         food(user, last.toString(), 3, 1, calories = "2400.000")
-        group(user, "nutrition", 1, 3, "2026-11-19T09:00:00Z", "0/E101")
+        food(user, beginning.plusDays(2).toString(), 4, 1, calories = "0", hasFoodEntries = false)
+        group(user, "nutrition", 1, 4, "2026-11-19T09:00:00Z", "0/E101")
         val result = mapper.valueToTree<tools.jackson.databind.JsonNode>(reads.range(user, beginning, last))
         val sum = result.path("summary")
         assertEquals(7, result.path("days").size())
@@ -331,6 +390,36 @@ class ProgressPersistenceTest {
         assertEquals("Europe/Moscow", emitted[2].path("payload").path("timezone").stringValue())
     }
 
+    @Test
+    fun `empty meals retract calories while a logged zero remains known`() {
+        val user = UUID.randomUUID()
+        val date = LocalDate.parse("2026-11-18")
+        val clock = Clock.fixed(Instant.parse("2026-11-18T17:00:00Z"), java.time.ZoneOffset.UTC)
+        val snapshots = ProgressNotificationSnapshots(store, mapper)
+        val calendar = ProgressCalendar(store, mapper, clock, snapshots::emit)
+        val reads = ProgressReads(store, calendar, clock, mapper)
+        userBaseline(user)
+        group(user, "user", 1, 2, "2026-11-18T09:00:00Z", "0/B100")
+        fun consumed() = store.jdbc.queryForObject(
+            "SELECT payload::text FROM notification_versions WHERE user_id=? AND local_date=?",
+            String::class.java, user, date,
+        )!!.let { mapper.readTree(it).path("calories").path("consumed") }
+        fun outcome() = mapper.valueToTree<tools.jackson.databind.JsonNode>(reads.day(user, date))
+            .path("achievement").path("outcome").stringValue()
+
+        food(user, date.toString(), 1, 1, calories = "0", protein = "0")
+        group(user, "nutrition", 1, 1, "2026-11-18T10:00:00Z", "0/B101")
+        calendar.run(user)
+        assertTrue(consumed().isNumber)
+        assertEquals(0, consumed().decimalValue().signum())
+        assertEquals("OUT_OF_TARGET", outcome())
+        food(user, date.toString(), 2, 2, calories = "0", protein = "0", hasFoodEntries = false)
+        group(user, "nutrition", 2, 2, "2026-11-18T11:00:00Z", "0/B102")
+        calendar.run(user)
+        assertTrue(consumed().isNull)
+        assertEquals("INSUFFICIENT_DATA", outcome())
+    }
+
     private fun userBaseline(user: UUID) {
         receive(user, "user.profile.updated", "user", revision = 1, data = mapOf(
             "sourceSeq" to 1, "timezone" to "Europe/Moscow", "baseline" to true, "hasAcceptedGoal" to false, "goalRevision" to 0,
@@ -360,13 +449,17 @@ class ProgressPersistenceTest {
 
     private fun food(
         user: UUID, day: String, seq: Long, revision: Long, id: UUID = UUID.randomUUID(),
-        calories: String = "9000000000000.001", protein: String? = null, mixed: Boolean = false,
+        calories: String = "9000000000000.001", protein: String? = null, mixed: Boolean = false, hasFoodEntries: Boolean = true,
     ) {
         receive(user, "nutrition.day.changed", "nutrition", wire = 3, revision = revision, id = id, data = mapOf(
-            "localDate" to day, "mealCount" to 1, "sourceSeq" to seq,
-            "zoneProvenance" to if (mixed) mapOf("state" to "MIXED") else mapOf("state" to "SINGLE", "timezone" to "Europe/Moscow"),
+            "localDate" to day, "mealCount" to 1, "sourceSeq" to seq, "hasFoodEntries" to hasFoodEntries,
+            "zoneProvenance" to when {
+                !hasFoodEntries -> mapOf("state" to "EMPTY")
+                mixed -> mapOf("state" to "MIXED")
+                else -> mapOf("state" to "SINGLE", "timezone" to "Europe/Moscow")
+            },
             "nutritionTotals" to mapOf("calories" to calories.toBigDecimal(), "proteinG" to protein?.toBigDecimal(),
-                "fatG" to 10, "carbsG" to 15, "fiberG" to null),
+                "fatG" to if (hasFoodEntries) 10 else 0, "carbsG" to if (hasFoodEntries) 15 else 0, "fiberG" to null),
         ))
     }
 
@@ -379,7 +472,7 @@ class ProgressPersistenceTest {
             "nutrition.day.changed" -> "nutrition_day" to "$user:${data.getValue("localDate")}"
             "health.weight.changed" -> "weight_measurement" to data.getValue("measurementId").toString()
             "health.connection_summary.changed" -> "health_connections" to user.toString()
-            "user.profile.updated", "user.goal.changed" -> "user" to user.toString()
+            "user.profile.updated", "user.goal.changed", "user.hydration_goal.changed" -> "user" to user.toString()
             else -> "progress_source" to user.toString()
         }
         val envelope = mapper.writeValueAsBytes(mapOf(

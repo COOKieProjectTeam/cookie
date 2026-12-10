@@ -31,7 +31,7 @@ class NutritionService(val jdbc: JdbcTemplate, val tx: TransactionTemplate, val 
             fun id(name: String): UUID = try { UUID.fromString(arg(name)) } catch (_: IllegalArgumentException) { invalid() }
             fun expected(): Long = expectedVersion(args)
             when(operation) {
-                "getDiaryDay" -> Result(200,day(user,LocalDate.parse(arg("date"))))
+                "getDiaryDay" -> Result(200,day(user,snapshots.date(arg("date"))))
                 "createMeal" -> createMeal(user,p,correlationId=correlationId)
                 "updateMeal" -> {
                     val old=row("meals",user,id("mealId"))
@@ -94,7 +94,7 @@ class NutritionService(val jdbc: JdbcTemplate, val tx: TransactionTemplate, val 
                     val created=createMeal(user,meal,hash,correlationId)
                     Result(201,created.body!!.path("meal"))
                 }
-                "listWaterEntries" -> Result(200,snapshots.obj("items" to documents("water_entries",user,LocalDate.parse(arg("date")))))
+                "listWaterEntries" -> Result(200,snapshots.obj("items" to documents("water_entries",user,snapshots.date(arg("date")))))
                 "addWaterEntry" -> {
                     snapshots.fields(p,setOf("clientGeneratedId","amountMl","consumedAt","localDate","timezone"),setOf("clientGeneratedId","amountMl","consumedAt","localDate","timezone"))
                     validateWater(p)
@@ -134,7 +134,7 @@ class NutritionService(val jdbc: JdbcTemplate, val tx: TransactionTemplate, val 
     private fun checkVersion(row: Row, version: Long) { if(row.version!=version) conflict() }
     private fun row(table: String,user: UUID,id: UUID): Row = jdbc.query(
         "SELECT id,version,${if(table=="saved_dishes") "NULL::date" else "local_date"} AS local_date,document::text FROM $table WHERE id=? AND user_id=? AND document IS NOT NULL",
-        { rs,_ -> Row(rs.getObject("id",UUID::class.java),rs.getLong("version"),rs.getDate("local_date")?.toLocalDate(),mapper.readTree(rs.getString("document")) as ObjectNode) },id,user).singleOrNull() ?: missing()
+        { rs,_ -> Row(rs.getObject("id",UUID::class.java),rs.getLong("version"),rs.getObject("local_date",LocalDate::class.java),mapper.readTree(rs.getString("document")) as ObjectNode) },id,user).singleOrNull() ?: missing()
     private fun documents(table: String,user: UUID,date: LocalDate? = null): List<JsonNode> = jdbc.query(
         "SELECT document::text FROM $table WHERE user_id=? AND document IS NOT NULL" + if(date==null) " ORDER BY id" else " AND local_date=? ORDER BY id",
         { rs,_ -> mapper.readTree(rs.getString(1)) },*if(date==null) arrayOf<Any>(user) else arrayOf<Any>(user,date))
@@ -233,9 +233,11 @@ class NutritionService(val jdbc: JdbcTemplate, val tx: TransactionTemplate, val 
     private fun dayEvent(user: UUID,date: LocalDate,correlationId: UUID?): JsonNode {
         val meals = documents("meals", user, date)
         val totals = snapshots.total(meals)
+        val mealsWithFood = meals.filter { meal -> meal.path("dishes").any { dish -> !dish.path("items").isEmpty } }
         event(user,"nutrition.day.changed","nutrition_day","$user:$date",nextDayVersion(user,date,"day"),
             snapshots.obj("userId" to user,"localDate" to date,"nutritionTotals" to totals,
-                "mealCount" to meals.size, "zoneProvenance" to zoneProvenance(meals)),correlationId, wireVersion = 3)
+                "mealCount" to meals.size, "hasFoodEntries" to mealsWithFood.isNotEmpty(),
+                "zoneProvenance" to zoneProvenance(mealsWithFood)),correlationId, wireVersion = 3)
         return totals
     }
     private fun waterEvent(user: UUID,date: LocalDate,correlationId: UUID?) {

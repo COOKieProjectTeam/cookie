@@ -218,6 +218,35 @@ class NutritionIntegrationTest {
         assertThat(mapper.readTree(replayed.data).path("payload").path("event")).isEqualTo(original)
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = ["deleteDish", "deleteFoodEntry"])
+    fun `day snapshot distinguishes zero calorie food from an empty meal`(operation: String) {
+        val u = user()
+        val input = meal() as ObjectNode
+        val nutrition = input.path("dishes")[0].path("items")[0].path("nutritionPer100") as ObjectNode
+        nutrition.put("calories", 0)
+        val dish = call(u, "createMeal", input).body!!.path("meal").path("dishes")[0]
+        fun latest() = events(u).filter { it.path("event_type").asString() == "nutrition.day.changed" }
+            .maxBy { it.path("aggregate_version").longValue() }.path("payload")
+
+        assertThat(latest().path("hasFoodEntries")).isEqualTo(json("true"))
+        assertThat(latest().path("nutritionTotals").path("calories").decimalValue()).isEqualByComparingTo("0")
+        val target = if (operation == "deleteDish") "dishId" to dish.path("id").asString()
+            else "itemId" to dish.path("items")[0].path("id").asString()
+        assertThat(call(u, operation, null, target, "ifMatchVersion" to 1).status).isEqualTo(204)
+        val empty = latest()
+        assertThat(empty.path("mealCount").longValue()).isEqualTo(1)
+        assertThat(empty.path("hasFoodEntries")).isEqualTo(json("false"))
+        assertThat(empty.path("zoneProvenance").path("state").asString()).isEqualTo("EMPTY")
+
+        val next = meal() as ObjectNode
+        next.put("timezone", "UTC")
+        call(u, "createMeal", next)
+        val logged = latest()
+        assertThat(logged.path("mealCount").longValue()).isEqualTo(2)
+        assertThat(logged.path("zoneProvenance").path("timezone").asString()).isEqualTo("UTC")
+    }
+
     private fun assertNotificationContract(e: JsonNode) {
         UUID.fromString(e.path("event_id").stringValue());Instant.parse(e.path("occurred_at").stringValue())
         assertThat(e.path("producer").stringValue()).isEqualTo("nutrition")
@@ -689,6 +718,55 @@ class NutritionIntegrationTest {
         assertThat(response.statusCode()).isEqualTo(400)
         assertThat(json(response.body()).path("code").stringValue()).isEqualTo("INVALID_INPUT")
         assertThat(count(u,"meals")).isZero();assertThat(count(u,"outbox_events")).isZero()
+    }
+    @Test fun `diary dates outside the Progress range leave the next sequence available`() {
+        val user = user()
+        fun dated(input: JsonNode, timestamp: String, date: String) = (input as ObjectNode).apply {
+            put("localDate", date)
+            put(timestamp, "${date}T12:00:00Z")
+            put("timezone", "UTC")
+        }
+        for (date in listOf("0000-12-31", "+10000-01-01")) {
+            val meal = http(user, "POST", "/v1/diary/meals", dated(meal(), "eatenAt", date))
+            val water = http(user, "POST", "/v1/water", dated(water(), "consumedAt", date))
+            assertThat(meal.statusCode()).withFailMessage(meal.body()).isEqualTo(400)
+            assertThat(water.statusCode()).withFailMessage(water.body()).isEqualTo(400)
+        }
+        assertThat(http(user, "GET", "/v1/diary/days/0000-12-31").statusCode()).isEqualTo(400)
+        assertThat(http(user, "GET", "/v1/water?date=0000-12-31").statusCode()).isEqualTo(400)
+        assertThat(count(user, "meals")).isZero()
+        assertThat(count(user, "water_entries")).isZero()
+        assertThat(count(user, "outbox_events")).isZero()
+        val meal = http(user, "POST", "/v1/diary/meals", dated(meal(), "eatenAt", "0001-01-01"))
+        val water = http(user, "POST", "/v1/water", dated(water(), "consumedAt", "9999-12-31"))
+        assertThat(meal.statusCode()).withFailMessage(meal.body()).isEqualTo(201)
+        assertThat(water.statusCode()).withFailMessage(water.body()).isEqualTo(201)
+        val facts = service.jdbc.query(
+            "SELECT source_seq, envelope->'payload'->>'localDate' FROM progress_source_facts WHERE user_id=? ORDER BY source_seq",
+            { row, _ -> row.getLong(1) to row.getString(2) }, user,
+        )
+        assertThat(facts).containsExactly(1L to "0001-01-01", 2L to "9999-12-31")
+    }
+    @Test fun `deletes and moves retract the original proleptic Gregorian date`() {
+        val user = user()
+        val originalDate = "1582-10-10"
+        val newDate = "2026-10-21"
+        val originalMeal = json(meal().toString().replace(newDate, originalDate))
+        val originalWater = json(water().toString().replace(newDate, originalDate))
+        val mealId = call(user, "createMeal", originalMeal).body!!.path("meal").path("id").asString()
+        val waterId = call(user, "addWaterEntry", originalWater).body!!.path("id").asString()
+        call(user, "deleteMeal", null, "mealId" to mealId, "ifMatchVersion" to 1)
+        val move = json("""{"version":1,"localDate":"$newDate","consumedAt":"${newDate}T12:00:00Z"}""")
+        call(user, "updateWaterEntry", move, "waterEntryId" to waterId)
+
+        fun snapshots(type: String, field: String) = events(user)
+            .filter { it.path("event_type").asString() == type }.map { it.path("payload") }
+            .sortedBy { it.path("sourceSeq").longValue() }
+            .map { it.path("localDate").asString() to it.path(field).longValue() }
+        assertThat(snapshots("nutrition.day.changed", "mealCount"))
+            .containsExactly(originalDate to 1L, originalDate to 0L)
+        assertThat(snapshots("nutrition.water.changed", "totalMl"))
+            .containsExactly(originalDate to 250L, originalDate to 0L, newDate to 250L)
     }
     @Test fun `existing dish and item reject nonpositive versions before conflict comparison`() {
         val u=user();val m=call(u,"createMeal",meal()).body!!.path("meal")

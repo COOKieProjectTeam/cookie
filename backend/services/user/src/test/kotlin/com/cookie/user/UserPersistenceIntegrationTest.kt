@@ -89,6 +89,25 @@ class UserPersistenceIntegrationTest {
         assertThat(owner.queryForList("SELECT aggregate_version FROM outbox_events WHERE user_id=? ORDER BY aggregate_version",Long::class.java,user))
             .containsExactly(1L,2L,3L,4L,5L,6L)
     }
+    @Test fun `water goal follows the effective date before and after New York midnight`() {
+        fun serviceAt(instant: String): UserService {
+            val fixed = Clock.fixed(Instant.parse(instant), ZoneOffset.UTC)
+            return UserService(JdbcUserStore(store.jdbc, store.transactions, mapper, fixed))
+        }
+        val user = activate()
+        val before = serviceAt("2026-12-07T01:00:00Z")
+        val first = before.setHydration(user, UUID.randomUUID(), 2000)
+        val sameDate = before.setHydration(user, UUID.randomUUID(), 2100)
+        before.update(user, UUID.randomUUID(), ProfileChange(before.profile(user).version, timezone = "America/New_York"))
+        val previousDate = before.setHydration(user, UUID.randomUUID(), 2200)
+
+        assertThat(first.effectiveFrom).isEqualTo(LocalDate.parse("2026-12-07"))
+        assertThat(sameDate.effectiveFrom).isEqualTo(first.effectiveFrom)
+        assertThat(previousDate.effectiveFrom).isEqualTo(LocalDate.parse("2026-12-06"))
+        assertThat(serviceAt("2026-12-07T04:59:59Z").hydration(user)).isEqualTo(previousDate)
+        assertThat(serviceAt("2026-12-07T05:00:00Z").hydration(user)).isEqualTo(sameDate)
+    }
+
     @Test fun `User confirms profile hydration and override in source commit groups`() {
         owner.execute("CREATE ROLE user_progress_capture LOGIN PASSWORD 'capture-test'")
         owner.execute("CREATE ROLE user_progress_replication LOGIN REPLICATION PASSWORD 'replication-test'")

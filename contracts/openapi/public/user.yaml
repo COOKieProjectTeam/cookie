@@ -665,8 +665,7 @@ components:
       in: path
       required: true
       schema:
-        type: string
-        format: date
+        $ref: '#/components/schemas/DiaryLocalDate'
     Cursor:
       name: cursor
       in: query
@@ -681,6 +680,11 @@ components:
         maximum: 100
         default: 20
   schemas:
+    DiaryLocalDate:
+      type: string
+      format: date
+      pattern: '^(?!0000)[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+      description: Calendar date from 0001-01-01 through 9999-12-31, inclusive.
     Sex:
       type: string
       enum:
@@ -867,8 +871,7 @@ components:
           type: string
           format: uuid
         localDate:
-          type: string
-          format: date
+          $ref: '#/components/schemas/DiaryLocalDate'
         type:
           type: string
           enum:

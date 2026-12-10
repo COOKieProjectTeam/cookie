@@ -129,8 +129,21 @@ Table outbox_events {
 Table progress_broker_checkpoint {
   singleton boolean [pk]
   stream_created_at timestamptz [not null]
+  consumer_created_at timestamptz
   ack_floor bigint [not null]
+  ack_delivery_floor bigint [not null]
   reconciliation_required boolean [not null]
+  verified_through bigint [not null]
+  sample_first bigint
+  sample_last bigint
+  sample_count bigint
+}
+
+Table progress_broker_receipts {
+  stream_created_at timestamptz [not null]
+  consumer_created_at timestamptz [not null]
+  stream_sequence bigint [not null]
+  indexes { (stream_created_at, consumer_created_at, stream_sequence) [pk] }
 }
 
 Ref: source_cursors.user_id > progress_accounts.user_id [delete: cascade]

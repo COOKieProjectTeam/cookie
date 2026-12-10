@@ -22,11 +22,11 @@ internal data class SourceCut(val owner: String, val boundary: Instant, val befo
 internal class InvalidProgressEvent(val reason: String) : RuntimeException(reason)
 
 internal class ProgressInbox(private val store: ProgressStore, private val mapper: ObjectMapper) {
-    fun receive(subject: String, bytes: ByteArray, brokerPosition: Pair<Long, Long>? = null) {
+    fun receive(subject: String, bytes: ByteArray, streamSequence: Long? = null) {
         val input = parse(subject, bytes)
         store.transactions.executeWithoutResult {
             store.lock(input.user)
-            brokerPosition?.let { (stream, consumer) -> store.recordBrokerReceipt(stream, consumer) }
+            streamSequence?.let(store::recordBrokerReceipt)
             if (!store.acceptInbox(input.id) || store.deleted(input.user)) return@executeWithoutResult
             if (input.change is Deletion) {
                 store.erase(input.user, input.change.request, input.change.at)
@@ -152,7 +152,10 @@ internal class ProgressInbox(private val store: ProgressStore, private val mappe
                 require(payload.count("targetMl") in 1..Int.MAX_VALUE.toLong())
             }
             "nutrition.day.changed" -> {
-                payload.count("mealCount")
+                val mealCount = payload.count("mealCount")
+                val hasFood = payload.bool("hasFoodEntries")
+                require(!hasFood || mealCount > 0)
+                require(hasFood == (payload.path("zoneProvenance").path("state").asString() != "EMPTY"))
                 val totals = payload.path("nutritionTotals")
                 for (field in listOf("calories", "proteinG", "fatG", "carbsG", "fiberG")) totals.quantity(field)
                 payload.provenance()

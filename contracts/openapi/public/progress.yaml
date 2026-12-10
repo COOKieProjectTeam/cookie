@@ -78,9 +78,9 @@ components:
         Identity access JWT: ES256, typ=at+jwt, expected issuer and audience,
         and mandatory valid sub, sid, jti, iat and exp claims.
   parameters:
-    ProgressDate: {name: date, in: path, required: true, schema: {type: string, format: date}}
-    ProgressFrom: {name: from, in: query, required: true, schema: {type: string, format: date}}
-    ProgressTo: {name: to, in: query, required: true, schema: {type: string, format: date}}
+    ProgressDate: {name: date, in: path, required: true, schema: {$ref: '#/components/schemas/DiaryLocalDate'}}
+    ProgressFrom: {name: from, in: query, required: true, schema: {$ref: '#/components/schemas/DiaryLocalDate'}}
+    ProgressTo: {name: to, in: query, required: true, schema: {$ref: '#/components/schemas/DiaryLocalDate'}}
   responses:
     Progress400:
       description: Invalid date or range
@@ -103,12 +103,17 @@ components:
         application/json:
           schema: {$ref: '#/components/schemas/ProgressError'}
   schemas:
+    DiaryLocalDate:
+      type: string
+      format: date
+      pattern: '^(?!0000)[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+      description: Calendar date from 0001-01-01 through 9999-12-31, inclusive.
     ProgressDay:
       type: object
       additionalProperties: false
       required: [date, calendar, projectionState, cheatDay, facts, goal, streak]
       properties:
-        date: {type: string, format: date}
+        date: {$ref: '#/components/schemas/DiaryLocalDate'}
         calendar: {$ref: '#/components/schemas/ProgressCalendar'}
         projectionState: {type: string, enum: [READY, AWAITING_SOURCE]}
         cheatDay: {type: boolean}

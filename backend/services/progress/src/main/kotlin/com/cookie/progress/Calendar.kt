@@ -40,10 +40,10 @@ private fun JsonNode.band(name: String): GoalBand = path(name).let { band ->
 
 internal fun SourceFact?.food(): FoodFacts {
     if (this == null) {
-        return FoodFacts(0, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO)
+        return FoodFacts(0, false, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO)
     }
     val totals = payload.path("nutritionTotals")
-    return FoodFacts(payload.count("mealCount"), totals.quantity("calories"), totals.quantity("proteinG"),
+    return FoodFacts(payload.count("mealCount"), payload.bool("hasFoodEntries"), totals.quantity("calories"), totals.quantity("proteinG"),
         totals.quantity("fatG"), totals.quantity("carbsG"), totals.quantity("fiberG"))
 }
 
@@ -56,7 +56,7 @@ internal class ProgressCalendar(
     private val store: ProgressStore,
     private val mapper: ObjectMapper,
     private val clock: Clock,
-    private val publish: (UUID, CalendarDay) -> Unit = { _, _ -> },
+    private val publish: (UUID, CalendarDay, Long) -> Unit = { _, _, _ -> },
 ) {
     private val db get() = store.jdbc
     private data class Profile(val zone: ZoneId, val seq: Long, val at: Instant)
@@ -93,12 +93,13 @@ internal class ProgressCalendar(
             }
             val boundary = checkNotNull(day.closesAt)
             if (now < boundary) {
-                val currentGoal = chooseGoal(user, day, store.cursor(user, "user"), boundary)
+                val userThrough = store.cursor(user, "user")
+                val currentGoal = chooseGoal(user, day, userThrough, boundary)
                 if (currentGoal?.source?.sequence != day.goalSequence) {
                     db.update("UPDATE calendar_days SET goal_seq=? WHERE user_id=? AND local_date=?",
                         currentGoal?.source?.sequence, user, day.date)
                 }
-                publish(user, day.copy(goalSequence = currentGoal?.source?.sequence))
+                publish(user, day.copy(goalSequence = currentGoal?.source?.sequence), userThrough)
                 due(user, boundary, now)
                 return@executeWithoutResult
             }
@@ -167,7 +168,7 @@ internal class ProgressCalendar(
                first_goal_applied=first_goal_applied OR ? WHERE user_id=?""",
             settled.confirmed, settled.best, day.date, goal?.calculated == true, user,
         )
-        publish(user, day.copy(state = "CLOSED", goalSequence = goal?.source?.sequence))
+        publish(user, day.copy(state = "CLOSED", goalSequence = goal?.source?.sequence), profile.before)
     }
 
     fun chooseGoal(user: UUID, day: CalendarDay, through: Long, before: Instant): GoalRevision? {

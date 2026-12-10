@@ -97,6 +97,7 @@ events:
     producer: user
     consumers: [progress]
     payload: [userId, localDate, override, sourceSeq]
+    local_date_range: 0001-01-01 through 9999-12-31 inclusive
 
   - type: user.hydration_goal.changed
     aggregate_version_required: true
@@ -181,13 +182,16 @@ events:
     version: 3
     producer: nutrition
     consumers: [progress]
-    payload: [userId, localDate, nutritionTotals, mealCount, zoneProvenance, sourceSeq]
+    local_date_range: 0001-01-01 through 9999-12-31 inclusive
+    payload: [userId, localDate, nutritionTotals, mealCount, hasFoodEntries, zoneProvenance, sourceSeq]
+    implementation_note: mealCount includes empty meals. hasFoodEntries is true if any dish contains a food entry, including a zero-calorie entry. zoneProvenance covers only meals with food entries.
     aggregate_version: positive monotonic version scoped to userId and localDate, survives empty days
 
   - type: nutrition.water.changed
     version: 1
     producer: nutrition
     consumers: [progress, notification]
+    local_date_range: 0001-01-01 through 9999-12-31 inclusive
     payload: [userId, localDate, totalMl, lastConsumedAt, zoneProvenance, sourceSeq]
     aggregate_version: positive monotonic version scoped to userId and localDate, survives empty days
     implementation_note: totalMl is an integer in [0, 2147483647]; overflow is rejected atomically by Nutrition. lastConsumedAt is explicitly null when totalMl is zero; complete snapshot, never a delta

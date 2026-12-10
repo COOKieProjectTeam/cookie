@@ -6,7 +6,7 @@ import java.util.UUID
 
 internal class ProgressNotificationSnapshots(private val store: ProgressStore, private val mapper: ObjectMapper) {
     /** The calendar owns the transaction and holds the exclusive account lock. */
-    fun emit(user: UUID, day: CalendarDay) {
+    fun emit(user: UUID, day: CalendarDay, userThrough: Long) {
         val date = day.date.toString()
         val zone = day.zone.id
         val food = store.latest(user, "nutrition.day.changed", date)?.payload
@@ -15,12 +15,11 @@ internal class ProgressNotificationSnapshots(private val store: ProgressStore, p
             store.jdbc.query("SELECT * FROM source_facts WHERE user_id=? AND owner='user' AND source_seq=?",
                 store.factRow, user, seq).singleOrNull()?.let(::GoalRevision)
         }
-        val hydration = store.history(user, "user.hydration_goal.changed").map { it.first.payload }
-            .filter { it.date("effectiveFrom") <= day.date }.maxByOrNull { it.positive("revision") }
+        val hydration = store.history(user, "user.hydration_goal.changed", userThrough).map { it.first }.hydrationTarget(day.date)
         val override = store.latest(user, "user.goal_override.changed", date)?.payload
         val calories = goal?.nutrition?.calories
         val pending = listOf("nutrition", "user").any { store.cursor(user, it) < store.highEvidence(user, it) }
-        val caloriesKnown = !pending && food != null && food.count("mealCount") > 0 && food.belongsTo(zone)
+        val caloriesKnown = !pending && food != null && food.bool("hasFoodEntries") && food.belongsTo(zone)
         val waterKnown = !pending && water != null && water.belongsTo(zone)
         val payload = mapper.valueToTree<JsonNode>(mapOf(
             "userId" to user, "localDate" to date, "timezone" to zone,
@@ -33,7 +32,7 @@ internal class ProgressNotificationSnapshots(private val store: ProgressStore, p
             ),
             "water" to mapOf(
                 "consumedMl" to if (waterKnown) water.count("totalMl") else null,
-                "targetMl" to hydration?.count("targetMl"),
+                "targetMl" to hydration,
             ),
         ))
         val version = store.jdbc.query(

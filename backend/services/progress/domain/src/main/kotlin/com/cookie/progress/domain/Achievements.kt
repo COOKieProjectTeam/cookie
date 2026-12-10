@@ -6,6 +6,7 @@ enum class DayOutcome { MACROS_MET, CHEAT_DAY_CREDIT, OUT_OF_TARGET, INSUFFICIEN
 
 data class FoodFacts(
     val mealCount: Long,
+    val hasFoodEntries: Boolean,
     val calories: BigDecimal?,
     val protein: BigDecimal?,
     val fat: BigDecimal?,
@@ -14,6 +15,7 @@ data class FoodFacts(
 ) {
     init {
         require(mealCount >= 0)
+        require(!hasFoodEntries || mealCount > 0)
     }
 }
 
@@ -58,7 +60,7 @@ data class Achievement(val outcome: DayOutcome, val credit: Int, val macrosMet: 
 fun assessDay(food: FoodFacts, goal: NutritionGoal?, cheatDay: Boolean): Achievement {
     if (goal == null) return Achievement(DayOutcome.NOT_APPLICABLE, 0, null)
 
-    val macrosMet = if (food.mealCount > 0 && food.calories != null && food.protein != null &&
+    val macrosMet = if (food.hasFoodEntries && food.calories != null && food.protein != null &&
         food.fat != null && food.carbs != null
     ) {
         goal.calories.contains(food.calories) && goal.protein.contains(food.protein) &&

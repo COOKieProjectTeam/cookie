@@ -16,6 +16,12 @@ import java.util.UUID
 
 internal class ProgressFailure(val status: Int, val code: String) : RuntimeException(code)
 
+internal fun List<SourceFact>.hydrationTarget(date: LocalDate, through: Long = Long.MAX_VALUE): Long? =
+    asSequence().filter { checkNotNull(it.sequence) <= through }.map { it.payload }
+        .filter { it.date("effectiveFrom") <= date }
+        .maxWithOrNull(compareBy<JsonNode> { it.date("effectiveFrom") }.thenBy { it.positive("revision") })
+        ?.count("targetMl")
+
 internal class ProgressReads(
     private val store: ProgressStore, private val calendar: ProgressCalendar, private val clock: Clock, private val mapper: ObjectMapper,
     private val requireReadable: () -> Unit = {},
@@ -87,7 +93,7 @@ internal class ProgressReads(
     private fun views(user: UUID, from: LocalDate, to: LocalDate): List<View> {
         val calendars = calendar.days(user, from, to).associateBy(CalendarDay::date)
         val confirmations = calendar.confirmations(user, from, to)
-        val facts = latestDayFacts(user, from, to).associate { (it.kind to it.key) to it.payload }
+        val facts = latestDayFacts(user, from, to).associateBy { it.kind to it.key }
         val weights = dailyWeights(allWeights(user)).associateBy(Weight::date)
         val revisions = store.history(user, GOAL).map { GoalRevision(it.first) }.associateBy { it.source.sequence }
         val hydration = store.history(user, HYDRATION).map { it.first }
@@ -113,14 +119,12 @@ internal class ProgressReads(
             val closed = confirmations[date]
             val open = day?.state == "OPEN" && !closing
             val goal = if (open) liveGoal else revisions[day?.goalSequence]
-            val goalWater = hydration.asSequence().filter {
-                checkNotNull(it.sequence) <= (closed?.userCut ?: Long.MAX_VALUE) && it.payload.date("effectiveFrom") <= date
-            }.maxByOrNull { it.payload.positive("revision") }?.payload?.count("targetMl")
+            val goalWater = hydration.hydrationTarget(date, closed?.userCut ?: Long.MAX_VALUE)
             val dayKey = date.toString()
-            val food = food(facts[FOOD to dayKey])
-            val water = facts[WATER to dayKey]
-            val activity = facts[ACTIVITY to dayKey]?.takeUnless { it.bool("deleted") }
-            val cheat = facts[OVERRIDE to dayKey]?.path("override")?.asString("") == "CHEAT_DAY"
+            val food = facts[FOOD to dayKey].food()
+            val water = facts[WATER to dayKey]?.payload
+            val activity = facts[ACTIVITY to dayKey]?.payload?.takeUnless { it.bool("deleted") }
+            val cheat = facts[OVERRIDE to dayKey]?.payload?.path("override")?.asString("") == "CHEAT_DAY"
             val row = Facts(food, water?.count("totalMl")?.toInt() ?: 0,
                 water?.path("lastConsumedAt")?.isString == true, activity?.path("steps")?.takeIf(JsonNode::isNumber)?.intValue(),
                 activity?.quantity("activeKcal"))
@@ -188,7 +192,7 @@ internal class ProgressReads(
 
     private fun summary(views: List<View>): Map<String, Any?> {
         val closed = views.filter { it.closed != null }
-        val withFood = closed.filter { it.facts.food.mealCount > 0 }.map { it.facts.food }
+        val withFood = closed.map { it.facts.food }.filter(FoodFacts::hasFoodEntries)
         val common = withFood.filter { it.protein != null && it.fat != null && it.carbs != null }
         val closedWater = closed.filter { it.facts.hasWater }.map { it.facts.water.toBigDecimal() }
         val outcomes = DayOutcome.entries.associate { outcome -> outcome.name to closed.count { it.closed?.result?.outcome == outcome } }
@@ -221,12 +225,6 @@ internal class ProgressReads(
             "waterTargetMl" to water,
         )
     }
-
-    private fun food(payload: JsonNode?): FoodFacts = payload?.let {
-        val totals = it.path("nutritionTotals")
-        FoodFacts(it.count("mealCount"), totals.quantity("calories"), totals.quantity("proteinG"),
-            totals.quantity("fatG"), totals.quantity("carbsG"), totals.quantity("fiberG"))
-    } ?: (null as SourceFact?).food()
 
     private fun metric(values: List<BigDecimal>) =
         mapOf("sum" to sum(values), "average" to average(values), "coveredDays" to values.size)

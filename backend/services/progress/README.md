@@ -10,6 +10,13 @@ for commit evidence, ownership and calendar semantics.
   result remains immutable and counts once per account and calendar date.
 - Closing waits for User and Nutrition evidence. Health and Notification
   are independent of achievement certification.
+- Each committed broker message has one receipt per stream position and
+  broker generation. Normal retention of a verified interval, including
+  subjects outside the durable, permits reads. Missing receipts or an
+  expired interval without evidence require operator reconciliation.
+- Food coverage and calorie reminders require at least one recorded food item.
+  Removing the last item retracts intake evidence. A logged zero-calorie item
+  still contributes a known zero when its timezone matches the open day.
 - Account deletion uses the same locks as writes, workers and authenticated
   reads. Data erasure and the deletion tombstone commit together.
 

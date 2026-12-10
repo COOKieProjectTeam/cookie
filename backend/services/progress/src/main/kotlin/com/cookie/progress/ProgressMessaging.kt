@@ -7,8 +7,6 @@ import com.cookie.platform.messaging.NatsConnectionSettings
 import io.micrometer.core.instrument.Gauge
 import io.micrometer.core.instrument.MeterRegistry
 import io.nats.client.JetStreamOptions
-import io.nats.client.api.AckPolicy
-import io.nats.client.api.DeliverPolicy
 import io.nats.client.impl.Headers
 import jakarta.annotation.PreDestroy
 import org.springframework.core.env.Environment
@@ -44,7 +42,7 @@ internal class ProgressMessaging(
         durable = DURABLE,
         handle = { message ->
             val position = message.metaData()
-            inbox.receive(message.subject, message.data, position.streamSequence() to position.consumerSequence())
+            inbox.receive(message.subject, message.data, position.streamSequence())
         },
         invalidReason = { (it as? InvalidProgressEvent)?.reason },
         quarantine = { message, reason ->
@@ -53,7 +51,7 @@ internal class ProgressMessaging(
             store.transactions.executeWithoutResult {
                 store.jdbc.update("INSERT INTO message_quarantine(stream_sequence,reason,event_hash) VALUES (?,?,?) ON CONFLICT DO NOTHING",
                     position.streamSequence(), reason, hash)
-                store.recordBrokerReceipt(position.streamSequence(), position.consumerSequence())
+                store.recordBrokerReceipt(position.streamSequence())
             }
         },
         processed = { metrics.counter("cookie.progress.inbox.processed").increment() },
@@ -83,16 +81,7 @@ internal class ProgressMessaging(
             gate.inspect {
                 val options = JetStreamOptions.builder().requestTimeout(Duration.ofSeconds(2)).build()
                 val management = connection.connection().jetStreamManagement(options)
-                val stream = management.getStreamInfo(STREAM)
-                val durable = management.getConsumerInfo(STREAM, DURABLE)
-                val config = durable.consumerConfiguration
-                ProgressEvidenceGate.BrokerState(
-                    stream.createTime.toInstant(), durable.creationTime.toInstant(),
-                    stream.streamState.firstSequence, durable.ackFloor.streamSequence,
-                    durable.ackFloor.consumerSequence, durable.numAckPending,
-                    config.filterSubjects.orEmpty().toSet() == ProgressInbox.subjects && config.ackPolicy == AckPolicy.Explicit &&
-                        config.deliverPolicy == DeliverPolicy.All,
-                )
+                ProgressEvidenceGate.BrokerState.observe(management, STREAM, DURABLE)
             }
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()

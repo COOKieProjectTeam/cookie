@@ -18,6 +18,9 @@ projection with a separately verified user context.
   local date, IANA zone, opening instant and next local midnight. Zone
   changes apply to the next opening. Repeated dates never earn twice, and dates
   completely skipped after a proven zone change preserve the running streak.
+- Diary and override dates run from 0001-01-01 through 9999-12-31, inclusive.
+  Nutrition and User reject commands outside this range before assigning a
+  source sequence, so every accepted date can be consumed and replayed.
 - A day can earn once with all four known macros in their inclusive ranges
   (or below a carb cap) and food present, or with an applicable cheat day.
   Activity and hydration do not participate. Confirmed absence of a calorie
@@ -26,6 +29,10 @@ projection with a separately verified user context.
   including to meals already present. Later accepted revisions take effect at
   eligible openings in source-revision order. An asynchronous Health
   assessment only becomes a goal once its result commits in User.
+- Hydration follows User's effective-date rule (ADR 0015). For a diary date,
+  choose the latest effective date on or before that date, breaking ties by
+  hydration revision. Progress uses this rule for diary reads and Notification
+  snapshots. A closed day's read considers only User revisions certified at close.
 - Closing uses the snapshots committed strictly before the fixed boundary.
   A write started before midnight and committed after midnight changes the
   live facts only. The next opening may use changes committed exactly at the

@@ -22,9 +22,15 @@ internal class ProgressStore(
         jdbc.query("SELECT $function(hashtextextended(?,0))", { _, _ -> Unit }, user.toString())
     }
 
-    fun recordBrokerReceipt(streamSequence: Long, consumerSequence: Long) {
-        jdbc.update("""INSERT INTO progress_broker_receipts(consumer_sequence,stream_sequence)
-            VALUES (?,?) ON CONFLICT DO NOTHING""", consumerSequence, streamSequence)
+    fun recordBrokerReceipt(streamSequence: Long) {
+        // A delivery before the first monitor sample must retry. No ACK without a pinned epoch.
+        check(jdbc.queryForObject("""WITH epoch AS (
+                SELECT stream_created_at,consumer_created_at FROM progress_broker_checkpoint
+                WHERE singleton AND consumer_created_at IS NOT NULL AND NOT reconciliation_required
+            ), receipt AS (
+                INSERT INTO progress_broker_receipts SELECT stream_created_at,consumer_created_at,? FROM epoch
+                ON CONFLICT DO NOTHING
+            ) SELECT EXISTS (SELECT FROM epoch)""", Boolean::class.java, streamSequence) == true)
     }
 
     fun deleted(user: UUID): Boolean =

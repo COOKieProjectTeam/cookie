@@ -8,7 +8,7 @@
       "description": "Сводки используют только закрытые дни и считают покрытие отдельно по каждой метрике.",
       "source": {
         "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/ProgressReads.kt",
-        "line": 239
+        "line": 238
       }
     },
     {
@@ -18,17 +18,17 @@
       "description": "PostgreSQL фиксирует момент открытия и двухстороннее доказательство полноты перед необратимым зачётом.",
       "source": {
         "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/Calendar.kt",
-        "line": 106
+        "line": 109
       }
     },
     {
       "id": "progress-readiness",
       "label": "Восстановление чтения",
       "value": "Поток, durable и ACK",
-      "description": "Утрата необходимых событий фиксирует постоянный запрет чтения до сверки владельцами данных.",
+      "description": "Progress сверяет число сохранённых сообщений по темам durable с квитанциями по позициям потока в том же поколении брокера. Потеря сообщения или непроверенного интервала блокирует чтение до сверки.",
       "source": {
         "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/ProgressEvidenceGate.kt",
-        "line": 50
+        "line": 106
       }
     },
     {
@@ -77,7 +77,7 @@
           "detail": "Общая блокировка аккаунта защищает проекцию от гонки с удалением.",
           "source": {
             "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/ProgressReads.kt",
-            "line": 73
+            "line": 79
           }
         }
       ],
@@ -117,7 +117,7 @@
           "detail": "При перелёте используется уже открытая календарная дата до её границы.",
           "source": {
             "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/ProgressReads.kt",
-            "line": 79
+            "line": 88
           }
         }
       ]
@@ -133,7 +133,7 @@
           "detail": "Планировщик переводит дату в CLOSING.",
           "source": {
             "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/Calendar.kt",
-            "line": 105
+            "line": 106
           }
         },
         {
@@ -142,7 +142,7 @@
           "detail": "Адресованные запросы идут в Nutrition и User, повтор доставляет нужные сохранённые факты.",
           "source": {
             "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/Calendar.kt",
-            "line": 276
+            "line": 277
           }
         },
         {
@@ -151,7 +151,7 @@
           "detail": "Результат, защита от повторов и рекорд записываются одной транзакцией.",
           "source": {
             "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/Calendar.kt",
-            "line": 160
+            "line": 161
           }
         }
       ],
@@ -162,15 +162,15 @@
     {
       "id": "progress-notification",
       "title": "Снимок цели для Notification",
-      "description": "Смена целей и дневных фактов обновляет снимок v2. Смешанные зоны не дают ложное предупреждение.",
+      "description": "Смена целей и дневных фактов обновляет снимок v2. Для калорий нужны строки еды в зоне открытого дня. Пустой приём снимает показание после удаления последней строки, а запись продукта с нулевой калорийностью сохраняет известный ноль.",
       "steps": [
         {
           "node": "progress_db",
           "label": "Версия снимка",
-          "detail": "Только отличие смысловой нагрузки увеличивает версию.",
+          "detail": "Снимок выбирает цель по воде на ту же дату и среди тех же подтверждённых ревизий User, что и дневник. Версия увеличивается только при изменении содержимого.",
           "source": {
             "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/ProgressNotificationSnapshots.kt",
-            "line": 42
+            "line": 41
           }
         },
         {
@@ -179,7 +179,7 @@
           "detail": "Публикация из durable outbox с исходным event ID.",
           "source": {
             "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/ProgressMessaging.kt",
-            "line": 101
+            "line": 109
           }
         },
         {
