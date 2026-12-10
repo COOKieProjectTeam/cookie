@@ -8,7 +8,7 @@
       "description": "Shared platform verifier: issuer/audience/time/signature; fixed-origin JWKS only. Time is checked after discovery.",
       "source": {
         "path": "backend/platform/starter-web/src/main/kotlin/com/cookie/platform/web/security/IdentityAccessTokenVerifier.kt",
-        "line": 86
+        "line": 92
       }
     },
     {
@@ -18,7 +18,7 @@
       "description": "Refresh240s, минимум30s между попытками. Один fetch; concurrent requests используют свежие ключи или сразу503, без ожидания monitor. После expiry outage даёт503.",
       "source": {
         "path": "backend/platform/starter-web/src/main/kotlin/com/cookie/platform/web/security/IdentityAccessTokenVerifier.kt",
-        "line": 54
+        "line": 55
       }
     },
     {
@@ -120,7 +120,7 @@
           "detail": "Shared fixed-origin JWKS verifier; verified access JWT, no trusted owner headers. Refresh does not block other request threads.",
           "source": {
             "path": "backend/platform/starter-web/src/main/kotlin/com/cookie/platform/web/security/IdentityAccessTokenVerifier.kt",
-            "line": 86
+            "line": 92
           }
         },
         {
@@ -245,7 +245,7 @@
           "detail": "Shared runner ACKs after handler/quarantine commit. Transient failures retry with equal jitter up to300s; quarantine/ACK/NAK failure cannot abort a healthy next item.",
           "source": {
             "path": "backend/platform/starter-messaging/src/main/kotlin/com/cookie/platform/messaging/JetStreamPullConsumer.kt",
-            "line": 52
+            "line": 81
           }
         }
       ]

@@ -28,21 +28,29 @@ class JetStreamPullConsumer(
     private val quarantined: () -> Unit,
     private val failed: () -> Unit,
     private val retryDelay: ExponentialRetryDelay = ExponentialRetryDelay(),
+    private val recoveryFailed: () -> Unit = {},
 ) {
     private var subscription: JetStreamSubscription? = null
     private var owner: Connection? = null
 
     fun poll() {
+        if (Thread.currentThread().isInterrupted) return
         try {
             val connected = connection()
             val active = subscription?.takeIf { it.isActive && owner === connected } ?: run {
                 reset()
+                if (Thread.currentThread().isInterrupted) return
                 connected.jetStream().subscribe(null, PullSubscribeOptions.bind(stream, durable)).also {
                     subscription = it
                     owner = connected
                 }
             }
-            active.fetch(20, Duration.ofSeconds(1)).forEach(::consume)
+            for (message in active.fetch(20, Duration.ofSeconds(1))) {
+                if (Thread.currentThread().isInterrupted) return
+                consume(message)
+            }
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
         } catch (_: Exception) {
             runCatching(failed)
             reset()
@@ -50,27 +58,51 @@ class JetStreamPullConsumer(
     }
 
     fun consume(message: Message) {
+        if (Thread.currentThread().isInterrupted) return
         try {
             try {
                 handle(message)
+            } catch (interrupted: InterruptedException) {
+                throw interrupted
             } catch (failure: Exception) {
                 val reason = invalidReason(failure) ?: throw failure
-                quarantine(message, reason)
-                message.ack()
+                try {
+                    quarantine(message, reason)
+                    message.ack()
+                } catch (interrupted: InterruptedException) {
+                    throw interrupted
+                } catch (failure: Exception) {
+                    recoveryFailed()
+                    throw failure
+                }
                 quarantined()
                 return
             }
             message.ack()
             processed()
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
         } catch (_: Exception) {
             runCatching(failed)
             // Even a NAK or metadata failure cannot abort an independent message in the batch.
-            runCatching { message.nakWithDelay(retryDelay.delay(message.metaData().deliveredCount())) }
+            try {
+                message.nakWithDelay(retryDelay.delay(message.metaData().deliveredCount()))
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            } catch (_: Exception) {
+                recoveryFailed()
+            }
         }
     }
 
     private fun reset() {
-        runCatching { subscription?.unsubscribe() }
+        try {
+            subscription?.unsubscribe()
+        } catch (interrupted: InterruptedException) {
+            Thread.currentThread().interrupt()
+        } catch (_: Exception) {
+            // The old subscription may already have disconnected.
+        }
         subscription = null
         owner = null
     }

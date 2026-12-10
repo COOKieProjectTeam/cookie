@@ -25,6 +25,8 @@ dependencies {
     runtimeOnly("org.postgresql:postgresql")
 
     testImplementation(project(":backend:platform:starter-testing"))
+    testImplementation(project(":apps:mobile:shared"))
+    testImplementation(libs.ktor.client.cio.jvm)
     testImplementation(platform(libs.testcontainers.bom))
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testImplementation("org.testcontainers:testcontainers-junit-jupiter")
@@ -132,6 +134,9 @@ val integrationTest = tasks.register<Test>("integrationTest") {
     val gatewayConfig = rootProject.layout.projectDirectory.file("deploy/docker/health.Caddyfile")
     inputs.file(gatewayConfig)
     systemProperty("cookie.test.health-gateway", gatewayConfig.asFile.absolutePath)
+    val brokerConfig = rootProject.layout.projectDirectory.dir("deploy/production/config")
+    inputs.files(brokerConfig.file("user-consumer.json"), brokerConfig.file("user-nats-permissions.json"))
+    systemProperty("cookie.test.broker-config", brokerConfig.asFile.absolutePath)
     for (service in listOf("identity", "notification", "user", "health")) {
         val serviceProject = project(":backend:services:$service")
         dependsOn(":backend:services:$service:bootJar")

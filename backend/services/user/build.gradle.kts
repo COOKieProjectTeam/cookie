@@ -118,6 +118,11 @@ tasks.named<Test>("test") {
     val contract = rootProject.layout.projectDirectory.file("contracts/openapi/public/user.yaml")
     inputs.file(contract)
     systemProperty("cookie.test.user-contract", contract.asFile.absolutePath)
+    val descriptor = layout.projectDirectory.file("service.yaml")
+    val brokerConfig = rootProject.layout.projectDirectory.dir("deploy/production/config")
+    inputs.files(descriptor, brokerConfig.file("user-consumer.json"), brokerConfig.file("user-nats-permissions.json"))
+    systemProperty("cookie.test.user-descriptor", descriptor.asFile.absolutePath)
+    systemProperty("cookie.test.broker-config", brokerConfig.asFile.absolutePath)
     useJUnitPlatform {
         excludeTags("integration")
     }

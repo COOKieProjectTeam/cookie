@@ -10,6 +10,7 @@ import java.math.BigDecimal
 import java.time.Clock
 import java.time.LocalDate
 import java.time.OffsetDateTime
+import java.time.ZoneOffset
 import java.util.UUID
 
 @Component
@@ -86,10 +87,7 @@ class HealthImports(private val measurements: HealthMeasurements, private val cl
             val previous = latestPrimary(user) ?: missing()
             if (previous.revision != expected) conflict("VERSION_CONFLICT")
             val now = clock.instant()
-            val current = jdbc.query(
-                "SELECT * FROM primary_connection_periods WHERE user_id=? AND effective_at<=? ORDER BY revision DESC LIMIT 1",
-                primaryRow, user, now.atOffset(java.time.ZoneOffset.UTC),
-            ).singleOrNull() ?: previous
+            val current = effectivePrimary(user, now.atOffset(ZoneOffset.UTC)) ?: previous
             val newZone = timezone?.let(::zone)?.id ?: current.timezone
             val tomorrow = now.atZone(zone(current.timezone)).toLocalDate().plusDays(1)
             val effectiveAt = tomorrow.atStartOfDay(zone(current.timezone)).toOffsetDateTime()
@@ -101,6 +99,11 @@ class HealthImports(private val measurements: HealthMeasurements, private val cl
     private fun latestPrimary(user: UUID): Primary? = jdbc.query(
         "SELECT * FROM primary_connection_periods WHERE user_id=? ORDER BY revision DESC LIMIT 1",
         primaryRow, user,
+    ).singleOrNull()
+
+    private fun effectivePrimary(user: UUID, at: OffsetDateTime): Primary? = jdbc.query(
+        "SELECT * FROM primary_connection_periods WHERE user_id=? AND effective_at<=? ORDER BY revision DESC LIMIT 1",
+        primaryRow, user, at,
     ).singleOrNull()
 
     private fun schedule(user: UUID, value: Primary, effectiveAt: OffsetDateTime = value.effectiveFrom.atStartOfDay(zone(value.timezone)).toOffsetDateTime()) {
@@ -203,12 +206,13 @@ class HealthImports(private val measurements: HealthMeasurements, private val cl
     }
 
     private fun activity(user: UUID, source: Connection, item: JsonNode, deleted: Boolean, affected: MutableSet<LocalDate>): Map<String, String> {
-        val expectedFields = setOf("op", "localDate", "timezone") + if (deleted) emptySet() else setOf("steps", "activeKcal")
-        fields(item, expectedFields)
-        if (item.properties().map { it.key }.toSet() != expectedFields) invalid("activity")
+        val required = setOf("op", "localDate", "timezone")
+        fields(item, if (deleted) required else required + setOf("steps", "activeKcal"))
+        if (required.any { !item.has(it) }) invalid("activity")
         val date = LocalDate.parse(item.path("localDate").asString())
         val timezone = zone(item.path("timezone").asString()).id
-        if (date.year !in 1..9999 || date > LocalDate.now(clock.withZone(zone(timezone)))) invalid("localDate")
+        val now = clock.instant()
+        if (date.year !in 1..9999 || date > now.atZone(zone(timezone)).toLocalDate()) invalid("localDate")
         val steps = item.get("steps")?.takeUnless { it.isNull }?.let {
             if (!it.isIntegralNumber || !it.canConvertToInt() || it.asInt() < 0) invalid("steps")
             it.asInt()
@@ -224,15 +228,13 @@ class HealthImports(private val measurements: HealthMeasurements, private val cl
             activityRow, user, id, date).singleOrNull()
         if (previous == null && date < source.initialFrom) invalid("localDate")
         if (previous == Activity(timezone, steps, kcal, deleted)) return mapOf("status" to if (deleted) "ALREADY_DELETED" else "UNCHANGED")
-        val calendar = jdbc.query(
-            "SELECT * FROM primary_connection_periods WHERE user_id=? AND effective_at<=? ORDER BY revision DESC LIMIT 1",
-            primaryRow, user, clock.instant().atOffset(java.time.ZoneOffset.UTC),
-        ).singleOrNull()
-        if (calendar != null && date > LocalDate.now(clock.withZone(zone(calendar.timezone)))) invalid("localDate")
+        val at = now.atOffset(ZoneOffset.UTC)
+        val calendar = effectivePrimary(user, at)
+        if (calendar != null && date > now.atZone(zone(calendar.timezone)).toLocalDate()) invalid("localDate")
         val primary = jdbc.query(
             """SELECT * FROM primary_connection_periods WHERE user_id=? AND effective_from<=? AND effective_at<=?
-                ORDER BY effective_from DESC,revision DESC LIMIT 1""",
-            primaryRow, user, date, clock.instant().atOffset(java.time.ZoneOffset.UTC),
+                ORDER BY revision DESC LIMIT 1""",
+            primaryRow, user, date, at,
         ).singleOrNull()
         jdbc.update(
             """INSERT INTO activity_day_versions(user_id,local_date,connection_id,timezone) VALUES (?,?,?,?)

@@ -41,15 +41,20 @@ ci: {
     "contracts/openapi/generation.yaml"
   ],
   "test_inputs": [
+    "build-logic/*/CookieKotlinMultiplatformPlugin.kt",
+    "apps/mobile/shared/src/commonMain/**",
+    "apps/mobile/shared/src/jvmMain/**",
+    "apps/mobile/shared/build.gradle.kts",
+    "contracts/openapi/public/*.yaml",
+    "deploy/production/config/user-consumer.json",
+    "deploy/production/config/user-nats-permissions.json",
     "backend/services/identity/**",
     "backend/services/user/**",
     "backend/services/notification/**",
-    "contracts/openapi/public/identity.yaml",
-    "contracts/openapi/public/user.yaml",
-    "contracts/openapi/public/notification.yaml",
     "deploy/docker/health.Caddyfile",
     "backend/platform/starter-testing/**",
-    "docs/architecture/model/events.yaml"
+    "docs/architecture/model/events.yaml",
+    "docs/architecture/model/services.yaml"
   ],
   "descriptor_outputs": ["service_contracts"]
 }

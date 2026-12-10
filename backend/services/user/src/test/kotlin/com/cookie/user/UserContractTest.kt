@@ -4,10 +4,11 @@ import com.cookie.user.domain.ProfileChange
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.yaml.snakeyaml.Yaml
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.json.JsonMapper
 import java.io.File
 import java.math.BigDecimal
 
-/** The published input/output schemas must describe the same values as the domain. */
 class UserContractTest {
     private val contract = File(requireNotNull(System.getProperty("cookie.test.user-contract")))
         .inputStream().use { Yaml().load<Map<String, Any>>(it) }
@@ -17,6 +18,29 @@ class UserContractTest {
         val schemas = components["schemas"] as Map<*, *>
         val properties = (schemas[schema] as Map<*, *>)["properties"] as Map<*, *>
         return properties[name] as Map<*, *>
+    }
+
+    @Test fun `operator filters and publish grants match the User descriptor`() {
+        val mapper = JsonMapper.builder().build()
+        val descriptor = File(System.getProperty("cookie.test.user-descriptor")).inputStream()
+            .use { Yaml().load<Map<String, Any>>(it) }
+        val messaging = mapper.valueToTree<JsonNode>(descriptor).path("messaging")
+        fun subjects(direction: String) = messaging.path(direction).toList().map {
+            "cookie.events.${it.path("type").asString()}.v${it.path("version").asInt()}"
+        }
+        val directory = File(System.getProperty("cookie.test.broker-config"))
+        val consumer = mapper.readTree(directory.resolve("user-consumer.json"))
+        val permissions = mapper.readTree(directory.resolve("user-nats-permissions.json"))
+        assertThat(consumer.path("filter_subjects").toList().map { it.asString() })
+            .containsExactlyInAnyOrderElementsOf(subjects("consumes"))
+        val durable = consumer.path("durable_name").asString()
+        val grants = subjects("publishes") + listOf("\$JS.API.CONSUMER.INFO.COOKIE_EVENTS.$durable",
+            "\$JS.API.CONSUMER.MSG.NEXT.COOKIE_EVENTS.$durable", "\$JS.ACK.COOKIE_EVENTS.$durable.>",
+            "\$JS.ACK.*.*.COOKIE_EVENTS.$durable.>")
+        assertThat(permissions.path("publish").path("allow").toList().map { it.asString() })
+            .containsExactlyInAnyOrderElementsOf(grants)
+        assertThat(permissions.path("subscribe").path("allow").toList().map { it.asString() })
+            .containsExactly("_INBOX.cookie.user.>")
     }
 
     @Test fun `conflicts do not advertise an unreachable activation retry`() {
