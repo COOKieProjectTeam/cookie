@@ -1,6 +1,6 @@
 schema_version: 1
 model_status: target
-updated_at: 2026-09-17
+updated_at: 2026-11-24
 source:
   miro_board: https://miro.com/app/board/uXjVGuhJKXc=/
 
@@ -227,18 +227,6 @@ events:
     producer: nutrition
     consumers: [progress]
     payload: [userId, event]
-
-  - type: recipe.customization.updated
-    version: 1
-    producer: recipe
-    consumers: [shopping]
-    payload: [recipeId, userId, revision, ingredients]
-
-  - type: recipe.customization.deleted
-    version: 1
-    producer: recipe
-    consumers: [shopping]
-    payload: [recipeId, userId]
 
   - type: health.weight.changed
     version: 1
