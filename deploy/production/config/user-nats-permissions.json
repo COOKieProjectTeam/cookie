@@ -1,0 +1,21 @@
+{
+  "publish": {
+    "allow": [
+      "cookie.events.user.goal_assessment.requested.v1",
+      "cookie.events.user.profile.updated.v1",
+      "cookie.events.user.goal.changed.v2",
+      "cookie.events.user.goal_override.changed.v2",
+      "cookie.events.user.hydration_goal.changed.v1",
+      "cookie.events.user.progress_commit.recorded.v1",
+      "cookie.events.user.progress_cut.confirmed.v1",
+      "cookie.events.user.progress_fact.replayed.v1",
+      "$JS.API.CONSUMER.INFO.COOKIE_EVENTS.user-lifecycle-v1",
+      "$JS.API.CONSUMER.MSG.NEXT.COOKIE_EVENTS.user-lifecycle-v1",
+      "$JS.ACK.COOKIE_EVENTS.user-lifecycle-v1.>",
+      "$JS.ACK.*.*.COOKIE_EVENTS.user-lifecycle-v1.>"
+    ]
+  },
+  "subscribe": {
+    "allow": ["_INBOX.cookie.user.>"]
+  }
+}

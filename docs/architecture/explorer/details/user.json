@@ -45,10 +45,10 @@
       "id": "user-goal",
       "label": "Current goal",
       "value": "account-local date + revision",
-      "description": "Новая ручная цель создаёт immutable version; newest same-date revision wins. Nutrition и hydration revisions независимы от Profile.version и aggregate_version. Дата читает только timezone.",
+      "description": "Для воды User выбирает последнюю дату действия по локальному календарю аккаунта. При совпадении дат побеждает наибольшая ревизия цели. То же правило используют Progress и снимок для Notification.",
       "source": {
         "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/JdbcUserStore.kt",
-        "line": 115
+        "line": 152
       }
     },
     {
@@ -139,7 +139,6 @@
       "title": "Изменить профиль или цель",
       "operationIds": [
         "updateProfile",
-        "setCurrentGoal",
         "setHydrationGoal",
         "setDailyGoalOverride",
         "deleteDailyGoalOverride"
@@ -250,6 +249,47 @@
           }
         }
       ]
+    },
+    {
+      "id": "user-assessment-accept",
+      "title": "Принять оценку",
+      "description": "Запрос возвращает статус попытки после коммита.",
+      "operationIds": [
+        "completeOnboarding",
+        "acceptNutritionAssessment",
+        "getGoalAttempt"
+      ],
+      "nextFlows": [
+        "health-execute"
+      ],
+      "steps": [
+        {
+          "node": "user_db",
+          "label": "Attempt and command",
+          "detail": "User verifies the receipt and commits an encrypted command.",
+          "source": {
+            "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/GoalAttempts.kt",
+            "line": 35
+          }
+        }
+      ]
+    },
+    {
+      "id": "user-assessment-result",
+      "title": "Зафиксировать цель",
+      "description": "User применяет результат и сохраняет неизменяемую версию.",
+      "operationIds": [],
+      "steps": [
+        {
+          "node": "user_db",
+          "label": "Atomic result",
+          "detail": "Result, profile, goals and inbox commit in one transaction.",
+          "source": {
+            "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/GoalAttempts.kt",
+            "line": 126
+          }
+        }
+      ]
     }
   ],
   "operationNotes": {
@@ -298,6 +338,7 @@
         "Owner is verified JWT sub. Automatic onboarding remains a Health dependency."
       ],
       "factIds": [
+        "user-goal",
         "user-jwks",
         "user-database",
         "user-idempotency",
@@ -332,25 +373,13 @@
       ],
       "route": "Local client → User; production ingress не активирован"
     },
-    "setCurrentGoal": {
-      "flowId": "user-write",
-      "notes": [
-        "Owner is verified JWT sub. Automatic onboarding remains a Health dependency."
-      ],
-      "factIds": [
-        "user-jwks",
-        "user-database",
-        "user-idempotency",
-        "user-ingress"
-      ],
-      "route": "Local client → User; production ingress не активирован"
-    },
     "setHydrationGoal": {
       "flowId": "user-write",
       "notes": [
         "Owner is verified JWT sub. Automatic onboarding remains a Health dependency."
       ],
       "factIds": [
+        "user-goal",
         "user-jwks",
         "user-database",
         "user-idempotency",

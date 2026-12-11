@@ -8,18 +8,32 @@ public_openapi:
 runtime_openapi: contracts/openapi/runtime.yaml
 messaging:
   publishes:
+    - type: user.goal_assessment.requested
+      version: 1
     - type: user.profile.updated
       version: 1
     - type: user.goal.changed
-      version: 1
+      version: 2
     - type: user.goal_override.changed
-      version: 1
+      version: 2
     - type: user.hydration_goal.changed
       version: 1
+    - type: user.progress_commit.recorded
+      version: 1
+    - type: user.progress_cut.confirmed
+      version: 1
+    - type: user.progress_fact.replayed
+      version: 1
   consumes:
+    - type: health.goal_assessment.resolved
+      version: 1
     - type: account.activated
       version: 1
     - type: account.deletion.requested
+      version: 1
+    - type: progress.user_cut.requested
+      version: 1
+    - type: progress.user_replay.requested
       version: 1
 synchronous_dependencies: [identity]
 infrastructure_dependencies: [postgresql, nats_jetstream, identity_jwks]
@@ -30,6 +44,7 @@ ci: {
   "check": "user",
   "image": null,
   "runtime_inputs": [
+    "backend/contracts/health-assessment/**",
     "backend/platform/starter-web/**",
     "backend/platform/starter-postgres/**",
     "backend/platform/starter-messaging/**",
@@ -38,6 +53,8 @@ ci: {
     "contracts/openapi/generation.yaml"
   ],
   "test_inputs": [
+    "deploy/production/config/user-consumer.json",
+    "deploy/production/config/user-nats-permissions.json",
     "backend/platform/starter-testing/**",
     "backend/services/notification/**",
     "backend/services/identity/**/src/main/**",

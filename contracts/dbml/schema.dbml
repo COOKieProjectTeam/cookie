@@ -171,7 +171,7 @@ Table user_profiles as Profiles {
   sex varchar
   birth_date date
   height_cm decimal(5,2)
-  activity_level varchar [note: 'LOW | MODERATE | HIGH']
+  activity_level varchar [note: 'INACTIVE | LOW_ACTIVE | ACTIVE | VERY_ACTIVE']
   timezone varchar [not null, default: 'UTC']
   locale varchar [not null, default: 'ru']
   onboarding_completed boolean [not null, default: false]
@@ -251,7 +251,7 @@ Table user_daily_goal_overrides as DailyGoalOverrides {
   carbs_g decimal(8,2) [null]
   fiber_g decimal(8,2) [null]
   unlimited_calories boolean [not null, default: false]
-  type varchar [not null, note: 'CUSTOM | CHEAT_DAY']
+  type varchar [not null, note: 'CHEAT_DAY']
   cheat_month date [null, note: 'Generated from local_date for CHEAT_DAY; NULL otherwise']
   created_at timestamptz [not null]
   updated_at timestamptz [not null]
@@ -292,6 +292,7 @@ Table user_outbox_events as UserOutbox {
   event_id uuid [pk]
   user_id uuid [not null]
   event_type text [not null]
+  event_version int [not null, default: 1]
   aggregate_version bigint [not null]
   payload jsonb [not null]
   occurred_at timestamptz [not null]
@@ -696,92 +697,363 @@ Table shopping_adjustments as SA {
 // HEALTH SERVICE
 //////////////////////////////////////////////////////////////////////////
 
-Table health_sources as HS {
-  id uuid [pk]
-  user_id uuid [not null, note: 'logical ref -> Identity.accounts.id']
-  type varchar [not null, note: 'APPLE_HEALTH | HEALTH_CONNECT']
-  device_id varchar [null]
-  created_at timestamptz [not null]
-  last_sync_at timestamptz [null]
-
-  Note: 'Service: Health'
+Table health_account_tombstones as HealthTombstones {
+  user_id uuid [pk]
+  deletion_request_id uuid [not null]
+  deleted_at timestamptz [not null]
 }
 
-Table health_daily_activity_sources as HDA {
-  user_id uuid [not null, note: 'logical ref -> Identity.accounts.id']
+Table health_inbox_events as HealthInbox {
+  consumer_name text [not null]
+  event_id uuid [not null]
+  event_type text [not null]
+  processed_at timestamptz [not null]
+  indexes {
+    (consumer_name, event_id) [pk]
+  }
+}
+
+Table health_message_quarantine as HealthQuarantine {
+  message_hash text [pk]
+  subject text [not null]
+  reason text [not null]
+  stream_sequence bigint [not null]
+  created_at timestamptz [not null]
+}
+
+Table health_connections as HealthConnections {
+  user_id uuid [not null]
+  id uuid [not null]
+  platform text [not null]
+  timezone text [not null]
+  status text [not null]
+  generation bigint [not null]
+  version bigint [not null]
+  next_seq bigint [not null]
+  initial_from date [not null]
+  initial_to date [not null]
+  indexes {
+    (user_id,id) [pk]
+  }
+}
+
+Table health_primary_connection_periods as HealthPrimaryPeriods {
+  user_id uuid [not null]
+  effective_from date [not null]
+  timezone text [not null]
+  effective_at timestamptz [not null]
+  connection_id uuid [not null]
+  revision bigint [not null]
+  indexes {
+    (user_id,revision) [pk]
+  }
+}
+
+Table health_activity_source_days as HealthSourceDays {
+  user_id uuid [not null]
+  connection_id uuid [not null]
   local_date date [not null]
-  source varchar [not null]
+  timezone text [not null]
   steps integer
-  active_calories decimal(10,3)
-  source_updated_at timestamptz [not null]
+  active_kcal numeric(12,3)
+  deleted boolean [not null]
+  indexes {
+    (user_id,connection_id,local_date) [pk]
+  }
+}
+
+Table health_activity_day_versions as HealthDayVersions {
+  user_id uuid [not null]
+  local_date date [not null]
+  connection_id uuid
+  timezone text [not null]
+  version bigint [not null]
+  indexes {
+    (user_id,local_date) [pk]
+  }
+}
+
+Table health_weight_measurements as HealthWeights {
+  user_id uuid [not null]
+  id uuid [not null]
+  source text [not null]
+  connection_id uuid
+  external_id text
+  first_weight boolean [not null]
+  version bigint [not null]
+  value_kg numeric(5,2)
+  measured_at timestamptz
+  deleted boolean [not null]
+  indexes {
+    (user_id,id) [pk]
+    (user_id,connection_id,external_id) [unique]
+  }
+}
+
+Table health_import_batches as HealthBatches {
+  user_id uuid [not null]
+  connection_id uuid [not null]
+  generation bigint [not null]
+  seq bigint [not null]
+  idempotency_key uuid [not null]
+  fingerprint text [not null]
+  response jsonb
+  created_at timestamptz [not null]
+  indexes {
+    (user_id,connection_id,generation,seq) [pk]
+    (user_id,connection_id,idempotency_key) [unique]
+  }
+}
+
+Table health_command_receipts as HealthReceipts {
+  user_id uuid [not null]
+  operation text [not null]
+  key uuid [not null]
+  fingerprint text [not null]
+  response jsonb [not null]
+  indexes {
+    (user_id,operation,key) [pk]
+  }
+}
+
+Table health_purge_jobs as HealthPurges {
+  user_id uuid [not null]
+  connection_id uuid [not null]
+  id uuid [not null]
+  completed boolean [not null]
+  retry_at timestamptz [not null]
+  indexes {
+    (user_id,id) [pk]
+    (user_id,connection_id) [unique]
+  }
+}
+
+Table health_outbox_events as HealthOutbox {
+  event_id uuid [pk]
+  user_id uuid [not null]
+  event_type text [not null]
+  connection_id uuid
+  event_version integer [not null]
+  aggregate_type text [not null]
+  aggregate_id text [not null]
+  aggregate_version bigint [not null]
+  payload jsonb [not null]
+  occurred_at timestamptz [not null]
+  available_at timestamptz [not null]
+  claim_id uuid
+  claimed_until timestamptz
+  attempt_count integer [not null]
+  published_at timestamptz
+  last_error text
+}
+
+Table health_assessment_executions as HealthAssessmentExecutions {
+  user_id uuid [not null]
+  attempt_id uuid [not null]
+  receipt_id uuid [not null]
+  encrypted_result text [not null]
+  indexes {
+    (user_id,attempt_id) [pk]
+    (user_id,receipt_id) [unique]
+  }
+}
+
+Ref: HealthPrimaryPeriods.(user_id, connection_id) > HealthConnections.(user_id, id)
+Ref: HealthSourceDays.(user_id, connection_id) > HealthConnections.(user_id, id)
+Ref: HealthDayVersions.(user_id, connection_id) > HealthConnections.(user_id, id)
+Ref: HealthWeights.(user_id, connection_id) > HealthConnections.(user_id, id)
+Ref: HealthBatches.(user_id, connection_id) > HealthConnections.(user_id, id)
+Ref: HealthPurges.(user_id, connection_id) > HealthConnections.(user_id, id)
+
+Table user_legacy_profile_activity as UserLegacyActivity {
+  user_id uuid [pk]
+  activity_level text [not null]
+}
+
+Table user_goal_attempts as UserGoalAttempts {
+  id uuid [pk]
+  user_id uuid [not null]
+  purpose text [not null]
+  receipt_id uuid [not null]
+  intent_hash text [not null]
+  result_hash text [not null]
+  accepted_at timestamptz [not null]
+  effective_from date [not null]
+  status text [not null]
+  encrypted_command text
+  encrypted_input text
+  response jsonb
+  next_retry_at timestamptz [not null]
+  indexes {
+    (user_id,receipt_id) [unique]
+    (user_id,id) [unique]
+  }
+}
+
+Table user_accepted_goal_versions as UserAcceptedGoals {
+  id uuid [pk]
+  user_id uuid [not null]
+  attempt_id uuid [not null]
+  revision bigint [not null]
+  effective_from date [not null]
+  accepted_at timestamptz [not null]
+  policy_version text [not null]
+  outcome text [not null]
+  reason text
+  calorie_low integer
+  calorie_center integer
+  calorie_high integer
+  goal jsonb [not null]
+  indexes {
+    (user_id,revision) [unique]
+    (user_id,attempt_id) [unique]
+  }
+}
+
+// Progress owns these tables. See Flyway for checks, partial indexes and grants.
+
+Table progress_accounts {
+  user_id uuid [pk]
+  next_due_at timestamptz
+  confirmed_streak bigint
+  confirmed_best bigint [not null]
+  last_confirmed_date date
+  first_goal_applied boolean [not null]
+}
+
+Table progress_account_tombstones {
+  user_id uuid [pk]
+  deletion_request_id uuid [not null]
+  deleted_at timestamptz [not null]
+}
+
+Table progress_inbox_events {
+  event_id uuid [pk]
   received_at timestamptz [not null]
-
-  indexes {
-    (user_id, local_date, source) [pk]
-  }
-
-  Note: 'Service: Health'
 }
 
-Table health_weight_measurements as HW {
-  id uuid [pk]
-  user_id uuid [not null, note: 'logical ref -> Identity.accounts.id']
-  value_kg decimal(6,2) [not null]
-  measured_at timestamptz [not null]
-  source varchar [not null, note: 'MANUAL | APPLE_HEALTH']
-  external_id varchar [null]
-  created_at timestamptz [not null]
-  updated_at timestamptz [not null]
-
-  indexes {
-    (user_id, source, external_id) [unique]
-  }
-
-  Note: 'Service: Health'
+Table progress_message_quarantine {
+  stream_sequence bigint [pk]
+  reason text [not null]
+  event_hash text [not null]
+  recorded_at timestamptz [not null]
 }
 
-//////////////////////////////////////////////////////////////////////////
-// PROGRESS SERVICE (event-driven read model)
-//////////////////////////////////////////////////////////////////////////
+Table progress_source_cursors {
+  user_id uuid [not null]
+  owner text [not null]
+  applied_through bigint [not null]
+  indexes { (user_id, owner) [pk] }
+}
 
-Table progress_daily_progress as PDP {
-  user_id uuid [not null, note: 'logical ref -> Identity.accounts.id']
+Table progress_source_facts {
+  user_id uuid [not null]
+  owner text [not null]
+  kind text [not null]
+  entity_key text [not null]
+  version bigint [not null]
+  source_seq bigint
+  event_id uuid [not null, unique]
+  payload jsonb [not null]
+  indexes {
+    (user_id, kind, entity_key, version) [pk]
+    (user_id, owner, source_seq) [unique]
+  }
+}
+
+Table progress_source_groups {
+  user_id uuid [not null]
+  owner text [not null]
+  first_seq bigint [not null]
+  last_seq bigint [not null]
+  committed_at timestamptz [not null]
+  end_lsn pg_lsn [not null]
+  indexes { (user_id, owner, first_seq) [pk] }
+}
+
+Table progress_source_cuts {
+  user_id uuid [not null]
+  owner text [not null]
+  boundary timestamptz [not null]
+  before_seq bigint [not null]
+  through_seq bigint [not null]
+  end_lsn pg_lsn [not null]
+  indexes { (user_id, owner, boundary) [pk] }
+}
+
+Table progress_source_requests {
+  user_id uuid [not null]
+  key text [not null]
+  last_requested_at timestamptz [not null]
+  indexes { (user_id, key) [pk] }
+}
+
+Table progress_calendar_days {
+  user_id uuid [not null]
   local_date date [not null]
-  calories_consumed decimal(10,3)
-  protein_g decimal(10,3)
-  fat_g decimal(10,3)
-  carbs_g decimal(10,3)
-  fiber_g decimal(10,3)
-  water_ml integer
-  steps integer
-  active_calories decimal(10,3)
-  calorie_target decimal(10,3)
-  protein_target_g decimal(10,3)
-  fat_target_g decimal(10,3)
-  carbs_target_g decimal(10,3)
-  fiber_target_g decimal(10,3)
-  water_target_ml integer
-  unlimited_calories boolean [not null, default: false]
-  weight_kg decimal(6,2) [null]
-  food_logged boolean [not null, default: false]
-  updated_at timestamptz [not null]
-
-  indexes {
-    (user_id, local_date) [pk]
-  }
-
-  Note: 'Service: Progress. Built entirely from NATS events (nutrition.*, health.*, user.*) — never queries other service DBs directly'
+  zone_id text [not null]
+  state text [not null]
+  opened_at timestamptz
+  closes_at timestamptz
+  profile_seq bigint [not null]
+  goal_seq bigint
+  indexes { (user_id, local_date) [pk] }
 }
 
-Table progress_user_streaks as PUS {
-  user_id uuid [pk, note: 'logical ref -> Identity.accounts.id']
-  current_streak integer [not null, default: 0]
-  longest_streak integer [not null, default: 0]
-  last_logged_date date [null]
-  updated_at timestamptz [not null]
-
-  Note: 'Service: Progress'
+Table progress_day_results {
+  user_id uuid [not null]
+  local_date date [not null]
+  outcome text [not null]
+  goal_seq bigint
+  cheat_day boolean [not null]
+  macros_met boolean
+  credit integer [not null]
+  streak_before bigint
+  streak_after bigint
+  nutrition_before_seq bigint [not null]
+  user_before_seq bigint [not null]
+  facts jsonb [not null]
+  indexes { (user_id, local_date) [pk] }
 }
+
+Table progress_notification_versions {
+  user_id uuid [not null]
+  local_date date [not null]
+  zone_id text [not null]
+  version bigint [not null]
+  payload jsonb [not null]
+  indexes { (user_id, local_date, zone_id) [pk] }
+}
+
+Table progress_outbox_events {
+  event_id uuid [pk]
+  user_id uuid [not null]
+  subject text [not null]
+  envelope jsonb [not null]
+  created_at timestamptz [not null]
+  available_at timestamptz [not null]
+  published_at timestamptz
+  claim_id uuid
+  claimed_until timestamptz
+  attempts integer [not null]
+}
+
+Table progress_broker_checkpoint {
+  singleton boolean [pk]
+  stream_created_at timestamptz [not null]
+  ack_floor bigint [not null]
+  reconciliation_required boolean [not null]
+}
+
+Ref: progress_source_cursors.user_id > progress_accounts.user_id [delete: cascade]
+Ref: progress_source_facts.user_id > progress_accounts.user_id [delete: cascade]
+Ref: progress_source_groups.user_id > progress_accounts.user_id [delete: cascade]
+Ref: progress_source_cuts.user_id > progress_accounts.user_id [delete: cascade]
+Ref: progress_source_requests.user_id > progress_accounts.user_id [delete: cascade]
+Ref: progress_calendar_days.user_id > progress_accounts.user_id [delete: cascade]
+Ref: progress_notification_versions.user_id > progress_accounts.user_id [delete: cascade]
+Ref: progress_outbox_events.user_id > progress_accounts.user_id [delete: cascade]
+Ref: progress_day_results.(user_id, local_date) > progress_calendar_days.(user_id, local_date) [delete: cascade]
 
 //////////////////////////////////////////////////////////////////////////
 // NOTIFICATION SERVICE

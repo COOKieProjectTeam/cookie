@@ -56,10 +56,11 @@ baseline; existing historical records never trigger an immediate catch-up burst.
   to other devices of the same occurrence is allowed.
 - Weigh: once per local date at the selected time, unless an extant measurement
   belongs to that date. Previous dates are not caught up.
-- Calories exceeded: once per local date when consumed calories exceed the known
-  positive effective target and `unlimitedCalories=false`.
-- Calories under target: independently once per date from 20:00 when consumed
-  calories are below 80% of that target. Missing data never means zero.
+- Calories exceeded: once per local date when known consumption exceeds the
+  effective upper bound and the date is eligible for goal warnings.
+- Calories under target: independently once per date from 20:00 when known
+  consumption falls below the effective lower bound. Unknown consumption,
+  no goal, mixed-zone diary data and cheat days suppress warnings.
 
 Food/water use elapsed UTC durations; daily schedules and quiet hours use the
 chosen IANA zone. A DST gap uses the first valid instant after the gap, an overlap
@@ -93,7 +94,13 @@ positive monotonic `aggregate_version` and the following full snapshots:
 | `health.weight.changed` | `measurementId,userId,deleted`; live measurements also contain `measuredAt,valueKg` |
 | `progress.day.updated` | `userId,localDate,timezone,calories,water`; version belongs to the daily snapshot |
 
-Progress `calories` contains `consumed,target,unlimitedCalories`; `water` contains
+Progress v2 `calories` contains `consumed,goalState,goalId,goalRevision,low,high,cheatDay`.
+Calorie warnings use the inclusive range. Over-limit is strictly greater than
+the upper bound; under-limit is strictly less than the lower bound at or after
+20:00 local time. An absent goal, cheat day or unknown total suppresses calorie
+warnings. Older v1 progress snapshots contribute water without calorie warnings;
+a v1 message cannot replace a v2 daily projection.
+Progress `water` contains
 `consumedMl,targetMl`. Each field is present, with explicit null for unknown values.
 Negative quantities are invalid. Only a snapshot matching Notification's timezone
 and current local date can drive goal warnings or water-goal suppression. There is
