@@ -1,15 +1,14 @@
 package com.cookie.user
 
-import com.cookie.user.domain.Nutrients
-import com.cookie.user.domain.NutritionGoalCommand
 import com.cookie.user.domain.ProfileChange
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.yaml.snakeyaml.Yaml
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.json.JsonMapper
 import java.io.File
 import java.math.BigDecimal
 
-/** The published input/output schemas must describe the same values as the domain. */
 class UserContractTest {
     private val contract = File(requireNotNull(System.getProperty("cookie.test.user-contract")))
         .inputStream().use { Yaml().load<Map<String, Any>>(it) }
@@ -19,6 +18,29 @@ class UserContractTest {
         val schemas = components["schemas"] as Map<*, *>
         val properties = (schemas[schema] as Map<*, *>)["properties"] as Map<*, *>
         return properties[name] as Map<*, *>
+    }
+
+    @Test fun `operator filters and publish grants match the User descriptor`() {
+        val mapper = JsonMapper.builder().build()
+        val descriptor = File(System.getProperty("cookie.test.user-descriptor")).inputStream()
+            .use { Yaml().load<Map<String, Any>>(it) }
+        val messaging = mapper.valueToTree<JsonNode>(descriptor).path("messaging")
+        fun subjects(direction: String) = messaging.path(direction).toList().map {
+            "cookie.events.${it.path("type").asString()}.v${it.path("version").asInt()}"
+        }
+        val directory = File(System.getProperty("cookie.test.broker-config"))
+        val consumer = mapper.readTree(directory.resolve("user-consumer.json"))
+        val permissions = mapper.readTree(directory.resolve("user-nats-permissions.json"))
+        assertThat(consumer.path("filter_subjects").toList().map { it.asString() })
+            .containsExactlyInAnyOrderElementsOf(subjects("consumes"))
+        val durable = consumer.path("durable_name").asString()
+        val grants = subjects("publishes") + listOf("\$JS.API.CONSUMER.INFO.COOKIE_EVENTS.$durable",
+            "\$JS.API.CONSUMER.MSG.NEXT.COOKIE_EVENTS.$durable", "\$JS.ACK.COOKIE_EVENTS.$durable.>",
+            "\$JS.ACK.*.*.COOKIE_EVENTS.$durable.>")
+        assertThat(permissions.path("publish").path("allow").toList().map { it.asString() })
+            .containsExactlyInAnyOrderElementsOf(grants)
+        assertThat(permissions.path("subscribe").path("allow").toList().map { it.asString() })
+            .containsExactly("_INBOX.cookie.user.>")
     }
 
     @Test fun `conflicts do not advertise an unreachable activation retry`() {
@@ -53,22 +75,12 @@ class UserContractTest {
         }
     }
 
-    @Test fun `goal weight schemas enforce domain boundaries and exact cents`() {
-        val nutrients = Nutrients(BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO)
-        val cases = mapOf(
-            "targetWeightKg" to listOf("0.99", "1", "75.000", "75.001", "999.99", "1000"),
-            "targetWeightChangeKgPerWeek" to listOf("-100", "-99.99", "-0.500", "0", "0.001", "99.99", "100"),
-        )
-        for ((field, values) in cases) for (text in values) {
-            val value = BigDecimal(text)
-            val command = if (field == "targetWeightKg") NutritionGoalCommand(nutrients, targetWeightKg = value)
-                else NutritionGoalCommand(nutrients, targetWeightChangeKgPerWeek = value)
-            val domainAccepts = runCatching { command.validate() }.isSuccess
-            for (schema in listOf("NutritionGoalInput", "NutritionGoal")) {
-                assertThat(acceptsNumber(property(schema, field), value))
-                    .describedAs("%s.%s accepts %s", schema, field, text).isEqualTo(domainAccepts)
-            }
-        }
+    @Test fun `calorie goals require acceptance and cheat day accepts no numbers`() {
+        val paths = contract.getValue("paths") as Map<*, *>
+        assertThat((paths["/me/goals/current"] as Map<*, *>).keys).doesNotContain("put")
+        assertThat((paths["/me/goals/acceptances"] as Map<*, *>).keys).contains("post")
+        assertThat(property("DailyGoalOverrideInput", "type")["enum"]).isEqualTo(listOf("CHEAT_DAY"))
+        assertThat(property("HealthAssessmentInput", "currentWeightKg")["multipleOf"].toString()).isEqualTo("0.01")
     }
 
     // Evaluate only the numeric keywords under test; full OpenAPI validation runs in check.
