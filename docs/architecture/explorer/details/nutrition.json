@@ -164,11 +164,11 @@
     {
       "id": "nutrition-events",
       "label": "События",
-      "value": "5 Nutrition v1 subjects",
-      "description": "Meal created/updated/deleted и water.changed потребляет Notification. day.changed предназначен Progress, который ещё planned. Ни блюда, ни список продуктов не входят в meal reminder payload.",
+      "value": "Снимок дня v3",
+      "description": "Progress получает число приёмов, признак наличия еды, итоги по нутриентам и зоны приёмов с едой. Notification получает события изменения приёмов и воды.",
       "source": {
-        "path": "backend/services/nutrition/service.yaml",
-        "line": 10
+        "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
+        "line": 236
       }
     },
     {
@@ -461,10 +461,10 @@
         {
           "node": "nutrition_db",
           "label": "Записать meal.updated и day.changed",
-          "detail": "Сохранение meal и полных snapshots событий входит в ту же transaction.",
+          "detail": "Приём и снимок дня записываются вместе. Удаление последней строки еды сохраняет приём и сбрасывает hasFoodEntries.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-            "line": 212
+            "line": 236
           }
         },
         {
@@ -671,7 +671,7 @@
       "id": "nutrition-outbox",
       "title": "Nutrition: PostgreSQL → JetStream → Notification",
       "operationIds": [],
-      "description": "Реальный producer и consumer; Progress для day.changed пока planned. Provider delivery не доказана ingestion E2E.",
+      "description": "Nutrition публикует сохранённые события. Progress получает снимки дня и воды, Notification получает события о приёмах и воде.",
       "steps": [
         {
           "node": "nutrition_db",
@@ -694,7 +694,7 @@
         {
           "node": "nats",
           "label": "Durable PubAck",
-          "detail": "Субъекты cookie.events.nutrition.*.v1; published помечается только после подтверждения.",
+          "detail": "После подтверждения JetStream издатель отмечает событие опубликованным.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/Messaging.kt",
             "line": 48
@@ -720,7 +720,8 @@
         }
       ],
       "nextFlows": [
-        "notification-snapshot-ingestion"
+        "notification-snapshot-ingestion",
+        "progress-notification"
       ]
     },
     {

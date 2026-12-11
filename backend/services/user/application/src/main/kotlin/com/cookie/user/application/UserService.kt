@@ -22,9 +22,11 @@ class UserService(private val store: UserStore) {
     fun setHydration(userId: UUID, key: UUID, targetMl: Int): HydrationGoal {
         ensure(targetMl in 1..20000); return store.setHydration(userId, key, targetMl)
     }
-    fun override(userId: UUID, date: LocalDate) = store.override(userId, date)
+    private fun overrideDate(date: LocalDate) = date.also { ensure(it.year in 1..9999) }
+    fun override(userId: UUID, date: LocalDate) = store.override(userId, overrideDate(date))
     fun setOverride(userId: UUID, key: UUID, date: LocalDate, value: OverrideCommand): DailyOverride {
-        value.validate(); return store.setOverride(userId, key, date, value)
+        value.validate()
+        return store.setOverride(userId, key, overrideDate(date), value)
     }
-    fun deleteOverride(userId: UUID, key: UUID, date: LocalDate) = store.deleteOverride(userId, key, date)
+    fun deleteOverride(userId: UUID, key: UUID, date: LocalDate) = store.deleteOverride(userId, key, overrideDate(date))
 }

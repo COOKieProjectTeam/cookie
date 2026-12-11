@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: COOKie User API
-  version: 1.0.0
+  version: 2.0.0
   description: User-owned profile, immutable manual goals and daily overrides. Identity
     activation is asynchronous; the first verified request also initializes an incomplete
     profile when needed. Runtime/probes are private.
@@ -665,8 +665,7 @@ components:
       in: path
       required: true
       schema:
-        type: string
-        format: date
+        $ref: '#/components/schemas/DiaryLocalDate'
     Cursor:
       name: cursor
       in: query
@@ -681,6 +680,11 @@ components:
         maximum: 100
         default: 20
   schemas:
+    DiaryLocalDate:
+      type: string
+      format: date
+      pattern: '^(?!0000)[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+      description: Calendar date from 0001-01-01 through 9999-12-31, inclusive.
     Sex:
       type: string
       enum:
@@ -867,8 +871,7 @@ components:
           type: string
           format: uuid
         localDate:
-          type: string
-          format: date
+          $ref: '#/components/schemas/DiaryLocalDate'
         type:
           type: string
           enum:
@@ -946,7 +949,7 @@ components:
     HealthAssessmentInput:
       type: object
       additionalProperties: false
-      required: [purpose, profileVersion, goalRevision, timezone, sex, birthDate, heightCm, currentWeightKg, weeklyChangeKg, activity, macroProfile, standardAdultPolicyApplies, measuredAt, foodRestrictions, dietStyles, allergies]
+      required: [purpose, profileVersion, goalRevision, timezone, sex, birthDate, heightCm, currentWeightKg, weeklyChangeKg, activity, macroProfile, standardAdultPolicyApplies, measuredAt, measurementOffsetMinutes, foodRestrictions, dietStyles, allergies]
       properties:
         purpose: {type: string, enum: [INITIAL, RECALC]}
         profileVersion: {type: integer, format: int64, minimum: 1}
@@ -962,6 +965,7 @@ components:
         macroProfile: {type: string, enum: [BALANCED, HIGH_PROTEIN, LOW_CARB, KETO]}
         standardAdultPolicyApplies: {type: boolean}
         measuredAt: {type: string, format: date-time}
+        measurementOffsetMinutes: {type: integer, minimum: -1080, maximum: 1080}
         foodRestrictions:
           type: array
           uniqueItems: true

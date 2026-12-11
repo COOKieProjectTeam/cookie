@@ -45,8 +45,10 @@ class Snapshots(val mapper: ObjectMapper) {
     fun timestamp(n: JsonNode, field: String): OffsetDateTime = try {
         OffsetDateTime.parse(text(n, field, 64))
     } catch (_: java.time.DateTimeException) { invalid() }
-    fun date(n: JsonNode): LocalDate = try { LocalDate.parse(text(n, "localDate", 10)) }
-        catch (_: java.time.DateTimeException) { invalid() }
+    fun date(n: JsonNode): LocalDate = date(text(n, "localDate", 10))
+    fun date(value: String): LocalDate = try {
+        LocalDate.parse(value).also { if (it.year !in 1..9999) invalid() }
+    } catch (_: java.time.DateTimeException) { invalid() }
     fun validateTime(n: JsonNode, timeField: String) {
         val zone = try { ZoneId.of(text(n, "timezone", 100)) } catch (_: java.time.DateTimeException) { invalid() }
         if (zone.id !in ZoneId.getAvailableZoneIds()) invalid()
