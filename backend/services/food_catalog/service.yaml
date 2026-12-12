@@ -28,6 +28,17 @@ ci: {
     "contracts/openapi/generation.yaml"
   ],
   "test_inputs": [
+    "backend/services/identity/**",
+    "backend/services/nutrition/**",
+    "backend/services/progress/**",
+    "backend/services/user/**",
+    "backend/services/health/**",
+    "backend/services/notification/**",
+    "backend/clients/progress/**",
+    "backend/contracts/health-assessment/**",
+    "deploy/docker/nutrition.*",
+    ".dockerignore",
+    "backend/tools/process-fixtures/**",
     "backend/platform/starter-testing/**",
     "build-logic/*/CookieKotlinMultiplatformPlugin.kt",
     "apps/mobile/shared/src/**",

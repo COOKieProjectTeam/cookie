@@ -71,6 +71,26 @@ class AccountDeletionIntegrationTest {
         repeat(100) { if (condition()) return; Thread.sleep(100) }
         error("condition timed out")
     }
+    @Autowired lateinit var meters: io.micrometer.core.instrument.MeterRegistry
+
+    @Test
+    @org.junit.jupiter.api.extension.ExtendWith(org.springframework.boot.test.system.OutputCaptureExtension::class)
+    fun noSensitiveLabelsOrLogs(output: org.springframework.boot.test.system.CapturedOutput) {
+        val marker = "PrivacyCheckMarker"
+        val barcode = "0033123755948"
+        val subject = user()
+        val bearer = token(subject)
+        await { get("/readyz","invalid").statusCode() == 200 }
+        val invalid = get("/v1/foods/search?q=$marker&cursor=invalid",bearer)
+        assertThat(invalid.statusCode()).isEqualTo(400)
+        assertThat(invalid.headers().firstValue("Cache-Control").orElse("")).contains("no-store")
+        val denied = get("/v1/foods/barcodes/$barcode","invalid")
+        assertThat(denied.statusCode()).isEqualTo(401)
+        val telemetry = meters.meters.joinToString { it.id.toString() } + output.all
+        assertThat(telemetry + invalid.body() + denied.body())
+            .doesNotContain(marker,barcode,subject.toString(),bearer)
+    }
+
     @Test fun deletionIsLocalAndCannotBeReverted() {
         val a = user()
         val path = "/v1/foods/barcodes/1"
@@ -137,11 +157,46 @@ class AccountDeletionIntegrationTest {
             assertThatThrownBy { jdbc.execute(sql) }.isInstanceOf(org.springframework.dao.DataAccessException::class.java)
     }
 
+    @Test fun upstreamFailureChargesEveryAttemptAndPausesPeers() {
+        val key = "off:{test}:initialized"
+        redis.opsForValue().set(key, "v1")
+        var requests = 0
+        val error = catchThrowable {
+            budget.load<Int>("product", "retry", { null }) {
+                requests++
+                if (requests == 1) unavailable()
+                requests
+            }
+        }
+        // A high jitter may leave no deadline for a second request.
+        if (error != null) assertThat(error).hasMessage("SOURCE_UNAVAILABLE")
+        val calls = mapper.readTree(redis.opsForValue().get(key)!!).path("product").path("calls").toList()
+        assertThat(requests).isBetween(1,2)
+        assertThat(calls.map { it.path("owner").asString() }.distinct()).hasSize(requests)
+        assertThatThrownBy {
+            budget.load<Int>("search","timeout",{ null }) { throw CatalogFailure("SOURCE_UNAVAILABLE",503,30) }
+        }.hasMessage("SOURCE_UNAVAILABLE")
+        assertThatThrownBy {
+            budget.load<Int>("search","different",{ null }) { error("must stay closed") }
+        }.hasMessage("SOURCE_UNAVAILABLE")
+    }
+
+    @Test fun anUncommittedRetryAfterCannotDisappearWithTheWindow() {
+        val key = "off:{test}:initialized"
+        // Process died after the upstream response, before completing this reservation.
+        redis.opsForValue().set(key, """{"version":1,"search":{"calls":[
+          {"time":1,"owner":"lost","flight":"prior","lease":9001}],"pause":0,"failures":0}}""")
+        var requests = 0
+        assertThatThrownBy { budget.load<Int>("search","new-key",{ null }) { ++requests } }
+            .hasMessage("SOURCE_UNAVAILABLE")
+        assertThat(requests).isZero()
+    }
+
     @Test fun budgetFailsClosedAndChargesBeforeSending() {
         val key = "off:{test}:initialized"
         redis.delete(key)
         var calls = 0
-        fun fetch() = budget.load("product", "example", { null as Int? }) { ++calls }
+        fun fetch() = budget.load<Int>("product", "example", { null }) { ++calls }
         assertThatThrownBy { fetch() }.hasMessage("SOURCE_UNAVAILABLE")
         redis.opsForValue().set(key, "v1")
         repeat(12) { fetch() }

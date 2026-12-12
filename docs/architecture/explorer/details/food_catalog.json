@@ -4,21 +4,21 @@
     {
       "id": "catalog-scope",
       "label": "Реализовано",
-      "value": "Поиск OFF, карточка, меры, атрибуция, кэш, ранжирование, страницы, JWT и удаление",
+      "value": "Поиск OFF, карточка, меры, атрибуция, кэш, ранжирование, страницы, JWT, удаление, недавние и подтверждение",
       "description": "Без маршрута production. Клиент переносит снимок в дневник.",
       "source": {
-        "path": "backend/services/food_catalog/src/main/kotlin/com/cookie/food_catalog/api/FoodController.kt",
-        "line": 25
+        "path": "backend/services/food_catalog/src/test/kotlin/com/cookie/food_catalog/FoodCatalogProcessE2eTest.kt",
+        "line": 72
       }
     },
     {
       "id": "catalog-future",
       "label": "Отложено",
       "value": "Персональные продукты и сканирование",
-      "description": "Список, создание, чтение, правка, архив, избранное, объединённый поиск, камера, OCR и анализ фото.",
+      "description": "Пять операций отложены. GET и POST /foods/custom, GET, PATCH и DELETE /foods/custom/{foodId}. Привязка кодов, избранное, объединённый поиск, камера, OCR и анализ фото тоже отложены.",
       "source": {
         "path": "contracts/openapi/planned.yaml",
-        "line": 85
+        "line": 62
       }
     },
     {
@@ -29,6 +29,46 @@
       "source": {
         "path": "docs/architecture/food-catalog.md",
         "line": 41
+      }
+    },
+    {
+      "id": "catalog-limit",
+      "label": "Бюджет на исходящий IP",
+      "value": "6 поисков и 12 карточек за 60 секунд",
+      "description": "Один незавершённый запрос на источник. Резервирование до отправки. Утерянный результат блокирует новые обращения до сверки.",
+      "source": {
+        "path": "backend/services/food_catalog/src/main/kotlin/com/cookie/food_catalog/infrastructure/off/OffRequestBudget.kt",
+        "line": 36
+      }
+    },
+    {
+      "id": "catalog-ttl",
+      "label": "Выдача",
+      "value": "20 из 100 · 600 секунд",
+      "description": "Курсор не продлевает срок. 400 при подмене, 410 при потере снимка.",
+      "source": {
+        "path": "backend/services/food_catalog/src/main/kotlin/com/cookie/food_catalog/infrastructure/redis/SearchSnapshotStore.kt",
+        "line": 56
+      }
+    },
+    {
+      "id": "catalog-lifecycle",
+      "label": "Удаление аккаунта",
+      "value": "Только consumer",
+      "description": "ACK после commit. Tombstone блокирует владельца, публичный кэш остаётся доступен другим.",
+      "source": {
+        "path": "backend/services/food_catalog/src/main/kotlin/com/cookie/food_catalog/infrastructure/messaging/AccountDeletionConsumer.kt",
+        "line": 94
+      }
+    },
+    {
+      "id": "catalog-offline",
+      "label": "Готовность к запуску",
+      "value": "Не подтверждена",
+      "description": "100 запросов проверены только offline. Порог 80 из 100 не измерен.",
+      "source": {
+        "path": "backend/services/food_catalog/quality/method.md",
+        "line": 20
       }
     }
   ],
@@ -49,8 +89,8 @@
           "label": "Поиск",
           "detail": "Непустой запрос приходит через локальный Caddy.",
           "source": {
-            "path": "deploy/docker/food-catalog.compose.yaml",
-            "line": 43
+            "path": "deploy/docker/food-catalog.Caddyfile",
+            "line": 18
           }
         },
         {
@@ -59,7 +99,7 @@
           "detail": "До чтения кэша и повторная проверка владельца перед ответом.",
           "source": {
             "path": "backend/services/food_catalog/src/main/kotlin/com/cookie/food_catalog/api/FoodController.kt",
-            "line": 38
+            "line": 39
           }
         },
         {
@@ -68,7 +108,7 @@
           "detail": "HMAC запроса. Подмена курсора даёт 400, потеря снимка 410.",
           "source": {
             "path": "backend/services/food_catalog/src/main/kotlin/com/cookie/food_catalog/infrastructure/redis/SearchSnapshotStore.kt",
-            "line": 62
+            "line": 56
           }
         },
         {
@@ -86,7 +126,7 @@
           "detail": "До 20 товаров на странице. Карточку дополнять не требуется.",
           "source": {
             "path": "backend/services/food_catalog/src/main/kotlin/com/cookie/food_catalog/api/FoodController.kt",
-            "line": 26
+            "line": 27
           }
         },
         {
@@ -123,7 +163,7 @@
           "detail": "ES256 и локальный доступ до кэша.",
           "source": {
             "path": "backend/services/food_catalog/src/main/kotlin/com/cookie/food_catalog/api/FoodController.kt",
-            "line": 38
+            "line": 39
           }
         },
         {
@@ -159,7 +199,7 @@
           "detail": "Ограниченный HTTPS и проверка кода.",
           "source": {
             "path": "backend/services/food_catalog/src/main/kotlin/com/cookie/food_catalog/infrastructure/off/OffProductClient.kt",
-            "line": 66
+            "line": 75
           }
         }
       ]
@@ -185,7 +225,7 @@
           "detail": "Ошибки изолируются в карантине.",
           "source": {
             "path": "backend/services/food_catalog/src/main/kotlin/com/cookie/food_catalog/infrastructure/messaging/AccountDeletionConsumer.kt",
-            "line": 70
+            "line": 72
           }
         },
         {
@@ -194,7 +234,7 @@
           "detail": "Inbox и tombstone в одной транзакции. ACK после фиксации.",
           "source": {
             "path": "backend/services/food_catalog/src/main/kotlin/com/cookie/food_catalog/infrastructure/messaging/AccountDeletionConsumer.kt",
-            "line": 92
+            "line": 94
           }
         }
       ]

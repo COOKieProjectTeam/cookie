@@ -49,12 +49,16 @@ class OffRequestBudget(
                 val status = update("reserve")
                 if (status == -1L) { Thread.sleep(80); continue }
                 if (status < 0) unavailable()
-                if (status > 0) throw CatalogFailure("RATE_LIMITED", 429, status)
+                if (status > 0) {
+                    metrics.counter("cookie.catalog.off.denied","source",source).increment()
+                    throw CatalogFailure("RATE_LIMITED", 429, status)
+                }
+                metrics.counter("cookie.catalog.off.reserved","source",source).increment()
                 attempts++
                 try {
                     // Another process may have committed between our first read and acquisition.
                     val value = cached() ?: request()
-                    update("success")
+                    if (update("success") == -2L) unavailable()
                     promise.complete(value)
                     return value
                 } catch (e: Exception) {

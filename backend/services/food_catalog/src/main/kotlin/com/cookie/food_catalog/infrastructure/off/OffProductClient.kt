@@ -20,12 +20,21 @@ internal const val FIELDS = "code,product_name,product_name_ru,brands,brands_tag
     "serving_size,serving_quantity,serving_quantity_unit,quantity,product_quantity,product_quantity_unit,image_front_small_url"
 
 @Component
-class OffHttp(private val config: FoodCatalogProperties, private val mapper: ObjectMapper, private val metrics: MeterRegistry) {
+class OffHttp(private val config: FoodCatalogProperties, private val mapper: ObjectMapper, private val metrics: MeterRegistry,
+    environment: org.springframework.core.env.Environment) {
+    // Loopback fixture is available only in the isolated process test profile.
+    private val testPort = if (environment.activeProfiles.toList() == listOf("test"))
+        environment.getProperty("cookie.catalog.test-port",Int::class.java) else null
     private val http = BoundedHttpExchange(HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(1))
         .followRedirects(HttpClient.Redirect.NEVER).build())
 
     fun send(builder: HttpRequest.Builder, search: Boolean = false): JsonNode {
-        if (config.contact.isBlank()) unavailable()
+        if (testPort != null) {
+            require(testPort in 1..65535)
+            val target = builder.build().uri()
+            builder.uri(URI.create("http://127.0.0.1:$testPort" + target.rawPath +
+                (target.rawQuery?.let { "?$it" } ?: "")))
+        } else if (config.contact.isBlank()) unavailable()
         val source = if (search) "search" else "product"
         val timeout = com.cookie.food_catalog.Deadline.limit(Duration.ofSeconds(if (search) 5 else 4))
         val request = builder.timeout(timeout).header("User-Agent", "COOKie/1.0 (" + config.contact + ")")

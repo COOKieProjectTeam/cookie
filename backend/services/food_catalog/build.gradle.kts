@@ -21,6 +21,7 @@ dependencies {
     implementation(libs.nimbus.jose.jwt)
     testImplementation(project(":apps:mobile:shared"))
     testImplementation(libs.ktor.client.cio.jvm)
+    testImplementation(libs.kotlinx.coroutines.core)
     implementation(libs.swagger.annotations.jakarta)
     implementation("org.jetbrains.kotlin:kotlin-reflect")
 
@@ -116,9 +117,13 @@ tasks.named("check") {
     )
 }
 
+kotlin.sourceSets.named("test") {
+    kotlin.srcDir(rootProject.file("backend/tools/process-fixtures/src"))
+}
+
 tasks.named<Test>("test") {
     useJUnitPlatform {
-        excludeTags("integration")
+        excludeTags("integration", "process-e2e")
     }
 }
 
@@ -132,6 +137,25 @@ val integrationTest = tasks.register<Test>("integrationTest") {
     }
     inputs.files(fileTree("ops"))
     shouldRunAfter(tasks.named("test"))
+}
+
+tasks.register<Test>("processE2e") {
+    group = "verification"
+    description = "Runs catalog to diary confirmations with real Owner, Identity and Notification JVM processes."
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    useJUnitPlatform { includeTags("process-e2e") }
+    shouldRunAfter(integrationTest)
+    systemProperty("cookie.test.root", rootProject.layout.projectDirectory.asFile.absolutePath)
+    for (service in listOf("food_catalog", "identity", "user", "health", "nutrition", "progress", "notification")) {
+        dependsOn(":backend:services:$service:bootJar")
+        val jar = rootProject.layout.projectDirectory.file("backend/services/$service/build/libs/$service.jar")
+        systemProperty("cookie.test.$service-jar", jar.asFile.absolutePath)
+        inputs.file(jar).withPathSensitivity(PathSensitivity.RELATIVE)
+    }
+    inputs.files(fileTree("ops"), rootProject.fileTree("deploy/docker") { include("food-catalog.*", "nutrition.*") })
+    inputs.files(rootProject.fileTree("backend/services/nutrition/ops"), rootProject.fileTree("backend/services/user/ops"))
+        .withPathSensitivity(PathSensitivity.RELATIVE)
 }
 
 springBoot {

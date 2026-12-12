@@ -344,7 +344,11 @@ expect_flag compose true
 classify contracts/openapi/public/food_catalog.yaml
 expect_flag food_catalog true
 expect_flag public_client true
+classify backend/tools/process-fixtures/src/Fixture.kt
+expect_flag progress true
+expect_flag food_catalog true
 classify backend/services/nutrition/src/main/kotlin/Example.kt
+expect_flag food_catalog true
 expect_flag nutrition true
 expect_flag identity false
 classify contracts/openapi/public/nutrition.yaml

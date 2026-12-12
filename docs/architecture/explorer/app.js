@@ -130,13 +130,14 @@
     {id:"redis",x:770,y:582,w:190,sub:"Индекс сроков · sorted set",kind:"store"},
     {id:"smtp",x:1047,y:35,w:165,sub:"Письма · TLS",kind:"external"},
     {id:"fcm",x:1047,y:184,w:165,sub:"Push · Android / iOS",kind:"external"},
-    {id:"nutrition_client",x:18,y:740,w:176,sub:"Локально · PORT=8083",kind:"client"},
+    {id:"nutrition_client",x:18,y:740,w:176,sub:"Выбор → дневник · :8083",kind:"client"},
     {id:"nutrition",x:276,y:740,w:210,sub:"Дневник · вода · snapshots",kind:"service"},
     {id:"nutrition_db",x:516,y:930,w:210,sub:"PostgreSQL · outbox / inbox",kind:"store"},
     {id:"nutrition_jwks",x:18,y:930,w:210,sub:"Mount · только public keys",kind:"store"},
     {id:"apns",x:1047,y:333,w:165,sub:"iOS · через Firebase",kind:"external"}
   ];
   const baseEdges = [
+    {id:"catalog-selection",from:"nutrition_client",to:"catalog_gateway",kind:"http",label:"Выбор",path:"M18 777H8V1217H18",lx:22,ly:1134},
     {id:"catalog-http",from:"catalog_gateway",to:"food_catalog",kind:"http",label:"/foods",path:"M194 1217H278",lx:201,ly:1205},
     {id:"catalog-postgres",from:"food_catalog",to:"catalog_db",kind:"store",label:"Проверка доступа",path:"M350 1254V1337H520",lx:360,ly:1325},
     {id:"catalog-cache",from:"food_catalog",to:"catalog_redis",kind:"store",label:"Поиск 10 мин · код 1 ч",path:"M484 1217H758",lx:550,ly:1205},
@@ -165,7 +166,7 @@
     {id:"notification-fcm",from:"notification",to:"fcm",kind:"http",label:"FCM HTTP v1",path:"M938 192H1023V221H1047",lx:951,ly:181},
     {id:"local-nutrition",from:"nutrition_client",to:"nutrition",kind:"http",label:"HTTP :8083",path:"M194 777H276",lx:196,ly:762},
     {id:"nutrition-db",from:"nutrition",to:"nutrition_db",kind:"store",label:"Transaction + outbox/inbox",path:"M381 814V967H516",lx:396,ly:953},
-    {id:"nutrition-nats",from:"nutrition",to:"nats",kind:"event",label:"5 событий · PubAck",path:"M486 765H610V494",lx:620,ly:700},
+    {id:"nutrition-nats",from:"nutrition",to:"nats",kind:"event",label:"8 событий · PubAck",path:"M486 765H610V494",lx:620,ly:700},
     {id:"nats-nutrition",from:"nats",to:"nutrition",kind:"event",label:"Account deletion · pull",path:"M552 494V690H415V740",lx:280,ly:677},
     {id:"nutrition-jwks-file",from:"nutrition",to:"nutrition_jwks",kind:"store",label:"Чтение на каждый verify",path:"M276 794H255V967H228",lx:35,ly:895},
     {id:"fcm-apns",from:"fcm",to:"apns",kind:"http",label:"Доставка iOS",path:"M1129 258V333",lx:1018,ly:300}
@@ -196,8 +197,9 @@
       [...asArray(selectedService?.outbound),...asArray(selectedService?.external_dependencies)].forEach(to=>{
         if(nodeMap.has(to))targets.push({from:selected,to,label:"Целевая связь",kind:"planned"});
       });
-      if(asArray(selectedService?.redis).length&&!baseEdges.some(e=>e.from===selected&&e.to==="redis"))
-        targets.push({from:selected,to:"redis",label:"Redis · модель",kind:"planned"});
+      const redisTarget = selected==="food_catalog" ? "catalog_redis" : "redis";
+      if(asArray(selectedService?.redis).length&&!baseEdges.some(e=>e.from===selected&&e.to===redisTarget))
+        targets.push({from:selected,to:redisTarget,label:"Redis · модель",kind:"planned"});
       const seen = new Set();
       targets.forEach(e => {
         const key = `${e.from}:${e.to}:${e.kind}`; if (seen.has(key)) return; seen.add(key);
@@ -227,16 +229,23 @@
       <defs>${["http","event","store","planned"].map(k=>`<marker id="arrow-${k}" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto" markerUnits="strokeWidth"><path d="M0 0L6 3L0 6" fill="none" stroke="${({http:"#386aab",event:"#a16b22",store:"#9daec2",planned:"#9daabd"})[k]}" stroke-width="1.2"/></marker>`).join("")}</defs>
       ${edges.map(e=>`<g data-action="edge" data-edge="${esc(e.id)}" tabindex="0" role="button" aria-label="${esc(title(e.from)+" → "+title(e.to)+": "+e.label)}"><path d="${e.path}" fill="none" stroke="transparent" stroke-width="16"/><path d="${e.path}" class="map-edge ${e.kind} ${edgeClass(e)}" marker-end="url(#arrow-${e.kind})"/><text x="${e.lx}" y="${e.ly}" class="edge-label ${edgeClass(e)==="dimmed"?"dimmed":""}">${esc(e.label)}</text></g>`).join("")}
       ${nodes.some(n=>n.y>=1460) ? '<text x="25" y="1420" class="node-title">Модель сервисов</text><text x="205" y="1420" class="node-subtitle">Плановые компоненты отмечены пунктирной рамкой</text>' : ""}
+      <text x="25" y="1165" class="node-subtitle">Food Catalog · локальный контур</text>
       <text x="25" y="715" class="node-subtitle">Nutrition: реализован; production Compose и ingress ещё не подключены</text>
       ${nodes.map(n=>`<g transform="translate(${n.x},${n.y})" class="diagram-node ${n.id} ${n.planned?"planned":""} ${n.id===selected||n.id===selectedStep?.node?"selected":""} ${(selectedFlow&&!flowNodes.has(n.id)) || (!selectedFlow&&selected&&!relevant.has(n.id)&&!chosenEdge) ? "dimmed":""}" data-action="node" data-node="${esc(n.id)}" tabindex="0" role="button" aria-label="${esc(title(n.id))}${n.planned?", запланирован":""}"><rect width="${n.w}" height="${n.h}" rx="${n.kind==="store"?6:10}"/><text x="15" y="26" class="node-title">${esc(title(n.id).length>23?title(n.id).slice(0,21)+"…":title(n.id))}</text><text x="15" y="47" class="node-subtitle">${esc(n.sub)}</text>${n.kind==="service"&&!n.planned?'<circle cx="15" cy="62" r="2.5" fill="#448477"/><text x="23" y="66" class="node-status">реализовано</text>':""}</g>`).join("")}</svg></div><div class="map-legend"><span><i class="legend-line"></i>HTTP / SMTP</span><span><i class="legend-line event"></i>События</span><span><i class="legend-line store"></i>Хранилище</span>${state.planned?'<span><i class="legend-line planned"></i>План</span>':""}</div></section><aside class="inspector" aria-label="Детали выбранного элемента">${selectedFlow ? flowInspector(selectedFlow) : `${actionButton("clear-flow","Свернуть детали","","text-button")}<div style="height:15px"></div>${chosenEdge ? edgeInspector(chosenEdge) : nodeInspector(selected)}`}</aside></div>`;
   }
   function nodeInspector(id) {
     if (!id) return `<div class="empty-inspector"><svg viewBox="0 0 48 48" aria-hidden="true"><rect x="3" y="5" width="16" height="13" rx="3"/><rect x="29" y="29" width="16" height="13" rx="3"/><path d="M11 18v17h18M19 11h18v18"/></svg><h2>Архитектура в деталях</h2><p class="muted">Выберите сервис или связь. Здесь появятся запросы, события и настройки из текущего кода.</p>${linkButton("flows",flows[0]?.id||"","Начать со сценария")}</div>`;
     const service = serviceById.get(id);
-    const owner = id.endsWith("_db") ? id.replace(/_db$/,"") : id;
+    const owner = id.startsWith("catalog_") || id === "open_food_facts" ? "food_catalog" : id.endsWith("_db") ? id.replace(/_db$/,"") : id;
     const ops = publicOps.filter(o=>o.service===id);
     const events = D.events.filter(e=>(state.planned||e.status==="implemented")&&(e.producer===id||asArray(e.consumers).includes(id)));
     const infraDesc = {
+      food_catalog:"Авторизованный поиск и карточка OFF. Клиент переносит снимок в Nutrition. Сервис не вызывает Nutrition и Recipe.",
+      catalog_gateway:"Локальный Caddy на 127.0.0.1:8087. Два GET-маршрута. Probes наружу не передаются.",
+      catalog_db:"Только inbox, карантин и необратимые отметки удаления. Продукты и история запросов здесь не хранятся.",
+      catalog_redis:"Отдельный Redis для карточек на час, поисковых снимков на 10 минут и общего бюджета IP.",
+      open_food_facts:"Search-a-licious и Product API v3.6. Поиск не загружает карточки кандидатов.",
+
       mobile_client:"Kotlin Multiplatform client и generated API client. Экранные сценарии и обработчик verification-ссылки ещё требуют реализации.",
       gateway:"Начальный production ingress — Yandex API Gateway. Маршрутизирует /v1/auth/* в Identity и /v1/notifications/* в Notification. Caddy — отдельный компонент целевой модели.",
       identity_db:"Изолированная PostgreSQL БД Identity. Владеет аккаунтами, попытками регистрации, сессиями, лимитами и transactional outbox. Другие сервисы не читают её таблицы.",
@@ -245,20 +254,22 @@
       nutrition_client:"Прямой локальный HTTP к Nutrition, PORT=8083 при совместном запуске с Notification. Это путь ручной проверки API, не готовый экран мобильного приложения и не production gateway route.",
       nutrition_db:"Собственная PostgreSQL БД: JSONB meals/water/saved dishes, day versions, transactional outbox, deletion inbox и append-only tombstones. Runtime работает с отдельными ограниченными grants.",
       nutrition_jwks:"Публичный-only JWKS Identity, атомарно обновляемый оператором в mounted file. Nutrition читает файл при проверке токена; remote JWKS HTTP/cache здесь нет. Приватные ключи Identity не передаются.",
-      nats:"Durable stream COOKIE_EVENTS, at-least-once. Реальные producers — Identity, User и Nutrition. Notification потребляет их события; User потребляет activation/deletion, Nutrition — account deletion. Остальные producers пока представлены контрактами/fixtures.",
+      nats:"COOKIE_EVENTS и доставка как минимум один раз. Food Catalog читает только удаление аккаунта. Nutrition также получает запросы сверки Progress.",
       redis:"Эфемерный индекс сроков Notification: только идентификаторы, версии и timestamps. Потеря Redis компенсируется PostgreSQL sweep и восстановлением индекса.",
       smtp:"Email provider. Сохраняется исходный JWE; адрес и одноразовый токен расшифровываются только в памяти. Неопределённый результат после SMTP_SUBMITTING заканчивается UNKNOWN без повторов.",
       apns:"Apple Push Notification service получает iOS-сообщения от Firebase. Ключ Apple загружается в Firebase; Notification не подключается к APNs напрямую. Подтверждение FCM означает ACCEPTED, а не прочтение.",
       fcm:"Единый push-провайдер для Android и iOS: FCM HTTP v1. Оба клиента регистрируют непрозрачные FCM-токены. Для iOS Firebase пересылает сообщение в APNs. Требуются credentials и включение; устаревший токен отключается только для отправленной revision."
     };
-    const relevantFacts = facts.filter(f=> f.service===owner || (["gateway","nats","redis"].includes(id) && f.service==="infrastructure") || (["smtp","apns","fcm"].includes(id)&&new RegExp(id,"i").test(JSON.stringify(f)))).slice(0,4);
+    const statusRows = id==="food_catalog" ? facts.filter(f=>["catalog-scope","catalog-future","catalog-design"].includes(f.id)) : [];
+    const capabilities = statusRows.length ? `<section class="inspector-section"><h3>Возможности</h3><table class="catalog-status"><tbody>${statusRows.map(f=>`<tr><th scope="row">${esc(f.label)}</th><td>${esc(f.value)}<p>${esc(f.description)}</p>${sourceLink(f.source,"Основание")}</td></tr>`).join("")}</tbody></table></section>` : "";
+    const relevantFacts = facts.filter(f=> !statusRows.includes(f)).filter(f=> f.service===owner || (["gateway","nats","redis"].includes(id) && f.service==="infrastructure") || (["smtp","apns","fcm"].includes(id)&&new RegExp(id,"i").test(JSON.stringify(f)))).slice(0,4);
     return `<div class="eyeline">${service ? statusPill(service.status) : '<span class="pill">Компонент</span>'}</div><h2>${esc(title(id))}</h2><p class="muted">${esc(infraDesc[id]||service?.purpose||"Внешняя зависимость целевой модели. Реализация и параметры уточняются вместе с сервисом.")}</p>${service?sourceLink(service.source,"Модель и descriptor"):""}
       ${ops.length?`<section class="inspector-section"><h3>Публичные запросы <span class="count">${ops.length}</span></h3>${ops.map(o=>linkButton("api",o.id,`${methodPill(o.method)}<code>${esc(o.path)}</code>`,"mini-link",{service:""})).join("")}</section>`:""}
       ${service?.status==="planned"?'<div class="callout warning">Активного service descriptor нет. Контракты roadmap не считаются работающим API.</div>':""}
       ${D.calls.some(c=>c.caller===id)?`<section class="inspector-section"><h3>Синхронные зависимости</h3>${D.calls.filter(c=>c.caller===id).map(c=>`<div class="fact"><strong>${esc(title(c.callee))}</strong> ${statusPill(c.status)}<p class="fact-description">${esc(c.purpose)}</p>${sourceLink(c.source)}</div>`).join("")}</section>`:""}
       ${service?.status==="implemented"?'<section class="inspector-section"><h3>Слои сервиса</h3><p class="muted">Generated OpenAPI transport → handwritten обработчики → принадлежащая сервису бизнес-логика → JDBC / инфраструктурные адаптеры. Конкретные transaction boundaries и зависимости показаны в сценариях и исходниках.</p></section>':""}
       ${events.length?`<section class="inspector-section"><h3>События</h3>${events.map(e=>linkButton("events",eventKey(e),`<span>${e.producer===id?"↗":"↙"}</span><code>${esc(e.type)}</code>`,"mini-link",{service:""})).join("")}</section>`:""}
-      ${relevantFacts.length?`<section class="inspector-section compact-facts"><h3>Параметры</h3>${relevantFacts.map(factMarkup).join("")}${linkButton("facts","","Все таймауты и правила","mini-link",{service:service?owner:""})}</section>`:""}
+      ${capabilities}${relevantFacts.length?`<section class="inspector-section compact-facts"><h3>Параметры</h3>${relevantFacts.map(factMarkup).join("")}${linkButton("facts","","Все таймауты и правила","mini-link",{service:service?owner:""})}</section>`:""}
       ${service?.dbml?`<section class="inspector-section">${sourceLink({path:service.dbml,line:1},"Схема данных · DBML")}</section>`:""}`;
   }
   function edgeInspector(edge) {
@@ -267,7 +278,7 @@
     return `<div class="eyeline"><span class="pill">${eventEdge?"JetStream":edge.kind==="store"?"Хранилище":edge.kind==="planned"?"Целевая связь":"Синхронный вызов"}</span></div><h2>${esc(title(edge.from))} → ${esc(title(edge.to))}</h2><p class="muted">${esc(edge.label)}</p>
       ${eventEdge?`<div class="callout">At-least-once. Дубли допустимы; порядок не гарантирован. Потребитель фиксирует inbox и изменения в одной транзакции до ACK; invalid envelope следует отдельной durable rejection policy.</div><h3>Точные subjects</h3>${relevantEvents.map(e=>linkButton("events",eventKey(e),`<code>${esc(e.subject)}</code>`,"mini-link",{service:""})).join("")}`:
       edge.id==="notification-jwks"?`<div class="callout">Публичное получение ключей с фиксированного origin. Это не вызов доменного internal API.</div>${linkButton("api","getIdentityJwks","Открыть JWKS-контракт")}`:
-      (edge.from==="gateway"||edge.id==="local-nutrition")?publicOps.filter(o=>o.service===edge.to).map(o=>linkButton("api",o.id,`${methodPill(o.method)}<code>${esc(o.path)}</code>`,"mini-link",{service:""})).join(""):
+      (edge.from==="gateway"||["local-nutrition","catalog-http"].includes(edge.id))?publicOps.filter(o=>o.service===edge.to).map(o=>linkButton("api",o.id,`${methodPill(o.method)}<code>${esc(o.path)}</code>`,"mini-link",{service:""})).join(""):
       edge.kind==="planned"?'<div class="callout warning">Разрешённая целевая зависимость. Реализация вызова, активный internal contract и его таймауты ещё не определены.</div>':
       `<p class="muted">Подробные условия обработки и значения таймаутов связаны с исходным кодом.</p>${linkButton("facts","","Открыть параметры","button",{service:serviceById.has(edge.from)?edge.from:""})}`}
       <section class="inspector-section">${linkButton("map",edge.from,"Компонент отправителя")}</section>`;

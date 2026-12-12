@@ -28,7 +28,12 @@ class NutritionApplication {
 }
 fun main(args: Array<String>) {
     if (args.contentEquals(arrayOf("--progress-commit-worker"))) runNutritionCommitWorker()
-    else runApplication<NutritionApplication>(*args)
+    else if (args.contentEquals(arrayOf("--migrate"))) {
+        org.springframework.boot.SpringApplication(com.cookie.nutrition.bootstrap.NutritionMigrationApplication::class.java).apply {
+            setWebApplicationType(org.springframework.boot.WebApplicationType.NONE)
+            setDefaultProperties(mapOf("spring.config.name" to "nutrition-migrate"))
+        }.run(*args).close()
+    } else runApplication<NutritionApplication>(*args)
 }
 
 @ConfigurationProperties("cookie.nutrition")

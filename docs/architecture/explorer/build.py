@@ -99,7 +99,7 @@ class Repository:
     def read_source(self, relative: str | Path) -> str:
         path = self.path(relative)
         name = self.relative(path)
-        local_gateways = {"deploy/docker/health.Caddyfile", "deploy/docker/progress.Caddyfile"}
+        local_gateways = {"deploy/docker/food-catalog.Caddyfile", "deploy/docker/health.Caddyfile", "deploy/docker/progress.Caddyfile"}
         supported_type = path.suffix in SOURCE_SUFFIXES or name in local_gateways
         client_food = name.startswith("apps/mobile/shared/src/commonMain/kotlin/com/cookie/mobile/food/") and path.suffix == ".kt"
         if not (name.startswith(SOURCE_ROOTS) or client_food) or not supported_type:

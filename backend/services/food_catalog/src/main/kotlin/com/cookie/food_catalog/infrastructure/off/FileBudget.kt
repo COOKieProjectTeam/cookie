@@ -22,13 +22,16 @@ internal class FileBudget(directory: String) {
                 var failures = header[3].toInt()
                 var limited = header[4].toBooleanStrict()
                 val window = rows.drop(1).map { it.split(" ").also { row -> require(row.size == 3) } }
-                    .filter { it[0].toLong() > now - 60_000 }.toMutableList()
+                    .filter { it[0].toLong() > now - 60_000 || it[2].toLong() > 0L }.toMutableList()
                 if (action == "reserve") {
+                    // A missing outcome may contain Retry-After beyond the sliding window.
+                    val active = window.firstOrNull { it[2].toLong() > 0 }
+                    if (active != null) return if (active[2].toLong() <= now) -2 else -1
                     if (now < until) return if (limited) (until - now + 999)/1000 else -2
                     if (window.size >= limit) return (window.first()[0].toLong() + 60999 - now)/1000
-                    if (window.count { it[2].toLong() > now } >= if (failures > 0) 1 else 2) return 1
                     window.add(listOf(now.toString(), owner, (now + 9000).toString()))
                 } else {
+                    require(window.any { it[1] == owner && it[2].toLong() > 0L })
                     window.replaceAll { if (it[1] == owner) listOf(it[0], owner, "0") else it }
                     if (action == "success") {
                         if (now >= until) failures = 0

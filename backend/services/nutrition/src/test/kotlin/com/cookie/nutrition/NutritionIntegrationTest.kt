@@ -231,7 +231,12 @@ class NutritionIntegrationTest {
         call(lost, "createMeal", meal())
         owner.execute("CREATE ROLE nutrition_progress_capture LOGIN PASSWORD 'capture-test'")
         owner.execute("CREATE ROLE nutrition_progress_replication LOGIN REPLICATION PASSWORD 'replication-test'")
-        owner.execute(Path.of("ops/progress-capture.sql").toFile().readLines().filterNot { it.startsWith("\\") }.joinToString("\n"))
+        val provision = Path.of("ops/progress-capture.sql").toFile().readLines().filterNot { it.startsWith("\\") }.joinToString("\n")
+        // The lost account wrote its marker before capture. Provisioning must not conceal the gap.
+        assertThatThrownBy { owner.execute(provision) }.hasStackTraceContaining("Invalid or lost Nutrition slot")
+        // Deliberately simulate the historical gap as the test owner for the cut/replay checks below.
+        owner.execute("SELECT pg_create_logical_replication_slot('nutrition_progress','pgoutput')")
+        owner.execute(provision)
         val capture = JdbcTemplate(DriverManagerDataSource(postgres.jdbcUrl, "nutrition_progress_capture", "capture-test"))
         val u = user()
         val empty = user()

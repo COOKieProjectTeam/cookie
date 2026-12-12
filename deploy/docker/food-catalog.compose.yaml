@@ -58,7 +58,8 @@ services:
         mv /trust/next /trust/public
         test -f /trust/hmac || (head -c 32 /dev/urandom | base64 > /trust/hmac)
   food-catalog:
-    <<: *catalog
+    image: cookie-food-catalog:local
+    pull_policy: never
     depends_on:
       catalog-grants: {condition: service_completed_successfully}
       catalog-trust: {condition: service_completed_successfully}
@@ -77,7 +78,89 @@ services:
       JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/trust/public -Djavax.net.ssl.trustStorePassword=changeit
     volumes: [catalog-trust:/trust:ro]
     entrypoint: ["/bin/sh", "-ec", "export COOKIE_CATALOG_HMAC=$$(cat /trust/hmac); exec java -jar /app/food_catalog.jar"]
+  nutrition-db:
+    image: *postgres
+    environment: {POSTGRES_USER: diary_owner, POSTGRES_DB: nutrition, POSTGRES_PASSWORD: local}
+    volumes: [nutrition-db:/var/lib/postgresql]
+    command: ["postgres", "-c", "wal_level=logical"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "diary_owner", "-d", "nutrition"]
+      interval: 2s
+      retries: 30
+  nutrition-migrate:
+    image: cookie-nutrition:local
+    build:
+      context: ../..
+      dockerfile: deploy/docker/nutrition.Dockerfile
+    depends_on:
+      nutrition-db: {condition: service_healthy}
+    command: ["--migrate"]
+    environment:
+      SPRING_FLYWAY_URL: jdbc:postgresql://nutrition-db/nutrition
+      SPRING_FLYWAY_USER: diary_owner
+      SPRING_FLYWAY_PASSWORD: local
+  nutrition-grants:
+    image: *postgres
+    depends_on:
+      nutrition-migrate: {condition: service_completed_successfully}
+    volumes:
+      - ./nutrition.init.sql:/init.sql:ro
+      - ../../backend/services/nutrition/ops:/ops:ro
+    environment: {PGPASSWORD: local}
+    command: ["psql", "-h", "nutrition-db", "-U", "diary_owner", "-d", "nutrition", "-f", "/init.sql"]
+  nutrition-capture:
+    image: cookie-nutrition:local
+    pull_policy: never
+    depends_on:
+      nutrition-grants: {condition: service_completed_successfully}
+    command: ["--progress-commit-worker"]
+    environment:
+      COOKIE_NUTRITION_DATABASE_URL: jdbc:postgresql://nutrition-db/nutrition
+      COOKIE_NUTRITION_CAPTURE_USER: nutrition_progress_capture
+      COOKIE_NUTRITION_CAPTURE_PASSWORD: capture-local
+      COOKIE_NUTRITION_REPLICATION_USER: nutrition_progress_replication
+      COOKIE_NUTRITION_REPLICATION_PASSWORD: replication-local
+  public-jwks:
+    image: *redis
+    depends_on: [identity]
+    volumes: [nutrition-jwks:/keys]
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        while true; do
+          if wget -T 3 -qO /keys/next http://identity:8080/v1/auth/jwks &&
+             test "$$(wc -c </keys/next)" -le 65536 && grep -q '"keys"' /keys/next; then
+            mv /keys/next /keys/identity.json
+            sleep 60
+          else
+            sleep 2
+          fi
+        done
+    healthcheck:
+      test: ["CMD", "test", "-s", "/keys/identity.json"]
+      interval: 2s
+      retries: 60
+  nutrition:
+    image: cookie-nutrition:local
+    pull_policy: never
+    depends_on:
+      nutrition-grants: {condition: service_completed_successfully}
+      nutrition-capture: {condition: service_started}
+      public-jwks: {condition: service_healthy}
+      nats: {condition: service_started}
+    environment:
+      SPRING_PROFILES_ACTIVE: dev
+      COOKIE_NUTRITION_DATABASE_URL: jdbc:postgresql://nutrition-db/nutrition
+      SPRING_FLYWAY_ENABLED: "false"
+      COOKIE_NUTRITION_DATABASE_USER: nutrition_runtime
+      COOKIE_NUTRITION_DATABASE_PASSWORD: runtime-local
+      COOKIE_NATS_URL: nats://nats:4222
+      COOKIE_IDENTITY_JWKS_PATH: /keys/identity.json
+    volumes: [nutrition-jwks:/keys:ro]
+    ports: ["127.0.0.1:8083:8082"]
 volumes:
+  nutrition-db:
+  nutrition-jwks:
   catalog-db:
   catalog-cache:
   catalog-ca:

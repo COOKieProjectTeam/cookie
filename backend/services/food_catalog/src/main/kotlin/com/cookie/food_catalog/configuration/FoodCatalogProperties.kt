@@ -25,6 +25,8 @@ class FoodCatalogProperties {
     var egress = ""
     var hmac = ""
     var durableCreatedAt = ""
+    var durableVerifiedAt = ""
+    var durableAckFloor = -1L
     var journal = ""
     var exclusiveIp = false
     var provisionLocalBroker = false
@@ -51,7 +53,9 @@ class FoodCatalogConfiguration {
         require(properties.contact.all { it.code in 33..126 } && properties.contact.length <= 200)
         if (!local) {
             require(!properties.provisionLocalBroker && properties.contact.isNotBlank())
-            java.time.Instant.parse(properties.durableCreatedAt)
+            require(properties.durableAckFloor >= 0)
+            require(!java.time.Instant.parse(properties.durableVerifiedAt)
+                .isBefore(java.time.Instant.parse(properties.durableCreatedAt)))
             val db = environment.getRequiredProperty("spring.datasource.url")
             val jdbc = URI.create(db.removePrefix("jdbc:"))
             require(db.startsWith("jdbc:postgresql://") && jdbc.host != null && jdbc.userInfo == null &&

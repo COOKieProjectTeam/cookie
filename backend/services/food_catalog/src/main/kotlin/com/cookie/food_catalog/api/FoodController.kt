@@ -18,13 +18,14 @@ import java.util.concurrent.TimeUnit
 
 @RestController
 class FoodController(
-    searchSource: SearchSource, store: SnapshotStore,
+    searchSource: SearchSource, store: SnapshotStore, private val metrics: io.micrometer.core.instrument.MeterRegistry,
     private val request: HttpServletRequest, private val access: Access, private val tokens: IdentityTokens,
     private val consumer: AccountDeletionConsumer, source: ProductSource, cache: CardCache, budget: Budget,
 ) : FoodApi {
     private val search = Search(searchSource,store,budget)
     override fun searchFoods(q: String, cursor: String?) = guarded {
         val page = search.page(q,cursor)
+        if (page.partial) metrics.counter("cookie.catalog.search.partial").increment()
         CatalogSearchPage(page.items.map { it.publicProduct() },page.partial,page.next)
     }
     private val lookup = Lookup(source, cache, budget)
