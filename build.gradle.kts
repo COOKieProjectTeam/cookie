@@ -169,7 +169,7 @@ abstract class BundlePublicOpenApiTask : DefaultTask() {
         if (servers.isNotEmpty()) bundled["servers"] = servers.values.toList()
         if (tags.isNotEmpty()) bundled["tags"] = tags.values.toList()
         bundled["paths"] = paths
-        securityDefaults.singleOrNull()?.let { bundled["security"] = it }
+        securityDefaults.distinct().singleOrNull()?.let { bundled["security"] = it }
         if (components.isNotEmpty()) bundled["components"] = components
 
         val options = DumperOptions().apply {

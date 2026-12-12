@@ -1,0 +1,133 @@
+{
+  "serviceId": "recipe",
+  "facts": [],
+  "flows": [
+    {
+      "id": "recipe-ingredient-search",
+      "title": "Поиск ингредиентов",
+      "description": "Проверка Identity JWT и подписанного курсора.",
+      "operationIds": [
+        "searchIngredients"
+      ],
+      "steps": [
+        {
+          "node": "recipe",
+          "label": "Проверка Identity JWT и подписанного курсора.",
+          "detail": "Проверка Identity JWT и подписанного курсора.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/transport/RecipesController.kt",
+            "line": 43
+          }
+        },
+        {
+          "node": "recipe_db",
+          "label": "Общая блокировка аккаунта, проверка удаления, затем поиск имени и синонимов.",
+          "detail": "Общая блокировка аккаунта, проверка удаления, затем поиск имени и синонимов.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/RecipeDatabase.kt",
+            "line": 23
+          }
+        }
+      ],
+      "nextFlows": []
+    },
+    {
+      "id": "recipe-runtime",
+      "title": "Готовность процесса",
+      "description": "Недоступность БД или ключей даёт 503.",
+      "operationIds": [
+        "recipe:getLiveness",
+        "recipe:getReadiness"
+      ],
+      "steps": [
+        {
+          "node": "recipe",
+          "label": "Недоступность БД или ключей даёт 503.",
+          "detail": "Недоступность БД или ключей даёт 503.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/transport/SystemController.kt",
+            "line": 14
+          }
+        }
+      ],
+      "nextFlows": []
+    },
+    {
+      "id": "recipe-account-deletion",
+      "title": "Удаление аккаунта",
+      "description": "Долговечный pull consumer, повтор при ошибке.",
+      "operationIds": [],
+      "steps": [
+        {
+          "node": "nats",
+          "label": "Долговечный pull consumer, повтор при ошибке.",
+          "detail": "Долговечный pull consumer, повтор при ошибке.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/messaging/RecipeDeletion.kt",
+            "line": 73
+          }
+        },
+        {
+          "node": "recipe_db",
+          "label": "Inbox и tombstone в одной транзакции под исключительной блокировкой.",
+          "detail": "Inbox и tombstone в одной транзакции под исключительной блокировкой.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/messaging/RecipeDeletion.kt",
+            "line": 39
+          }
+        },
+        {
+          "node": "recipe",
+          "label": "Повреждённое сообщение подтверждается после сохранения метаданных.",
+          "detail": "Повреждённое сообщение подтверждается после сохранения метаданных.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/messaging/RecipeDeletion.kt",
+            "line": 82
+          }
+        }
+      ],
+      "nextFlows": []
+    },
+    {
+      "id": "recipe-jwks",
+      "title": "Ключи Identity",
+      "description": "Фиксированный origin. Соединение до 2 с, полный обмен до 3 с, без переходов.",
+      "operationIds": [],
+      "steps": [
+        {
+          "node": "identity",
+          "label": "Фиксированный origin. Соединение до 2 с, полный обмен до 3 с, без переходов.",
+          "detail": "Фиксированный origin. Соединение до 2 с, полный обмен до 3 с, без переходов.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/config/RecipeConfiguration.kt",
+            "line": 50
+          }
+        },
+        {
+          "node": "recipe",
+          "label": "Плановое обновление каждые 240 с. После истечения кеша отказ 503.",
+          "detail": "Плановое обновление каждые 240 с. После истечения кеша отказ 503.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/security/IdentityTokens.kt",
+            "line": 19
+          }
+        }
+      ],
+      "nextFlows": []
+    }
+  ],
+  "operationNotes": {
+    "searchIngredients": {
+      "flowId": "recipe-ingredient-search",
+      "factIds": []
+    },
+    "recipe:getLiveness": {
+      "flowId": "recipe-runtime",
+      "factIds": []
+    },
+    "recipe:getReadiness": {
+      "flowId": "recipe-runtime",
+      "factIds": []
+    }
+  }
+}

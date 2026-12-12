@@ -116,3 +116,8 @@ has merged into main. Nutrition HTTP → outbox → JetStream → the real Notif
 consumer is covered by ingestion E2E tests; scheduler/provider delivery is not.
 The atlas includes handwritten User/Nutrition flows and topology. Its generated
 snapshot reflects both active contracts, including exact nutrient strings.
+
+## Recipe Service
+
+[Recipe](backend/services/recipe/README.md) consumes account deletion through recipe-lifecycle-v1.
+Run make recipe-test for local checks. See [ADR 0021](docs/adr/0021-recipe-service.md).

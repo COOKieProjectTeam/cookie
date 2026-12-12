@@ -1,0 +1,36 @@
+package com.cookie.recipe.messaging
+
+import com.cookie.platform.messaging.DevelopmentJetStreamTopology
+import com.cookie.platform.messaging.NatsConnectionLifecycle
+import com.cookie.platform.messaging.NatsConnectionSettings
+import com.cookie.recipe.config.RecipeProperties
+import com.cookie.recipe.messaging.RecipeDeletion
+import io.nats.client.Connection
+import jakarta.annotation.PreDestroy
+import org.springframework.core.env.Environment
+import org.springframework.core.env.Profiles
+import org.springframework.stereotype.Component
+
+@Component
+class RecipeBroker(properties: RecipeProperties, environment: Environment) {
+    private val local = environment.acceptsProfiles(Profiles.of("dev", "test"))
+    private val settings = NatsConnectionSettings(properties.natsUrl, local, properties.natsCredentialsPath,
+        properties.natsTruststorePath, properties.natsTruststorePassword)
+
+    init {
+        if (!local) require(properties.messagingEnabled) { "Production Recipe messaging must be enabled" }
+        settings.validate()
+    }
+
+    private val lifecycle = NatsConnectionLifecycle(
+        options = { settings.options("cookie-recipe", "_INBOX.cookie.recipe") },
+        initialize = { connection ->
+            if (local && properties.provisionLocalBroker) DevelopmentJetStreamTopology.ensure(connection, STREAM, RecipeDeletion.CONSUMER,
+                listOf(RecipeDeletion.SUBJECT))
+        },
+    )
+
+    fun connection(): Connection = lifecycle.connection()
+    @PreDestroy fun close() = lifecycle.close()
+    companion object { const val STREAM = "COOKIE_EVENTS" }
+}

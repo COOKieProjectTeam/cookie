@@ -60,3 +60,8 @@ accepted until a separate ADR chooses them.
 как минимум внешняя проверка HTTPS endpoint, alerts по VM/disk, регулярные
 snapshots data disk и проверенный restore. Локальный container healthcheck не
 заменяет внешний мониторинг отказа VM или зоны.
+
+## Recipe Service
+
+[Recipe](../../backend/services/recipe/README.md) consumes account deletion through recipe-lifecycle-v1.
+Run make recipe-test for local checks. See [ADR 0021](../../docs/adr/0021-recipe-service.md).

@@ -436,6 +436,10 @@ test("plan toggle preserves an implemented consumer filter and hides its selecte
 
   ui.click('[data-action="catalog-filter"][data-service="recipe"]');
   ui.togglePlan(false);
+  assert.equal(new URLSearchParams(ui.hash().split("?")[1]).get("service"), "recipe");
+  ui.togglePlan(true);
+  ui.click('[data-action="catalog-filter"][data-service="shopping"]');
+  ui.togglePlan(false);
   const reset = new URLSearchParams(ui.hash().split("?")[1]);
   assert.equal(reset.get("service"), null, "Hiding the plan removes a planned service filter");
   assert.equal(reset.get("direction"), null, "Direction is removed together with its service");

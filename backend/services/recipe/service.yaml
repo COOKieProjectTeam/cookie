@@ -1,0 +1,36 @@
+schema_version: 1
+id: recipe
+runtime: kotlin_jvm
+stateful: true
+database: recipe
+public_openapi:
+  source: contracts/openapi/public/recipe.yaml
+runtime_openapi: contracts/openapi/runtime.yaml
+messaging:
+  publishes: []
+  consumes:
+    - {type: account.deletion.requested, version: 1}
+synchronous_dependencies: [identity]
+infrastructure_dependencies: [postgresql, nats_jetstream, identity_jwks]
+probes:
+  liveness: /healthz
+  readiness: /readyz
+ci: {
+  "check": "recipe",
+  "image": null,
+  "runtime_inputs": [
+    "backend/platform/starter-web/**",
+    "backend/platform/starter-postgres/**",
+    "backend/platform/starter-messaging/**",
+    "contracts/openapi/public/recipe.yaml",
+    "contracts/openapi/runtime.yaml",
+    "contracts/openapi/generation.yaml"
+  ],
+  "test_inputs": [
+    "backend/platform/starter-testing/**",
+    "docs/architecture/model/events.yaml",
+    "docs/architecture/model/sync-calls.yaml",
+    "deploy/docker/recipe.*"
+  ],
+  "descriptor_outputs": ["service_contracts"]
+}

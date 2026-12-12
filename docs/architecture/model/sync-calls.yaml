@@ -21,9 +21,11 @@ calls:
     purpose: profile and current goal for /today
   - caller: mobile_bff
     callee: progress
+    implementation: provider_ready
     purpose: daily progress for /today
   - caller: mobile_bff
     callee: recipe
+    implementation: planned
     purpose: recommended recipes for /today
   - caller: mobile_bff
     callee: nutrition
@@ -41,6 +43,7 @@ calls:
 
   - caller: nutrition
     callee: recipe
+    implementation: planned
     purpose: resolve immutable catalog selection or owned completed cook for diary import
   - caller: nutrition
     callee: meal_planner
@@ -58,6 +61,7 @@ calls:
     purpose: resolve pinned selection into scaled purchase ingredients
   - caller: recipe
     callee: media
+    implementation: planned
     purpose: resolve temporary recipe photo URLs
 
   - caller: food_catalog
@@ -100,3 +104,9 @@ calls:
     authentication: public_jwks_over_tls
     user_context: none
     implementation: fixed-origin bounded JWKS cache
+  - caller: recipe
+    callee: identity
+    purpose: public signing-key discovery at /v1/auth/jwks
+    authentication: public_jwks_over_tls
+    user_context: none
+    implementation: implemented

@@ -164,11 +164,13 @@ services:
     name: Recipe Service
     kind: domain_service
     stateful: true
-    purpose: published recipes, author variants, ingredient snapshots, favorites and actual cooking yields
+    purpose: editorial ingredients, immutable recipes, controlled configurations, discovery, preferences and cooking sessions
     openapi_tags: [recipes]
     dbml: contracts/dbml/recipe.dbml
     consumes: [account.deletion.requested]
-    synchronous_dependencies: [media, meal_planner]
+    publishes: []
+    synchronous_dependencies: [identity]
+    planned_synchronous_dependencies: [media, meal_planner]
 
   - id: shopping
     name: Shopping Service

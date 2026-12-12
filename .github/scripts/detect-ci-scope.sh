@@ -134,7 +134,7 @@ while IFS= read -r -d '' path; do
   ((ci_path_count += 1))
 
   case "$path" in
-    .github/workflows/* | .github/actions/* | .github/scripts/*)
+    .gitattributes | .github/workflows/* | .github/actions/* | .github/scripts/*)
       # CI implementation changes exercise every gate so a broken selector cannot
       # silently turn required checks into no-ops.
       enable_all_checks

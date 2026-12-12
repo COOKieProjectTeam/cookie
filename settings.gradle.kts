@@ -43,4 +43,7 @@ include(
     "backend:clients:progress",
     "backend:services:media",
     "backend:clients:media",
+    "backend:services:recipe",
+    "backend:services:recipe:domain",
+    "backend:services:recipe:application",
 )

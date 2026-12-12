@@ -1,0 +1,65 @@
+openapi: 3.0.3
+info: {title: COOKie Recipe API, version: 1.0.0}
+servers: [{url: /v1}]
+tags: [{name: recipes, description: Culinary ingredients and cooking}]
+paths:
+  /ingredients/search:
+    get:
+      operationId: searchIngredients
+      tags: [recipes]
+      security: [{accessToken: []}]
+      parameters:
+        - {in: query, name: q, required: true, schema: {type: string, minLength: 1, maxLength: 160}}
+        - {in: query, name: cursor, schema: {type: string}}
+        - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 100}}
+      responses:
+        '200':
+          description: Active discoverable culinary ingredients
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RecipeIngredientPage'}
+        '400': {$ref: '#/components/responses/RecipeFailure'}
+        '401': {$ref: '#/components/responses/RecipeFailure'}
+        '403': {$ref: '#/components/responses/RecipeFailure'}
+        '404': {$ref: '#/components/responses/RecipeFailure'}
+        '409': {$ref: '#/components/responses/RecipeFailure'}
+        '413': {$ref: '#/components/responses/RecipeFailure'}
+        '503': {$ref: '#/components/responses/RecipeFailure'}
+components:
+  securitySchemes:
+    accessToken:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: >-
+        Identity access JWT: ES256, typ=at+jwt, expected issuer and audience,
+        and mandatory valid sub, sid, jti, iat and exp claims.
+  responses:
+    RecipeFailure:
+      description: Recipe request failed
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/RecipeError'}
+  schemas:
+    RecipeError:
+      type: object
+      required: [code, message, requestId]
+      properties:
+        code: {type: string}
+        message: {type: string}
+        requestId: {type: string, format: uuid}
+        details: {type: object, additionalProperties: {type: string}}
+    RecipeIngredientPage:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/RecipeIngredientRef'}}
+        nextCursor: {type: string, nullable: true}
+    RecipeIngredientRef:
+      type: object
+      required: [ingredientId, name, state, baseUnit]
+      properties:
+        ingredientId: {type: string, format: uuid}
+        name: {type: string}
+        state: {type: string}
+        baseUnit: {type: string}

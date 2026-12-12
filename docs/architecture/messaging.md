@@ -152,3 +152,8 @@ limited by all stream limits (age, bytes and count), not guaranteed for seven da
 - Read another service's database to repair an event flow.
 - Put secrets, tokens, email contents or health/meal detail into logs or broker
   headers.
+
+## Recipe Service
+
+[Recipe](../../backend/services/recipe/README.md) consumes account deletion through recipe-lifecycle-v1.
+Run make recipe-test for local checks. See [ADR 0021](../../docs/adr/0021-recipe-service.md).

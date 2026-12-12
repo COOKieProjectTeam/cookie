@@ -900,31 +900,6 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
-  /ingredients/search:
-    get:
-      tags: [recipes]
-      operationId: searchIngredients
-      summary: Поиск кулинарных ингредиентов
-      parameters:
-        - name: q
-          in: query
-          required: true
-          schema:
-            type: string
-            minLength: 1
-            maxLength: 100
-        - $ref: "#/components/parameters/Cursor"
-        - $ref: "#/components/parameters/Limit"
-      responses:
-        "200":
-          description: Результаты поиска
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/IngredientPage"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-
   /recipes/{recipeId}/favorite:
     parameters:
       - name: recipeId
@@ -2567,18 +2542,6 @@ components:
         baseUnit:
           type: string
           enum: [G, ML]
-
-    IngredientPage:
-      type: object
-      required: [items, nextCursor]
-      properties:
-        items:
-          type: array
-          items:
-            $ref: "#/components/schemas/IngredientRef"
-        nextCursor:
-          type: string
-          nullable: true
 
     RecipeTime:
       type: object

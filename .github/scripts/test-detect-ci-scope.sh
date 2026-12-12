@@ -387,6 +387,12 @@ for path in .github/workflows/ci.yml settings.gradle.kts apps/mobile/shared/buil
   expect_flag media true
 done
 
+classify backend/services/recipe/domain/src/main/kotlin/Ingredient.kt
+expect_flag recipe true
+expect_flag public_client false
+classify contracts/openapi/public/recipe.yaml
+expect_flag recipe true
+expect_flag public_client true
 classify backend/services/progress/src/main/kotlin/Example.kt
 expect_flag progress true
 classify contracts/openapi/public/progress.yaml

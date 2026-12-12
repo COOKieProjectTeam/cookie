@@ -129,3 +129,8 @@ also select Nutrition. The integration task fingerprints the Notification JAR
 and runtime-grants script, so dependency changes invalidate cached test results.
 `CI required` incorporates its selected result. This registration does not
 modify GitHub branch-protection settings.
+
+## Recipe Service
+
+[Recipe](../backend/services/recipe/README.md) consumes account deletion through recipe-lifecycle-v1.
+Run make recipe-test for local checks. See [ADR 0021](../docs/adr/0021-recipe-service.md).

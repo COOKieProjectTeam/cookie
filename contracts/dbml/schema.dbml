@@ -434,172 +434,54 @@ Table nutrition_rejected_events {
 // RECIPE SERVICE
 //////////////////////////////////////////////////////////////////////////
 
-Table recipe_ingredients as RI {
-  id uuid [pk]
-  name varchar [not null]
-  base_unit varchar [not null, note: 'G | ML']
-  calories_per_100 decimal(10,3)
-  protein_per_100 decimal(10,3)
-  fat_per_100 decimal(10,3)
-  carbs_per_100 decimal(10,3)
-  fiber_per_100 decimal(10,3)
-  created_at timestamptz [not null]
-  updated_at timestamptz [not null]
+// Physical constraints and permissions live in Flyway migrations.
 
-  Note: 'Service: Recipe. Canonical cooking ingredient — distinct from Food Catalog product'
+Table recipe_ingredients {
+  id uuid
+  editorial_key text
+  name text
+  normalized_name text
+  state text
+  base_unit text
+  discoverable boolean
+  active boolean
+  version bigint
+  created_at timestamptz
+  updated_at timestamptz
 }
 
-Table recipe_ingredient_allergens as RIA {
-  ingredient_id uuid [not null, ref: > RI.id]
-  allergen varchar [not null]
-
-  indexes {
-    (ingredient_id, allergen) [pk]
-  }
-
-  Note: 'Service: Recipe'
+Table recipe_ingredient_aliases {
+  ingredient_id uuid
+  alias text
+  normalized_alias text
 }
 
-Table recipes as R {
-  id uuid [pk]
-  status varchar [not null, note: 'DRAFT | PUBLISHED | ARCHIVED']
-  current_version integer [not null]
-  created_at timestamptz [not null]
-  updated_at timestamptz [not null]
-
-  Note: 'Service: Recipe'
+Table recipe_catalog_state {
+  singleton boolean
+  revision bigint
+  updated_at timestamptz
 }
 
-Table recipe_versions as RV {
-  id uuid [pk]
-  recipe_id uuid [not null, ref: > R.id]
-  version_number integer [not null]
-  title varchar [not null]
-  description text
-  prep_seconds integer
-  cook_seconds integer
-  difficulty varchar [note: 'EASY | MEDIUM | HARD']
-  published_at timestamptz [null]
-
-  indexes {
-    (recipe_id, version_number) [unique]
-  }
-
-  Note: 'Service: Recipe'
+Table recipe_account_tombstones {
+  account_id uuid
+  deletion_request_id uuid
+  deleted_at timestamptz
 }
 
-Table recipe_variants as RVAR {
-  id uuid [pk]
-  recipe_version_id uuid [not null, ref: > RV.id]
-  label varchar [not null]
-  is_default boolean [not null]
-  yield_amount decimal(12,3) [not null]
-  yield_unit varchar [not null, note: 'G | ML | PIECE']
-  piece_label varchar [note: 'packet, strip, bar, etc.']
-  serving_amount decimal(12,3) [not null, note: 'positive, in yield_unit']
-  Note: 'Published revision has exactly one default variant and positive yield.'
+Table recipe_inbox_events {
+  consumer_name text
+  event_id uuid
+  event_type text
+  processed_at timestamptz
 }
 
-Table recipe_version_nutrition as RVN {
-  variant_id uuid [pk, ref: - RVAR.id]
-  calories_total decimal(10,3)
-  protein_total decimal(10,3)
-  fat_total decimal(10,3)
-  carbs_total decimal(10,3)
-  fiber_total decimal(10,3)
-  calories_per_serving decimal(10,3)
-  protein_per_serving decimal(10,3)
-  fat_per_serving decimal(10,3)
-  carbs_per_serving decimal(10,3)
-  fiber_per_serving decimal(10,3)
-
-  Note: 'Service: Recipe. Precomputed snapshot at publish time — GET does not recalculate every time'
-}
-
-Table recipe_version_photos as RVP {
-  recipe_version_id uuid [not null, ref: > RV.id]
-  media_id uuid [not null, note: 'logical ref -> Media.media_objects.id']
-  position integer [not null]
-
-  indexes {
-    (recipe_version_id, media_id) [pk]
-  }
-
-  Note: 'Service: Recipe'
-}
-
-Table recipe_variant_lines as RVL {
-  id uuid [pk]
-  variant_id uuid [not null, ref: > RVAR.id]
-  ingredient_id uuid [ref: > RI.id]
-  subrecipe_variant_id uuid [ref: > RVAR.id]
-  layer varchar [not null]
-  optional boolean [not null]
-  input_amount decimal(12,3) [not null]
-  input_unit varchar [not null]
-  prepared_amount decimal(12,3)
-  prepared_unit varchar
-  nutrient_basis jsonb [note: 'Leaf: published name, food state, source, base G/ML, values per 100, allergens']
-  position integer [not null]
-  Note: 'Exactly one ingredient or pinned subrecipe. Leaf input uses nutrient base unit; subrecipe uses its yield unit. Prepared amount and unit are paired.'
-}
-
-Table recipe_steps as RS {
-  id uuid [pk]
-  variant_id uuid [not null, ref: > RVAR.id]
-  optional_line_id uuid [ref: > RVL.id, note: 'omit step when its optional line is excluded']
-  position integer [not null]
-  text text [not null]
-  duration_seconds integer [null]
-}
-
-Table recipe_tags as RT {
-  recipe_version_id uuid [not null, ref: > RV.id]
-  tag_type varchar [not null]
-  tag_value varchar [not null]
-
-  Note: 'Service: Recipe'
-}
-
-Table recipe_favorites as RF {
-  user_id uuid [not null, note: 'logical ref -> Identity.accounts.id']
-  recipe_id uuid [not null, ref: > R.id]
-  created_at timestamptz [not null]
-
-  indexes {
-    (user_id, recipe_id) [pk]
-  }
-
-  Note: 'Service: Recipe'
-}
-
-Table recipe_feedback as RFB {
-  user_id uuid [not null, note: 'logical ref -> Identity.accounts.id']
-  recipe_id uuid [not null, ref: > R.id]
-  feedback varchar [not null, note: 'LIKE | DO_NOT_RECOMMEND']
-  updated_at timestamptz [not null]
-
-  indexes {
-    (user_id, recipe_id) [pk]
-  }
-
-  Note: 'Service: Recipe'
-}
-
-Table recipe_cooking_sessions as RCS {
-  id uuid [pk]
-  user_id uuid [not null, note: 'logical ref -> Identity.accounts.id']
-  variant_id uuid [not null, ref: > RVAR.id]
-  excluded_line_ids jsonb [not null, note: 'Distinct optional IDs from the selected variant']
-  planned_cook_id uuid [note: 'Logical ref to Meal Planner, optional for catalog cooks']
-  ingredient_scale decimal(12,6) [not null]
-  actual_yield_amount decimal(12,3)
-  actual_yield_unit varchar [note: 'Paired, positive and required on completion']
-  status varchar [not null, note: 'IN_PROGRESS | COMPLETED | CANCELLED']
-  started_at timestamptz [not null]
-  completed_at timestamptz [null]
-
-  Note: 'Service: Recipe'
+Table recipe_message_quarantine {
+  stream text
+  stream_sequence bigint
+  subject text
+  message_hash text
+  reason text
+  created_at timestamptz
 }
 
 //////////////////////////////////////////////////////////////////////////
