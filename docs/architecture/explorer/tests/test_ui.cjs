@@ -621,3 +621,15 @@ test("Health preview and account-scoped import link to owned flows", () => {
     assert.match(ui.markup(), /data-node="health"/);
   }
 });
+
+test("Catalog exposes OFF and private stores with plans off and no recipe call", () => {
+  const ui = harness(undefined, "#map?item=food_catalog");
+  for (const node of ["food_catalog","catalog_db","catalog_redis","open_food_facts","catalog_gateway"])
+    assert.match(ui.markup(), new RegExp(`data-node="${node}"`));
+  for (const edge of ["catalog-http","catalog-postgres","catalog-keys","catalog-off","catalog-events","catalog-cache"])
+    assert.match(ui.markup(), new RegExp(`data-edge="${edge}"`));
+  assert.ok(!ui.data.calls.some(c => [c.caller,c.callee].includes("food_catalog") &&
+    [c.caller,c.callee].some(n => ["recipe","nutrition"].includes(n))));
+  const remove = ui.data.details.flatMap(d => d.flows).find(f => f.id === "identity-delete");
+  assert.ok(remove.nextFlows.includes("food-catalog-deletion"));
+});

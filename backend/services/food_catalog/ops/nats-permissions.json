@@ -1,0 +1,8 @@
+{
+  "publish": {"allow": [
+    "$JS.API.CONSUMER.INFO.COOKIE_EVENTS.food-catalog-account-deletion-v1",
+    "$JS.API.CONSUMER.MSG.NEXT.COOKIE_EVENTS.food-catalog-account-deletion-v1",
+    "$JS.ACK.COOKIE_EVENTS.food-catalog-account-deletion-v1.>"
+  ]},
+  "subscribe": {"allow": ["_INBOX.cookie.food_catalog.>"]}
+}

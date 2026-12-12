@@ -330,6 +330,16 @@
         "path": "deploy/production/README.md",
         "line": 45
       }
+    },
+    {
+      "id": "catalog-local",
+      "label": "Локальный каталог",
+      "value": "127.0.0.1:8087",
+      "description": "Caddy, отдельные PostgreSQL и Redis. Production не подключён.",
+      "source": {
+        "path": "deploy/docker/food-catalog.compose.yaml",
+        "line": 43
+      }
     }
   ],
   "flows": [

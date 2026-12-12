@@ -44,7 +44,7 @@ events:
     consumers: [user, food_catalog, nutrition, recipe, shopping, health, progress, notification, media, meal_planner]
     payload: [accountId, deletionRequestId, requestedAt]
     implementation_note: >-
-      Identity publishes the request; Notification, Nutrition, User, Health and Progress consume it and erase
+      Identity publishes the request; Notification, Nutrition, User, Health, Food Catalog and Progress consume it and erase
       their owned data with minimal tombstones. Other listed consumers are target
       data owners. No acknowledgement/finalization protocol exists; the account
       therefore remains DELETION_PENDING. event_id and

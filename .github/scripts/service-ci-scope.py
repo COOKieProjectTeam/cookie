@@ -119,6 +119,8 @@ def select(services: list[dict], paths: list[str]) -> set[str]:
 
 
 def main() -> int:
+    # Bash consumes tab-delimited lines on both Git for Windows and Linux.
+    sys.stdout.reconfigure(newline="\n")
     parser = argparse.ArgumentParser()
     parser.add_argument("--inventory", action="store_true")
     args = parser.parse_args()

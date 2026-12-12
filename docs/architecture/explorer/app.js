@@ -18,7 +18,7 @@
   let state = {view:"map", item:"notification", service:"", planned:false, direction:"all", flow:"", query:"", response:"", step:-1, zoom:1};
   let toastTimer;
   let filterFocus = "";
-  const titles = {mobile_client:"Мобильный клиент",gateway:"API Gateway",identity:"Identity",notification:"Notification",user:"User",user_db:"User DB",health:"Health",health_db:"Health DB",health_gateway:"Локальный Caddy",identity_db:"Identity DB",nutrition:"Nutrition",nutrition_db:"Nutrition DB",nutrition_client:"HTTP клиент",nutrition_jwks:"Public JWKS файл",notification_db:"Notification DB",nats:"NATS JetStream",redis:"Redis",smtp:"SMTP",apns:"APNs",fcm:"FCM",object_storage:"Object storage",infrastructure:"Инфраструктура"};
+  const titles = {food_catalog:"Food Catalog",catalog_gateway:"Локальный Caddy",catalog_db:"БД каталога",catalog_redis:"Redis каталога",open_food_facts:"Open Food Facts",mobile_client:"Мобильный клиент",gateway:"API Gateway",identity:"Identity",notification:"Notification",user:"User",user_db:"User DB",health:"Health",health_db:"Health DB",health_gateway:"Локальный Caddy",identity_db:"Identity DB",nutrition:"Nutrition",nutrition_db:"Nutrition DB",nutrition_client:"HTTP клиент",nutrition_jwks:"Public JWKS файл",notification_db:"Notification DB",nats:"NATS JetStream",redis:"Redis",smtp:"SMTP",apns:"APNs",fcm:"FCM",object_storage:"Object storage",infrastructure:"Инфраструктура"};
   function title(id) { return titles[id] || serviceById.get(id)?.name?.replace(/ Service$/, "") || asArray(D.externalSystems).find(e => e.id === id)?.name || id; }
   function serviceMark(id) { return `<span class="service-dot ${esc(id)}"></span>${esc(title(id))}`; }
   function statusPill(status) { return `<span class="pill ${esc(status)}">${status === "implemented" ? "Реализовано" : "План"}</span>`; }
@@ -107,6 +107,11 @@
     if (state.view === "facts") renderFacts();
   }
   const baseNodes = [
+    {id:"catalog_gateway",x:18,y:1180,w:176,sub:"127.0.0.1 · :8087",kind:"gateway"},
+    {id:"food_catalog",x:278,y:1180,w:206,sub:"OFF · только чтение",kind:"service"},
+    {id:"catalog_db",x:520,y:1300,w:212,sub:"Inbox · запрет доступа",kind:"store"},
+    {id:"catalog_redis",x:758,y:1180,w:200,sub:"Кэш · квота IP",kind:"store"},
+    {id:"open_food_facts",x:995,y:1300,w:212,sub:"Product API v3.6",kind:"external"},
     {id:"progress_gateway",x:18,y:1040,w:176,sub:"Локальный Caddy · :8086",kind:"gateway"},
     {id:"progress",x:278,y:1040,w:206,sub:"Дневные проекции и серия",kind:"service"},
     {id:"progress_db",x:516,y:1040,w:210,sub:"PostgreSQL · факты и границы",kind:"store"},
@@ -132,6 +137,12 @@
     {id:"apns",x:1047,y:333,w:165,sub:"iOS · через Firebase",kind:"external"}
   ];
   const baseEdges = [
+    {id:"catalog-http",from:"catalog_gateway",to:"food_catalog",kind:"http",label:"/foods",path:"M194 1217H278",lx:201,ly:1205},
+    {id:"catalog-postgres",from:"food_catalog",to:"catalog_db",kind:"store",label:"Проверка доступа",path:"M350 1254V1337H520",lx:360,ly:1325},
+    {id:"catalog-cache",from:"food_catalog",to:"catalog_redis",kind:"store",label:"Карточки · 1 час",path:"M484 1217H758",lx:550,ly:1205},
+    {id:"catalog-off",from:"food_catalog",to:"open_food_facts",kind:"http",label:"HTTPS",path:"M445 1254V1276H1095V1300",lx:1002,ly:1264},
+    {id:"catalog-keys",from:"food_catalog",to:"identity",kind:"http",label:"JWKS TLS",path:"M278 1234H237V180H276",lx:241,ly:1158},
+    {id:"catalog-events",from:"nats",to:"food_catalog",kind:"event",label:"Удаление",path:"M704 475H740V1155H421V1180",lx:564,ly:1146},
     {id:"local-progress",from:"progress_gateway",to:"progress",kind:"http",label:"/v1/progress",path:"M194 1077H278",lx:196,ly:1060},
     {id:"progress-db",from:"progress",to:"progress_db",kind:"store",label:"Факты / календарь",path:"M484 1077H516",lx:477,ly:1129},
     {id:"local-health",from:"health_gateway",to:"health",kind:"http",label:"/v1/health/*",path:"M194 878H247V915H278",lx:200,ly:867},
@@ -165,7 +176,7 @@
     const flowNodes = new Set(flows.find(f => f.id === state.flow)?.steps.map(s=>s.node) || []);
     let extra = D.services.filter(s => !present.has(s.id) && (state.planned || s.status === "implemented" || flowNodes.has(s.id)));
     if (state.planned) extra = extra.concat(asArray(D.externalSystems).filter(s => !present.has(s.id) && s.id !== "mobile_client").map(s => ({...s,status:"planned"})));
-    extra.forEach((s,i) => { if (present.has(s.id)) return; present.add(s.id); nodes.push({id:s.id,x:25+(i%5)*244,y:1120+Math.floor(i/5)*160,w:202,h:78,sub:s.status === "implemented" ? "Реализованный сервис" : "Целевая архитектура",kind:"service",planned:s.status !== "implemented"}); });
+    extra.forEach((s,i) => { if (present.has(s.id)) return; present.add(s.id); nodes.push({id:s.id,x:25+(i%5)*244,y:1460+Math.floor(i/5)*160,w:202,h:78,sub:s.status === "implemented" ? "Реализованный сервис" : "Целевая архитектура",kind:"service",planned:s.status !== "implemented"}); });
     const edges = baseEdges.map(e => ({...e}));
     const nodeMap = new Map(nodes.map(n => [n.id,n]));
     const selected = state.item || state.service;
@@ -194,7 +205,7 @@
         edges.push({...e,id:"model-"+key,path:`M${a.x+a.w/2} ${a.y+a.h}C${a.x+a.w/2} ${a.y+a.h+55} ${b.x+b.w/2} ${b.y-55} ${b.x+b.w/2} ${b.y}`,lx:(a.x+b.x)/2,ly:(a.y+b.y)/2});
       });
     }
-    return {nodes,edges,height:extra.length ? 1120+Math.ceil(extra.length/5)*160 : 1060};
+    return {nodes,edges,height:extra.length ? 1460+Math.ceil(extra.length/5)*160 : 1400};
   }
   function renderMap() {
     const {nodes,edges,height} = topology();
@@ -215,7 +226,7 @@
       `<div class="map-layout ${!selectedFlow&&!chosenEdge&&!selected?"overview":""}"><section class="map-area" aria-label="Интерактивная схема сервисов"><div class="map-toolbar"><span class="map-caption">${selectedFlow ? esc(selectedFlow.title) : "Реализация в коде · deployment status указан отдельно"}</span><div class="map-tools">${actionButton("zoom-out","−",'aria-label="Уменьшить масштаб"',"icon-button")}${actionButton("fit","⌖",'aria-label="Вписать схему"',"icon-button")}${actionButton("zoom-in","+",'aria-label="Увеличить масштаб"',"icon-button")}</div></div><div class="map-stage"><svg class="map-svg" viewBox="0 0 1240 ${height}" role="group" aria-label="Компоненты и направления взаимодействия" style="width:${100*state.zoom}%">
       <defs>${["http","event","store","planned"].map(k=>`<marker id="arrow-${k}" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto" markerUnits="strokeWidth"><path d="M0 0L6 3L0 6" fill="none" stroke="${({http:"#386aab",event:"#a16b22",store:"#9daec2",planned:"#9daabd"})[k]}" stroke-width="1.2"/></marker>`).join("")}</defs>
       ${edges.map(e=>`<g data-action="edge" data-edge="${esc(e.id)}" tabindex="0" role="button" aria-label="${esc(title(e.from)+" → "+title(e.to)+": "+e.label)}"><path d="${e.path}" fill="none" stroke="transparent" stroke-width="16"/><path d="${e.path}" class="map-edge ${e.kind} ${edgeClass(e)}" marker-end="url(#arrow-${e.kind})"/><text x="${e.lx}" y="${e.ly}" class="edge-label ${edgeClass(e)==="dimmed"?"dimmed":""}">${esc(e.label)}</text></g>`).join("")}
-      ${nodes.some(n=>n.y>=1120) ? '<text x="25" y="1084" class="node-title">Модель сервисов</text><text x="205" y="1084" class="node-subtitle">Плановые компоненты отмечены пунктирной рамкой</text>' : ""}
+      ${nodes.some(n=>n.y>=1460) ? '<text x="25" y="1420" class="node-title">Модель сервисов</text><text x="205" y="1420" class="node-subtitle">Плановые компоненты отмечены пунктирной рамкой</text>' : ""}
       <text x="25" y="715" class="node-subtitle">Nutrition: реализован; production Compose и ingress ещё не подключены</text>
       ${nodes.map(n=>`<g transform="translate(${n.x},${n.y})" class="diagram-node ${n.id} ${n.planned?"planned":""} ${n.id===selected||n.id===selectedStep?.node?"selected":""} ${(selectedFlow&&!flowNodes.has(n.id)) || (!selectedFlow&&selected&&!relevant.has(n.id)&&!chosenEdge) ? "dimmed":""}" data-action="node" data-node="${esc(n.id)}" tabindex="0" role="button" aria-label="${esc(title(n.id))}${n.planned?", запланирован":""}"><rect width="${n.w}" height="${n.h}" rx="${n.kind==="store"?6:10}"/><text x="15" y="26" class="node-title">${esc(title(n.id).length>23?title(n.id).slice(0,21)+"…":title(n.id))}</text><text x="15" y="47" class="node-subtitle">${esc(n.sub)}</text>${n.kind==="service"&&!n.planned?'<circle cx="15" cy="62" r="2.5" fill="#448477"/><text x="23" y="66" class="node-status">реализовано</text>':""}</g>`).join("")}</svg></div><div class="map-legend"><span><i class="legend-line"></i>HTTP / SMTP</span><span><i class="legend-line event"></i>События</span><span><i class="legend-line store"></i>Хранилище</span>${state.planned?'<span><i class="legend-line planned"></i>План</span>':""}</div></section><aside class="inspector" aria-label="Детали выбранного элемента">${selectedFlow ? flowInspector(selectedFlow) : `${actionButton("clear-flow","Свернуть детали","","text-button")}<div style="height:15px"></div>${chosenEdge ? edgeInspector(chosenEdge) : nodeInspector(selected)}`}</aside></div>`;
   }

@@ -1,0 +1,75 @@
+package com.cookie.food_catalog.api
+
+import com.cookie.food_catalog.application.*
+import com.cookie.food_catalog.domain.*
+import com.cookie.food_catalog.generated.api.FoodApi
+import com.cookie.food_catalog.generated.model.*
+import com.cookie.food_catalog.infrastructure.messaging.AccountDeletionConsumer
+import com.cookie.food_catalog.security.IdentityTokens
+import jakarta.servlet.http.HttpServletRequest
+import org.springframework.http.CacheControl
+import org.springframework.http.ResponseEntity
+import org.springframework.web.bind.annotation.*
+import org.springframework.web.method.annotation.HandlerMethodValidationException
+import org.springframework.web.bind.MissingServletRequestParameterException
+import java.math.BigDecimal
+import java.math.RoundingMode
+import java.util.concurrent.TimeUnit
+
+@RestController
+class FoodController(
+    private val request: HttpServletRequest, private val access: Access, private val tokens: IdentityTokens,
+    private val consumer: AccountDeletionConsumer, source: ProductSource, cache: CardCache, budget: Budget,
+) : FoodApi {
+    private val lookup = Lookup(source, cache, budget)
+    override fun getFoodByBarcode(barcode: String) = guarded { lookup.card(barcode).publicProduct() }
+
+    private fun <T : Any> guarded(block: () -> T): ResponseEntity<T> {
+        val start = System.nanoTime()
+        val header = request.getHeaders("Authorization").toList().singleOrNull()
+        if (header == null || !header.startsWith("Bearer ", true)) throw CatalogFailure("INVALID_ACCESS_TOKEN", 401)
+        val user = tokens.verify(header.substring(7))
+        fun checkAccess() {
+            if (!consumer.ready()) unavailable()
+            access.check(user)
+            if (System.nanoTime() - start >= TimeUnit.SECONDS.toNanos(8)) unavailable()
+        }
+        checkAccess()
+        val result = try { block() } finally { checkAccess() }
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(result)
+    }
+}
+
+@RestControllerAdvice
+class Failures {
+    @ExceptionHandler(Exception::class)
+    fun error(e: Exception): ResponseEntity<CatalogError> {
+        val failure = when (e) {
+            is CatalogFailure -> e
+            is HandlerMethodValidationException, is MissingServletRequestParameterException,
+            is jakarta.validation.ConstraintViolationException -> CatalogFailure("INVALID_INPUT", 400)
+            else -> CatalogFailure("SOURCE_UNAVAILABLE", 503)
+        }
+        val response = ResponseEntity.status(failure.status).cacheControl(CacheControl.noStore())
+        failure.retry?.let { response.header("Retry-After", it.toString()) }
+        return response.body(CatalogError(failure.code))
+    }
+}
+
+internal fun Food.publicProduct(): CatalogProduct {
+    fun BigDecimal.exact() = stripTrailingZeros().toPlainString()
+    fun BigDecimal.rounded() = setScale(3, RoundingMode.HALF_UP).toPlainString()
+    val n = nutrients
+    val measures = listOfNotNull(
+        serving?.let { CatalogMeasure(CatalogMeasure.Kind.SERVING, it.name, it.amount.exact()) },
+        pack?.let { CatalogMeasure(CatalogMeasure.Kind.PACKAGE, it.name, it.amount.exact()) })
+    return CatalogProduct(
+        CatalogSource(CatalogSource.Type.OPEN_FOOD_FACTS, code), name, CatalogProduct.BaseUnit.valueOf(base.name),
+        CatalogNutritionPer100(n.kcal.exact(), n.protein?.exact(), n.fat?.exact(), n.carbs?.exact(), n.fiber?.exact(), n.total?.exact()),
+        CatalogDisplayQuantity("100", CatalogDisplayQuantity.Unit.valueOf(base.name)),
+        CatalogDisplayNutrition(n.kcal.rounded(), n.protein?.rounded(), n.fat?.rounded(), n.availableCarbs()?.rounded(), n.fiber?.rounded()),
+        measures, category, CatalogAttribution("Open Food Facts", java.net.URI.create("https://world.openfoodfacts.org/product/$code"),
+            "ODbL-1.0", java.net.URI.create("https://opendatacommons.org/licenses/odbl/1-0/"),
+            "DbCL-1.0", java.net.URI.create("https://opendatacommons.org/licenses/dbcl/1-0/")),
+        brand, image?.let { CatalogImage(java.net.URI.create(it), "CC BY-SA 3.0", java.net.URI.create("https://creativecommons.org/licenses/by-sa/3.0/")) })
+}

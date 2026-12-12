@@ -1308,3 +1308,31 @@ Table meal_plan_items as MPI {
 
   Note: 'Service: Meal Planner'
 }
+
+// Physical lifecycle schema (V001). No product or query storage.
+Table food_catalog_inbox_events as CatalogInbox {
+  consumer_name text [not null]
+  event_id uuid [not null]
+  event_type text [not null]
+  processed_at timestamptz [not null]
+  indexes {
+    (consumer_name,event_id) [pk]
+  }
+}
+
+Table food_catalog_account_tombstones as CatalogTombstones {
+  user_id uuid [pk]
+  deletion_request_id uuid [not null]
+  deleted_at timestamptz [not null]
+}
+
+Table food_catalog_message_quarantine as CatalogQuarantine {
+  message_hash varchar(64) [not null]
+  subject varchar(255) [not null]
+  stream_sequence bigint [not null]
+  reason text [not null]
+  recorded_at timestamptz [not null]
+  indexes {
+    (subject,stream_sequence,message_hash) [pk]
+  }
+}

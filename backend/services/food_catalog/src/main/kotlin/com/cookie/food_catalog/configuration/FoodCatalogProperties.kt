@@ -1,0 +1,73 @@
+package com.cookie.food_catalog.configuration
+
+import com.cookie.food_catalog.security.IdentityTokens
+import com.cookie.platform.web.BoundedHttpExchange
+import com.cookie.platform.web.BoundedRequestBodyFilter
+import org.springframework.boot.context.properties.ConfigurationProperties
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Configuration
+import org.springframework.core.env.Environment
+import org.springframework.core.env.Profiles
+import org.springframework.scheduling.annotation.EnableScheduling
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.support.TransactionTemplate
+import java.net.URI
+import java.net.http.HttpClient
+import java.time.Clock
+import java.time.Duration
+
+@ConfigurationProperties("cookie.catalog")
+class FoodCatalogProperties {
+    var jwksUrl = "https://api.cookie.app/v1/auth/jwks"
+    var issuer = "https://api.cookie.app"
+    var audience = "cookie-api"
+    var contact = ""
+    var egress = ""
+    var hmac = ""
+    var journal = ""
+    var exclusiveIp = false
+    var provisionLocalBroker = false
+    var natsUrl = "nats://localhost:4222"
+    var natsCredentialsPath = ""
+    var natsTruststorePath = ""
+    var natsTruststorePassword = ""
+
+}
+
+@Configuration
+@EnableScheduling
+class FoodCatalogConfiguration {
+    @Bean fun bodyLimit() = BoundedRequestBodyFilter(256 * 1024)
+    @Bean fun clock(): Clock = Clock.systemUTC()
+    @Bean fun transactions(manager: PlatformTransactionManager) = TransactionTemplate(manager).apply { timeout = 8 }
+
+    @Bean
+    fun tokens(properties: FoodCatalogProperties, environment: Environment, clock: Clock): IdentityTokens {
+        val local = environment.acceptsProfiles(Profiles.of("dev", "test"))
+        require(!environment.containsProperty("api.base-path"))
+        require(properties.hmac.length >= 32 && properties.egress.matches(Regex("[a-zA-Z0-9_-]{1,64}")))
+        require(properties.journal.isNotBlank() == properties.exclusiveIp)
+        require(properties.contact.all { it.code in 33..126 } && properties.contact.length <= 200)
+        if (!local) {
+            require(!properties.provisionLocalBroker && properties.contact.isNotBlank())
+            val db = environment.getRequiredProperty("spring.datasource.url")
+            require(db.startsWith("jdbc:postgresql://") && db.substringAfter('?').split('&').filter {
+                it.startsWith("sslmode=") } == listOf("sslmode=verify-full") && !db.contains("sslfactory", true))
+            require(environment.getProperty("spring.datasource.username") == "food_catalog_runtime")
+            require(!environment.getProperty("spring.datasource.password").isNullOrBlank())
+            val redis = URI.create(environment.getRequiredProperty("spring.data.redis.url"))
+            require(redis.scheme == "rediss" && redis.host != null && !redis.userInfo.isNullOrBlank() && redis.query == null)
+        }
+        val origin = URI.create(properties.jwksUrl)
+        require(origin.host != null && origin.userInfo == null && origin.fragment == null && origin.query == null)
+        require(origin.path == "/v1/auth/jwks")
+        require(origin.scheme == "https" || (local && origin.scheme == "http"))
+        val issuer = URI.create(properties.issuer)
+        require(issuer.scheme == "https" && issuer.host != null && issuer.userInfo == null && issuer.query == null && issuer.fragment == null)
+        require(properties.audience.length in 1..255 && properties.audience.none { it.isWhitespace() || it.isISOControl() })
+        val http = BoundedHttpExchange(HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2))
+            .followRedirects(HttpClient.Redirect.NEVER).build())
+        return IdentityTokens(IdentityTokens.httpSource(origin, http), properties.issuer, properties.audience, clock)
+            .also { it.refresh() }
+    }
+}

@@ -25,6 +25,7 @@ jobs:
       platform_messaging: ${{ steps.scope.outputs.platform_messaging }}
       platform_testing: ${{ steps.scope.outputs.platform_testing }}
       identity: ${{ steps.scope.outputs.identity }}
+      food_catalog: ${{ steps.scope.outputs.food_catalog }}
       nutrition: ${{ steps.scope.outputs.nutrition }}
       notification: ${{ steps.scope.outputs.notification }}
       user: ${{ steps.scope.outputs.user }}
@@ -228,6 +229,33 @@ jobs:
           :backend:services:progress:bootJar
           :backend:clients:progress:check
           :backend:services:progress:processE2e
+
+  food_catalog:
+    name: Food Catalog service
+    if: needs.changes.outputs.food_catalog == 'true'
+    needs: changes
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: temurin
+          java-version: "25"
+      - uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
+        with:
+          cache-provider: basic
+      - name: Require Docker for Testcontainers
+        run: docker info
+      - name: Run Food Catalog unit and integration tests
+        run: >-
+          ./gradlew
+          :backend:services:food_catalog:check
+          :backend:services:food_catalog:integrationTest
+          :backend:services:food_catalog:bootJar
+      - name: Build standalone Food Catalog image
+        run: docker build -f deploy/docker/food_catalog.Dockerfile -t cookie-food-catalog:ci .
 
   nutrition:
     name: Nutrition service
@@ -550,6 +578,7 @@ jobs:
       - legacy_api
       - backend_platform
       - identity
+      - food_catalog
       - nutrition
       - notification
       - user
@@ -580,7 +609,9 @@ jobs:
           PLATFORM_POSTGRES_SELECTED: ${{ needs.changes.outputs.platform_postgres }}
           PLATFORM_MESSAGING_SELECTED: ${{ needs.changes.outputs.platform_messaging }}
           PLATFORM_TESTING_SELECTED: ${{ needs.changes.outputs.platform_testing }}
+          FOOD_CATALOG_EXPECTED: ${{ needs.changes.outputs.food_catalog }}
           NUTRITION_EXPECTED: ${{ needs.changes.outputs.nutrition }}
+          FOOD_CATALOG_RESULT: ${{ needs.food_catalog.result }}
           NUTRITION_RESULT: ${{ needs.nutrition.result }}
           IDENTITY_EXPECTED: ${{ needs.changes.outputs.identity }}
           IDENTITY_RESULT: ${{ needs.identity.result }}
@@ -629,6 +660,7 @@ jobs:
               "platform_postgres:${PLATFORM_POSTGRES_SELECTED}" \
               "platform_messaging:${PLATFORM_MESSAGING_SELECTED}" \
               "platform_testing:${PLATFORM_TESTING_SELECTED}" \
+              "food_catalog:${FOOD_CATALOG_EXPECTED}" \
               "nutrition:${NUTRITION_EXPECTED}" \
               "identity:${IDENTITY_EXPECTED}" \
               "user:${USER_EXPECTED}" \
@@ -678,6 +710,7 @@ jobs:
             "architecture_explorer:true:${ARCHITECTURE_EXPLORER_RESULT}" \
             "legacy_api:${LEGACY_API_EXPECTED}:${LEGACY_API_RESULT}" \
             "backend_platform:${BACKEND_PLATFORM_EXPECTED}:${BACKEND_PLATFORM_RESULT}" \
+            "food_catalog:${FOOD_CATALOG_EXPECTED}:${FOOD_CATALOG_RESULT}" \
             "nutrition:${NUTRITION_EXPECTED}:${NUTRITION_RESULT}" \
             "identity:${IDENTITY_EXPECTED}:${IDENTITY_RESULT}" \
             "user:${USER_EXPECTED}:${USER_RESULT}" \

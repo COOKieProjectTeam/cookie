@@ -335,6 +335,15 @@ for path in settings.gradle.kts backend/platform/starter-web/src/main/kotlin/exa
   expect_flag user true
 done
 
+classify backend/services/food_catalog/src/main/kotlin/Example.kt
+expect_flag food_catalog true
+classify backend/services/food_catalog/service.yaml
+expect_flag food_catalog true
+expect_flag service_contracts true
+expect_flag compose true
+classify contracts/openapi/public/food_catalog.yaml
+expect_flag food_catalog true
+expect_flag public_client true
 classify backend/services/nutrition/src/main/kotlin/Example.kt
 expect_flag nutrition true
 expect_flag identity false
