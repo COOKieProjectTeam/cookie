@@ -143,6 +143,7 @@ events:
     producer: nutrition
     consumers: [media]
     aggregate_type: media_attachment
+    aggregate_version_required: true
     payload: [userId, purpose, mediaIds]
     implementation_note: >-
       The Nutrition outbox records each committed attachment batch as a new aggregate at version 1.

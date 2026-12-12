@@ -30,7 +30,9 @@ class MediaLifecycleTest {
     private val jdbc = JdbcTemplate(database)
     private val tx = TransactionTemplate(DataSourceTransactionManager(database))
     private val storage = Objects()
-    private val worker = MediaWorker(jdbc, tx, storage, PhotoProcessor(25_000_000), SimpleMeterRegistry())
+    private val metrics = SimpleMeterRegistry()
+    private fun worker() = MediaWorker(jdbc, tx, storage, PhotoProcessor(25_000_000), metrics)
+    private val worker = worker()
     private val account = UUID.randomUUID()
     private val image = ByteArrayOutputStream().use {
         ImageIO.write(BufferedImage(5, 6, BufferedImage.TYPE_INT_RGB), "png", it)
@@ -43,27 +45,34 @@ class MediaLifecycleTest {
 
     private class Objects : ObjectStorage {
         val files = mutableMapOf<String, ByteArray>()
-        override fun listReady(token: String?, before: java.time.Instant) =
-            ReadyPage(files.keys.filter { it.startsWith("ready/") }, null)
+        var page: (String?) -> ReadyPage = { ReadyPage(files.keys.filter { it.startsWith("ready/") }, null) }
+        override fun listReady(token: String?, before: java.time.Instant) = page(token)
+        var beforeRead: () -> Unit = {}
+        var beforeVerify: () -> Unit = {}
         var beforeWrite: () -> Unit = {}
         var checkSigning: () -> Unit = {}
         var beforeDelete: (String) -> Unit = {}
         private fun outsideTransaction() = check(!TransactionSynchronizationManager.isActualTransactionActive())
         override fun signPut(key: String, type: String, size: Long, ttl: Duration): SignedPut {
             checkSigning()
-            return SignedPut(key, emptyMap())
+            return SignedPut(key, emptyMap(), java.time.Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS).plus(ttl))
         }
-        override fun signGet(key: String, ttl: Duration): String {
+        override fun signGet(key: String, ttl: Duration): SignedGet {
             checkSigning()
-            return key
+            return SignedGet(key, java.time.Instant.now().plus(ttl))
         }
         val checks = java.util.concurrent.atomic.AtomicInteger()
         override fun verify(key: String, type: String, size: Long): Boolean {
             outsideTransaction()
             checks.incrementAndGet()
+            beforeVerify()
             return files[key]?.size?.toLong() == size
         }
-        override fun read(key: String, size: Long): ByteArray = files.getValue(key)
+        override fun read(key: String, size: Long): ByteArray {
+            outsideTransaction()
+            beforeRead()
+            return files.getValue(key)
+        }
         override fun write(key: String, content: ByteArray, type: String) {
             outsideTransaction()
             beforeWrite()
@@ -104,6 +113,69 @@ class MediaLifecycleTest {
 
     private fun expect(status: Int, block: () -> Unit) =
         assertEquals(status, assertThrows(MediaFailure::class.java, block).status)
+
+    private fun signatureExpiry(url: String): java.time.Instant {
+        val params = java.net.URI(url).query.split("&").associate { it.substringBefore("=") to it.substringAfter("=") }
+        val format = java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmssX")
+        return java.time.Instant.from(format.parse(params.getValue("X-Amz-Date")))
+            .plusSeconds(params.getValue("X-Amz-Expires").toLong())
+    }
+
+    private fun localSigner() = S3ObjectStorage(java.net.URI("http://127.0.0.1:1"), "us-east-1",
+        "test-media", UUID.randomUUID().toString(), UUID.randomUUID().toString())
+
+    @Test fun replayAdvertisesTheActualPutExpiryAfterLimitChange() {
+        val key = UUID.randomUUID()
+        val id = reserve(key = key)
+        localSigner().use { signer ->
+            val reduced = MediaService(jdbc, tx, signer, MediaLimits(signedSeconds = 10), Clock.systemUTC())
+            val replay = reduced.create(account, key, "DISH_PHOTO", "image/png", image.size.toLong())
+            assertEquals(id, replay.mediaId)
+            assertEquals(signatureExpiry(replay.uploadUrl), replay.expiresAt.toInstant())
+            assertEquals(true, jdbc.queryForObject("SELECT put_until>? FROM media_objects WHERE id=?",
+                Boolean::class.java, replay.expiresAt, id))
+        }
+    }
+
+    @Test fun bothReadLinksAreValidUntilAdvertisedExpiry() {
+        val id = uploaded()
+        worker.processOne()
+        localSigner().use { signer ->
+            val api = MediaService(jdbc, tx, signer, MediaLimits(), Clock.systemUTC())
+            val photo = api.get(account, id)
+            val expiry = minOf(signatureExpiry(requireNotNull(photo.url)), signatureExpiry(requireNotNull(photo.thumbnailUrl)))
+            assertEquals(expiry, requireNotNull(photo.expiresAt).toInstant())
+        }
+    }
+
+    private fun deletionEvent(owner: UUID, at: String = "2026-10-12T10:00:00Z", requested: String = at) =
+        """{"event_id":"${UUID.randomUUID()}","event_type":"account.deletion.requested",
+          "event_version":1,"aggregate_type":"account","aggregate_id":"$owner","producer":"identity",
+          "occurred_at":"$at","payload":{"accountId":"$owner","deletionRequestId":"${UUID.randomUUID()}",
+          "requestedAt":"$requested"}}""".toByteArray()
+
+    @Test fun invalidEventTimestampsCannotEraseDataOrPoisonRedelivery() {
+        val id = reserve()
+        for (event in listOf(deletionEvent(account, "2026-10-12T10:00+02:00"),
+            deletionEvent(account, requested = "+400000-01-01T10:00:00Z"))) {
+            assertThrows(InvalidMediaEvent::class.java) { inbox.receive(MediaInbox.SUBJECT, event) }
+        }
+        assertEquals("PENDING", media.get(account, id).status)
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM inbox_events", Int::class.java))
+    }
+
+    @Test fun inboxRecordsConsumerAndEventTypeOnlyAfterCommit() {
+        val event = deletionEvent(account)
+        tx.executeWithoutResult { status ->
+            inbox.receive(MediaInbox.SUBJECT, event)
+            status.setRollbackOnly()
+        }
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM inbox_events", Int::class.java))
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM account_tombstones", Int::class.java))
+        repeat(2) { inbox.receive(MediaInbox.SUBJECT, event) }
+        assertEquals("media-v1/account.deletion.requested", jdbc.queryForObject(
+            "SELECT consumer_name || '/' || event_type FROM inbox_events", String::class.java))
+    }
 
     @Test fun concurrentRetriesAndReservations() {
         val same = UUID.randomUUID()
@@ -369,6 +441,149 @@ class MediaLifecycleTest {
         val id = uploaded()
         worker.processOne()
         assertEquals("READY", media.get(account, id).status)
+    }
+
+    @Test fun provisionalAttachmentHasItsOwnDayEvenWhenOrphansExpireEarlier() {
+        val short = service(MediaLimits(orphanHours = 1))
+        val id = reserve(short)
+        storage.files[incoming(id)] = image
+        short.complete(account, id)
+        worker.processOne()
+        short.resolve(account, listOf(id), "DISH_PHOTO", true)
+        stack.owner.update("UPDATE media_objects SET expire_at=expire_at-interval '2 hours' WHERE id=?", id)
+        worker.sweep()
+        assertEquals("READY", short.get(account, id).status)
+        assertEquals(true, jdbc.queryForObject(
+            "SELECT expire_at BETWEEN now()+interval '21 hours' AND now()+interval '22 hours' FROM media_objects WHERE id=?",
+            Boolean::class.java, id))
+    }
+
+    @Test fun rolledBackLeaseExhaustionDoesNotCountAFailure() {
+        val id = uploaded()
+        stack.owner.update("UPDATE media_objects SET attempts=6,lease_id=?,available_at=now() WHERE id=?", UUID.randomUUID(), id)
+        fun failures() = metrics.find("cookie.media.process.failed").counter()?.count() ?: 0.0
+        tx.executeWithoutResult { status ->
+            worker.processOne()
+            status.setRollbackOnly()
+        }
+        assertEquals("PROCESSING", media.get(account, id).status)
+        assertEquals(0.0, failures())
+        worker.processOne()
+        assertEquals("FAILED", media.get(account, id).status)
+        assertEquals(1.0, failures())
+    }
+
+    @Test fun expiredSixthLeaseAfterPartialWriteDoesNotAuthorizeAnotherAttempt() {
+        val id = uploaded()
+        stack.owner.update("UPDATE media_objects SET attempts=5 WHERE id=?", id)
+        var reads = 0
+        storage.beforeRead = { reads++ }
+        var writes = 0
+        storage.beforeWrite = { if (++writes == 2) throw InterruptedException() }
+        Executors.newSingleThreadExecutor().use { it.submit { worker.processOne() }.get(5, TimeUnit.SECONDS) }
+        assertEquals(1, storage.files.keys.count { it.startsWith("ready/") })
+        stack.owner.update("UPDATE media_objects SET available_at=now() WHERE id=?", id)
+        stack.owner.update("UPDATE media_variants SET cleanup_at=now() WHERE media_id=?", id)
+        worker.clean()
+        worker.processOne()
+        assertEquals(1, reads)
+        assertEquals("FAILED", media.get(account, id).status)
+        assertEquals(true, jdbc.queryForObject("""
+            SELECT attempts=6 AND input_cleanup_at IS NOT NULL AND lease_id IS NULL FROM media_objects WHERE id=?
+        """, Boolean::class.java, id))
+        assertTrue(storage.files.keys.none { it.startsWith("ready/") })
+    }
+
+    @Test fun failedFullDeletionStillErasesThumbnailAndKeepsReservationForRetry() {
+        val id = uploaded()
+        worker.processOne()
+        media.delete(account, id)
+        storage.beforeDelete = { if (it.endsWith("/full")) throw java.net.SocketTimeoutException() }
+        worker.clean()
+        assertTrue(storage.files.keys.none { it.endsWith("/thumbnail") })
+        assertTrue(storage.files.keys.any { it.endsWith("/full") })
+        assertEquals(true, jdbc.queryForObject("SELECT output_reservation>0 FROM media_objects WHERE id=?", Boolean::class.java, id))
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM retired_generations", Int::class.java))
+        storage.beforeDelete = {}
+        stack.owner.update("UPDATE media_variants SET cleanup_at=now() WHERE media_id=?", id)
+        worker.clean()
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM retired_generations", Int::class.java))
+        assertEquals(0L, jdbc.queryForObject("SELECT output_reservation FROM media_objects WHERE id=?", Long::class.java, id))
+    }
+
+    @Test fun staleProcessingFailureAfterDeleteIsNotCountedAsFailedPhoto() {
+        val id = uploaded(byteArrayOf(1))
+        storage.beforeRead = { media.delete(account, id) }
+        worker.processOne()
+        expect(404) { media.get(account, id) }
+        assertEquals(0.0, metrics.find("cookie.media.process.failed").counter()?.count() ?: 0.0)
+    }
+
+    @Test fun storageTimeoutChargesVerificationAndRetryReusesTheSameReservation() {
+        val id = reserve()
+        storage.files[incoming(id)] = image
+        storage.beforeVerify = { throw java.net.SocketTimeoutException() }
+        assertThrows(java.net.SocketTimeoutException::class.java) { media.complete(account, id) }
+        assertEquals("PENDING", media.get(account, id).status)
+        storage.beforeVerify = {}
+        assertEquals("PROCESSING", media.complete(account, id).status)
+        assertEquals(2, jdbc.queryForObject("SELECT verification_attempts FROM media_objects WHERE id=?", Int::class.java, id))
+        storage.beforeRead = { throw java.net.SocketTimeoutException() }
+        worker.processOne()
+        worker.clean()
+        storage.beforeRead = {}
+        stack.owner.update("UPDATE media_objects SET available_at=now() WHERE id=?", id)
+        worker.processOne()
+        assertEquals("READY", media.get(account, id).status)
+    }
+
+    @Test fun reconciliationResumesAfterEmptyPageRestartAndTransientListFailure() {
+        val generation = UUID.randomUUID()
+        val late = variant(UUID.randomUUID(), generation, "full")
+        jdbc.update("INSERT INTO retired_generations VALUES (?)", generation)
+        storage.files[late] = image
+        val tokens = mutableListOf<String?>()
+        storage.page = { token ->
+            tokens.add(token)
+            when {
+                token == null -> ReadyPage(emptyList(), "next")
+                tokens.size == 2 -> throw java.net.SocketTimeoutException()
+                else -> ReadyPage(listOf(late), null)
+            }
+        }
+        worker.reconcile()
+        val restarted = worker()
+        restarted.reconcile()
+        restarted.reconcile()
+        assertEquals(listOf(null, "next", "next"), tokens)
+        assertTrue(late !in storage.files)
+    }
+
+    @Test fun invalidContinuationTokenRestartsTheScan() {
+        val tokens = mutableListOf<String?>()
+        storage.page = { token ->
+            tokens.add(token)
+            if (token != null) throw InvalidListCursor()
+            ReadyPage(emptyList(), "expired")
+        }
+        repeat(3) { worker.reconcile() }
+        assertEquals(listOf(null, "expired", null), tokens)
+    }
+
+    @Test fun expirySweepCannotCommitDuringLinkIssuance() {
+        val id = uploaded()
+        worker.processOne()
+        stack.owner.update("UPDATE media_objects SET expire_at=clock_timestamp()+interval '1 second' WHERE id=?", id)
+        storage.checkSigning = {
+            org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(5)).until {
+                stack.owner.queryForObject("SELECT clock_timestamp()>=expire_at FROM media_objects WHERE id=?", Boolean::class.java, id) == true
+            }
+            Executors.newSingleThreadExecutor().use { it.submit { worker.sweep() }.get(5, TimeUnit.SECONDS) }
+            assertEquals("READY", stack.owner.queryForObject("SELECT status FROM media_objects WHERE id=?", String::class.java, id))
+        }
+        media.get(account, id)
+        worker.sweep()
+        assertEquals("DELETED", stack.owner.queryForObject("SELECT status FROM media_objects WHERE id=?", String::class.java, id))
     }
 
     @Test fun delayedWriteAfterCleanupIsCollectedWithoutTouchingOtherGenerations() {

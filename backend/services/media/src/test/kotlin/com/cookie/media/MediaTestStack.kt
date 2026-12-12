@@ -16,7 +16,7 @@ internal data class MediaTestStack(val owner: JdbcTemplate, val url: String, val
             PostgreSQLContainer("postgres:18.6").withUsername("owner").withPassword("test").also { it.start() }
         }
 
-        @Synchronized fun start(): MediaTestStack {
+        @Synchronized fun start(target: String? = null): MediaTestStack {
             val port = System.getenv("MEDIA_TEST_PG_PORT")?.toInt()
             val nats = System.getenv("MEDIA_TEST_NATS_PORT")?.toInt()?.let { "nats://127.0.0.1:$it" }
                 ?: "nats://${broker.host}:${broker.getMappedPort(4222)}"
@@ -28,7 +28,7 @@ internal data class MediaTestStack(val owner: JdbcTemplate, val url: String, val
                 management.execute("CREATE ROLE media_app LOGIN PASSWORD 'media-test-app'")
             }
             val source = DriverManagerDataSource("$base/$name", "owner", "test")
-            Flyway.configure().dataSource(source).load().migrate()
+            Flyway.configure().dataSource(source).apply { if (target != null) target(target) }.load().migrate()
             return MediaTestStack(JdbcTemplate(source), "$base/$name", nats)
         }
     }

@@ -5,6 +5,9 @@ import com.cookie.platform.messaging.JetStreamPullConsumer
 import com.cookie.platform.messaging.NatsConnectionLifecycle
 import com.cookie.platform.messaging.NatsConnectionSettings
 import io.micrometer.core.instrument.MeterRegistry
+import io.nats.client.Connection
+import io.nats.client.api.AckPolicy
+import io.nats.client.api.DeliverPolicy
 import jakarta.annotation.PreDestroy
 import org.springframework.core.env.Environment
 import org.springframework.core.env.Profiles
@@ -16,6 +19,7 @@ import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectMapper
 import java.time.OffsetDateTime
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 
 internal class InvalidMediaEvent : RuntimeException()
 
@@ -26,7 +30,7 @@ internal class MediaInbox(
     private val media: MediaService,
     private val mapper: ObjectMapper,
 ) {
-    fun receive(subject: String, data: ByteArray) {
+    fun receive(subject: String, data: ByteArray): Boolean {
         val event = try { mapper.readTree(data) } catch (_: tools.jackson.core.JacksonException) { throw InvalidMediaEvent() }
         val payload = event.path("payload")
         val id = event.uuid("event_id")
@@ -38,13 +42,13 @@ internal class MediaInbox(
         val aggregate = event.uuid("aggregate_id")
         val producer = event.path("producer").asString("")
         val aggregateType = event.path("aggregate_type").asString("")
-        when (subject) {
+        return when (subject) {
             SUBJECT -> {
                 val owner = payload.uuid("accountId")
                 val request = payload.uuid("deletionRequestId")
                 val at = payload.timestamp("requestedAt")
                 if (producer != "identity" || aggregateType != "account" || aggregate != owner) throw InvalidMediaEvent()
-                once(owner, id) {
+                once(owner, id, type) {
                     jdbc.update("INSERT INTO account_tombstones VALUES (?,?,?) ON CONFLICT DO NOTHING", owner, request, at)
                     erase(jdbc, "owner_id=?", owner)
                 }
@@ -62,7 +66,7 @@ internal class MediaInbox(
                 ) throw InvalidMediaEvent()
                 val ids = items.toList().map { parseUuid(it.asString("")) }.toSet()
                 if (ids.size != items.size()) throw InvalidMediaEvent()
-                once(owner, id) {
+                once(owner, id, type) {
                     val slots = ids.joinToString(",") { "?" }
                     // A replay cannot restore a file that has already been deleted.
                     jdbc.update("""
@@ -75,12 +79,15 @@ internal class MediaInbox(
         }
     }
 
-    private fun once(owner: UUID, id: UUID, action: () -> Unit) {
-        tx.executeWithoutResult {
+    private fun once(owner: UUID, id: UUID, type: String, action: () -> Unit): Boolean =
+        tx.execute {
             media.lock(owner)
-            if (jdbc.update("INSERT INTO inbox_events(event_id) VALUES (?) ON CONFLICT DO NOTHING", id) == 1) action()
+            val inserted = jdbc.update("""
+                INSERT INTO inbox_events(event_id,event_type) VALUES (?,?) ON CONFLICT DO NOTHING
+            """, id, type) == 1
+            if (inserted) action()
+            inserted
         }
-    }
 
     private fun JsonNode.uuid(field: String) = parseUuid(path(field).asString(""))
     private fun parseUuid(text: String): UUID {
@@ -90,10 +97,15 @@ internal class MediaInbox(
     }
 
     private fun JsonNode.timestamp(field: String): OffsetDateTime = try {
-        OffsetDateTime.parse(path(field).asString(""))
+        val text = path(field).asString("")
+        if (!timestampFormat.matches(text)) throw InvalidMediaEvent()
+        OffsetDateTime.parse(text).also {
+            if (it.year !in 1..9999 || (field == "occurred_at" && it.offset.totalSeconds != 0)) throw InvalidMediaEvent()
+        }
     } catch (_: java.time.DateTimeException) { throw InvalidMediaEvent() }
 
     companion object {
+        private val timestampFormat = Regex("""\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(\.\d+)?([Zz]|[+-]\d{2}:\d{2})""")
         const val SUBJECT = "cookie.events.account.deletion.requested.v1"
         const val ATTACHED = "cookie.events.nutrition.media.attached.v1"
         val subjects = listOf(SUBJECT, ATTACHED)
@@ -119,17 +131,32 @@ internal class MediaMessaging(
             }
         },
     )
+    private val pending = metrics.gauge("cookie.media.inbox.pending", AtomicLong())
+    private fun verifiedConnection(): Connection {
+        val active = connection.connection()
+        val info = active.jetStreamManagement().getConsumerInfo(STREAM, DURABLE)
+        val config = info.consumerConfiguration
+        check(config.filterSubjects.orEmpty().toSet() == MediaInbox.subjects.toSet() &&
+            config.ackPolicy == AckPolicy.Explicit && config.deliverPolicy == DeliverPolicy.All &&
+            config.deliverSubject.isNullOrBlank() && config.maxDeliver == -1L)
+        pending.set(info.numPending + info.numAckPending)
+        return active
+    }
+
     private val consumer = JetStreamPullConsumer(
-        connection = connection::connection,
+        connection = ::verifiedConnection,
         stream = STREAM,
         durable = DURABLE,
-        handle = { inbox.receive(it.subject, it.data) },
+        handle = {
+            val applied = inbox.receive(it.subject, it.data)
+            metrics.counter(if (applied) "cookie.media.inbox.processed" else "cookie.media.inbox.duplicate").increment()
+        },
         invalidReason = { if (it is InvalidMediaEvent) "INVALID_MEDIA_EVENT" else null },
         quarantine = { message, reason ->
             jdbc.update("INSERT INTO message_quarantine VALUES (?,?) ON CONFLICT DO NOTHING",
                 message.metaData().streamSequence(), reason)
         },
-        processed = { metrics.counter("cookie.media.inbox.processed").increment() },
+        processed = {}, // Count committed receipts separately from acknowledged duplicates.
         quarantined = { metrics.counter("cookie.media.inbox.quarantined").increment() },
         failed = { metrics.counter("cookie.media.inbox.failures").increment() },
     )
@@ -137,10 +164,7 @@ internal class MediaMessaging(
     @Scheduled(fixedDelay = 250)
     fun poll() = consumer.poll()
 
-    fun ready(): Boolean = runCatching {
-        connection.connection().jetStreamManagement().getConsumerInfo(STREAM, DURABLE)
-            .consumerConfiguration.filterSubjects.orEmpty().toSet() == MediaInbox.subjects.toSet()
-    }.getOrDefault(false)
+    fun ready(): Boolean = runCatching { verifiedConnection() }.isSuccess
 
     @PreDestroy fun close() = connection.close()
 

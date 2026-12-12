@@ -7,6 +7,7 @@ import com.cookie.media.generated.model.MediaUploadRequest
 import jakarta.servlet.http.HttpServletRequest
 import org.springframework.http.ResponseEntity
 import org.springframework.stereotype.Controller
+import org.springframework.web.servlet.HandlerMapping
 import java.util.UUID
 
 @Controller
@@ -27,14 +28,22 @@ internal class MediaController(
         return ResponseEntity.status(201).body(upload)
     }
 
+    private fun checkedId(id: UUID): UUID {
+        val variables = request.getAttribute(HandlerMapping.URI_TEMPLATE_VARIABLES_ATTRIBUTE) as? Map<*, *>
+        if (!id.toString().equals(variables?.get("mediaId") as? String, ignoreCase = true)) {
+            throw MediaFailure(400, "INVALID_INPUT")
+        }
+        return id
+    }
+
     override fun completeMediaUpload(mediaId: UUID): ResponseEntity<MediaObject> =
-        ResponseEntity.ok(service.complete(auth.owner(request), mediaId))
+        ResponseEntity.ok(service.complete(auth.owner(request), checkedId(mediaId)))
 
     override fun getMedia(mediaId: UUID): ResponseEntity<MediaObject> =
-        ResponseEntity.ok(service.get(auth.owner(request), mediaId))
+        ResponseEntity.ok(service.get(auth.owner(request), checkedId(mediaId)))
 
     override fun deleteMedia(mediaId: UUID): ResponseEntity<Unit> {
-        service.delete(auth.owner(request), mediaId)
+        service.delete(auth.owner(request), checkedId(mediaId))
         return ResponseEntity.noContent().build()
     }
 }

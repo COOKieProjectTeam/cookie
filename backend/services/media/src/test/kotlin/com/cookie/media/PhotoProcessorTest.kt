@@ -74,6 +74,65 @@ class PhotoProcessorTest {
     }
 
     @Test
+    fun rejectsIncompleteJpegScanEvenWithEndMarker() {
+        val jpeg = sample("jpeg", 64, 32)
+        val incomplete = jpeg.copyOf(jpeg.size - 10) + jpeg.takeLast(2).toByteArray()
+        assertThrows(InvalidPhoto::class.java) { processor.process(incomplete, "image/jpeg") }
+    }
+
+    @Test
+    fun rejectsMultipleJpegFrames() {
+        val jpeg = sample("jpeg", 32, 16)
+        assertThrows(InvalidPhoto::class.java) { processor.process(jpeg + jpeg, "image/jpeg") }
+    }
+
+    @Test
+    fun rejectsDamagedLossyWebpFrameHeader() {
+        val webp = Base64.getDecoder().decode(
+            "UklGRkoAAABXRUJQVlA4ID4AAABQAwCdASpAACAAPm02l0ikIyIhJAgAgA2JZwB2AABBGkjDQAD++R3b//5Af/5Af/5Af/yA//4hd7IDAAAAAA==")
+        assertEquals(64 to 32, dimensions(processor.process(webp, "image/webp").full))
+        webp[23] = 0
+        assertThrows(InvalidPhoto::class.java) { processor.process(webp, "image/webp") }
+    }
+
+    @Test
+    fun rejectsMultipleWebpFrames() {
+        val webp = Base64.getDecoder().decode("UklGRh4AAABXRUJQVlA4TBEAAAAvAQAAAA+w//Mf8x8VMqL/AQA=")
+        val pair = webp + webp.copyOfRange(12, webp.size)
+        pair[4] = (pair.size - 8).toByte()
+        assertThrows(InvalidPhoto::class.java) { processor.process(pair, "image/webp") }
+    }
+
+    @Test
+    fun rejectsInconsistentWebpContainerSize() {
+        val webp = Base64.getDecoder().decode("UklGRh4AAABXRUJQVlA4TBEAAAAvAQAAAA+w//Mf8x8VMqL/AQA=")
+        webp[4] = (webp[4] - 4).toByte()
+        assertThrows(InvalidPhoto::class.java) { processor.process(webp, "image/webp") }
+    }
+
+    @Test
+    fun rejectsWebpFrameLargerThanDeclaredCanvas() {
+        // A 1x1 VP8X canvas enclosing a 2x1 VP8L image.
+        val webp = Base64.getDecoder().decode(
+            "UklGRlIAAABXRUJQVlA4WAoAAAAIAAAAAAAAAAAAVlA4TBEAAAAvAQAAAA+w//Mf8x8VMqL/AQBFWElGGgAAAE1NACoAAAAIAAEBEgADAAAAAQABAAAAAAAA")
+        assertThrows(InvalidPhoto::class.java) { PhotoProcessor(1).process(webp, "image/webp") }
+    }
+
+    @Test
+    fun rejectsPngWithoutEndChunk() {
+        val png = sample("png", 64, 32)
+        assertThrows(InvalidPhoto::class.java) { processor.process(png.copyOf(png.size - 12), "image/png") }
+    }
+
+    @Test
+    fun rejectsCorruptPngImageChecksum() {
+        val png = sample("png", 64, 32)
+        val lastCrcByte = png.size - 13
+        png[lastCrcByte] = (png[lastCrcByte].toInt() xor 1).toByte()
+        assertThrows(InvalidPhoto::class.java) { processor.process(png, "image/png") }
+    }
+
+    @Test
     fun rejectsMalformedAndOversizedImages() {
         val png = sample("png", 50, 50)
         assertThrows(InvalidPhoto::class.java) { PhotoProcessor(2499).process(png, "image/png") }

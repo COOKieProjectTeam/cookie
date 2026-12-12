@@ -4,6 +4,8 @@ import io.micrometer.core.instrument.MeterRegistry
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Component
+import org.springframework.transaction.support.TransactionSynchronization
+import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.transaction.support.TransactionTemplate
 import java.util.UUID
 
@@ -16,22 +18,30 @@ internal class MediaWorker(
     private val metrics: MeterRegistry,
 ) {
     private data class Job(val id: UUID, val token: UUID, val size: Long, val type: String, val attempts: Int)
+    private companion object { const val MAX_ATTEMPTS = 6 }
 
     private fun claim(): Job? = tx.execute {
         val token = UUID.randomUUID()
         val job = jdbc.query("""
-            WITH candidate AS (
-                SELECT id FROM media_objects WHERE available_at<=clock_timestamp()
-                  AND status='PROCESSING' AND expire_at>clock_timestamp()
-                  AND NOT EXISTS (SELECT 1 FROM media_variants v WHERE v.media_id=media_objects.id)
-                ORDER BY available_at,id FOR UPDATE SKIP LOCKED LIMIT 1
-            )
-            UPDATE media_objects m SET lease_id=?,attempts=attempts+1,
-                available_at=clock_timestamp()+interval '2 minutes'
-            FROM candidate WHERE m.id=candidate.id
-            RETURNING m.id,input_size,input_type,attempts
-        """, { rs, _ -> Job(rs.getObject(1, UUID::class.java), token, rs.getLong(2), rs.getString(3), rs.getInt(4)) },
-            token).singleOrNull() ?: return@execute null
+            SELECT id,input_size,input_type,attempts FROM media_objects WHERE available_at<=statement_timestamp()
+              AND status='PROCESSING' AND expire_at>statement_timestamp()
+              AND (attempts>=? OR NOT EXISTS (SELECT 1 FROM media_variants v WHERE v.media_id=media_objects.id))
+            ORDER BY available_at,id FOR UPDATE SKIP LOCKED LIMIT 1
+        """, { rs, _ -> Job(rs.getObject(1, UUID::class.java), token, rs.getLong(2), rs.getString(3), rs.getInt(4) + 1) },
+            MAX_ATTEMPTS).singleOrNull() ?: return@execute null
+        // A crash consumes the attempt too. Fence the expired lease without starting more S3 work.
+        if (job.attempts > MAX_ATTEMPTS) {
+            jdbc.update("""
+                UPDATE media_objects SET status='FAILED',available_at=NULL,lease_id=NULL,
+                    input_cleanup_at=greatest(now(),put_until+interval '1 minute') WHERE id=?
+            """, job.id)
+            recordFailure()
+            return@execute null
+        }
+        jdbc.update("""
+            UPDATE media_objects SET lease_id=?,attempts=?,available_at=clock_timestamp()+interval '2 minutes'
+            WHERE id=?
+        """, token, job.attempts, job.id)
         jdbc.update("""
             INSERT INTO media_variants(media_id,generation,cleanup_at)
             VALUES (?,?,clock_timestamp()+interval '5 minutes')
@@ -78,7 +88,7 @@ internal class MediaWorker(
                 UPDATE media_variants SET cleanup_at=clock_timestamp()
                 WHERE media_id=? AND generation=? AND cleanup_at IS NOT NULL
             """, job.id, job.token)
-            if (job.attempts >= 6) fail(job) else {
+            if (job.attempts >= MAX_ATTEMPTS) fail(job) else {
                 jdbc.update("""
                     UPDATE media_objects SET lease_id=NULL,available_at=clock_timestamp()+?*interval '1 second'
                     WHERE id=? AND lease_id=?
@@ -93,12 +103,21 @@ internal class MediaWorker(
     """, Boolean::class.java, job.id, job.token) == true
 
     private fun fail(job: Job) {
-        jdbc.update("""
+        val changed = jdbc.update("""
             UPDATE media_objects SET status='FAILED',available_at=NULL,lease_id=NULL,
                 input_cleanup_at=greatest(now(),put_until+interval '1 minute')
             WHERE id=? AND lease_id=?
         """, job.id, job.token)
-        metrics.counter("cookie.media.process.failed").increment()
+        if (changed == 1) recordFailure()
+    }
+
+    private fun recordFailure() {
+        val counter = metrics.counter("cookie.media.process.failed")
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(object : TransactionSynchronization {
+                override fun afterCommit() = counter.increment()
+            })
+        } else counter.increment()
     }
 
     @Scheduled(fixedDelayString = "\${cookie.media.sweep-delay:30000}")
@@ -106,7 +125,7 @@ internal class MediaWorker(
         // Recheck the deadline on the UPDATE in case Nutrition pinned a photo in the meantime.
         tx.executeWithoutResult {
             erase(jdbc, """expire_at<=clock_timestamp() AND id IN (
-                SELECT id FROM media_objects WHERE expire_at<=clock_timestamp()
+                SELECT id FROM media_objects WHERE expire_at<=statement_timestamp()
                 ORDER BY expire_at LIMIT 100 FOR UPDATE SKIP LOCKED)""")
         }
         // Keep receipts for at least 24h even after manual deletion. Account erasure is
@@ -126,7 +145,7 @@ internal class MediaWorker(
         // Moving the deadline doubles as a crash-safe lease. S3 DELETE is idempotent.
         val incomingIds = jdbc.query("""
             WITH due AS (
-                SELECT id FROM media_objects WHERE input_cleanup_at<=clock_timestamp()
+                SELECT id FROM media_objects WHERE input_cleanup_at<=statement_timestamp()
                 ORDER BY input_cleanup_at LIMIT 5 FOR UPDATE SKIP LOCKED
             )
             UPDATE media_objects m SET input_cleanup_at=clock_timestamp()+interval '2 minutes'
@@ -138,7 +157,7 @@ internal class MediaWorker(
         }
         val variants = jdbc.query("""
             WITH due AS (
-                SELECT media_id,generation FROM media_variants WHERE cleanup_at<=clock_timestamp()
+                SELECT media_id,generation FROM media_variants WHERE cleanup_at<=statement_timestamp()
                 ORDER BY cleanup_at LIMIT 5 FOR UPDATE SKIP LOCKED
             )
             UPDATE media_variants v SET cleanup_at=clock_timestamp()+interval '2 minutes'
@@ -146,7 +165,9 @@ internal class MediaWorker(
             RETURNING v.media_id,v.generation
         """, { rs, _ -> rs.getObject(1, UUID::class.java) to rs.getObject(2, UUID::class.java) })
         for ((id, generation) in variants) attemptCleanup {
-            for (name in listOf("full", "thumbnail")) storage.delete(variant(id, generation, name))
+            val full = attemptCleanup { storage.delete(variant(id, generation, "full")) }
+            val thumbnail = attemptCleanup { storage.delete(variant(id, generation, "thumbnail")) }
+            if (!full || !thumbnail) return@attemptCleanup
             jdbc.update("""
                 WITH removed AS (
                     DELETE FROM media_variants WHERE media_id=? AND generation=? AND cleanup_at IS NOT NULL
@@ -156,20 +177,30 @@ internal class MediaWorker(
             """, id, generation)
         }
         jdbc.update("""
-            UPDATE media_objects m SET output_reservation=0
-            WHERE status IN ('DELETED','FAILED') AND output_reservation>0
-                AND NOT EXISTS (SELECT 1 FROM media_variants v WHERE v.media_id=m.id)
+            UPDATE media_objects SET output_reservation=0 WHERE id IN (
+                SELECT m.id FROM media_objects m WHERE status IN ('DELETED','FAILED') AND output_reservation>0
+                  AND NOT EXISTS (SELECT 1 FROM media_variants v WHERE v.media_id=m.id)
+                LIMIT 200 FOR UPDATE SKIP LOCKED)
         """)
     }
 
-    private var cursor: String? = null
+    private fun advance(cursor: String?, next: String?) {
+        // Concurrent workers may read the same page. A late response cannot advance a different page.
+        jdbc.update("UPDATE ready_scan SET continuation_token=? WHERE continuation_token IS NOT DISTINCT FROM ?", next, cursor)
+    }
 
     // A paused or timed-out writer may finish after the cleanup lease. Only delete
     // generations explicitly retired by this database, never unknown files.
     @Scheduled(fixedDelayString = "\${cookie.media.reconcile-delay:60000}")
     fun reconcile() {
         try {
-            val page = storage.listReady(cursor, java.time.Instant.now().minusSeconds(3600))
+            val cursor = jdbc.queryForObject("SELECT continuation_token FROM ready_scan", String::class.java)
+            val page = try {
+                storage.listReady(cursor, java.time.Instant.now().minusSeconds(3600))
+            } catch (failure: InvalidListCursor) {
+                advance(cursor, null)
+                throw failure
+            }
             val keys = page.keys.groupBy { UUID.fromString(it.split('/')[2]) }
             if (keys.isNotEmpty()) {
                 val slots = keys.keys.joinToString(",") { "?" }
@@ -177,23 +208,25 @@ internal class MediaWorker(
                     { rs, _ -> rs.getObject(1, UUID::class.java) }, *keys.keys.toTypedArray())
                 retired.flatMap { keys.getValue(it) }.forEach { key -> attemptCleanup { storage.delete(key) } }
             }
-            cursor = page.nextToken
+            if (!Thread.currentThread().isInterrupted) advance(cursor, page.nextToken)
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
         } catch (_: Exception) {
-            cursor = null
             metrics.counter("cookie.media.reconcile.failure").increment()
         }
     }
 
-    private fun attemptCleanup(action: () -> Unit) {
-        if (Thread.currentThread().isInterrupted) return
-        try {
+    private fun attemptCleanup(action: () -> Unit): Boolean {
+        if (Thread.currentThread().isInterrupted) return false
+        return try {
             action()
+            true
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
+            false
         } catch (_: Exception) {
             metrics.counter("cookie.media.cleanup.failure").increment()
+            false
         }
     }
 }

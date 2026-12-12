@@ -42,7 +42,9 @@ class S3ObjectStorageTest {
             assertTrue(uri.query.contains("X-Amz-SignedHeaders=content-length;content-type;host;if-none-match"))
             assertTrue(uri.query.contains("X-Amz-Expires=60"))
             assertFalse(put.toString().contains(access))
-            assertEquals("/$bucket/$full", URI(s3.signGet(full, lifetime)).path)
+            val get = s3.signGet(full, lifetime)
+            assertEquals("/$bucket/$full", URI(get.url).path)
+            assertFalse(get.toString().contains(access))
             assertThrows(IllegalArgumentException::class.java) { s3.signPut(full, imageType, 100, lifetime) }
             assertThrows(IllegalArgumentException::class.java) { s3.signGet(input, lifetime) }
             assertThrows(IllegalArgumentException::class.java) { s3.signPut(input, imageType, 10_485_761, lifetime) }
@@ -61,6 +63,7 @@ class S3ObjectStorageTest {
                 }
             }
             server.storage().use { s3 ->
+                assertThrows(InvalidListCursor::class.java) { s3.listReady("!bad", Instant.MAX) }
                 val recent = s3.listReady(null, Instant.EPOCH)
                 assertTrue(recent.keys.isEmpty())
                 assertTrue(!recent.nextToken.isNullOrBlank())
@@ -71,6 +74,27 @@ class S3ObjectStorageTest {
                 assertEquals(null, second.nextToken)
                 assertEquals(keys, first.keys + second.keys)
             }
+        }
+    }
+
+    @Test
+    @Tag("integration")
+    fun stalledStorageHeadFailsWithinTheSdkBudget() {
+        val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        val requests = java.util.concurrent.atomic.AtomicInteger()
+        server.createContext("/") { requests.incrementAndGet() }
+        server.start()
+        try {
+            storage(URI("http://127.0.0.1:${server.address.port}")).use { s3 ->
+                val start = System.nanoTime()
+                assertThrows(software.amazon.awssdk.core.exception.SdkException::class.java) {
+                    s3.verify(input, imageType, 4)
+                }
+                assertTrue(requests.get() > 0)
+                assertTrue(Duration.ofNanos(System.nanoTime() - start) < Duration.ofSeconds(16))
+            }
+        } finally {
+            server.stop(0)
         }
     }
 
@@ -98,7 +122,7 @@ class S3ObjectStorageTest {
                 assertFalse(s3.verify(input, "image/jpeg", 4))
                 assertArrayEquals(content, s3.read(input, 4))
                 s3.write(full, content, imageType)
-                val get = HttpRequest.newBuilder(URI(s3.signGet(full, lifetime))).timeout(Duration.ofSeconds(10)).build()
+                val get = HttpRequest.newBuilder(URI(s3.signGet(full, lifetime).url)).timeout(Duration.ofSeconds(10)).build()
                 val response = http.send(get, HttpResponse.BodyHandlers.ofByteArray())
                 assertEquals(200, response.statusCode())
                 assertArrayEquals(content, response.body())

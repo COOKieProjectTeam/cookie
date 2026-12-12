@@ -1,3 +1,9 @@
+# Avoid dumping signed requests, delegated tokens and SQL arguments under global debug logging.
+logging:
+  level:
+    software.amazon.awssdk: INFO
+    org.springframework.web: INFO
+    org.springframework.jdbc: INFO
 spring:
   application:
     name: media

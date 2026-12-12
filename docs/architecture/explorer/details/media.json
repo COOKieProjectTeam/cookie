@@ -8,7 +8,7 @@
       "description": "При создании загрузки указывают назначение, точный MIME-тип и число байтов. Входящий объект доступен только на запись по подписанной ссылке.",
       "source": {
         "path": "backend/services/media/src/main/kotlin/com/cookie/media/MediaService.kt",
-        "line": 28
+        "line": 29
       }
     },
     {
@@ -18,7 +18,7 @@
       "description": "Квота учитывает выданные разрешения. Повтор с тем же ключом не расходует попытку, удаление не возвращает суточную квоту. В ответе 429 с MEDIA_QUOTA_EXCEEDED клиент получает причину в details.reason и предел в details.limit.",
       "source": {
         "path": "backend/services/media/src/main/kotlin/com/cookie/media/MediaService.kt",
-        "line": 29
+        "line": 30
       }
     },
     {
@@ -48,7 +48,7 @@
       "description": "По умолчанию проект может выдать до 300 новых разрешений в минуту. Перед выдачей PUT Media резервирует место для исходного файла и ещё до 2 МиБ на две готовые версии.",
       "source": {
         "path": "backend/services/media/src/main/kotlin/com/cookie/media/MediaService.kt",
-        "line": 33
+        "line": 34
       }
     },
     {
@@ -58,27 +58,27 @@
       "description": "При тех же параметрах и активном PENDING сервис выдаёт PUT для прежнего объекта на оставшееся время. Повтор не расходует квоту и не продлевает срок. Изменение параметров с тем же ключом даёт 409.",
       "source": {
         "path": "backend/services/media/src/main/kotlin/com/cookie/media/MediaService.kt",
-        "line": 90
+        "line": 91
       }
     },
     {
       "id": "media-signed",
       "label": "Подписанные ссылки",
       "value": "PUT и GET по умолчанию на 5 минут",
-      "description": "PUT разрешает запись одного объекта с заданными Content-Type, Content-Length и If-None-Match: *. Для GET доступны только готовая фотография и миниатюра. Любой получивший ссылку может использовать её до истечения срока или удаления объекта.",
+      "description": "PUT фиксирует Content-Type, Content-Length и If-None-Match: *. Срок PUT ограничен резервом. Для двух GET сервис сообщает более ранний срок подписи. Выданная ссылка действует до истечения срока или удаления объекта.",
       "source": {
         "path": "backend/services/media/src/main/kotlin/com/cookie/media/MediaService.kt",
-        "line": 36
+        "line": 37
       }
     },
     {
       "id": "media-processing",
       "label": "Обработка изображений",
       "value": "До 25 Мп · JPEG до 1280 и 320 пикселей",
-      "description": "Декодер проверяет объявленный формат и размеры. Сервис учитывает ориентацию, ограничивает длинную сторону снимка и миниатюры, кодирует их заново без метаданных исходника.",
+      "description": "Media проверяет формат и размеры кадра, целостность PNG, заголовок WebP и предупреждения декодера. Поворот и перекодирование дают два JPEG без EXIF.",
       "source": {
         "path": "backend/services/media/src/main/kotlin/com/cookie/media/PhotoProcessor.kt",
-        "line": 37
+        "line": 38
       }
     },
     {
@@ -88,7 +88,7 @@
       "description": "После истечения разрешения на PUT даётся ещё 15 минут на подтверждение. Проверка с attach=true даёт ещё 24 часа с момента запроса. Только событие о сохранении вложения отменяет автоматическую очистку. Для снятого вложения остаётся доступно явное удаление.",
       "source": {
         "path": "backend/services/media/src/main/kotlin/com/cookie/media/MediaService.kt",
-        "line": 37
+        "line": 38
       }
     },
     {
@@ -98,7 +98,7 @@
       "description": "Рабочий процесс получает задание в PostgreSQL, читает и сохраняет файлы вне транзакции. Только текущий исполнитель может опубликовать результат, пока запись ожидает обработки.",
       "source": {
         "path": "backend/services/media/src/main/kotlin/com/cookie/media/MediaWorker.kt",
-        "line": 20
+        "line": 23
       }
     },
     {
@@ -108,7 +108,7 @@
       "description": "Media прекращает выдачу ссылок сразу при удалении. Очистка исходника ждёт окончания разрешения PUT и ещё минуту. Задания сохраняются в БД до успешного удаления объектов.",
       "source": {
         "path": "backend/services/media/src/main/kotlin/com/cookie/media/MediaService.kt",
-        "line": 204
+        "line": 219
       }
     },
     {
@@ -118,7 +118,7 @@
       "description": "Порт можно изменить через PORT. Клиент передаёт в Media метаданные. Сами файлы загружаются напрямую в закрытый бакет. В production Compose и ingress маршрут пока не подключён.",
       "source": {
         "path": "backend/services/media/src/main/kotlin/com/cookie/media/MediaConfiguration.kt",
-        "line": 40
+        "line": 56
       }
     },
     {
@@ -148,7 +148,7 @@
       "description": "Ожидание блокировки ограничено двумя секундами. Создание загрузки сериализует запросы владельца и дополнительно блокирует проверку общего резерва проекта.",
       "source": {
         "path": "backend/services/media/src/main/resources/application.yaml",
-        "line": 9
+        "line": 15
       }
     },
     {
@@ -158,7 +158,7 @@
       "description": "Таймауты SDK применяются к проверке объектов, чтению исходников, записи готовых версий и удалению. Для прямого обмена файлами клиент использует свой HTTP-клиент.",
       "source": {
         "path": "backend/services/media/src/main/kotlin/com/cookie/media/S3ObjectStorage.kt",
-        "line": 66
+        "line": 67
       }
     },
     {
@@ -168,14 +168,14 @@
       "description": "Одна подписка читает account.deletion.requested.v1 и nutrition.media.attached.v1 из COOKIE_EVENTS. При удалении аккаунта одна транзакция фиксирует обработку события, блокирует новые запросы владельца и планирует удаление всех его файлов.",
       "source": {
         "path": "backend/services/media/src/main/kotlin/com/cookie/media/MediaMessaging.kt",
-        "line": 149
+        "line": 173
       }
     },
     {
       "id": "media-probes",
       "label": "Диагностика",
       "value": "Проверка процесса и готовности",
-      "description": "/healthz отвечает без обращения к зависимостям. /readyz проверяет ключи Identity, подписку на оба события и чтение таблицы media_objects. Доступность S3 в эту проверку не входит.",
+      "description": "/healthz отвечает без обращения к зависимостям. /readyz проверяет ключи Identity, настройки подписки на оба события, схему V002 и права приложения. Доступность S3 в эту проверку не входит.",
       "source": {
         "path": "backend/services/media/src/main/kotlin/com/cookie/media/RuntimeController.kt",
         "line": 17
@@ -188,7 +188,7 @@
       "description": "Endpoint, регион и бакет настраиваются отдельно. Один и тот же адрес хранилища должен быть доступен с устройства и из Media.",
       "source": {
         "path": "backend/services/media/src/main/kotlin/com/cookie/media/S3ObjectStorage.kt",
-        "line": 27
+        "line": 28
       }
     },
     {
@@ -208,27 +208,27 @@
       "description": "После фиксации записи Nutrition подтверждает вложения через JetStream. Media снимает срок хранения только у готовых фотографий того же владельца и назначения. Удалённое фото не восстанавливается.",
       "source": {
         "path": "backend/services/media/src/main/kotlin/com/cookie/media/MediaMessaging.kt",
-        "line": 52
+        "line": 56
       }
     },
     {
       "id": "media-reconcile",
       "label": "Сверка с хранилищем",
       "value": "Шаг раз в минуту · до 100 ключей",
-      "description": "По умолчанию Media постранично сверяет ready/ с БД и удаляет объекты старше часа, если конкретная версия уже удалена. Для поздних записей в incoming/ отдельно настраивается правило очистки бакета.",
+      "description": "Media сверяет ready/ с БД и удаляет файлы старше часа только для выведенных из обращения поколений. Курсор в PostgreSQL сохраняется при перезапуске и таймауте ListObjectsV2. Для incoming/ нужен lifecycle бакета.",
       "source": {
         "path": "backend/services/media/src/main/kotlin/com/cookie/media/MediaWorker.kt",
-        "line": 170
+        "line": 199
       }
     },
     {
       "id": "media-retry-worker",
       "label": "Повторы обработки",
       "value": "До 6 попыток · пауза от 2 до 32 с",
-      "description": "При временном сбое Media планирует очистку файлов неуспешной попытки до следующей записи. Некорректное изображение сразу получает статус FAILED.",
+      "description": "Обработка расходует попытку при выдаче аренды. После потери шестой аренды Media фиксирует FAILED без новой записи в S3. Перед повтором нужно удалить обе копии предыдущей попытки.",
       "source": {
         "path": "backend/services/media/src/main/kotlin/com/cookie/media/MediaWorker.kt",
-        "line": 81
+        "line": 91
       }
     }
   ],
@@ -247,7 +247,7 @@
           "detail": "POST /v1/media/uploads передаёт Idempotency-Key, назначение DISH_PHOTO или SAVED_DISH_PHOTO, тип и точный размер.",
           "source": {
             "path": "backend/services/media/src/main/kotlin/com/cookie/media/MediaController.kt",
-            "line": 18
+            "line": 19
           }
         },
         {
@@ -265,7 +265,7 @@
           "detail": "Под блокировкой владельца Media исключает удалённый аккаунт и распознаёт повтор. Для новой загрузки проверяет пользовательские и общие лимиты, создаёт запись PENDING.",
           "source": {
             "path": "backend/services/media/src/main/kotlin/com/cookie/media/MediaService.kt",
-            "line": 100
+            "line": 101
           }
         },
         {
@@ -274,7 +274,7 @@
           "detail": "Media локально подписывает создание объекта в incoming под блокировкой владельца. После фиксации резерва клиент получает mediaId, uploadUrl, обязательные заголовки и срок действия.",
           "source": {
             "path": "backend/services/media/src/main/kotlin/com/cookie/media/S3ObjectStorage.kt",
-            "line": 74
+            "line": 75
           }
         },
         {
@@ -289,10 +289,10 @@
         {
           "node": "object_storage",
           "label": "Загрузить один файл",
-          "detail": "Клиент отправляет PUT в бакет с точным размером, типом и условием создания без перезаписи. После успешного PUT клиент подтверждает загрузку в Media.",
+          "detail": "Клиент выполняет условный PUT с точным размером и типом. Если ответ потерялся, а повтор дал 412, вызывающий код должен подтвердить тот же mediaId. PhotoTransfers передаёт статус вызывающему коду.",
           "source": {
             "path": "backend/services/media/src/main/kotlin/com/cookie/media/S3ObjectStorage.kt",
-            "line": 84
+            "line": 85
           }
         }
       ]
@@ -311,7 +311,7 @@
           "detail": "Клиент вызывает POST /v1/media/{mediaId}/complete после успешной записи в S3.",
           "source": {
             "path": "backend/services/media/src/main/kotlin/com/cookie/media/MediaController.kt",
-            "line": 30
+            "line": 39
           }
         },
         {
@@ -329,7 +329,7 @@
           "detail": "Media читает свою запись владельца. Если обработка уже началась, повтор возвращает текущее состояние.",
           "source": {
             "path": "backend/services/media/src/main/kotlin/com/cookie/media/MediaService.kt",
-            "line": 131
+            "line": 139
           }
         },
         {
@@ -338,7 +338,7 @@
           "detail": "Пока объект в PENDING, допускается до шести проверок на резерв. HEAD выполняется вне транзакции. Объект должен существовать, иметь ожидаемые размер и тип, без дополнительного Content-Encoding.",
           "source": {
             "path": "backend/services/media/src/main/kotlin/com/cookie/media/S3ObjectStorage.kt",
-            "line": 99
+            "line": 101
           }
         },
         {
@@ -347,7 +347,7 @@
           "detail": "Media повторно проверяет владельца и срок. Только действующую запись PENDING можно перевести в PROCESSING.",
           "source": {
             "path": "backend/services/media/src/main/kotlin/com/cookie/media/MediaService.kt",
-            "line": 135
+            "line": 143
           }
         }
       ],
@@ -367,7 +367,7 @@
           "detail": "Исполнитель блокирует доступную строку PROCESSING, получает временный идентификатор попытки и записывает задание очистки на случай сбоя.",
           "source": {
             "path": "backend/services/media/src/main/kotlin/com/cookie/media/MediaWorker.kt",
-            "line": 20
+            "line": 23
           }
         },
         {
@@ -376,7 +376,7 @@
           "detail": "Сервис читает входящий объект из S3, ограничивая число байтов заявленным размером.",
           "source": {
             "path": "backend/services/media/src/main/kotlin/com/cookie/media/S3ObjectStorage.kt",
-            "line": 110
+            "line": 112
           }
         },
         {
@@ -385,7 +385,7 @@
           "detail": "После проверки формата и числа пикселей Media поворачивает снимок и создаёт два JPEG. Некорректный файл переводится в FAILED.",
           "source": {
             "path": "backend/services/media/src/main/kotlin/com/cookie/media/PhotoProcessor.kt",
-            "line": 37
+            "line": 38
           }
         },
         {
@@ -394,7 +394,7 @@
           "detail": "Media записывает снимок и миниатюру по отдельным ключам попытки. Временная ошибка допускает повтор.",
           "source": {
             "path": "backend/services/media/src/main/kotlin/com/cookie/media/MediaWorker.kt",
-            "line": 53
+            "line": 63
           }
         },
         {
@@ -403,7 +403,7 @@
           "detail": "Для действующей попытки Media устанавливает READY, фиксирует размеры и планирует удаление исходника. Результат опоздавшего исполнителя не становится доступным.",
           "source": {
             "path": "backend/services/media/src/main/kotlin/com/cookie/media/MediaWorker.kt",
-            "line": 59
+            "line": 69
           }
         }
       ],
@@ -425,7 +425,7 @@
           "detail": "Клиент вызывает GET /v1/media/{mediaId} с токеном пользователя.",
           "source": {
             "path": "backend/services/media/src/main/kotlin/com/cookie/media/MediaController.kt",
-            "line": 33
+            "line": 42
           }
         },
         {
@@ -443,16 +443,16 @@
           "detail": "Media проверяет владельца и срок хранения. Для отсутствующей, чужой или удалённой фотографии ответ одинаковый — 404.",
           "source": {
             "path": "backend/services/media/src/main/kotlin/com/cookie/media/MediaService.kt",
-            "line": 178
+            "line": 186
           }
         },
         {
           "node": "media",
           "label": "Выдать две ссылки",
-          "detail": "Только у готовой фотографии есть опубликованные версии. Media подписывает GET для них и сообщает срок действия.",
+          "detail": "При выдаче GET для READY Media удерживает блокировку строки против сборщика и сообщает более ранний срок двух подписей.",
           "source": {
             "path": "backend/services/media/src/main/kotlin/com/cookie/media/MediaService.kt",
-            "line": 183
+            "line": 196
           }
         },
         {
@@ -470,7 +470,7 @@
           "detail": "Клиент получает готовый JPEG по url или thumbnailUrl. Ссылки на исходный файл не выдаются.",
           "source": {
             "path": "backend/services/media/src/main/kotlin/com/cookie/media/S3ObjectStorage.kt",
-            "line": 90
+            "line": 92
           }
         }
       ]
@@ -507,7 +507,7 @@
           "detail": "Запрос выбирает доступные READY нужного назначения. При attach=true нужны все ID. Успешная проверка продлевает срок хранения до подтверждения через JetStream. Для чтения достаточно доступной части списка.",
           "source": {
             "path": "backend/services/media/src/main/kotlin/com/cookie/media/MediaService.kt",
-            "line": 154
+            "line": 162
           }
         },
         {
@@ -516,7 +516,7 @@
           "detail": "В ответ попадают ID и временные ссылки на снимок и миниатюру.",
           "source": {
             "path": "backend/services/media/src/main/kotlin/com/cookie/media/MediaService.kt",
-            "line": 172
+            "line": 180
           }
         },
         {
@@ -544,7 +544,7 @@
           "detail": "Владелец вызывает DELETE /v1/media/{mediaId}.",
           "source": {
             "path": "backend/services/media/src/main/kotlin/com/cookie/media/MediaController.kt",
-            "line": 36
+            "line": 45
           }
         },
         {
@@ -562,7 +562,7 @@
           "detail": "Media проверяет владельца, помечает запись как DELETED, отменяет обработку и планирует очистку S3.",
           "source": {
             "path": "backend/services/media/src/main/kotlin/com/cookie/media/MediaService.kt",
-            "line": 204
+            "line": 219
           }
         },
         {
@@ -571,7 +571,7 @@
           "detail": "После транзакции Media отвечает 204. Выданная ранее ссылка может работать до удаления файла или истечения срока.",
           "source": {
             "path": "backend/services/media/src/main/kotlin/com/cookie/media/MediaController.kt",
-            "line": 38
+            "line": 47
           }
         }
       ],
@@ -600,7 +600,7 @@
           "detail": "Подписка media-v1 получает событие через COOKIE_EVENTS. Она же принимает запросы на удаление аккаунтов.",
           "source": {
             "path": "backend/services/media/src/main/kotlin/com/cookie/media/MediaMessaging.kt",
-            "line": 99
+            "line": 111
           }
         },
         {
@@ -609,7 +609,7 @@
           "detail": "Media сверяет отправителя Nutrition, тип агрегата media_attachment, назначение и список из 1–250 уникальных ID.",
           "source": {
             "path": "backend/services/media/src/main/kotlin/com/cookie/media/MediaMessaging.kt",
-            "line": 52
+            "line": 56
           }
         },
         {
@@ -618,16 +618,16 @@
           "detail": "Под блокировкой владельца Media фиксирует event_id в inbox и снимает срок у подходящих фотографий READY. Позднее событие не восстанавливает удалённые записи.",
           "source": {
             "path": "backend/services/media/src/main/kotlin/com/cookie/media/MediaMessaging.kt",
-            "line": 69
+            "line": 73
           }
         },
         {
           "node": "nats",
           "label": "Подтвердить доставку",
-          "detail": "После фиксации транзакции Media подтверждает сообщение. Повторная доставка безопасна.",
+          "detail": "После фиксации транзакции Media подтверждает сообщение. Повторный event_id учитывается отдельно и не меняет фото.",
           "source": {
             "path": "backend/services/media/src/main/kotlin/com/cookie/media/MediaMessaging.kt",
-            "line": 126
+            "line": 151
           }
         }
       ]
@@ -653,7 +653,7 @@
           "detail": "Постоянная подписка Media получает события удаления аккаунтов из COOKIE_EVENTS.",
           "source": {
             "path": "backend/services/media/src/main/kotlin/com/cookie/media/MediaMessaging.kt",
-            "line": 122
+            "line": 146
           }
         },
         {
@@ -662,7 +662,7 @@
           "detail": "Media сверяет тему, тип, версию, отправителя, идентификаторы и время. Некорректное сообщение попадает в карантин без содержимого.",
           "source": {
             "path": "backend/services/media/src/main/kotlin/com/cookie/media/MediaMessaging.kt",
-            "line": 29
+            "line": 33
           }
         },
         {
@@ -671,7 +671,7 @@
           "detail": "Под блокировкой владельца сервис исключает повтор по event_id, сохраняет запрет новых операций и планирует удаление всех фотографий.",
           "source": {
             "path": "backend/services/media/src/main/kotlin/com/cookie/media/MediaMessaging.kt",
-            "line": 81
+            "line": 86
           }
         },
         {
@@ -680,7 +680,7 @@
           "detail": "Подтверждение следует за успешной транзакцией. Для очистки S3 достаточно сохранённых в БД заданий.",
           "source": {
             "path": "backend/services/media/src/main/kotlin/com/cookie/media/MediaMessaging.kt",
-            "line": 126
+            "line": 151
           }
         }
       ],
@@ -700,7 +700,7 @@
           "detail": "Периодическая проверка закрывает просроченные загрузки и фотографии без привязки. Обычное удаление сохраняет запись попытки как минимум на период действия суточной квоты.",
           "source": {
             "path": "backend/services/media/src/main/kotlin/com/cookie/media/MediaWorker.kt",
-            "line": 105
+            "line": 124
           }
         },
         {
@@ -709,16 +709,16 @@
           "detail": "Исполнитель переносит срок следующей попытки. Если обработка прервётся, задание снова станет доступно.",
           "source": {
             "path": "backend/services/media/src/main/kotlin/com/cookie/media/MediaWorker.kt",
-            "line": 125
+            "line": 144
           }
         },
         {
           "node": "object_storage",
           "label": "Удалить объекты",
-          "detail": "Для входящих файлов и готовых версий выполняются повторяемые DELETE. Ошибка сохраняет задание на следующий проход.",
+          "detail": "Media пробует удалить обе копии, даже если первая операция завершилась ошибкой. Поколение и резерв сохраняются до успешной очистки обеих копий.",
           "source": {
             "path": "backend/services/media/src/main/kotlin/com/cookie/media/S3ObjectStorage.kt",
-            "line": 136
+            "line": 138
           }
         },
         {
@@ -727,16 +727,16 @@
           "detail": "После удаления файлов сервис обновляет признаки очистки и освобождает резерв. Для сверки он сохраняет ID удалённых версий.",
           "source": {
             "path": "backend/services/media/src/main/kotlin/com/cookie/media/MediaWorker.kt",
-            "line": 155
+            "line": 176
           }
         },
         {
           "node": "object_storage",
           "label": "Проверить поздние записи",
-          "detail": "Периодически Media читает страницу ключей ready/ и отбирает объекты старше часа. Для incoming/ нужно отдельно настроить правило жизненного цикла бакета.",
+          "detail": "ListObjectsV2 возвращает до 100 ключей ready/. Даже пустая после фильтрации страница продвигает курсор в PostgreSQL. Неверный токен запускает новый проход.",
           "source": {
             "path": "backend/services/media/src/main/kotlin/com/cookie/media/S3ObjectStorage.kt",
-            "line": 141
+            "line": 143
           }
         },
         {
@@ -745,7 +745,7 @@
           "detail": "Media выбирает только те идентификаторы версий, которые БД уже пометила как удалённые.",
           "source": {
             "path": "backend/services/media/src/main/kotlin/com/cookie/media/MediaWorker.kt",
-            "line": 176
+            "line": 207
           }
         },
         {
@@ -754,7 +754,7 @@
           "detail": "Повторный DELETE убирает файлы, запись которых завершилась уже после первой очистки.",
           "source": {
             "path": "backend/services/media/src/main/kotlin/com/cookie/media/MediaWorker.kt",
-            "line": 178
+            "line": 209
           }
         }
       ]
@@ -816,19 +816,19 @@
         {
           "node": "nats",
           "label": "Проверить подписку",
-          "detail": "Media сверяет набор фильтров подписки media-v1 для удаления аккаунта и подтверждения вложений.",
+          "detail": "Media проверяет оба фильтра media-v1, режим pull, явный ACK, чтение с начала и неограниченную повторную доставку.",
           "source": {
             "path": "backend/services/media/src/main/kotlin/com/cookie/media/MediaMessaging.kt",
-            "line": 140
+            "line": 139
           }
         },
         {
           "node": "media_db",
-          "label": "Прочитать таблицу",
-          "detail": "Запрос к media_objects проверяет подключение и доступ к таблице даже в пустой БД.",
+          "label": "Проверить схему и права",
+          "detail": "Media проверяет наличие строки ready_scan, право обновления курсора, чтения media_objects и вставки типа события в inbox. До V002 отвечает 503.",
           "source": {
             "path": "backend/services/media/src/main/kotlin/com/cookie/media/RuntimeController.kt",
-            "line": 19
+            "line": 21
           }
         },
         {
@@ -837,7 +837,7 @@
           "detail": "Все проверки должны пройти. Доступ к бакету проверяется отдельно.",
           "source": {
             "path": "backend/services/media/src/main/kotlin/com/cookie/media/RuntimeController.kt",
-            "line": 21
+            "line": 27
           }
         }
       ]

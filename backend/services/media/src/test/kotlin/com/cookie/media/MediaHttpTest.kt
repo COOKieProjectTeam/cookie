@@ -25,6 +25,8 @@ import com.sun.net.httpserver.HttpServer
 import io.ktor.client.engine.cio.CIO
 import io.ktor.util.reflect.typeInfo
 import io.nats.client.Nats
+import io.nats.client.api.ConsumerConfiguration
+import io.micrometer.core.instrument.MeterRegistry
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -68,6 +70,9 @@ import javax.imageio.ImageIO
 class MediaHttpTest {
     @LocalServerPort private var port: Int = 0
     @Autowired private lateinit var mapper: ObjectMapper
+    @Autowired private lateinit var metrics: MeterRegistry
+    @Autowired private lateinit var auth: MediaAuth
+    @Autowired private lateinit var messaging: MediaMessaging
 
     private val origin: URI get() = URI.create("http://127.0.0.1:$port")
     private val image = ByteArrayOutputStream().use { out ->
@@ -103,6 +108,79 @@ class MediaHttpTest {
         assertError(response, 413, "PAYLOAD_TOO_LARGE")
         assertEquals(supplied, response.headers().firstValue("X-Request-Id").orElseThrow())
         assertError(send("POST", RESOLVE, workload(), " ".repeat(16385), delegated = token), 413, "PAYLOAD_TOO_LARGE")
+    }
+
+    @Test fun rejectsAbbreviatedPathIdentifiers() {
+        val token = access(id())
+        val path = "/v1/media/1-2-3-4-5"
+        assertError(send("GET", path, token), 400, "INVALID_INPUT")
+        assertError(send("DELETE", path, token), 400, "INVALID_INPUT")
+        assertError(send("POST", "$path/complete", token), 400, "INVALID_INPUT")
+    }
+
+    @Test fun resolveOnlyAcceptsCanonicalDistinctUuidBatches() {
+        val token = access(id())
+        val one = id()
+        fun resolve(ids: List<String>) = send("POST", RESOLVE, workload(), mapper.writeValueAsString(mapOf(
+            "mediaIds" to ids, "purpose" to "DISH_PHOTO", "attach" to false,
+        )), delegated = token)
+        val valid = List(100) { id().toString().uppercase() }
+        assertEquals(200, resolve(valid).statusCode())
+        for (invalid in listOf(valid + one.toString(), listOf(one.toString(), one.toString().uppercase()),
+            listOf("AAAAAAAAAAAAAAAAAAAAAA=="), listOf("AAAAAAAAAAAAAAAAAAAAAA"))) {
+            assertError(resolve(invalid), 400, "INVALID_INPUT")
+        }
+    }
+
+    @Test fun readinessRequiresMigrationAndUpgradePreservesReceiptsAndRuntimeRestrictions() {
+        awaitReady()
+        val old = MediaTestStack.start("1")
+        val runtime = org.springframework.jdbc.core.JdbcTemplate(
+            org.springframework.jdbc.datasource.DriverManagerDataSource(old.url, "media_app", "media-test-app"))
+        val probe = RuntimeController(runtime, auth, messaging)
+        val event = id()
+        runtime.update("INSERT INTO inbox_events(event_id) VALUES (?)", event)
+        runtime.update("""
+            INSERT INTO media_objects(id,owner_id,request_key,purpose,input_type,input_size,status,
+                put_until,expire_at,output_reservation)
+            VALUES (?,?,?,'DISH_PHOTO','image/png',42,'PENDING',now()+interval '5 minutes',
+                now()+interval '20 minutes',2097152)
+        """, id(), id(), id())
+        assertEquals(503, probe.getReadiness().statusCode.value())
+        val flyway = org.flywaydb.core.Flyway.configure().dataSource(requireNotNull(old.owner.dataSource)).load()
+        assertEquals(1, flyway.migrate().migrationsExecuted)
+        assertEquals(0, flyway.migrate().migrationsExecuted)
+        old.owner.execute("SELECT media_apply_runtime_grants()")
+        assertEquals(200, probe.getReadiness().statusCode.value())
+        assertEquals(1, runtime.queryForObject("SELECT count(*) FROM media_objects WHERE status='PENDING'", Int::class.java))
+        assertEquals(1, runtime.queryForObject("SELECT count(*) FROM inbox_events WHERE event_id=? AND event_type IS NULL",
+            Int::class.java, event))
+        runtime.update("INSERT INTO inbox_events(event_id) VALUES (?)", id())
+        assertEquals(1, runtime.update("UPDATE ready_scan SET continuation_token='next'"))
+        for (sql in listOf("DELETE FROM ready_scan", "DELETE FROM retired_generations", "DELETE FROM inbox_events",
+            "UPDATE inbox_events SET event_type=NULL", "SELECT * FROM flyway_schema_history",
+            "SELECT media_apply_runtime_grants()", "UPDATE media_objects SET owner_id=gen_random_uuid()")) {
+            org.junit.jupiter.api.Assertions.assertThrows(org.springframework.dao.DataAccessException::class.java) {
+                runtime.execute(sql)
+            }
+        }
+    }
+
+    @Test fun readinessRejectsDeliveryWithoutRetries() {
+        awaitReady()
+        Nats.connect(stack.natsUrl).use { connection ->
+            val management = connection.jetStreamManagement()
+            val stream = MediaMessaging.STREAM
+            val original = management.getConsumerInfo(stream, MediaMessaging.DURABLE).consumerConfiguration
+            try {
+                management.addOrUpdateConsumer(stream, ConsumerConfiguration.builder(original).maxDeliver(1).build())
+                assertEquals(503, send("GET", "/readyz").statusCode())
+                assertEquals(200, send("GET", "/healthz").statusCode())
+            } finally {
+                management.addOrUpdateConsumer(stream, original)
+            }
+        }
+        awaitReady()
     }
 
     @Test fun `spent verification attempts do not advertise a time to retry`() {
@@ -279,7 +357,8 @@ class MediaHttpTest {
             val request = MediaUploadRequest(
                 MediaUploadRequest.ContentType.IMAGE_SLASH_PNG, MediaUploadRequest.Purpose.DISH_PHOTO, image.size.toLong(),
             )
-            val upload = api.createMediaUpload(UUID.randomUUID().toString(), request)
+            val uploadKey = UUID.randomUUID()
+            val upload = api.createMediaUpload(uploadKey.toString(), request)
             assertEquals(201, upload.status)
             val permission = upload.body()
             PhotoTransfers(s3.endpoint.toString(), allowLoopbackHttp = true).use { transfers ->
@@ -295,6 +374,12 @@ class MediaHttpTest {
                     assertFalse(error.toString().contains("X-Amz-"))
                 }
                 transfers.upload(permission, image)
+                // Simulate losing the first response. The conditional retry must not replace the bytes.
+                val replay = api.createMediaUpload(uploadKey.toString(), request).body()
+                assertEquals(permission.mediaId, replay.mediaId)
+                val conflict = runCatching { transfers.upload(replay, image.reversedArray()) }.exceptionOrNull()
+                assertEquals(412, (conflict as PhotoTransferException).httpStatus)
+                assertFalse(conflict.stackTraceToString().contains("X-Amz-"))
                 val completed = api.completeMediaUpload(permission.mediaId)
                 assertEquals(200, completed.status)
                 var photo = completed.body()
@@ -418,6 +503,9 @@ class MediaHttpTest {
     @Test
     fun `JetStream deletion blocks stale JWT access and reservations after redelivery`() {
         awaitReady()
+        fun count(name: String) = metrics.find("cookie.media.inbox.$name").counter()?.count() ?: 0.0
+        val duplicates = count("duplicate")
+        val processed = count("processed")
         val user = id()
         val token = access(user)
         val mediaId = reserve(token, UUID.randomUUID()).path("mediaId").stringValue()
@@ -437,6 +525,8 @@ class MediaHttpTest {
         assertTrue(send("GET", "/v1/media/$mediaId", token).statusCode() in setOf(403, 404))
         assertEquals(403, send("POST", UPLOADS, token, body, UUID.randomUUID()).statusCode())
         assertEquals(1, stack.owner.queryForObject("SELECT count(*) FROM inbox_events WHERE event_id=?", Int::class.java, eventId))
+        await().atMost(Duration.ofSeconds(5)).until { count("duplicate") == duplicates + 1 }
+        assertEquals(processed + 1, count("processed"))
     }
 
     private fun awaitReady() = await().atMost(TIMEOUT).until { send("GET", "/readyz").statusCode() == 200 }

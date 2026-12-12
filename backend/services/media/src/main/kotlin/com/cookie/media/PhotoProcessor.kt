@@ -14,6 +14,7 @@ import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.zip.CRC32
 import javax.imageio.ImageIO
 import javax.imageio.stream.MemoryCacheImageInputStream
 import javax.imageio.stream.MemoryCacheImageOutputStream
@@ -55,26 +56,35 @@ class PhotoProcessor(
             val reader = ImageIO.getImageReaders(input).asSequence().firstOrNull() ?: throw InvalidPhoto()
             try {
                 require(reader.formatName.equals(type.substringAfter('/'), ignoreCase = true))
-                val orientation = orientation(bytes, type)
+                var damaged = false
+                reader.addIIOReadWarningListener { _, _ -> damaged = true }
                 reader.setInput(input, false, true)
                 val width = reader.getWidth(0)
                 val height = reader.getHeight(0)
                 require(width in 1..32768 && height in 1..32768 && width.toLong() * height <= maxPixels)
+                if (type == "image/jpeg") require(reader.getNumImages(true) == 1)
+                val orientation = orientation(bytes, type, width, height)
                 val sample = max(1, max(width, height) / 1280)
                 val params = reader.defaultReadParam.apply { setSourceSubsampling(sample, sample, 0, 0) }
-                return reader.read(0, params) to orientation
+                val image = reader.read(0, params)
+                // ImageIO can synthesize missing scan data and return a partially grey image.
+                if (damaged) {
+                    image.flush()
+                    throw InvalidPhoto()
+                }
+                return image to orientation
             } finally {
                 reader.dispose()
             }
         }
     }
 
-    private fun orientation(bytes: ByteArray, type: String): Int {
+    private fun orientation(bytes: ByteArray, type: String, width: Int, height: Int): Int {
         val metadata = if (type == "image/jpeg") {
             JpegMetadataReader.readMetadata(bytes.inputStream(), listOf(ExifReader()))
         } else {
             // Read only the bounded EXIF chunk. Avoid expanding unrelated compressed PNG text and ICC data.
-            val payload = exifChunk(bytes, type == "image/png") ?: return 1
+            val payload = exifChunk(bytes, type == "image/png", width, height) ?: return 1
             val skip = if (ExifReader.startsWithJpegExifPreamble(payload)) ExifReader.JPEG_SEGMENT_PREAMBLE.length else 0
             Metadata().also { ExifReader().extract(ByteArrayReader(payload, skip), it) }
         }
@@ -82,10 +92,13 @@ class PhotoProcessor(
             ?.getInteger(ExifIFD0Directory.TAG_ORIENTATION) ?: 1
     }
 
-    private fun exifChunk(bytes: ByteArray, png: Boolean): ByteArray? {
+    private fun exifChunk(bytes: ByteArray, png: Boolean, width: Int, height: Int): ByteArray? {
         val chunks = ByteBuffer.wrap(bytes).order(if (png) ByteOrder.BIG_ENDIAN else ByteOrder.LITTLE_ENDIAN)
+        if (!png) require(chunks.getInt(4) == bytes.size - 8)
         chunks.position(if (png) 8 else 12)
         var exif: ByteArray? = null
+        val crc = CRC32()
+        var frameSeen = false
         while (chunks.hasRemaining()) {
             val length = if (png) chunks.int else chunks.getInt(chunks.position() + 4)
             val name = String(bytes, chunks.position(), 4, Charsets.US_ASCII)
@@ -93,6 +106,32 @@ class PhotoProcessor(
             val trailer = if (png) 4 else length and 1
             require(length in 0..(chunks.remaining() - trailer))
             require(name != "ANIM" && name != "ANMF" && name != "acTL")
+            val start = chunks.position()
+            if (png) {
+                crc.reset()
+                crc.update(bytes, start - 4, length + 4)
+                require(crc.value.toInt() == chunks.getInt(start + length))
+                if (name == "IEND") {
+                    require(length == 0 && chunks.remaining() == 4)
+                    return exif
+                }
+            } else if (name == "VP8L" || name == "VP8 ") {
+                // Extended WebP's canvas alone is not proof of the encoded frame size.
+                require(!frameSeen)
+                frameSeen = true
+                if (name == "VP8L") {
+                    require(length >= 5 && bytes[start].toInt() == 0x2f)
+                    val dimensions = chunks.getInt(start + 1)
+                    require((dimensions and 0x3fff) + 1 == width && ((dimensions ushr 14) and 0x3fff) + 1 == height)
+                } else {
+                    // A standalone VP8 image must be a key frame with the fixed start code.
+                    require(length >= 10 && (bytes[start].toInt() and 1) == 0)
+                    require(bytes[start + 3] == 0x9d.toByte() && bytes[start + 4] == 1.toByte() &&
+                        bytes[start + 5] == 0x2a.toByte())
+                    require((chunks.getShort(start + 6).toInt() and 0x3fff) == width)
+                    require((chunks.getShort(start + 8).toInt() and 0x3fff) == height)
+                }
+            }
             if (name == (if (png) "eXIf" else "EXIF")) {
                 require(exif == null && length <= 262144)
                 exif = ByteArray(length).also { chunks.get(it) }
@@ -101,6 +140,7 @@ class PhotoProcessor(
             }
             chunks.position(chunks.position() + trailer)
         }
+        require(!png && frameSeen)
         return exif
     }
 
