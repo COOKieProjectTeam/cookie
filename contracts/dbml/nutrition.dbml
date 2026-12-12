@@ -13,6 +13,7 @@ Table meals {
   document jsonb [note: 'NULL is a retained idempotency tombstone; live owned snapshot otherwise']
   indexes {
     (user_id, client_generated_id) [unique]
+    (user_id, id) [unique]
     (user_id, local_date)
   }
 }
@@ -70,3 +71,88 @@ Table rejected_events {
   reason varchar(64) [not null]
   rejected_at timestamptz [not null]
 }
+
+// Nutrition V002 Progress evidence and V003 confirmation receipts.
+Table progress_source_accounts {
+  user_id uuid [pk]
+  latest_seq bigint [not null]
+  captured_seq bigint [not null]
+  observed_at timestamptz
+  admission_boundary timestamptz
+  fenced_through timestamptz
+  evidence_fault boolean [not null]
+}
+
+Table progress_commit_markers {
+  marker_id uuid [pk]
+  user_id uuid [not null, ref: > progress_source_accounts.user_id]
+  source_seq bigint
+  boundary timestamptz
+  expected_seq bigint
+  indexes {
+    (user_id, source_seq) [unique]
+    (user_id, boundary) [unique]
+  }
+}
+
+Table progress_source_facts {
+  user_id uuid [not null, ref: > progress_source_accounts.user_id]
+  source_seq bigint [not null]
+  event_id uuid [not null, unique]
+  envelope jsonb [not null]
+  indexes {
+    (user_id, source_seq) [pk]
+  }
+}
+
+Table progress_source_commits {
+  user_id uuid [not null, ref: > progress_source_accounts.user_id]
+  first_seq bigint [not null]
+  last_seq bigint [not null]
+  committed_at timestamptz [not null]
+  end_lsn pg_lsn [not null, unique]
+  indexes {
+    (user_id, first_seq) [pk]
+  }
+}
+
+Table progress_source_faults {
+  user_id uuid [not null, ref: > progress_source_accounts.user_id]
+  end_lsn pg_lsn [not null, unique]
+  committed_at timestamptz [not null]
+  marker_ids uuid[] [not null]
+  indexes {
+    (user_id, end_lsn) [pk]
+  }
+}
+
+Table progress_source_cuts {
+  user_id uuid [not null, ref: > progress_source_accounts.user_id]
+  boundary timestamptz [not null]
+  before_seq bigint [not null]
+  through_seq bigint [not null]
+  end_lsn pg_lsn [not null]
+  indexes {
+    (user_id, boundary) [pk]
+  }
+}
+
+Table progress_wal_cursor {
+  singleton boolean [pk]
+  end_lsn pg_lsn [not null]
+}
+
+Table meal_dish_confirmations {
+  user_id uuid [not null]
+  meal_id uuid [not null]
+  client_generated_id uuid [not null]
+  request_hash varchar(64) [not null]
+  dish_id uuid [not null]
+  created_at timestamptz [not null]
+  indexes {
+    (user_id,meal_id,client_generated_id) [pk]
+    (user_id,meal_id,dish_id) [unique]
+  }
+}
+
+Ref: meal_dish_confirmations.(user_id, meal_id) > meals.(user_id, id)

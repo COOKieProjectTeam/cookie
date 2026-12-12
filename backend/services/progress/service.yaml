@@ -63,6 +63,7 @@ ci: {
     "contracts/openapi/generation.yaml"
   ],
   "test_inputs": [
+    "backend/tools/process-fixtures/**",
     "backend/platform/starter-testing/**",
     "backend/contracts/health-assessment/**",
     "backend/services/nutrition/**",

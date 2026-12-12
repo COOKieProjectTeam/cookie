@@ -122,3 +122,5 @@ also select Nutrition. The integration task fingerprints the Notification JAR
 and runtime-grants script, so dependency changes invalidate cached test results.
 `CI required` incorporates its selected result. This registration does not
 modify GitHub branch-protection settings.
+
+Food Catalog runs unit, integration, bootJar and Docker build checks. Its descriptor enables no production image.

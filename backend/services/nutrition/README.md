@@ -89,12 +89,16 @@ or update/delete account tombstones. The `dev` profile permits automatic
 migration and local stream/consumer provisioning; it is not a production profile.
 
 Provision stream `COOKIE_EVENTS` with `cookie.events.>` and durable consumer
-`nutrition-account-deletion-v1`, filter
-`cookie.events.account.deletion.requested.v1`, explicit ACK, 30-second ACK wait,
+`nutrition-account-deletion-v1`, filters
+`cookie.events.account.deletion.requested.v1`, `cookie.events.progress.nutrition_cut.requested.v1`,
+`cookie.events.progress.nutrition_replay.requested.v1`, explicit ACK, 30-second ACK wait,
 and max 20 unacknowledged messages. Production runtime must only publish
-the five exact subjects `cookie.events.nutrition.meal.created.v1`,
+the eight exact subjects `cookie.events.nutrition.meal.created.v1`,
 `cookie.events.nutrition.meal.updated.v1`, `cookie.events.nutrition.meal.deleted.v1`,
-`cookie.events.nutrition.day.changed.v3`, and `cookie.events.nutrition.water.changed.v1`;
+`cookie.events.nutrition.day.changed.v3`, `cookie.events.nutrition.water.changed.v1`,
+`cookie.events.nutrition.progress_commit.recorded.v1`,
+`cookie.events.nutrition.progress_cut.confirmed.v1` and
+`cookie.events.nutrition.progress_fact.replayed.v1`;
 use its `_INBOX.cookie.nutrition.>` replies,
 pull/ACK its own consumer, and bind/read consumer information. It does not need
 stream administration or arbitrary stream-message retrieval. Operator replay
@@ -161,3 +165,15 @@ Nutrition cut and replay subjects in `service.yaml`. Publish grants come from
 the descriptor, including the three Nutrition evidence/replay subjects.
 Keep the slot and database position together in recovery. Creating a slot
 after writes or replacing an invalidated slot cannot prove completeness.
+
+По ADR 0018 недавние возвращают последнюю живую позицию по точному eatenAt,
+при равенстве по mealId, внутри приёма с конца обеих коллекций. OFF объединяется
+по коду независимо от названия. Количество, мера, КБЖУ порции и база берутся
+из дневника. Чтение всех живых документов владельца требует контроля задержки.
+Breaking change в addDishToMeal. Клиент хранит UUIDv4 и команду до результата.
+Ключ действует в рамках владельца и приёма до удаления аккаунта. При создании
+группы 201, при повторе 200 с текущей группой, при расхождении или удалении
+результата 409. Нормализация чисел сохраняет порядок позиций. Повтор не меняет
+версии, события или факты Progress. Для createMeal вложенный DishInput без ключа.
+Сначала применить V003 и grants. Обновить клиент и сервер вместе. Откат
+закрывает POST до восстановления совместимой версии с сохранённой V003.

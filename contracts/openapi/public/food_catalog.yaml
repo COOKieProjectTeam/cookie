@@ -1,0 +1,355 @@
+openapi: 3.0.3
+info:
+  title: Food Catalog
+  version: 1.0.0
+servers:
+- url: /v1
+tags:
+- name: food
+paths:
+  /foods/barcodes/{barcode}:
+    get:
+      tags:
+      - food
+      operationId: getFoodByBarcode
+      summary: Карточка Open Food Facts
+      security:
+      - accessToken: []
+      parameters:
+      - name: barcode
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9]{1,32}$
+      responses:
+        '200':
+          description: Карточка Open Food Facts
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CatalogProduct'
+        '400':
+          $ref: '#/components/responses/Catalog400'
+        '401':
+          $ref: '#/components/responses/Catalog401'
+        '403':
+          $ref: '#/components/responses/Catalog403'
+        '404':
+          $ref: '#/components/responses/Catalog404'
+        '422':
+          $ref: '#/components/responses/Catalog422'
+        '429':
+          $ref: '#/components/responses/Catalog429'
+        '503':
+          $ref: '#/components/responses/Catalog503'
+  /foods/search:
+    get:
+      tags:
+      - food
+      operationId: searchFoods
+      summary: До 20 из первой сотни кандидатов OFF
+      security:
+      - accessToken: []
+      parameters:
+      - name: q
+        in: query
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 120
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 512
+      responses:
+        '200':
+          description: До 20 из первой сотни кандидатов OFF
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CatalogSearchPage'
+        '400':
+          $ref: '#/components/responses/Catalog400'
+        '401':
+          $ref: '#/components/responses/Catalog401'
+        '403':
+          $ref: '#/components/responses/Catalog403'
+        '410':
+          $ref: '#/components/responses/Catalog410'
+        '429':
+          $ref: '#/components/responses/Catalog429'
+        '503':
+          $ref: '#/components/responses/Catalog503'
+components:
+  securitySchemes:
+    accessToken:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: 'Identity access JWT: ES256, typ=at+jwt, expected issuer and audience, and mandatory valid sub,
+        sid, jti, iat and exp claims.'
+  responses:
+    Catalog400:
+      description: INVALID_INPUT or INVALID_CURSOR
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/CatalogError'
+    Catalog401:
+      description: INVALID_ACCESS_TOKEN
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/CatalogError'
+    Catalog403:
+      description: ACCOUNT_DELETED
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/CatalogError'
+    Catalog404:
+      description: FOOD_NOT_FOUND
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/CatalogError'
+    Catalog422:
+      description: FOOD_NOT_USABLE
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/CatalogError'
+    Catalog429:
+      description: RATE_LIMITED
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/CatalogError'
+      headers:
+        Retry-After:
+          schema:
+            type: integer
+    Catalog503:
+      description: SOURCE_UNAVAILABLE or AUTHENTICATION_UNAVAILABLE
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/CatalogError'
+    Catalog410:
+      description: SEARCH_SNAPSHOT_EXPIRED
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/CatalogError'
+  schemas:
+    CatalogProduct:
+      type: object
+      required:
+      - source
+      - name
+      - baseUnit
+      - nutritionPer100
+      - displayQuantity
+      - displayNutrition
+      - measures
+      - fallbackCategory
+      - attribution
+      properties:
+        source:
+          $ref: '#/components/schemas/CatalogSource'
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        brand:
+          type: string
+          minLength: 1
+          maxLength: 200
+        baseUnit:
+          type: string
+          enum:
+          - G
+          - ML
+        nutritionPer100:
+          $ref: '#/components/schemas/CatalogNutritionPer100'
+        displayQuantity:
+          $ref: '#/components/schemas/CatalogDisplayQuantity'
+        displayNutrition:
+          $ref: '#/components/schemas/CatalogDisplayNutrition'
+        measures:
+          type: array
+          items:
+            $ref: '#/components/schemas/CatalogMeasure'
+        image:
+          $ref: '#/components/schemas/CatalogImage'
+        fallbackCategory:
+          type: string
+        attribution:
+          $ref: '#/components/schemas/CatalogAttribution'
+    CatalogSource:
+      type: object
+      required:
+      - type
+      - barcode
+      properties:
+        type:
+          type: string
+          enum:
+          - OPEN_FOOD_FACTS
+        barcode:
+          type: string
+          pattern: ^[0-9]{1,32}$
+    CatalogNutritionPer100:
+      type: object
+      required:
+      - calories
+      properties:
+        calories:
+          type: string
+          pattern: ^(0|[1-9][0-9]*)(\.[0-9]{1,6})?$
+        proteinG:
+          type: string
+          pattern: ^(0|[1-9][0-9]*)(\.[0-9]{1,6})?$
+          nullable: true
+        fatG:
+          type: string
+          pattern: ^(0|[1-9][0-9]*)(\.[0-9]{1,6})?$
+          nullable: true
+        carbsG:
+          type: string
+          pattern: ^(0|[1-9][0-9]*)(\.[0-9]{1,6})?$
+          nullable: true
+        fiberG:
+          type: string
+          pattern: ^(0|[1-9][0-9]*)(\.[0-9]{1,6})?$
+          nullable: true
+        totalCarbohydrateG:
+          type: string
+          pattern: ^(0|[1-9][0-9]*)(\.[0-9]{1,6})?$
+          nullable: true
+    CatalogDisplayNutrition:
+      type: object
+      required:
+      - calories
+      properties:
+        calories:
+          type: string
+          pattern: ^(0|[1-9][0-9]*)(\.[0-9]{1,6})?$
+        proteinG:
+          type: string
+          pattern: ^(0|[1-9][0-9]*)(\.[0-9]{1,6})?$
+          nullable: true
+        fatG:
+          type: string
+          pattern: ^(0|[1-9][0-9]*)(\.[0-9]{1,6})?$
+          nullable: true
+        carbsG:
+          type: string
+          pattern: ^(0|[1-9][0-9]*)(\.[0-9]{1,6})?$
+          nullable: true
+        fiberG:
+          type: string
+          pattern: ^(0|[1-9][0-9]*)(\.[0-9]{1,6})?$
+          nullable: true
+    CatalogMeasure:
+      type: object
+      required:
+      - kind
+      - name
+      - baseAmount
+      properties:
+        kind:
+          type: string
+          enum:
+          - SERVING
+          - PACKAGE
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        baseAmount:
+          type: string
+          pattern: ^(0|[1-9][0-9]*)(\.[0-9]{1,6})?$
+    CatalogDisplayQuantity:
+      type: object
+      required:
+      - value
+      - unit
+      properties:
+        value:
+          type: string
+          pattern: ^(0|[1-9][0-9]*)(\.[0-9]{1,6})?$
+        unit:
+          type: string
+          enum:
+          - G
+          - ML
+    CatalogImage:
+      type: object
+      required:
+      - url
+      - license
+      - licenseUrl
+      properties:
+        url:
+          type: string
+          format: uri
+        license:
+          type: string
+        licenseUrl:
+          type: string
+          format: uri
+        author:
+          type: string
+    CatalogAttribution:
+      type: object
+      required:
+      - provider
+      - productUrl
+      - databaseLicense
+      - databaseLicenseUrl
+      - dataLicense
+      - dataLicenseUrl
+      properties:
+        provider:
+          type: string
+        productUrl:
+          type: string
+          format: uri
+        databaseLicense:
+          type: string
+        databaseLicenseUrl:
+          type: string
+          format: uri
+        dataLicense:
+          type: string
+        dataLicenseUrl:
+          type: string
+          format: uri
+    CatalogError:
+      type: object
+      required:
+      - code
+      properties:
+        code:
+          type: string
+    CatalogSearchPage:
+      type: object
+      required:
+      - items
+      - partial
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CatalogProduct'
+          maxItems: 20
+        partial:
+          type: boolean
+        nextCursor:
+          type: string
+          nullable: true

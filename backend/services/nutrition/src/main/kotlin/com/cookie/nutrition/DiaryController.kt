@@ -32,7 +32,7 @@ class DiaryController(private val service: NutritionService, private val request
         return node
     }
 
-    override fun addDishToMeal(mealId: java.util.UUID, dishInput: DishInput): ResponseEntity<Dish> {
+    override fun addDishToMeal(mealId: java.util.UUID, addDishToMealInput: AddDishToMealInput): ResponseEntity<Dish> {
         val result = execute("addDishToMeal", mapOf("mealId" to mealId), request.getAttribute("nutrition.body") as JsonNode)
         return ResponseEntity.status(result.status).body(mapper.treeToValue(publicBody(result.body), Dish::class.java))
     }

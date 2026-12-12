@@ -14,6 +14,12 @@ SPEC.loader.exec_module(scope)
 
 
 class ServiceScopeTest(unittest.TestCase):
+    def test_catalog_runtime_and_contract(self):
+        services = scope.load_services(Path(__file__).resolve().parents[2])
+        for path in ["contracts/openapi/public/food_catalog.yaml", "deploy/docker/food-catalog.compose.yaml",
+                     "backend/platform/starter-web/src/main/kotlin/Verifier.kt"]:
+            self.assertIn("food_catalog", scope.select(services, [path]))
+
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
@@ -84,7 +90,7 @@ class ServiceScopeTest(unittest.TestCase):
     def test_assessment_protocol_selects_both_consumers_and_progress_acceptance(self):
         services = scope.load_services(scope.ROOT)
         selected = scope.select(services, ["backend/contracts/health-assessment/src/main/kotlin/Changed.kt"])
-        self.assertEqual({"health", "user", "progress"}, selected)
+        self.assertEqual({"health", "user", "progress", "food_catalog"}, selected)
 
     def test_omitted_gradle_dependency_fails_instead_of_silently_skipping_consumer(self):
         self.descriptor.with_name("build.gradle.kts").write_text(

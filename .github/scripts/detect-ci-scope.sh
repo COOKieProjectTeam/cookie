@@ -134,7 +134,7 @@ while IFS= read -r -d '' path; do
   ((ci_path_count += 1))
 
   case "$path" in
-    .github/workflows/* | .github/actions/* | .github/scripts/*)
+    .gitattributes | .github/workflows/* | .github/actions/* | .github/scripts/*)
       # CI implementation changes exercise every gate so a broken selector cannot
       # silently turn required checks into no-ops.
       enable_all_checks
@@ -301,6 +301,9 @@ while IFS= read -r -d '' path; do
       ;;
     backend/tools/notification-sink/*)
       notification_sink=true
+      ;;
+    backend/tools/process-fixtures/*)
+      # Both process suites declare the shared fixture in descriptor test_inputs.
       ;;
     backend/tools/*/*)
       unmapped_component=true

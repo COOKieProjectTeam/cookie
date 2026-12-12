@@ -1,5 +1,6 @@
 %% food-catalog service schema — derived from food-catalog.dbml
 %% Cross-service references are intentionally omitted.
+%% Both custom tables are roadmap only. See ADR 0018.
 erDiagram
   CustomFoods {
     uuid id PK
@@ -27,3 +28,22 @@ erDiagram
   }
 
   CustomFoods ||--|| CustomFoodServing : "food_id"
+
+  CatalogInbox {
+    text consumer_name PK
+    uuid event_id PK
+    text event_type
+    timestamptz processed_at
+  }
+  CatalogTombstones {
+    uuid user_id PK
+    uuid deletion_request_id
+    timestamptz deleted_at
+  }
+  CatalogQuarantine {
+    varchar subject PK
+    bigint stream_sequence PK
+    varchar message_hash PK
+    text reason
+    timestamptz recorded_at
+  }

@@ -36,3 +36,21 @@
 @media print{.sidebar,.top-actions,.heading-actions,.map-tools,.source-link{display:none}.layout{display:block;height:auto}.topbar{position:static}.catalog{display:block}.catalog-list{display:none}.map-layout{display:block}.inspector{max-height:none}.map-area{min-height:0}.detail-panel{padding:20px 0}details{break-inside:avoid}.code-block{max-height:none}}
 
 .service-dot.nutrition{background:#668754}.diagram-node.nutrition rect{stroke:#8ca97b}
+
+.catalog-status { border-collapse:collapse; width:100%; font-size:13px; line-height:1.45; }
+.catalog-status th, .catalog-status td { padding:9px 5px; text-align:left; vertical-align:top; border-top:1px solid #dce5ed; overflow-wrap:anywhere; }
+.catalog-status th { width:32%; }
+.catalog-status p { margin:5px 0; color:#526579; }
+@media (max-width:600px) {
+  .catalog-status th, .catalog-status td { display:block; width:auto; }
+  .catalog-status td { padding-top:0; border-top:0; }
+}
+
+/* Keep the selected component inside the scrollable map on narrow displays. */
+@media(max-width:1200px){
+  .map-stage:has(.diagram-node.selected){align-items:flex-start;max-height:54dvh}
+}
+@media(max-width:800px){
+  .map-area:has(.diagram-node.selected){min-height:0}
+  .map-stage:has(.diagram-node.selected){flex:none;min-height:0;height:clamp(240px,38dvh,360px)}
+}

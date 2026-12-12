@@ -743,7 +743,8 @@
       "nextFlows": [
         "identity-outbox",
         "notification-account-deletion",
-        "nutrition-deletion"
+        "nutrition-deletion",
+        "food-catalog-deletion"
       ]
     },
     {

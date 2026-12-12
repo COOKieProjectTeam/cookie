@@ -20,10 +20,10 @@ Every event contains at least:
 ```yaml
 event_id: uuid
 event_type: nutrition.day.changed
-event_version: 1
+event_version: 3
 occurred_at: RFC-3339 UTC timestamp
 producer: nutrition
-aggregate_type: day
+aggregate_type: nutrition_day
 aggregate_id: string
 aggregate_version: integer-or-null
 correlation_id: uuid-or-null
@@ -118,7 +118,7 @@ deliver that event more than once and is handled by future consumer inboxes.
 
 User, Food Catalog, Nutrition, Recipe, Shopping, Health, Progress, Notification,
 Media and Meal Planner are target consumers because they own user-linked data.
-Notification, Nutrition, User and Health implement local deletion with a minimal
+Notification, Nutrition, User, Health, Progress and Food Catalog implement local deletion with a minimal
 tombstone. The remaining target consumers and acknowledgement events are planned. Identity remains producer-only, does not add a placeholder inbox and does
 not publish `account.deleted`; the account honestly remains
 `DELETION_PENDING`. Before completion is introduced, the system also needs a
@@ -150,3 +150,5 @@ limited by all stream limits (age, bytes and count), not guaranteed for seven da
 - Read another service's database to repair an event flow.
 - Put secrets, tokens, email contents or health/meal detail into logs or broker
   headers.
+
+Food Catalog получает только account.deletion.requested.v1. Nutrition публикует nutrition.meal.updated.v1 и nutrition.day.changed.v3 при добавлении группы. Повтор команды не публикует событий.

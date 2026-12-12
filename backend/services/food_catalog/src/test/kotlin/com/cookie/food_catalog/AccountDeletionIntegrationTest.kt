@@ -1,0 +1,243 @@
+package com.cookie.food_catalog
+
+import com.cookie.food_catalog.infrastructure.messaging.AccountDeletionConsumer
+import com.cookie.food_catalog.infrastructure.off.OffRequestBudget
+import com.cookie.food_catalog.infrastructure.redis.OffCache
+import com.cookie.food_catalog.domain.*
+import com.sun.net.httpserver.HttpServer
+import java.net.InetSocketAddress
+import org.springframework.data.redis.core.StringRedisTemplate
+import com.nimbusds.jose.JOSEObjectType
+import com.nimbusds.jose.JWSAlgorithm
+import com.nimbusds.jose.JWSHeader
+import com.nimbusds.jose.crypto.ECDSASigner
+import com.nimbusds.jose.jwk.Curve
+import com.nimbusds.jose.jwk.JWKSet
+import com.nimbusds.jose.jwk.KeyUse
+import com.nimbusds.jose.jwk.gen.ECKeyGenerator
+import com.nimbusds.jwt.JWTClaimsSet
+import com.nimbusds.jwt.SignedJWT
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry
+import org.assertj.core.api.Assertions.*
+import org.flywaydb.core.Flyway
+import org.junit.jupiter.api.Tag
+import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.boot.test.web.server.LocalServerPort
+import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.jdbc.datasource.DriverManagerDataSource
+import org.springframework.test.context.ActiveProfiles
+import org.springframework.test.context.DynamicPropertyRegistry
+import org.springframework.test.context.DynamicPropertySource
+import org.testcontainers.containers.GenericContainer
+import org.testcontainers.junit.jupiter.Container
+import org.testcontainers.junit.jupiter.Testcontainers
+import org.testcontainers.postgresql.PostgreSQLContainer
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ObjectMapper
+import tools.jackson.databind.node.ObjectNode
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import java.nio.file.Files
+import java.nio.file.Path
+import java.time.Instant
+import java.time.OffsetDateTime
+import java.util.Date
+import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.TimeUnit
+
+@Tag("integration")
+@Testcontainers
+@ActiveProfiles("test")
+@SpringBootTest(webEnvironment=SpringBootTest.WebEnvironment.RANDOM_PORT)
+class AccountDeletionIntegrationTest {
+    @Autowired lateinit var mapper: ObjectMapper
+    @Autowired lateinit var jdbc: JdbcTemplate
+    @Autowired lateinit var cache: OffCache
+    @Autowired lateinit var redis: StringRedisTemplate
+    @Autowired lateinit var budget: OffRequestBudget
+    @Autowired lateinit var deletion: AccountDeletionConsumer
+    @LocalServerPort var port: Int = 0
+    private fun user()=UUID.fromString("01900000-0000-7000-8000-${UUID.randomUUID().toString().takeLast(12)}")
+    private fun get(path: String, bearer: String) = HttpClient.newHttpClient().send(
+        HttpRequest.newBuilder(URI("http://127.0.0.1:$port$path")).header("Authorization","Bearer $bearer")
+            .header("X-User-Id",user().toString()).build(),HttpResponse.BodyHandlers.ofString())
+    private fun await(condition: () -> Boolean) {
+        repeat(100) { if (condition()) return; Thread.sleep(100) }
+        error("condition timed out")
+    }
+    @Autowired lateinit var meters: io.micrometer.core.instrument.MeterRegistry
+
+    @Test
+    @org.junit.jupiter.api.extension.ExtendWith(org.springframework.boot.test.system.OutputCaptureExtension::class)
+    fun noSensitiveLabelsOrLogs(output: org.springframework.boot.test.system.CapturedOutput) {
+        val marker = "PrivacyCheckMarker"
+        val barcode = "0033123755948"
+        val subject = user()
+        val bearer = token(subject)
+        await { get("/readyz","invalid").statusCode() == 200 }
+        val invalid = get("/v1/foods/search?q=$marker&cursor=invalid",bearer)
+        assertThat(invalid.statusCode()).isEqualTo(400)
+        assertThat(invalid.headers().firstValue("Cache-Control").orElse("")).contains("no-store")
+        val denied = get("/v1/foods/barcodes/$barcode","invalid")
+        assertThat(denied.statusCode()).isEqualTo(401)
+        val telemetry = meters.meters.joinToString { it.id.toString() } + output.all
+        assertThat(telemetry + invalid.body() + denied.body())
+            .doesNotContain(marker,barcode,subject.toString(),bearer)
+    }
+
+    @Test fun deletionIsLocalAndCannotBeReverted() {
+        val a = user()
+        val path = "/v1/foods/barcodes/1"
+        val key = "off:v1:card:00000001"
+        cache.save(key, Food("1","Молоко",null,Base.ML,Nutrients(50.toBigDecimal(),null,null,null,null,null),
+            null,null,"DAIRY",null))
+        assertThat(redis.getExpire(key)).isBetween(3500L,3600L)
+        await { get("/readyz","invalid").statusCode() == 200 }
+        assertThat(get(path,"invalid").statusCode()).isEqualTo(401)
+        assertThat(get(path,token(a)).statusCode()).isEqualTo(200)
+        val subject = "cookie.events.account.deletion.requested.v1"
+        val body = """{"event_id":"${user()}","event_version":1,"event_type":"account.deletion.requested",
+            "producer":"identity","aggregate_type":"account","aggregate_id":"$a","occurred_at":"${Instant.now()}",
+            "payload":{"accountId":"$a","deletionRequestId":"${user()}","requestedAt":"${Instant.now()}"}}"""
+        io.nats.client.Nats.connect(brokerUrl()).use { connection ->
+            val js = connection.jetStream()
+            js.publish(subject,body.replace("version\":1","version\":18446744073709551617").toByteArray())
+            repeat(2) { js.publish(subject,body.toByteArray()) }
+            await { jdbc.queryForObject("SELECT count(*) FROM account_tombstones",Long::class.java) == 1L &&
+                jdbc.queryForObject("SELECT count(*) FROM message_quarantine",Long::class.java) == 1L }
+        }
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM inbox_events",Long::class.java)).isEqualTo(1)
+        assertThat(get(path,token(a)).statusCode()).isEqualTo(403)
+        assertThat(get(path,token(user())).statusCode()).isEqualTo(200)
+    }
+
+    @Autowired lateinit var snapshots: com.cookie.food_catalog.application.SnapshotStore
+
+    @Test fun searchSnapshotIntegration() {
+        val key = "off:{test}:initialized"
+        redis.opsForValue().set(key,"v1")
+        var count = 0
+        val search = com.cookie.food_catalog.application.Search({
+            count++
+            com.cookie.food_catalog.application.Results((1..43).map {
+                Food(it.toString(),"Test $it",null,Base.G,Nutrients(1.toBigDecimal(),null,null,null,null,null),
+                    null,null,"GENERIC",null)
+            },false)
+        },snapshots,budget)
+        val q = "Секретный маркер"
+        val first = search.page(q,null)
+        val cursor = requireNotNull(first.next)
+        val second = search.page(q,cursor)
+        val third = search.page(q,second.next)
+        assertThat(listOf(first,second,third).map { it.items.size }).containsExactly(20,20,3)
+        assertThat((first.items + second.items + third.items).map { it.code }).containsExactlyElementsOf((1..43).map { it.toString() })
+        assertThat(third.next).isNull()
+        assertThatThrownBy { search.page(q,cursor+"A") }.hasMessage("INVALID_CURSOR")
+        assertThatThrownBy { search.page("другой",cursor) }.hasMessage("INVALID_CURSOR")
+        val keys = redis.keys("off:v1:search:*")
+        assertThat(keys).hasSize(2)
+        keys.forEach {
+            assertThat(redis.getExpire(it)).isBetween(580L,600L)
+            assertThat(it+redis.opsForValue().get(it)).doesNotContain(q,q.lowercase())
+        }
+        redis.delete(keys)
+        assertThatThrownBy { search.page(q,cursor) }.hasMessage("SEARCH_SNAPSHOT_EXPIRED")
+        assertThat(count).isOne()
+    }
+
+    @Test fun effectivePermissions() {
+        for (sql in listOf("UPDATE account_tombstones SET deleted_at=now()","DELETE FROM account_tombstones",
+            "TRUNCATE inbox_events","CREATE TABLE bad(id int)","SELECT * FROM flyway_schema_history"))
+            assertThatThrownBy { jdbc.execute(sql) }.isInstanceOf(org.springframework.dao.DataAccessException::class.java)
+    }
+
+    @Test fun upstreamFailureChargesEveryAttemptAndPausesPeers() {
+        val key = "off:{test}:initialized"
+        redis.opsForValue().set(key, "v1")
+        var requests = 0
+        val error = catchThrowable {
+            budget.load<Int>("product", "retry", { null }) {
+                requests++
+                if (requests == 1) unavailable()
+                requests
+            }
+        }
+        // A high jitter may leave no deadline for a second request.
+        if (error != null) assertThat(error).hasMessage("SOURCE_UNAVAILABLE")
+        val calls = mapper.readTree(redis.opsForValue().get(key)!!).path("product").path("calls").toList()
+        assertThat(requests).isBetween(1,2)
+        assertThat(calls.map { it.path("owner").asString() }.distinct()).hasSize(requests)
+        assertThatThrownBy {
+            budget.load<Int>("search","timeout",{ null }) { throw CatalogFailure("SOURCE_UNAVAILABLE",503,30) }
+        }.hasMessage("SOURCE_UNAVAILABLE")
+        assertThatThrownBy {
+            budget.load<Int>("search","different",{ null }) { error("must stay closed") }
+        }.hasMessage("SOURCE_UNAVAILABLE")
+    }
+
+    @Test fun anUncommittedRetryAfterCannotDisappearWithTheWindow() {
+        val key = "off:{test}:initialized"
+        // Process died after the upstream response, before completing this reservation.
+        redis.opsForValue().set(key, """{"version":1,"search":{"calls":[
+          {"time":1,"owner":"lost","flight":"prior","lease":9001}],"pause":0,"failures":0}}""")
+        var requests = 0
+        assertThatThrownBy { budget.load<Int>("search","new-key",{ null }) { ++requests } }
+            .hasMessage("SOURCE_UNAVAILABLE")
+        assertThat(requests).isZero()
+    }
+
+    @Test fun budgetFailsClosedAndChargesBeforeSending() {
+        val key = "off:{test}:initialized"
+        redis.delete(key)
+        var calls = 0
+        fun fetch() = budget.load<Int>("product", "example", { null }) { ++calls }
+        assertThatThrownBy { fetch() }.hasMessage("SOURCE_UNAVAILABLE")
+        redis.opsForValue().set(key, "v1")
+        repeat(12) { fetch() }
+        val state = mapper.readTree(redis.opsForValue().get(key)!!)
+        assertThat(state.path("product").path("calls").toList().map { it.path("owner").asString() }.distinct()).hasSize(12)
+        assertThatThrownBy { fetch() }.hasMessage("RATE_LIMITED")
+        assertThat(calls).isEqualTo(12)
+    }
+    private fun token(u: UUID): String = SignedJWT(JWSHeader.Builder(JWSAlgorithm.ES256).keyID(key.keyID).type(JOSEObjectType("at+jwt")).build(),JWTClaimsSet.Builder().issuer("https://api.cookie.app").audience("cookie-api").subject(u.toString()).jwtID(user().toString()).claim("sid",user().toString()).issueTime(Date.from(Instant.now().minusSeconds(1))).expirationTime(Date.from(Instant.now().plusSeconds(600))).build()).apply { sign(ECDSASigner(key)) }.serialize()
+    companion object {
+        val key=ECKeyGenerator(Curve.P_256).keyID("test").keyUse(KeyUse.SIGNATURE).algorithm(JWSAlgorithm.ES256).generate()
+        val jwks = HttpServer.create(InetSocketAddress("127.0.0.1",0),0).apply {
+            createContext("/v1/auth/jwks") { exchange ->
+                val data = JWKSet(key.toPublicJWK()).toString().toByteArray()
+                exchange.sendResponseHeaders(200,data.size.toLong())
+                exchange.responseBody.use { it.write(data) }
+            }
+            start()
+        }
+        @org.junit.jupiter.api.AfterAll @JvmStatic fun stop() = jwks.stop(0)
+        class RedisContainer: GenericContainer<RedisContainer>("redis:8.2-alpine")
+        @Container @JvmStatic val redisServer=RedisContainer().withExposedPorts(6379)
+        fun brokerUrl() = "nats://${nats.host}:${nats.getMappedPort(4222)}"
+        class NatsContainer: GenericContainer<NatsContainer>("nats:2.14.6-alpine")
+        @Container @JvmStatic val postgres=PostgreSQLContainer("postgres:18.6").withDatabaseName("food_catalog").withUsername("owner").withPassword("test")
+            .withCommand("postgres", "-c", "wal_level=logical")
+        @Container @JvmStatic val nats=NatsContainer().withCommand("-js").withExposedPorts(4222)
+        @DynamicPropertySource @JvmStatic fun properties(r: DynamicPropertyRegistry) {
+            Flyway.configure().dataSource(postgres.jdbcUrl,postgres.username,postgres.password).load().migrate()
+            val owner=JdbcTemplate(DriverManagerDataSource(postgres.jdbcUrl,postgres.username,postgres.password))
+            owner.execute("CREATE ROLE food_catalog_runtime LOGIN PASSWORD 'runtime-test'")
+            val grants=Path.of("ops/runtime-grants.sql").toFile().readText()
+            owner.execute("CREATE ROLE food_catalog_maintenance")
+            repeat(2) { owner.execute(grants) }
+            r.add("spring.datasource.url",postgres::getJdbcUrl);r.add("spring.datasource.username") { "food_catalog_runtime" };r.add("spring.datasource.password") { "runtime-test" }
+            r.add("cookie.catalog.jwks-url") { "http://127.0.0.1:${jwks.address.port}/v1/auth/jwks" }
+            r.add("cookie.catalog.nats-url",::brokerUrl)
+            r.add("cookie.catalog.provision-local-broker") { true }
+            r.add("cookie.catalog.egress") { "test" }
+            r.add("cookie.catalog.hmac") { UUID.randomUUID().toString() }
+            r.add("spring.data.redis.url") { "redis://${redisServer.host}:${redisServer.getMappedPort(6379)}" }
+        }
+    }
+}

@@ -1,5 +1,6 @@
 .PHONY: api-run identity-run notification-run test fmt openapi-generate dev-build dev-build-identity dev-build-notification dev-build-notification-sink dev-up dev-down compose-up compose-down terraform-fmt architecture-setup architecture-build architecture-check architecture-serve
 
+GRADLEW = $(if $(filter Windows_NT,$(OS)),gradlew.bat,./gradlew)
 GO_ENV = GOCACHE=$(CURDIR)/.cache/go-build GOENV=$(CURDIR)/.cache/go-env/goenv
 COMPOSE ?= $(shell if docker compose version >/dev/null 2>&1; then printf '%s' 'docker compose'; else printf '%s' 'docker-compose'; fi)
 
@@ -15,13 +16,13 @@ notification-run:
 test:
 	$(GO_ENV) go test ./apps/api/...
 	$(GO_ENV) go vet ./apps/api/...
-	./gradlew validatePlannedOpenApi validateServiceDescriptors :backend:platform:starter-web:check :backend:platform:starter-postgres:check :backend:platform:starter-messaging:check :backend:platform:starter-testing:check :backend:services:identity:check :backend:services:notification:check :backend:services:user:check :backend:services:nutrition:check :backend:tools:notification-sink:check compileKmpPublicClient
+	$(GRADLEW) validatePlannedOpenApi validateServiceDescriptors :backend:platform:starter-web:check :backend:platform:starter-postgres:check :backend:platform:starter-messaging:check :backend:platform:starter-testing:check :backend:services:identity:check :backend:services:notification:check :backend:services:user:check :backend:services:nutrition:check :backend:services:food_catalog:check :backend:tools:notification-sink:check compileKmpPublicClient
 
 fmt:
 	gofmt -w $$(find apps/api -name '*.go' -type f)
 
 openapi-generate:
-	./gradlew :backend:services:identity:openApiGenerate :backend:services:identity:generateRuntimeOpenApi :backend:services:notification:openApiGenerate :backend:services:notification:generateRuntimeOpenApi :backend:services:user:openApiGenerate :backend:services:user:generateRuntimeOpenApi bundlePublicOpenApi validateBundledPublicOpenApi validatePlannedOpenApi validateServiceDescriptors compileKmpPublicClient
+	$(GRADLEW) :backend:services:food_catalog:openApiGenerate :backend:services:food_catalog:generateRuntimeOpenApi :backend:services:identity:openApiGenerate :backend:services:identity:generateRuntimeOpenApi :backend:services:notification:openApiGenerate :backend:services:notification:generateRuntimeOpenApi :backend:services:user:openApiGenerate :backend:services:user:generateRuntimeOpenApi bundlePublicOpenApi validateBundledPublicOpenApi validatePlannedOpenApi validateServiceDescriptors compileKmpPublicClient
 
 dev-build: dev-build-identity dev-build-notification
 
@@ -68,3 +69,10 @@ architecture-check: architecture-setup
 
 architecture-serve:
 	python3 -m http.server 8099 --bind 127.0.0.1 --directory docs/architecture/explorer
+
+.PHONY: food-catalog-up food-catalog-build
+food-catalog-build:
+	$(COMPOSE) -f deploy/docker/compose.yaml -f deploy/docker/food-catalog.compose.yaml build catalog-migrate nutrition-migrate
+
+food-catalog-up:
+	$(COMPOSE) -f deploy/docker/compose.yaml -f deploy/docker/food-catalog.compose.yaml up -d --build food-catalog nutrition

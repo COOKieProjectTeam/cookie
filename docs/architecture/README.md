@@ -85,3 +85,5 @@ Recipe/Media calls remain planned. Notification #20 is now in main. The atlas in
 topology, with local implementation distinguished from production wiring. A separate test now runs real Nutrition HTTP,
 PostgreSQL/outbox, JetStream and the Notification JAR consumer through persisted
 projections. This ingestion E2E does not establish scheduler/provider delivery.
+
+[Food Catalog и перенос снимков в дневник](food-catalog.md) · ADR 0018

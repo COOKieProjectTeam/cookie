@@ -26,7 +26,7 @@ MODEL = Path("docs/architecture/model")
 METHODS = ("get", "put", "post", "delete", "options", "head", "patch", "trace")
 SOURCE_ROOTS = ("backend/", "contracts/", "docs/architecture/", "docs/adr/", "deploy/", "infra/terraform/")
 SOURCE_SUFFIXES = {".kt", ".kts", ".yaml", ".yml", ".json", ".md", ".sql", ".dbml", ".mmd", ".sh", ".tf", ".tftpl", ".conf", ".py"}
-NODE_ALIASES = {"mobile_client", "gateway", "identity_db", "notification_db", "user_db", "nutrition_db", "health_db", "health_gateway", "nutrition_client", "nutrition_jwks", "nats", "redis", "smtp", "apns", "fcm", "object_storage"}
+NODE_ALIASES = {"catalog_gateway", "catalog_db", "catalog_redis", "mobile_client", "gateway", "identity_db", "notification_db", "user_db", "nutrition_db", "health_db", "health_gateway", "nutrition_client", "nutrition_jwks", "nats", "redis", "smtp", "apns", "fcm", "object_storage"}
 NODE_ALIASES.update({"progress_db", "progress_gateway"})
 
 
@@ -99,9 +99,10 @@ class Repository:
     def read_source(self, relative: str | Path) -> str:
         path = self.path(relative)
         name = self.relative(path)
-        local_gateways = {"deploy/docker/health.Caddyfile", "deploy/docker/progress.Caddyfile"}
+        local_gateways = {"deploy/docker/food-catalog.Caddyfile", "deploy/docker/health.Caddyfile", "deploy/docker/progress.Caddyfile"}
         supported_type = path.suffix in SOURCE_SUFFIXES or name in local_gateways
-        if not name.startswith(SOURCE_ROOTS) or not supported_type:
+        client_food = name.startswith("apps/mobile/shared/src/commonMain/kotlin/com/cookie/mobile/food/") and path.suffix == ".kt"
+        if not (name.startswith(SOURCE_ROOTS) or client_food) or not supported_type:
             raise BuildError(f"Unsupported source file: {name}")
         if any(part.startswith(".") or part in {"build", "secrets", "node_modules", "__pycache__"} for part in Path(name).parts):
             raise BuildError(f"Private/generated source cannot be embedded: {name}")

@@ -1,0 +1,24 @@
+{
+    admin off
+    log {
+        exclude http.log.error
+    }
+    auto_https disable_redirects
+}
+https://catalog-gateway {
+    tls internal
+    handle /v1/auth/jwks {
+        reverse_proxy identity:8080
+    }
+    respond 404
+}
+:8087 {
+    @food {
+        method GET
+        path /v1/foods/barcodes/* /v1/foods/search
+    }
+    handle @food {
+        reverse_proxy food-catalog:8087
+    }
+    respond 404
+}

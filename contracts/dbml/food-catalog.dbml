@@ -3,6 +3,7 @@
 // This file contains only tables owned by the food catalog service.
 // Cross-service references are logical IDs only; never add cross-service foreign keys.
 
+// Roadmap only. Neither custom table exists in Flyway. ADR 0018 reserves physical storage for inbox, tombstones and quarantine.
 Table custom_foods as CustomFoods {
   id uuid [pk]
   user_id uuid [not null, note: 'logical ref -> Identity.accounts.id']
@@ -30,4 +31,32 @@ Table custom_food_serving as CustomFoodServing {
   updated_at timestamptz [not null]
 
   Note: 'Service: Food Catalog'
+}
+
+// Physical lifecycle schema (V001). No product or query storage.
+Table inbox_events as CatalogInbox {
+  consumer_name text [not null]
+  event_id uuid [not null]
+  event_type text [not null]
+  processed_at timestamptz [not null]
+  indexes {
+    (consumer_name,event_id) [pk]
+  }
+}
+
+Table account_tombstones as CatalogTombstones {
+  user_id uuid [pk]
+  deletion_request_id uuid [not null]
+  deleted_at timestamptz [not null]
+}
+
+Table message_quarantine as CatalogQuarantine {
+  message_hash varchar(64) [not null]
+  subject varchar(255) [not null]
+  stream_sequence bigint [not null]
+  reason text [not null]
+  recorded_at timestamptz [not null]
+  indexes {
+    (subject,stream_sequence,message_hash) [pk]
+  }
 }

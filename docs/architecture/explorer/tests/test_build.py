@@ -16,6 +16,9 @@ SPEC.loader.exec_module(build)
 
 
 class ExplorerBuildTest(unittest.TestCase):
+    def test_catalog_nodes_have_independent_stores(self):
+        self.assertTrue({"catalog_db", "catalog_gateway", "catalog_redis"} <= build.NODE_ALIASES)
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix="cookie-explorer-test-")
         self.addCleanup(self.temporary.cleanup)

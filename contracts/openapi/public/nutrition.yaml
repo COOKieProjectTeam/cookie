@@ -188,13 +188,22 @@ paths:
       - diary
       operationId: addDishToMeal
       summary: Добавить блюдо в приём пищи
+      description: >
+        Breaking change. One clientGeneratedId per confirmation within the owner's meal.
+        Retries return the current dish. A changed request or removed result returns 409.
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/DishInput'
+              $ref: '#/components/schemas/AddDishToMealInput'
       responses:
+        '200':
+          description: Повтор команды, актуальное состояние ранее добавленной группы
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Dish'
         '201':
           description: Блюдо создано
           content:
@@ -1049,6 +1058,25 @@ components:
           type: integer
           format: int64
           minimum: 1
+    AddDishToMealInput:
+      type: object
+      additionalProperties: false
+      required: [clientGeneratedId, items]
+      properties:
+        clientGeneratedId:
+          type: string
+          format: uuid
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+          pattern: '\S'
+        items:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/FoodEntryInput'
     DishInput:
       type: object
       required:
@@ -1384,6 +1412,7 @@ components:
           maximum: 1000000
           multipleOf: 0.000001
     RecentFoodsResponse:
+      description: Latest live portion per product. OFF identity uses its barcode regardless of the edited name.
       type: object
       required:
       - items
@@ -1397,6 +1426,9 @@ components:
             - lastUsedAt
             - previousAmount
             - source
+            - baseUnit
+            - nutritionPer100
+            - nutrition
             properties:
               name:
                 type: string
@@ -1407,6 +1439,19 @@ components:
                 $ref: '#/components/schemas/Amount'
               source:
                 $ref: '#/components/schemas/FoodRef'
+              brand:
+                type: string
+                nullable: true
+                maxLength: 200
+              baseUnit:
+                type: string
+                enum: [G, ML]
+              serving:
+                $ref: '#/components/schemas/Serving'
+              nutritionPer100:
+                $ref: '#/components/schemas/Nutrition'
+              nutrition:
+                $ref: '#/components/schemas/Nutrition'
     SavedDish:
       type: object
       required:

@@ -80,7 +80,7 @@ class AccountDeletion(private val service: NutritionService,private val mapper: 
             service.lock(user)
             if(service.jdbc.update("INSERT INTO inbox_events(event_id) VALUES (?) ON CONFLICT DO NOTHING",eventId)==0) return@executeWithoutResult
             service.jdbc.update("INSERT INTO account_tombstones(user_id,deletion_request_id,deleted_at) VALUES (?,?,?) ON CONFLICT DO NOTHING",user,requestId,java.sql.Timestamp.from(at))
-            listOf("meals","water_entries","saved_dishes","day_versions","outbox_events","progress_source_accounts").forEach { table -> service.jdbc.update("DELETE FROM $table WHERE user_id=?",user) }
+            listOf("meal_dish_confirmations","meals","water_entries","saved_dishes","day_versions","outbox_events","progress_source_accounts").forEach { table -> service.jdbc.update("DELETE FROM $table WHERE user_id=?",user) }
         }
     }
 
