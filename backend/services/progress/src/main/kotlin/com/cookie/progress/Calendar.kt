@@ -61,17 +61,33 @@ internal class ProgressCalendar(
     private val db get() = store.jdbc
     private data class Profile(val zone: ZoneId, val seq: Long, val at: Instant)
 
-    fun work() {
+    fun work(canRun: () -> Boolean = { true }, onFailure: () -> Unit = {}) {
         val now = clock.instant()
         val due = db.query(
             "SELECT user_id FROM progress_accounts WHERE next_due_at<=? ORDER BY next_due_at,user_id LIMIT 64",
             { row, _ -> row.getObject(1, UUID::class.java) }, now.sqlTime(),
         )
         due.forEach { user ->
+            if (Thread.currentThread().isInterrupted || !canRun()) return
             try {
                 run(user, now)
-            } catch (_: org.springframework.dao.TransientDataAccessException) {
-                // The transaction made no changes. A later poll retries this account.
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return
+            } catch (_: Exception) {
+                // The account transaction rolled back. Do not log JDBC errors containing diary data.
+                onFailure()
+                if (Thread.currentThread().isInterrupted) return
+                try {
+                    store.transactions.executeWithoutResult {
+                        store.lock(user)
+                        db.update("""UPDATE progress_accounts SET next_due_at=?
+                            WHERE user_id=? AND next_due_at<=?""", now.plusSeconds(30).sqlTime(), user, now.sqlTime())
+                    }
+                } catch (_: org.springframework.core.NestedRuntimeException) {
+                    // A storage failure leaves this row due. Still try the other selected accounts.
+                    onFailure()
+                }
             }
         }
     }
@@ -85,6 +101,10 @@ internal class ProgressCalendar(
             for (owner in OWNERS) {
                 val actual = store.cursor(user, owner)
                 requestReplay(user, owner, actual, store.highEvidence(user, owner), now)
+            }
+            if (!store.baselineKnown(user)) {
+                due(user, null, now)
+                return@executeWithoutResult
             }
             var day = active(user)
             if (day == null) {
@@ -285,9 +305,9 @@ internal class ProgressCalendar(
         }
         val verified = db.queryForObject(
             """SELECT COALESCE(MAX(last_seq) FILTER (WHERE committed_at<?),0),COALESCE(MAX(last_seq),0)
-               FROM source_groups WHERE user_id=? AND owner=? AND committed_at<=? AND last_seq<=?""",
+               FROM source_groups WHERE user_id=? AND owner=? AND committed_at<=?""",
             { row, _ -> row.getLong(1) == cut.before && row.getLong(2) == cut.through },
-            boundary.sqlTime(), user, owner, boundary.sqlTime(), cursor,
+            boundary.sqlTime(), user, owner, boundary.sqlTime(),
         )
         return cut.takeIf { verified }
     }

@@ -59,3 +59,45 @@ Inspect broker retention and replication slot WAL sizes during an incident.
 Telemetry should contain service names, event classes, counts and durations.
 Keep owner identifiers, health values and event bodies in the restricted
 storage and evidence workflow.
+
+## Upgrade and rollback
+
+1. Drain ingress and stop all Progress instances before changing broker
+   generations or installing V005. Keep the stream, durable, owner journals
+   and PostgreSQL backup together. Allow a maintenance window for the
+   quarantine primary key change and indexes on outbox, groups and cuts.
+   Check inherited roles and default table privileges of the migration
+   owner. The grants hook refuses unsafe access. Review grants as the
+   database operator without changing defaults of unrelated services.
+2. Run the existing migrate mode as the schema owner. Verify that
+   `progress_app` can update cursors, calendar state and publication leases
+   but cannot move rows between users, edit a fixed boundary, truncate
+   tombstones or clear the reconciliation latch. Old quarantine records
+   have stream time `-infinity` and old inbox rows have type `unknown`.
+   They cannot certify the current generation. The new binary needs V005.
+3. Before ingress, check the first applied User profile for each existing
+   enrolment with `progress_baseline_known(user_id)`. A pre-journal profile
+   update cannot reconstruct a missing baseline. Verify the original
+   creation group, accepted goals, cut records, results, queued snapshots,
+   notification_versions and downstream Notification state with their
+   owners. Restore the consistent history and schedule the calendar again.
+   Preserve previous results for investigation. Never invent a baseline
+   or mark an unknown goal absent. Reconcile any conflicting cut against
+   all known pre-boundary groups, including incomplete ones.
+4. Start intake with a full-body pull durable, explicit ACK, all messages
+   and unlimited retries. Wait for the first successful monitor observation
+   and readiness before reopening ingress. A temporary `reads_allowed=false`
+   holds reads, publication and calendar work across replicas while intake
+   can repair the backlog. A missing stream or durable needs verification.
+   A changed generation requires the operator procedure above.
+5. For binary rollback stop all new instances, retain V005 and the durable
+   positions, then validate the previous binary in isolation. Its inserts
+   use the legacy defaults. It lacks the new evidence checks. Keep ingress
+   and publication paused when histories are in doubt. A schema rollback
+   needs a coordinated backup restore to preserve generation identity.
+
+Monitor `cookie.progress.inbox.duplicates`, `cookie.progress.calendar.failures`
+and the separate inbox and outbox `recovery.failures` counters. A failed
+calendar account is deferred for 30 seconds. A failed release keeps its
+30-second lease. Normal publication retry uses 1 second to 5 minutes with
+jitter. The outbox records only a failure category.

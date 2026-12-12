@@ -46,6 +46,6 @@ internal class ProgressInternalController(
             if (failure.status == 401) throw ProgressFailure(403, "PROGRESS_TODAY_DENIED")
             throw failure
         }
-        return ResponseEntity.ok(mapper.convertValue(reads.today(user), ProgressDay::class.java))
+        return privateResponse(mapper.convertValue(reads.today(user), ProgressDay::class.java))
     }
 }

@@ -1,6 +1,7 @@
 package com.cookie.progress
 
 import io.nats.client.Connection
+import io.nats.client.JetStreamApiException
 import io.nats.client.JetStreamManagement
 import io.nats.client.JetStreamSubscription
 import io.nats.client.Message
@@ -8,6 +9,7 @@ import io.nats.client.Nats
 import io.nats.client.PullSubscribeOptions
 import io.nats.client.api.AckPolicy
 import io.nats.client.api.ConsumerConfiguration
+import io.nats.client.api.ConsumerInfo
 import io.nats.client.api.DeliverPolicy
 import io.nats.client.api.StreamConfiguration
 import io.nats.client.api.StreamInfo
@@ -72,14 +74,26 @@ class ProgressBrokerEvidenceTest {
     fun stop() = connection.close()
 
     private fun provision(maxAge: Duration = Duration.ofDays(7), maxMessages: Long = -1) {
+        createStream(maxAge, maxMessages)
+        inspect()
+        assertThat(gate.ready()).isTrue()
+    }
+
+    private fun createStream(maxAge: Duration = Duration.ofDays(7), maxMessages: Long = -1, headersOnly: Boolean = false) {
         management.addStream(StreamConfiguration.builder().name(STREAM).subjects("cookie.events.>")
             .maxAge(maxAge).maxMessages(maxMessages).build())
         management.addOrUpdateConsumer(STREAM, ConsumerConfiguration.builder().durable(DURABLE)
             .filterSubjects(ProgressInbox.subjects.sorted()).ackPolicy(AckPolicy.Explicit).deliverPolicy(DeliverPolicy.All)
-            .ackWait(Duration.ofMillis(250)).build())
+            .headersOnly(headersOnly).ackWait(Duration.ofMillis(250)).build())
         subscription = connection.jetStream().subscribe(null, PullSubscribeOptions.bind(STREAM, DURABLE))
+    }
+
+    @Test
+    fun durableMustDeliverBodiesBeforeAnyAccountCanBeRead() {
+        createStream(headersOnly = true)
         inspect()
-        assertThat(gate.ready()).isTrue()
+        assertThat(reconciliationRequired()).isTrue()
+        assertThat(gate.ready()).isFalse()
     }
 
     private fun inspect() = gate.inspect {
@@ -192,6 +206,138 @@ class ProgressBrokerEvidenceTest {
         inspect()
         assertThat(gate.ready()).isFalse()
         assertThat(reconciliationRequired()).isTrue()
+    }
+
+    @Test
+    fun unacknowledgedCommitCannotStandInForALostEarlierReceipt() {
+        provision()
+        publish(RELEVANT)
+        val lost = fetch()
+        store.transactions.executeWithoutResult { tx ->
+            record(lost)
+            tx.setRollbackOnly()
+        }
+        lost.ackSync(TIMEOUT)
+        publish(RELEVANT)
+        val later = fetch()
+        store.transactions.executeWithoutResult { record(later) }
+        inspect()
+        assertThat(gate.ready()).isFalse()
+        assertThat(reconciliationRequired()).isTrue()
+    }
+
+    @Test
+    fun newBacklogCannotExplainMissingReceiptInSavedSample() {
+        provision()
+        publish(RELEVANT)
+        publish(UNRELATED)
+        inspect() // Pin a sample whose last position is not part of this durable.
+        fetch().ackSync(TIMEOUT) // The database has lost the only effect from this interval.
+        publish(RELEVANT)
+        gate = ProgressEvidenceGate(store)
+        inspect()
+        assertThat(gate.ready()).isFalse()
+        assertThat(reconciliationRequired()).isTrue()
+    }
+
+    @Test
+    fun anAppendDuringSamplingCannotExplainAnEarlierAcknowledgement() {
+        provision()
+        val second = ProgressEvidenceGate(store)
+        second.inspect { ProgressEvidenceGate.BrokerState.observe(management, STREAM, DURABLE) }
+        assertThat(second.ready()).isTrue()
+        publish(RELEVANT)
+        publish(UNRELATED)
+        fetch().ackSync(TIMEOUT)
+        val real = management
+        val appendBeforePendingCount = object : JetStreamManagement by real {
+            override fun getConsumerInfo(streamName: String, consumerName: String): ConsumerInfo {
+                publish(RELEVANT)
+                return real.getConsumerInfo(streamName, consumerName)
+            }
+        }
+        gate.inspect { ProgressEvidenceGate.BrokerState.observe(appendBeforePendingCount, STREAM, DURABLE) }
+        assertThat(gate.ready()).isFalse()
+        assertThat(second.ready()).isFalse()
+        inspect()
+        assertThat(reconciliationRequired()).isTrue()
+    }
+
+    @Test
+    fun restartRechecksRetainedReceiptsEvenWithoutNewMessages() {
+        provision()
+        val position = publish(RELEVANT)
+        val message = fetch()
+        store.transactions.executeWithoutResult { record(message) }
+        message.ackSync(TIMEOUT)
+        inspect()
+        assertThat(gate.ready()).isTrue()
+        assertThat(operator.update("DELETE FROM progress_broker_receipts WHERE stream_sequence=?", position)).isOne()
+        gate = ProgressEvidenceGate(store)
+        inspect()
+        assertThat(gate.ready()).isFalse()
+        assertThat(reconciliationRequired()).isTrue()
+    }
+
+    @Test
+    fun overlappingSamplesWithARealBacklogRecoverAfterUnrelatedExpiry() {
+        provision(maxMessages = 2)
+        publish(UNRELATED)
+        val first = publish(RELEVANT)
+        inspect()
+        assertThat(gate.ready()).isTrue()
+        val second = publish(RELEVANT) // Only the unrelated prefix expired.
+        gate = ProgressEvidenceGate(store)
+        inspect()
+        assertThat(reconciliationRequired()).isFalse()
+        for (position in listOf(first, second)) {
+            val message = fetch()
+            assertThat(message.metaData().streamSequence()).isEqualTo(position)
+            store.transactions.executeWithoutResult { record(message) }
+            message.ackSync(TIMEOUT)
+            inspect()
+        }
+        assertThat(gate.ready()).isTrue()
+        assertThat(reconciliationRequired()).isFalse()
+        assertThat(operator.queryForObject("SELECT verified_through FROM progress_broker_checkpoint", Long::class.java))
+            .isEqualTo(second)
+    }
+
+    @Test
+    fun restartCannotReadWithMissingOrReplacedStreamAtTheSamePosition() {
+        provision()
+        val position = publish(UNRELATED)
+        inspect()
+        management.deleteStream(STREAM)
+        try {
+            assertThatThrownBy { inspect() }.hasRootCauseInstanceOf(JetStreamApiException::class.java)
+            assertThat(gate.ready()).isFalse()
+            gate = ProgressEvidenceGate(store)
+            assertThatThrownBy { inspect() }.hasRootCauseInstanceOf(JetStreamApiException::class.java)
+            assertThat(gate.ready()).isFalse()
+            assertThat(reconciliationRequired()).isFalse()
+        } finally {
+            createStream()
+        }
+        assertThat(publish(UNRELATED)).isEqualTo(position)
+        inspect()
+        assertThat(gate.ready()).isFalse()
+        assertThat(reconciliationRequired()).isTrue()
+
+        // The operator has reconciled the one unrelated publication. Neither generation has
+        // any matching messages, so there are no account effects or receipts to restore.
+        val restored = ProgressEvidenceGate.BrokerState.observe(management, STREAM, DURABLE)
+        assertThat(restored.retained.matching).isZero()
+        assertThat(operator.update("""UPDATE progress_broker_checkpoint SET stream_created_at=?,consumer_created_at=?,
+            ack_floor=?,ack_delivery_floor=?,verified_through=?,sample_first=NULL,sample_last=NULL,sample_count=NULL,
+            reconciliation_required=false WHERE singleton AND reconciliation_required""",
+            restored.streamCreated.truncatedTo(java.time.temporal.ChronoUnit.MICROS).sqlTime(),
+            restored.consumerCreated.truncatedTo(java.time.temporal.ChronoUnit.MICROS).sqlTime(),
+            restored.ackFloor, restored.ackDeliveryFloor, restored.retained.last)).isOne()
+        gate = ProgressEvidenceGate(store)
+        assertThat(gate.ready()).isFalse()
+        inspect()
+        assertThat(gate.ready()).isTrue()
     }
 
     companion object {

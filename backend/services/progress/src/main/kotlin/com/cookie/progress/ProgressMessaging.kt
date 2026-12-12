@@ -36,27 +36,34 @@ internal class ProgressMessaging(
             }
         },
     )
+    // poll() fetches one batch synchronously. Validate metadata after fetch, even
+    // on startup with a previously healthy checkpoint, before committing any effect.
+    private var batchEpoch: Lazy<Boolean> = lazy { false }
     private val consumer = JetStreamPullConsumer(
         connection = connection::connection,
         stream = STREAM,
         durable = DURABLE,
         handle = { message ->
+            check(batchEpoch.value)
             val position = message.metaData()
-            inbox.receive(message.subject, message.data, position.streamSequence())
+            if (!inbox.receive(message.subject, message.data, position.streamSequence())) {
+                metrics.counter("cookie.progress.inbox.duplicates").increment()
+            }
         },
         invalidReason = { (it as? InvalidProgressEvent)?.reason },
         quarantine = { message, reason ->
             val hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(message.data))
             val position = message.metaData()
             store.transactions.executeWithoutResult {
-                store.jdbc.update("INSERT INTO message_quarantine(stream_sequence,reason,event_hash) VALUES (?,?,?) ON CONFLICT DO NOTHING",
-                    position.streamSequence(), reason, hash)
-                store.recordBrokerReceipt(position.streamSequence())
+                val stream = store.recordBrokerReceipt(position.streamSequence())
+                store.jdbc.update("""INSERT INTO message_quarantine(stream_created_at,stream_sequence,reason,event_hash)
+                    VALUES (?,?,?,?) ON CONFLICT DO NOTHING""", stream, position.streamSequence(), reason, hash)
             }
         },
         processed = { metrics.counter("cookie.progress.inbox.processed").increment() },
         quarantined = { metrics.counter("cookie.progress.inbox.quarantined").increment() },
         failed = { metrics.counter("cookie.progress.inbox.failures").increment() },
+        recoveryFailed = { metrics.counter("cookie.progress.inbox.recovery.failures").increment() },
     )
     private data class Claim(val id: UUID, val token: UUID, val subject: String, val body: String, val attempts: Int)
 
@@ -73,7 +80,23 @@ internal class ProgressMessaging(
     }
 
     @Scheduled(fixedDelay = 100)
-    fun consume() = consumer.poll()
+    fun consume() {
+        batchEpoch = lazy {
+            try {
+                val options = JetStreamOptions.builder().requestTimeout(Duration.ofSeconds(2)).build()
+                val management = connection.connection().jetStreamManagement(options)
+                val stream = management.getStreamInfo(STREAM).createTime.toInstant()
+                val durable = management.getConsumerInfo(STREAM, DURABLE)
+                gate.acceptsBatch(stream, durable)
+            } catch (interrupted: InterruptedException) {
+                throw interrupted
+            } catch (_: Exception) {
+                metrics.counter("cookie.progress.intake.monitor.failures").increment()
+                false
+            }
+        }
+        consumer.poll()
+    }
 
     @Scheduled(fixedDelay = 2_000)
     fun inspectRetention() {
@@ -94,27 +117,36 @@ internal class ProgressMessaging(
     fun calendar() {
         if (!gate.ready()) return
         val sample = io.micrometer.core.instrument.Timer.start(metrics)
-        try { calendar.work() } finally { sample.stop(metrics.timer("cookie.progress.calendar.batch")) }
+        try {
+            calendar.work(gate::ready) { metrics.counter("cookie.progress.calendar.failures").increment() }
+        } finally {
+            sample.stop(metrics.timer("cookie.progress.calendar.batch"))
+        }
     }
 
     @Scheduled(fixedDelay = 200)
     fun publish() {
-        if (!gate.ready()) return
         val deadline = System.nanoTime() + Duration.ofSeconds(8).toNanos()
         repeat(20) {
-            if (System.nanoTime() >= deadline || Thread.currentThread().isInterrupted) return
+            if (System.nanoTime() >= deadline || Thread.currentThread().isInterrupted || !gate.ready()) return
             val claim = claim() ?: return
+            metrics.counter("cookie.progress.outbox.attempts").increment()
             try {
                 connection.connection().jetStream(JetStreamOptions.builder().requestTimeout(Duration.ofSeconds(3)).build())
                     .publish(claim.subject, Headers().add("Nats-Msg-Id", claim.id.toString()), claim.body.toByteArray())
-                store.jdbc.update("""UPDATE outbox_events SET published_at=clock_timestamp(),claim_id=NULL,claimed_until=NULL
+                store.jdbc.update("""UPDATE outbox_events SET published_at=clock_timestamp(),last_error=NULL,claim_id=NULL,claimed_until=NULL
                      WHERE event_id=? AND claim_id=? AND published_at IS NULL""", claim.id, claim.token)
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
                 return
             } catch (_: Exception) {
                 metrics.counter("cookie.progress.outbox.failures").increment()
-                runCatching { release(claim) }
+                try {
+                    release(claim)
+                } catch (_: Exception) {
+                    // Leave the fenced lease to expire. An independent claim can still succeed.
+                    metrics.counter("cookie.progress.outbox.recovery.failures").increment()
+                }
             }
         }
     }
@@ -125,6 +157,7 @@ internal class ProgressMessaging(
             """WITH pending AS (
                  SELECT event_id FROM outbox_events WHERE published_at IS NULL AND available_at<=clock_timestamp()
                    AND (claimed_until IS NULL OR claimed_until<=clock_timestamp())
+                   AND (subject <> 'cookie.events.progress.day.updated.v2' OR progress_baseline_known(user_id))
                  ORDER BY available_at,created_at,event_id FOR UPDATE SKIP LOCKED LIMIT 1
                ) UPDATE outbox_events o SET claim_id=?,claimed_until=clock_timestamp()+interval '30 seconds',attempts=attempts+1
                  FROM pending p WHERE o.event_id=p.event_id RETURNING o.*""",
@@ -135,9 +168,9 @@ internal class ProgressMessaging(
 
     private fun release(claim: Claim) {
         val ceiling = (1000L shl (claim.attempts - 1).coerceIn(0, 9)).coerceAtMost(300000)
-        val retry = ThreadLocalRandom.current().nextLong(ceiling / 2, ceiling + 1)
+        val retry = ThreadLocalRandom.current().nextLong(maxOf(1000L, ceiling / 2), ceiling + 1)
         store.jdbc.update("""UPDATE outbox_events SET available_at=clock_timestamp()+(? * interval '1 millisecond'),
-            claim_id=NULL,claimed_until=NULL WHERE event_id=? AND claim_id=? AND published_at IS NULL""", retry, claim.id, claim.token)
+            last_error='publish_failed',claim_id=NULL,claimed_until=NULL WHERE event_id=? AND claim_id=? AND published_at IS NULL""", retry, claim.id, claim.token)
     }
 
     private fun gauge(name: String, query: String) {

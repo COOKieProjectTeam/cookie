@@ -5,7 +5,18 @@ database. See [ADR 0017](../../../docs/adr/0017-progress-day-boundaries.md)
 for commit evidence, ownership and calendar semantics.
 
 - Inbox and projections commit together under an account lock. A source's
-  sequence advances across complete commit groups only.
+  sequence advances across complete commit groups only. A cut is evidence of
+  a missing prefix even if its facts and commit records have yet to arrive.
+  Replay requests cover at most 64 positions, with 30 seconds between retries.
+- Enrolment requires a committed User profile baseline. Without one, the
+  calendar, achievements, goal and streak are unconfirmed, including after
+  an upgrade. Existing results stay in storage for operator reconciliation.
+  A date still waiting for calendar work is pending until it opens.
+- All four authenticated reads take a shared account lock and prohibit HTTP
+  caching. Day and range use the same view at a single instant per request.
+  Ranges cover 1 to 366 canonical dates. Weight points are the last surviving
+  measurement per local date, ordered by date, with UUID breaking instant
+  ties. The latest known point is independent of the requested period.
 - A delayed event may correct a displayed fact after closing. A confirmed
   result remains immutable and counts once per account and calendar date.
 - Closing waits for User and Nutrition evidence. Health and Notification
@@ -14,6 +25,11 @@ for commit evidence, ownership and calendar semantics.
   broker generation. Normal retention of a verified interval, including
   subjects outside the durable, permits reads. Missing receipts or an
   expired interval without evidence require operator reconciliation.
+  Every replica observes temporary read holds through PostgreSQL. Intake
+  checks both epochs and the durable configuration for each fetched batch,
+  including quarantined messages.
+  A missing stream or durable suspends reads until a valid observation.
+  A failure in one calendar transaction leaves independent accounts runnable.
 - Food coverage and calorie reminders require at least one recorded food item.
   Removing the last item retracts intake evidence. A logged zero-calorie item
   still contributes a known zero when its timezone matches the open day.
@@ -22,8 +38,10 @@ for commit evidence, ownership and calendar semantics.
   The first drink of the hour that reaches the goal starts a two-hour quiet
   interval covering the rest of that hour. Moving drinks can therefore change
   reminder timing even when the daily total stays the same.
-- Account deletion uses the same locks as writes, workers and authenticated
-  reads. Data erasure and the deletion tombstone commit together.
+- Account deletion uses the same locks as projection writes, calendar work
+  and authenticated reads. Erasure of queued payloads and projections commits
+  with the deletion tombstone. A broker request already in flight can finish
+  later. Each downstream owner enforces its own deletion tombstone.
 
 Domain tests run with `./gradlew :backend:services:progress:domain:test`.
 Run the PostgreSQL tests with `./gradlew :backend:services:progress:integrationTest`.

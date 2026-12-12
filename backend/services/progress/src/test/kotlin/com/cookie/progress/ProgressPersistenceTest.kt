@@ -497,6 +497,343 @@ class ProgressPersistenceTest {
         assertEquals("INSUFFICIENT_DATA", outcome())
     }
 
+    @Test
+    fun `a profile update without the initial baseline cannot certify absence of a goal`() {
+        val user = UUID.randomUUID()
+        val date = LocalDate.parse("2026-11-18")
+        val end = Instant.parse("2026-11-18T21:00:00Z")
+        val clock = Clock.fixed(end.minusSeconds(1), java.time.ZoneOffset.UTC)
+        val calendar = ProgressCalendar(store, mapper, clock)
+        val reads = ProgressReads(store, calendar, clock, mapper)
+        receive(user, "user.profile.updated", "user", revision = 5, data = mapOf(
+            "sourceSeq" to 1, "timezone" to "Europe/Moscow", "baseline" to false, "hasAcceptedGoal" to true, "goalRevision" to 1,
+        ))
+        group(user, "user", 1, 1, "2026-11-18T09:00:00Z", "0/A110")
+        calendar.run(user)
+        val row = mapper.valueToTree<tools.jackson.databind.JsonNode>(reads.day(user, date))
+        cut(user, "nutrition", end, 0, 0, "0/A111")
+        cut(user, "user", end, 1, 1, "0/A112")
+        calendar.run(user, end)
+        assertAll(
+            { assertNull(calendar.confirmed(user, date)) },
+            { assertEquals("AWAITING_SOURCE", row.path("projectionState").stringValue()) },
+            { assertEquals("UNKNOWN", row.path("goal").path("state").stringValue()) },
+            { assertTrue(row.path("achievement").isNull) },
+        )
+    }
+
+    @Test
+    fun `today is pending while waiting for the calendar and for a missing goal`() {
+        val user = UUID.randomUUID()
+        val date = LocalDate.parse("2026-11-18")
+        val clock = Clock.fixed(Instant.parse("2026-11-18T12:00:00Z"), java.time.ZoneOffset.UTC)
+        val calendar = ProgressCalendar(store, mapper, clock)
+        val reads = ProgressReads(store, calendar, clock, mapper)
+        fun today() = mapper.valueToTree<tools.jackson.databind.JsonNode>(reads.today(user))
+        receive(user, "user.profile.updated", "user", revision = 1, data = mapOf(
+            "sourceSeq" to 1, "timezone" to "Europe/Moscow", "baseline" to true, "hasAcceptedGoal" to false, "goalRevision" to 0,
+        ))
+        group(user, "user", 1, 1, "2026-11-18T09:00:00Z", "0/A120")
+        val waiting = today()
+        assertEquals(reads.day(user, date), (reads.range(user, date, date)["days"] as List<*>).single())
+        calendar.run(user)
+        assertEquals("NO_CALORIE_GOAL", today().path("goal").path("state").stringValue())
+        group(user, "user", 2, 2, "2026-11-18T11:00:00Z", "0/A121")
+        val missing = today()
+        calculatedGoal(user)
+        assertEquals("CALCULATED", today().path("goal").path("state").stringValue())
+        assertAll(
+            { assertEquals("AWAITING_SOURCE", waiting.path("calendar").path("state").stringValue()) },
+            { assertEquals("AWAITING_SOURCE", waiting.path("projectionState").stringValue()) },
+            { assertEquals("AWAITING_SOURCE", waiting.path("streak").path("state").stringValue()) },
+            { assertEquals("UNKNOWN", missing.path("goal").path("state").stringValue()) },
+        )
+    }
+
+    @Test
+    fun `a cut alone proves a missing prefix and starts bounded replay`() {
+        val user = UUID.randomUUID()
+        val clock = Clock.fixed(Instant.parse("2026-11-18T12:00:00Z"), java.time.ZoneOffset.UTC)
+        val calendar = ProgressCalendar(store, mapper, clock)
+        userBaseline(user)
+        group(user, "user", 1, 2, "2026-11-18T09:00:00Z", "0/A130")
+        cut(user, "nutrition", clock.instant().minusSeconds(1), 66, 67, "0/A131")
+        repeat(2) { calendar.run(user) }
+        val row = ProgressReads(store, calendar, clock, mapper).today(user)
+        assertEquals("AWAITING_SOURCE", row["projectionState"])
+        assertEquals(1, store.jdbc.queryForObject("""SELECT count(*) FROM outbox_events WHERE user_id=?
+            AND subject='cookie.events.progress.nutrition_replay.requested.v1'
+            AND envelope->'payload'->>'firstSeq'='1' AND envelope->'payload'->>'lastSeq'='64'""", Int::class.java, user))
+    }
+
+    @Test
+    fun `legacy water may omit volumes but must still be consistent`() {
+        val user = UUID.randomUUID()
+        val last = "2026-11-18T08:00:00Z"
+        val payload = mapOf(
+            "localDate" to "2026-11-18", "sourceSeq" to 1, "totalMl" to 500, "lastConsumedAt" to last,
+            "zoneProvenance" to mapOf("state" to "SINGLE", "timezone" to "Europe/Moscow"),
+        )
+        for (invalid in listOf(
+            "hourlyConsumptionTimes" to listOf(last, last), "hourlyConsumptionTimes" to emptyList<String>(),
+            "lastConsumedAt" to "2026-11-18T21:01:00Z", "zoneProvenance" to mapOf("state" to "EMPTY"), "totalMl" to 0,
+        )) {
+            assertThrows(InvalidProgressEvent::class.java) {
+                receive(user, "nutrition.water.changed", "nutrition", revision = 1, data = payload + invalid)
+            }
+        }
+        receive(user, "nutrition.water.changed", "nutrition", revision = 1, data = payload)
+        group(user, "nutrition", 1, 1, last, "0/A140")
+        assertEquals(1L, store.cursor(user, "nutrition"))
+    }
+
+    @Test
+    fun `calendar rolls back a failed account and continues with another due account`() {
+        val bad = UUID.randomUUID()
+        val healthy = UUID.randomUUID()
+        val clock = Clock.fixed(Instant.parse("2026-11-18T12:00:00Z"), java.time.ZoneOffset.UTC)
+        val calendar = ProgressCalendar(store, mapper, clock) { user, _, _ ->
+            if (user == bad) throw org.springframework.dao.DataIntegrityViolationException("fixture")
+        }
+        for (user in listOf(bad, healthy)) {
+            userBaseline(user)
+            group(user, "user", 1, 2, "2026-11-18T09:00:00Z", "0/A150")
+            store.jdbc.update("UPDATE progress_accounts SET next_due_at=? WHERE user_id=?",
+                clock.instant().minusSeconds(if (user == bad) 20 else 10).sqlTime(), user)
+        }
+        calendar.work()
+        assertNull(calendar.active(bad))
+        assertEquals("OPEN", calendar.active(healthy)?.state)
+        assertTrue(store.jdbc.queryForObject("SELECT next_due_at>? FROM progress_accounts WHERE user_id=?",
+            Boolean::class.java, clock.instant().sqlTime(), bad)!!)
+    }
+
+    @Test
+    fun `replay authenticates both envelopes and redelivers the original exactly once`() {
+        val user = UUID.randomUUID()
+        val at = "2026-11-18T10:00:00Z"
+        val originalId = UUID.randomUUID()
+        val fact = mapOf(
+            "event_id" to originalId, "event_type" to "user.profile.updated", "event_version" to 1,
+            "occurred_at" to at, "producer" to "user", "aggregate_type" to "user", "aggregate_id" to user,
+            "aggregate_version" to 1, "payload" to mapOf("userId" to user, "sourceSeq" to 1, "timezone" to "UTC",
+                "baseline" to true, "hasAcceptedGoal" to false, "goalRevision" to 0),
+        )
+        val replay = mapOf(
+            "event_id" to UUID.randomUUID(), "event_type" to "user.progress_fact.replayed", "event_version" to 1,
+            "occurred_at" to at, "producer" to "user", "aggregate_type" to "user", "aggregate_id" to user,
+            "payload" to mapOf("userId" to user, "event" to fact),
+        )
+        fun deliver(event: Map<String, Any>) =
+            inbox.receive("cookie.events.user.progress_fact.replayed.v1", mapper.writeValueAsBytes(event))
+        group(user, "user", 1, 1, at, "0/A170")
+        assertThrows(InvalidProgressEvent::class.java) { deliver(replay - "aggregate_type") }
+        assertThrows(InvalidProgressEvent::class.java) {
+            deliver(replay + mapOf("event_id" to originalId, "aggregate_id" to UUID.randomUUID()))
+        }
+        assertThrows(InvalidProgressEvent::class.java) {
+            deliver(replay + ("payload" to mapOf("userId" to UUID.randomUUID(), "event" to fact)))
+        }
+        assertEquals(0L, store.cursor(user, "user"))
+        deliver(replay)
+        deliver(replay + ("event_id" to UUID.randomUUID()))
+        inbox.receive("cookie.events.user.profile.updated.v1", mapper.writeValueAsBytes(fact))
+        assertEquals(1L, store.cursor(user, "user"))
+        assertEquals(1, store.history(user, "user.profile.updated").size)
+    }
+
+    @Test
+    fun `account reader serializes an update and erasure without blocking a second account`() {
+        val user = UUID.randomUUID()
+        val other = UUID.randomUUID()
+        val clock = Clock.fixed(Instant.parse("2026-11-18T12:00:00Z"), java.time.ZoneOffset.UTC)
+        val calendar = ProgressCalendar(store, mapper, clock)
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val reads = ProgressReads(store, calendar, clock, mapper) {
+            entered.countDown()
+            check(release.await(20, java.util.concurrent.TimeUnit.SECONDS))
+        }
+        userBaseline(user)
+        group(user, "user", 1, 2, "2026-11-18T09:00:00Z", "0/A180")
+        calendar.run(user)
+        java.util.concurrent.Executors.newFixedThreadPool(3).use { pool ->
+            val reader = pool.submit<Map<String, Any?>> { reads.today(user) }
+            try {
+                assertTrue(entered.await(10, java.util.concurrent.TimeUnit.SECONDS))
+                val update = pool.submit { food(user, "2026-11-18", 1, 1) }
+                val deletion = pool.submit {
+                    receive(user, "account.deletion.requested", "identity", data = mapOf(
+                        "accountId" to user, "deletionRequestId" to UUID.randomUUID(), "requestedAt" to clock.instant().toString(),
+                    ))
+                }
+                org.awaitility.Awaitility.await().atMost(java.time.Duration.ofSeconds(10)).until {
+                    store.jdbc.queryForObject("""SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND NOT granted
+                        AND database=(SELECT oid FROM pg_database WHERE datname=current_database())""", Int::class.java) == 2
+                }
+                food(other, "2026-11-18", 1, 1)
+                assertEquals(1L, store.highEvidence(other, "nutrition"))
+                release.countDown()
+                assertEquals("READY", reader.get()["projectionState"])
+                update.get()
+                deletion.get()
+            } finally { release.countDown() }
+        }
+        assertTrue(store.deleted(user))
+        assertEquals(0L, store.highEvidence(user, "nutrition"))
+        assertEquals(0L, store.highEvidence(user, "user"))
+        assertNull(calendar.active(user))
+        assertEquals(403, assertThrows(ProgressFailure::class.java) { reads.today(user) }.status)
+    }
+
+    @Test
+    fun `only the first goal takes effect immediately and an after midnight correction changes only live facts`() {
+        val user = UUID.randomUUID()
+        val date = LocalDate.parse("2026-11-18")
+        val end = Instant.parse("2026-11-18T21:00:00Z")
+        val clock = Clock.fixed(end.plusSeconds(5), java.time.ZoneOffset.UTC)
+        val calendar = ProgressCalendar(store, mapper, clock)
+        val reads = ProgressReads(store, calendar, clock, mapper)
+        userBaseline(user)
+        group(user, "user", 1, 1, "2026-11-18T09:00:00Z", "0/A201")
+        group(user, "user", 2, 2, "2026-11-18T10:00:00Z", "0/A202")
+        val oldGoal = store.latest(user, "user.goal.changed", user.toString())!!.payload.path("nutritionGoalVersion")
+        val next = (oldGoal as tools.jackson.databind.node.ObjectNode).deepCopy()
+        next.put("id", UUID.randomUUID().toString()).put("revision", 2)
+        next.putObject("calories").put("kind", "RANGE").put("low", 1000).put("high", 1500)
+        receive(user, "user.goal.changed", "user", wire = 2, revision = 3,
+            data = mapOf("sourceSeq" to 3, "nutritionGoalVersion" to next))
+        group(user, "user", 3, 3, "2026-11-18T11:00:00Z", "0/A203")
+        food(user, date.toString(), 1, 1, calories = "2000", protein = "100")
+        group(user, "nutrition", 1, 1, end.minusNanos(1000).toString(), "0/A204")
+        calendar.run(user, end.minusNanos(1000))
+        assertEquals(2L, calendar.active(user)?.goalSequence)
+        cut(user, "user", end, 3, 3, "0/A205")
+        calendar.run(user, end)
+        assertNull(calendar.confirmed(user, date))
+        cut(user, "nutrition", end, 1, 1, "0/A206")
+        calendar.run(user, end.plusSeconds(1))
+        assertEquals("AWAITING_SOURCE", reads.today(user)["projectionState"])
+        repeat(2) { calendar.run(user) }
+        assertEquals(3L, calendar.active(user)?.goalSequence)
+        food(user, date.toString(), 2, 2, calories = "2400", protein = "100")
+        group(user, "nutrition", 2, 2, end.plusNanos(1000).toString(), "0/A207")
+        val row = mapper.valueToTree<tools.jackson.databind.JsonNode>(reads.day(user, date))
+        assertEquals("2400", row.path("facts").path("caloriesKcal").stringValue())
+        assertEquals("2000", row.path("achievement").path("caloriesKcalAtClose").stringValue())
+        assertEquals(1L, row.path("achievement").path("goalRevisionAtClose").longValue())
+        assertEquals("MACROS_MET", row.path("achievement").path("outcome").stringValue())
+    }
+
+    @Test
+    fun `pre-upgrade results without a baseline remain hidden until operator reconciliation`() {
+        val user = UUID.randomUUID()
+        val date = LocalDate.parse("2026-11-18")
+        val end = Instant.parse("2026-11-19T00:00:00Z")
+        val clock = Clock.fixed(end.plusSeconds(5), java.time.ZoneOffset.UTC)
+        val calendar = ProgressCalendar(store, mapper, clock)
+        val reads = ProgressReads(store, calendar, clock, mapper)
+        receive(user, "user.profile.updated", "user", revision = 5, data = mapOf(
+            "sourceSeq" to 1, "timezone" to "UTC", "baseline" to false, "hasAcceptedGoal" to true, "goalRevision" to 1,
+        ))
+        group(user, "user", 1, 1, "2026-11-18T09:00:00Z", "0/A137")
+        store.jdbc.update("""INSERT INTO calendar_days VALUES (?,?,'UTC','CLOSED',?,?,1,NULL)""",
+            user, date, end.minusSeconds(3600).sqlTime(), end.sqlTime())
+        store.jdbc.update("""INSERT INTO day_results(user_id,local_date,outcome,cheat_day,credit,nutrition_before_seq,user_before_seq,facts)
+            VALUES (?,?,'NOT_APPLICABLE',false,0,0,1,'{}')""", user, date)
+        store.jdbc.update("UPDATE progress_accounts SET last_confirmed_date=? WHERE user_id=?", date, user)
+        val range = mapper.valueToTree<tools.jackson.databind.JsonNode>(reads.range(user, date, date))
+        val row = range.path("days").single()
+        assertEquals("AWAITING_SOURCE", row.path("calendar").path("state").stringValue())
+        assertEquals("AWAITING_SOURCE", row.path("projectionState").stringValue())
+        assertTrue(row.path("achievement").isNull)
+        assertTrue(row.path("streak").path("lastConfirmed").isNull)
+        assertEquals(0, range.path("summary").path("closedDays").intValue())
+        assertNotNull(calendar.confirmed(user, date))
+    }
+
+    @Test
+    fun `a pending group contradicting a cut prevents permanent certification`() {
+        val user = UUID.randomUUID()
+        val date = LocalDate.parse("2026-11-18")
+        val end = Instant.parse("2026-11-18T21:00:00Z")
+        val clock = Clock.fixed(end.plusSeconds(5), java.time.ZoneOffset.UTC)
+        val calendar = ProgressCalendar(store, mapper, clock)
+        userBaseline(user)
+        group(user, "user", 1, 2, "2026-11-18T09:00:00Z", "0/A141")
+        group(user, "nutrition", 1, 1, end.minusSeconds(1).toString(), "0/A142")
+        cut(user, "nutrition", end, 0, 0, "0/A143")
+        cut(user, "user", end, 2, 2, "0/A144")
+        calendar.run(user)
+        assertNull(calendar.confirmed(user, date))
+        assertEquals("CLOSING", calendar.active(user)?.state)
+    }
+
+    @Test
+    fun `weight ranking compares instants before breaking ties by UUID`() {
+        val user = UUID.randomUUID()
+        val day = LocalDate.parse("2026-11-18")
+        val clock = Clock.systemUTC()
+        val reads = ProgressReads(store, ProgressCalendar(store, mapper, clock), clock, mapper)
+        fun weight(key: Int, at: String, date: LocalDate = day) {
+            val id = UUID(1, key.toLong())
+            receive(user, "health.weight.changed", "health", wire = 2, revision = 1, data = mapOf(
+                "measurementId" to id, "measurementLocalDate" to date.toString(), "measuredAt" to at,
+                "valueKg" to 71, "source" to "MANUAL", "deleted" to false,
+            ))
+        }
+        weight(1, "2026-11-18T12:00:00+03:00")
+        weight(2, "2026-11-18T10:00:00.000Z")
+        weight(3, "2026-11-18T10:00:00Z")
+        val earliest = LocalDate.of(1, 1, 1)
+        weight(4, "0000-12-31T23:59:59Z", earliest)
+        fun checkWinner(key: Int) {
+            val id = UUID(1, key.toLong()).toString()
+            val weights = mapper.valueToTree<tools.jackson.databind.JsonNode>(reads.weights(user, day, day))
+            assertEquals(id, weights.path("latestKnown").path("measurementId").stringValue())
+            assertEquals(id, weights.path("points").single().path("measurementId").stringValue())
+            val diary = mapper.valueToTree<tools.jackson.databind.JsonNode>(reads.day(user, day))
+            assertEquals(id, diary.path("facts").path("weight").path("measurementId").stringValue())
+        }
+        checkWinner(3)
+        weight(5, "2026-11-18T10:00:00.000001Z")
+        checkWinner(5)
+        val old = mapper.valueToTree<tools.jackson.databind.JsonNode>(reads.weights(user, earliest, earliest))
+        assertEquals(UUID(1, 4).toString(), old.path("points").single().path("measurementId").stringValue())
+    }
+
+    @Test
+    fun `weights outside Health precision cannot break period arithmetic`() {
+        val user = UUID.randomUUID()
+        for (invalid in listOf("70.123", "1000")) {
+            assertThrows(InvalidProgressEvent::class.java) {
+                receive(user, "health.weight.changed", "health", wire = 2, revision = 1, data = mapOf(
+                    "measurementId" to UUID.randomUUID(), "measurementLocalDate" to "2026-11-18",
+                    "measuredAt" to "2026-11-18T12:00:00Z", "valueKg" to invalid.toBigDecimal(),
+                    "source" to "MANUAL", "deleted" to false,
+                ))
+            }
+        }
+    }
+
+    @Test
+    fun `weights persisted with extra precision retain their exact period change`() {
+        val user = UUID.randomUUID()
+        val day = LocalDate.parse("2026-11-18")
+        store.ensureAccount(user)
+        listOf("70.123", "70.00").forEachIndexed { index, kg ->
+            val id = UUID.randomUUID()
+            val localDate = day.plusDays(index.toLong())
+            val data = mapper.createObjectNode().put("measurementId", id.toString()).put("deleted", false)
+                .put("measurementLocalDate", localDate.toString()).put("measuredAt", "${localDate}T12:00:00Z")
+                .put("valueKg", kg.toBigDecimal()).put("source", "MANUAL")
+            store.recordFact(user, SourceFact("health", "health.weight.changed", id.toString(), 1, null, data), UUID.randomUUID())
+        }
+        val clock = Clock.systemUTC()
+        val reads = ProgressReads(store, ProgressCalendar(store, mapper, clock), clock, mapper)
+        assertEquals("-0.123", reads.weights(user, day, day.plusDays(1))["periodChangeKg"])
+    }
+
     private fun userBaseline(user: UUID) {
         receive(user, "user.profile.updated", "user", revision = 1, data = mapOf(
             "sourceSeq" to 1, "timezone" to "Europe/Moscow", "baseline" to true, "hasAcceptedGoal" to false, "goalRevision" to 0,
