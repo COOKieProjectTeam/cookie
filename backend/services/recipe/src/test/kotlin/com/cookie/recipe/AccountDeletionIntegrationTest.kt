@@ -150,6 +150,21 @@ class AccountDeletionIntegrationTest {
         }
         check(owner.queryForObject("SELECT count(*) FROM recipe_versions",Int::class.java)==0)
         publisher.publishRecipeDrafts(UUID.randomUUID(),PublishGroup(listOf(item)))
+        val catalog = com.cookie.recipe.persistence.Catalog(db,mapper,Cursors(properties,clock),
+            com.cookie.recipe.application.EntitlementProvider { _,_ -> com.cookie.recipe.application.RecipeEntitlements() },clock)
+        val user = UUID.randomUUID()
+        val recipeId = checked.id("recipeId")
+        db.forAccount(user) {
+            val card = catalog.current(recipeId)
+            val free = catalog.details(user,card,false,null)
+            check("composition" !in free && "variants" !in free)
+            val full = catalog.details(user,card,true,null)
+            check(full.containsKey("composition"))
+            mapper.convertValue(full,com.cookie.recipe.generated.model.RecipeDetails::class.java)
+            val filters = com.cookie.recipe.persistence.Filters("рис",emptyList(),null,emptyList(),null,null,null,null,null,null,"PROTEIN_DESC",1)
+            check(mapper.node(catalog.list(user,false,filters,null)).rows("items").size==1)
+            assertThrows<RecipeFailure> { catalog.resolve(card,false,card.variants.first().original.selection,1) }
+        }
         val first = publisher.getRecipeVersion("published",1).body!!
         check(owner.queryForObject("SELECT count(*) FROM recipe_variant_index",Int::class.java)==1)
         assertThrows<org.springframework.dao.DataAccessException> { editor.jdbc.execute("DELETE FROM recipe_versions") }

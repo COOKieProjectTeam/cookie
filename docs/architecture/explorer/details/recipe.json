@@ -311,6 +311,56 @@
         }
       ],
       "nextFlows": []
+    },
+    {
+      "id": "recipe-catalog",
+      "title": "Каталог и карточка",
+      "description": "Права проверяются на сервере. Закрытая карточка содержит КБЖУ без состава.",
+      "operationIds": [
+        "listRecipes",
+        "getRecipe"
+      ],
+      "steps": [
+        {
+          "node": "recipe",
+          "label": "Права проверяются на сервере. Закрытая карточка содержит КБЖУ без состава.",
+          "detail": "Права проверяются на сервере. Закрытая карточка содержит КБЖУ без состава.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Catalog.kt",
+            "line": 69
+          }
+        },
+        {
+          "node": "recipe_db",
+          "label": "Только текущие публичные редакции, один вариант на карточку.",
+          "detail": "Только текущие публичные редакции, один вариант на карточку.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Catalog.kt",
+            "line": 114
+          }
+        }
+      ],
+      "nextFlows": []
+    },
+    {
+      "id": "recipe-preview",
+      "title": "Предпросмотр",
+      "description": "Проверка прав после канонизации выбора. Записей в БД нет.",
+      "operationIds": [
+        "previewRecipe"
+      ],
+      "steps": [
+        {
+          "node": "recipe",
+          "label": "Проверка прав после канонизации выбора. Записей в БД нет.",
+          "detail": "Проверка прав после канонизации выбора. Записей в БД нет.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Catalog.kt",
+            "line": 65
+          }
+        }
+      ],
+      "nextFlows": []
     }
   ],
   "operationNotes": {
@@ -404,6 +454,18 @@
     },
     "recipe:restoreRecipeDraft": {
       "flowId": "recipe-archive-restore",
+      "factIds": []
+    },
+    "listRecipes": {
+      "flowId": "recipe-catalog",
+      "factIds": []
+    },
+    "getRecipe": {
+      "flowId": "recipe-catalog",
+      "factIds": []
+    },
+    "previewRecipe": {
+      "flowId": "recipe-preview",
       "factIds": []
     }
   }

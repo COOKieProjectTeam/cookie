@@ -8,13 +8,12 @@ import com.cookie.recipe.messaging.RecipeDeletion
 import io.nats.client.Connection
 import jakarta.annotation.PreDestroy
 import org.springframework.core.env.Environment
-import org.springframework.core.env.Profiles
 import org.springframework.stereotype.Component
 
 @Component
 @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name = ["cookie.recipe.mode"], havingValue = "api", matchIfMissing = true)
 class RecipeBroker(properties: RecipeProperties, environment: Environment) {
-    private val local = environment.acceptsProfiles(Profiles.of("dev", "test"))
+    private val local = environment.activeProfiles.isNotEmpty() && environment.activeProfiles.all { it in setOf("dev","test") }
     private val settings = NatsConnectionSettings(properties.natsUrl, local, properties.natsCredentialsPath,
         properties.natsTruststorePath, properties.natsTruststorePassword)
 

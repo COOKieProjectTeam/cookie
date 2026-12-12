@@ -7,6 +7,9 @@ import com.cookie.recipe.domain.normalize
 import com.cookie.recipe.generated.api.RecipesApi
 import com.cookie.recipe.generated.model.*
 import com.cookie.recipe.persistence.RecipeDatabase
+import com.cookie.recipe.persistence.Catalog
+import com.cookie.recipe.persistence.Filters
+import com.cookie.recipe.domain.Selection
 import com.cookie.recipe.security.Cursors
 import com.cookie.recipe.security.IdentityTokens
 import jakarta.servlet.http.HttpServletRequest
@@ -20,6 +23,7 @@ import java.util.UUID
 class RecipesController(
     private val db: RecipeDatabase,
     private val tokens: IdentityTokens,
+    private val catalog: Catalog,
     private val request: HttpServletRequest,
     private val cursors: Cursors,
 ) : RecipesApi {
@@ -27,6 +31,37 @@ class RecipesController(
         val header = request.getHeaders("Authorization").toList().singleOrNull()
         if (header == null || !header.startsWith("Bearer ")) throw RecipeFailure("INVALID_ACCESS_TOKEN", 401)
         return tokens.verify(header.removePrefix("Bearer "))
+    }
+
+    private inline fun <reified T : Any> ok(value: Any) = ResponseEntity.ok().cacheControl(CacheControl.noStore())
+        .body(catalog.mapper.convertValue(value,T::class.java))
+
+    override fun listRecipes(q: String?, ingredientIds: List<UUID>?, mealType: String?, diet: List<RecipeDietType>?,
+        cuisine: String?, type: String?, maxTotalMinutes: Int?, minCalories: String?, maxCalories: String?,
+        mealPrep: Boolean?, sort: String?, limit: Int?, cursor: String?): ResponseEntity<RecipeSummaryPage> {
+        val user = account()
+        val pro = catalog.pro(user)
+        val filters = Filters(normalize(q.orEmpty()),ingredientIds.orEmpty().sortedBy { it.toString() },mealType,
+            diet.orEmpty().map { it.value }.sorted(),cuisine,type,maxTotalMinutes,minCalories?.toBigDecimal(),
+            maxCalories?.toBigDecimal(),mealPrep,sort ?: "RELEVANCE",limit ?: 20)
+        return db.forAccount(user) { ok<RecipeSummaryPage>(catalog.list(user,pro,filters,cursor)) }
+    }
+
+    override fun getRecipe(recipeId: UUID, variantId: UUID?, recipeVersion: Long?): ResponseEntity<RecipeDetails> {
+        val user = account()
+        require(variantId==null || recipeVersion!=null)
+        val pro = catalog.pro(user)
+        return db.forAccount(user) { ok<RecipeDetails>(catalog.details(user,catalog.current(recipeId,recipeVersion),pro,variantId)) }
+    }
+
+    override fun previewRecipe(recipeId: UUID, recipePreviewInput: RecipePreviewInput): ResponseEntity<RecipePreview> {
+        val user = account()
+        val pro = catalog.pro(user)
+        val selection = catalog.mapper.convertValue(recipePreviewInput.selection,Selection::class.java)
+        return db.forAccount(user) {
+            val card = catalog.current(recipeId,selection.recipeVersion)
+            ok<RecipePreview>(catalog.resolve(card,pro,selection,recipePreviewInput.servings))
+        }
     }
 
     private val search = SearchIngredients { term, after, limit ->

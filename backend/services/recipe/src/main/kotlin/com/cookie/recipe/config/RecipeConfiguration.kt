@@ -7,7 +7,6 @@ import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.core.env.Environment
-import org.springframework.core.env.Profiles
 import org.springframework.scheduling.annotation.EnableScheduling
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.support.TransactionTemplate
@@ -21,6 +20,7 @@ class RecipeProperties {
     var jwksUrl = "https://api.cookie.app/v1/auth/jwks"
     var issuer = "https://api.cookie.app"
     var audience = "cookie-api"
+    var localPro: List<java.util.UUID> = emptyList()
     var mode = "api"
     var cursorKey = ""
     var provisionLocalBroker = true
@@ -36,6 +36,15 @@ class RecipeProperties {
 class RecipeConfiguration(environment: Environment) {
     init { require(!environment.containsProperty("api.base-path")) }
     @Bean fun bodyLimit(properties: RecipeProperties) = BoundedRequestBodyFilter(if (properties.mode == "operator") 8388608 else 262144)
+    @Bean
+    fun entitlements(properties: RecipeProperties, environment: Environment): com.cookie.recipe.application.EntitlementProvider {
+        val local = environment.activeProfiles.all { it in setOf("dev","test") } && environment.activeProfiles.isNotEmpty()
+        require(local || properties.localPro.isEmpty())
+        return com.cookie.recipe.application.EntitlementProvider { id, _ ->
+            com.cookie.recipe.application.RecipeEntitlements(if (local && id in properties.localPro) java.time.Instant.MAX else null)
+        }
+    }
+
     @Bean fun clock(): Clock = Clock.systemUTC()
     @Bean fun transactions(manager: PlatformTransactionManager) = TransactionTemplate(manager).apply {
         timeout = 30
@@ -45,7 +54,7 @@ class RecipeConfiguration(environment: Environment) {
     @Bean
     @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name = ["cookie.recipe.mode"], havingValue = "api", matchIfMissing = true)
     fun tokens(properties: RecipeProperties, environment: Environment, clock: Clock): IdentityTokens {
-        val local = environment.acceptsProfiles(Profiles.of("dev", "test"))
+        val local = environment.activeProfiles.isNotEmpty() && environment.activeProfiles.all { it in setOf("dev","test") }
         val origin = URI.create(properties.jwksUrl)
         require(origin.rawPath == "/v1/auth/jwks" && properties.audience == "cookie-api")
         require(origin.host != null && origin.userInfo == null && origin.fragment == null && origin.query == null)
