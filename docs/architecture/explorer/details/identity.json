@@ -225,10 +225,20 @@
       "id": "identity-retention",
       "label": "Очистка по умолчанию",
       "value": "attempt audit 30 д; family audit 90 д; published outbox 7 д",
-      "description": "Rate-limit grace 1 день; job каждую минуту, batch500, максимум400 batches и30 с на запуск. Эти сроки не продлевают credentials.",
+      "description": "Очистка запускается каждую минуту. На один запуск отведено 30 с и до 400 пакетов по 500 строк. Для счётчиков частоты запросов оставлен запас в один день. После успешной повторной публикации срок хранения записи outbox учитывает исходное время события. Заявка DELETION_PENDING хранится отдельно.",
       "source": {
         "path": "backend/services/identity/src/main/resources/application.yaml",
         "line": 70
+      }
+    },
+    {
+      "id": "identity-deletion-replay",
+      "label": "Повтор запросов на удаление",
+      "value": "Каждые 30 с по умолчанию · до 20 заявок за проход",
+      "description": "Для DELETION_PENDING повтор возможен через 24 часа после запроса или предыдущей проверки. В очереди допускается до 100 неопубликованных повторов. Интервал между проходами задаёт cookie.identity.deletion-reconciliation-delay.",
+      "source": {
+        "path": "backend/services/identity/src/main/kotlin/com/cookie/identity/persistence/AccountDeletionReconciliationJob.kt",
+        "line": 13
       }
     },
     {
@@ -742,9 +752,86 @@
       ],
       "nextFlows": [
         "identity-outbox",
+        "identity-deletion-reconciliation",
         "notification-account-deletion",
         "nutrition-deletion",
         "media-deletion"
+      ]
+    },
+    {
+      "id": "identity-deletion-reconciliation",
+      "title": "Повторная публикация запросов на удаление аккаунта",
+      "operationIds": [],
+      "description": "Запрос в Identity сохраняется дольше, чем событие в JetStream. Повторная публикация позволяет потребителям восстановиться даже после истечения срока хранения. До локальной обработки Notification может продолжать отправку. В Progress повтор не снимает блокировку чтения после утраты истории.",
+      "steps": [
+        {
+          "node": "identity",
+          "label": "Запустить фоновую проверку",
+          "detail": "По умолчанию задача ждёт 30 секунд после предыдущего прохода. Повторный запрос пользователя и доступ к базам потребителей не нужны.",
+          "source": {
+            "path": "backend/services/identity/src/main/kotlin/com/cookie/identity/persistence/AccountDeletionReconciliationJob.kt",
+            "line": 13
+          }
+        },
+        {
+          "node": "identity_db",
+          "label": "Проверить свободные места в очереди",
+          "detail": "Одновременно только одна реплика получает транзакционную блокировку PostgreSQL и выделяет места в очереди. Остальные пропускают этот проход. В очереди допускается до 100 неопубликованных повторов.",
+          "source": {
+            "path": "backend/services/identity/src/main/kotlin/com/cookie/identity/persistence/JdbcOutboxRepository.kt",
+            "line": 196
+          }
+        },
+        {
+          "node": "identity_db",
+          "label": "Выбрать ожидающие запросы",
+          "detail": "Приоритет получают заявки DELETION_PENDING с самой давней проверкой или датой создания. Для повторной обработки должно пройти не менее суток. SKIP LOCKED пропускает заблокированные строки. В выборке до 20 заявок в пределах оставшихся мест очереди.",
+          "source": {
+            "path": "backend/services/identity/src/main/kotlin/com/cookie/identity/persistence/JdbcOutboxRepository.kt",
+            "line": 213
+          }
+        },
+        {
+          "node": "identity_db",
+          "label": "Определить постоянный event_id",
+          "detail": "Для новых заявок Identity сохраняет отдельный event_id в момент создания. Для старой заявки при первой проверке берётся исходный event_id из outbox. Если история уже очищена, сервис один раз создаёт UUIDv7 для дальнейших повторов.",
+          "source": {
+            "path": "backend/services/identity/src/main/kotlin/com/cookie/identity/persistence/JdbcOutboxRepository.kt",
+            "line": 206
+          }
+        },
+        {
+          "node": "identity_db",
+          "label": "Подготовить повтор в той же транзакции",
+          "detail": "Сервис фиксирует дату проверки и создаёт или повторно ставит в очередь опубликованное событие. Повтор сохраняет исходное время заявки и исключает trace_id, correlation_id и causation_id. У неопубликованных записей сохраняются аренда и задержка повтора.",
+          "source": {
+            "path": "backend/services/identity/src/main/kotlin/com/cookie/identity/persistence/JdbcOutboxRepository.kt",
+            "line": 225
+          }
+        },
+        {
+          "node": "identity",
+          "label": "Получить задания на публикацию",
+          "detail": "Время постановки повтора replay_queued_at определяет его место в очереди и возраст в метриках. Старый запрос не получает приоритет только из-за даты удаления.",
+          "source": {
+            "path": "backend/services/identity/src/main/kotlin/com/cookie/identity/persistence/JdbcOutboxRepository.kt",
+            "line": 64
+          }
+        },
+        {
+          "node": "nats",
+          "label": "Повторить account.deletion.requested v1",
+          "detail": "Издатель передаёт event_id в Nats-Msg-Id. Подтверждение JetStream завершает публикацию. Каждый потребитель самостоятельно проверяет повтор и удаляет свои данные.",
+          "source": {
+            "path": "backend/services/identity/src/main/kotlin/com/cookie/identity/messaging/OutboxPublisher.kt",
+            "line": 67
+          }
+        }
+      ],
+      "nextFlows": [
+        "notification-account-deletion",
+        "nutrition-deletion",
+        "progress-deletion-recovery"
       ]
     },
     {
@@ -918,7 +1005,7 @@
       "notes": [
         "Единственная из этих mutation-операций требует access JWT; нужны currentPassword и canonical UUIDv4 Idempotency-Key.",
         "Повтор с тем же или новым Idempotency-Key возвращает stable202 только после JWT+limits и повторной проверки currentPassword. Неверный пароль всегда даёт401, включая гонку за account lock; pending receipt path не меняет lockout и не открывает sessions.",
-        "Статус DELETION_PENDING не означает завершение удаления во всех consumers; успешный receipt retry не публикует повторное событие.",
+        "Статус DELETION_PENDING не означает, что все сервисы удалили данные. Повтор HTTP-запроса возвращает исходную квитанцию. Отдельная фоновая задача повторно публикует запросы, которые потребители могли пропустить.",
         "Неверный JWT:401 INVALID_ACCESS_TOKEN+WWW-Authenticate; неверный пароль:401 INVALID_CREDENTIALS. Также400/413/429/503. Все refresh families отзываются в том же commit, что event."
       ]
     },

@@ -74,12 +74,14 @@ class OutboxIdentityEventRecorder(
     }
 
     override fun accountDeletionRequested(event: AccountDeletionRequested) {
+        val eventId = ids.next()
+        outbox.rememberDeletionEvent(event.deletionRequestId, eventId)
         val payload = objectMapper.createObjectNode()
             .put("accountId", event.accountId.toString())
             .put("deletionRequestId", event.deletionRequestId.toString())
             .put("requestedAt", event.requestedAt.toString())
         outbox.insert(
-            eventId = ids.next(),
+            eventId = eventId,
             eventType = "account.deletion.requested",
             eventVersion = 1,
             aggregateType = "account",

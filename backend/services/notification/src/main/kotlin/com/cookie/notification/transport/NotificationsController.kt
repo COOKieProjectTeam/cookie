@@ -22,6 +22,7 @@ import org.springframework.http.CacheControl
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.stereotype.Controller
+import org.springframework.web.servlet.HandlerMapping
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.UUID
@@ -73,6 +74,16 @@ class NotificationsController(
 
     override fun unregisterDevice(deviceId: String): ResponseEntity<Unit> {
         service.unregisterDevice(accountId(), deviceId)
+        return ResponseEntity.noContent().build()
+    }
+
+    override fun unregisterDeviceByRegistrationId(registrationId: UUID): ResponseEntity<Unit> {
+        val userId = accountId()
+        // UUID.fromString also accepts abbreviated groups. Require the public wire format.
+        val variables = request.getAttribute(HandlerMapping.URI_TEMPLATE_VARIABLES_ATTRIBUTE) as? Map<*, *>
+        val supplied = variables?.get("registrationId") as? String
+        if (!registrationId.toString().equals(supplied, ignoreCase = true)) throw InvalidNotificationInput("Invalid registration UUID")
+        service.unregisterDeviceByRegistrationId(userId, registrationId)
         return ResponseEntity.noContent().build()
     }
 

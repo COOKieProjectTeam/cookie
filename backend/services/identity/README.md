@@ -85,7 +85,14 @@ request without a second event. A retry can still receive `429` or retryable
 `503`, retains its key and follows `Retry-After`. A wrong password creates no
 request row.
 
-Downstream inbox consumers and acknowledgements are not implemented yet, so the
+V005 retains a stable event UUID in the request ledger. Every 30 seconds the
+reconciliation job checks up to 20 requests last checked or created at least
+24 hours ago. It limits unpublished replays to 100 across replicas. The regular
+publisher sends them to the same subject. This recovers missed Notification
+deletions after stream expiry. See [ADR 0020](../../../docs/adr/0020-deletion-reconciliation.md)
+for upgrade and retention limits.
+
+Consumer acknowledgements are not implemented yet, so the
 service does not publish `account.deleted` and cannot leave
 `DELETION_PENDING`. Canonical email and the Argon2id password hash remain stored,
 which also prevents registration with the same email, until a later confirmed
@@ -139,9 +146,8 @@ only the future production Notification template will render it as a verified
 HTTPS universal/app link.
 
 Retention runs every minute, drains all owned tables fairly in configurable
-batches, and has both batch-count and wall-time budgets. The scheduler has three
-workers so outbox publishing, metrics refresh and retention cannot starve one
-another.
+batches, and has both batch-count and wall-time budgets. Outbox publication,
+metrics, retention and deletion reconciliation share the scheduler pool.
 
 The code has explicit hexagonal boundaries: `domain` contains aggregates,
 value objects and business invariants; `application` contains use cases and

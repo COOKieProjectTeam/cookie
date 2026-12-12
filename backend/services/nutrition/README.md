@@ -23,7 +23,10 @@ Recipe import remains planned.
    nutrient values are decimal strings; unknown macros stay null. Source is immutable provenance, not authority.
 6. Local dates match timestamps in an explicit IANA timezone. Moving a record
    emits fresh snapshots for both old and new days. Empty water days publish
-   totalMl=0 and an explicit null lastConsumedAt; versions survive empty days.
+   totalMl=0, an explicit null lastConsumedAt and an empty hourlyConsumptionTimes array.
+   Versions survive empty days. The v1 snapshot adds the sorted distinct first and
+   last instants per occupied UTC hour (at most 120 instants per local date).
+   Notification uses them to preserve two-hour reminder windows across future entries.
    Every affected day is capped at 2147483647 ml for Notification compatibility;
    overflow rejects and rolls back the entire mutation.
 7. Saved-dish consumption creates independent item/dish IDs and snapshots;

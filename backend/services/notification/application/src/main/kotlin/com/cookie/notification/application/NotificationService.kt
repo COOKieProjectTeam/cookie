@@ -9,4 +9,6 @@ class NotificationService(private val repository: NotificationRepository) {
     fun updateSettings(userId: UUID, patch: SettingsPatch): NotificationSettings = repository.updateSettings(userId, patch)
     fun registerDevice(userId: UUID, command: RegisterDevice): DeviceRegistration = repository.registerDevice(userId, command)
     fun unregisterDevice(userId: UUID, deviceId: String) = repository.unregisterDevice(userId, deviceId)
+    fun unregisterDeviceByRegistrationId(userId: UUID, registrationId: UUID) =
+        repository.unregisterDeviceByRegistrationId(userId, registrationId)
 }

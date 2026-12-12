@@ -25,10 +25,10 @@
       "id": "progress-readiness",
       "label": "Восстановление чтения",
       "value": "Поток, durable и ACK",
-      "description": "Progress сверяет число сохранённых сообщений по темам durable с квитанциями по позициям потока в том же поколении брокера. Потеря сообщения или непроверенного интервала блокирует чтение до сверки.",
+      "description": "Progress сверяет число сохранённых сообщений по темам подписки с квитанциями по позициям потока. Утрата сообщения или непроверенного интервала блокирует чтение. Повтор запроса на удаление из Identity не снимает блокировку. Порядок ручной сверки описан в backend/services/progress/ops/recovery.md.",
       "source": {
         "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/ProgressEvidenceGate.kt",
-        "line": 106
+        "line": 131
       }
     },
     {
@@ -165,12 +165,21 @@
       "description": "Смена целей и дневных фактов обновляет снимок v2. Для калорий нужны строки еды в зоне открытого дня. Пустой приём снимает показание после удаления последней строки, а запись продукта с нулевой калорийностью сохраняет известный ноль.",
       "steps": [
         {
+          "node": "progress",
+          "label": "Взять объём воды из Nutrition",
+          "detail": "Для расчёта цели используется totalMl из последнего снимка дня. Пока есть пробелы в событиях или зона дня не согласуется с данными, consumedMl остаётся null. Почасовые отметки Notification получает напрямую из Nutrition.",
+          "source": {
+            "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/ProgressNotificationSnapshots.kt",
+            "line": 23
+          }
+        },
+        {
           "node": "progress_db",
           "label": "Версия снимка",
           "detail": "Снимок выбирает цель по воде на ту же дату и среди тех же подтверждённых ревизий User, что и дневник. Версия увеличивается только при изменении содержимого.",
           "source": {
             "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/ProgressNotificationSnapshots.kt",
-            "line": 41
+            "line": 39
           }
         },
         {
@@ -188,7 +197,59 @@
           "detail": "Принимаются поля версии 2 и сохраняется независимая версия дневной проекции.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/messaging/NotificationEventHandler.kt",
-            "line": 137
+            "line": 147
+          }
+        }
+      ]
+    },
+    {
+      "id": "progress-deletion-recovery",
+      "title": "Удаление в Progress и восстановление после потери истории",
+      "description": "При подтверждённой полноте потока Progress принимает исходный запрос на удаление или его повтор. После утраты истории обработка и чтение требуют ручной сверки.",
+      "steps": [
+        {
+          "node": "progress",
+          "label": "Проверить событие удаления",
+          "detail": "Progress принимает account.deletion.requested v1 от Identity и извлекает идентификаторы аккаунта и заявки вместе с исходным временем запроса.",
+          "source": {
+            "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/ProgressInbox.kt",
+            "line": 69
+          }
+        },
+        {
+          "node": "progress_db",
+          "label": "Проверить состояние потока",
+          "detail": "До записи в inbox сервис проверяет поколение подписки и фиксирует позицию сообщения. Если требуется сверка, транзакция прерывается без подтверждения события. Повторный запрос Identity сам по себе блокировку не снимает.",
+          "source": {
+            "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/ProgressStore.kt",
+            "line": 29
+          }
+        },
+        {
+          "node": "progress_db",
+          "label": "Удалить данные при успешной проверке",
+          "detail": "Сервис удаляет данные аккаунта и сохраняет отметку об удалении. Повтор не перезаписывает существующую отметку.",
+          "source": {
+            "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/ProgressStore.kt",
+            "line": 40
+          }
+        },
+        {
+          "node": "progress",
+          "label": "Сохранить блокировку чтения",
+          "detail": "При установленном флаге reconciliation_required запросы чтения получают 503 с кодом PROJECTION_RECONCILIATION_REQUIRED.",
+          "source": {
+            "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/ProgressEvidenceGate.kt",
+            "line": 57
+          }
+        },
+        {
+          "node": "progress_db",
+          "label": "Сверить недостающие данные вручную",
+          "detail": "Оператор сопоставляет контрольную точку с данными брокера, восстанавливает недостающую историю или сверяет аккаунты с владельцами данных. Перед открытием доступа требуется проверить удаления Identity, записи Health и полноту сохранённых квитанций.",
+          "source": {
+            "path": "backend/services/progress/ops/recovery.md",
+            "line": 23
           }
         }
       ]

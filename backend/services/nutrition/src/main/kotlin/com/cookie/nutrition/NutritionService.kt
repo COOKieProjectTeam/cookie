@@ -12,6 +12,7 @@ import tools.jackson.databind.node.ObjectNode
 import java.security.MessageDigest
 import java.time.Instant
 import java.time.LocalDate
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 
 @Service
@@ -271,8 +272,15 @@ class NutritionService(val jdbc: JdbcTemplate, val tx: TransactionTemplate, val 
             if(next !in 0..Int.MAX_VALUE.toLong()) invalid()
             next
         }
+        // In each UTC hour the first and last drink cover every intermediate drink's
+        // two-hour inactivity window. A local day spans at most 60 UTC hours even
+        // across mixed offsets, so dense diaries still fit in bounded events.
+        val times = entries.map { snapshots.timestamp(it, "consumedAt").toInstant() }
+            .groupBy { it.truncatedTo(ChronoUnit.HOURS) }
+            .values.flatMap { hour -> listOf(hour.min(), hour.max()) }
+            .distinct().sorted()
         event(user,"nutrition.water.changed","water_day","$user:$date",nextDayVersion(user,date,"water"),snapshots.obj("userId" to user,"localDate" to date,
-            "totalMl" to total,"lastConsumedAt" to entries.maxOfOrNull { snapshots.timestamp(it,"consumedAt").toInstant() },
+            "totalMl" to total,"lastConsumedAt" to times.lastOrNull(), "hourlyConsumptionTimes" to times,
             "zoneProvenance" to zoneProvenance(entries)),correlationId)
     }
 

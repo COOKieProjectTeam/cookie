@@ -44,8 +44,10 @@ events:
     consumers: [user, food_catalog, nutrition, recipe, shopping, health, progress, notification, media, meal_planner]
     payload: [accountId, deletionRequestId, requestedAt]
     implementation_note: >-
-      Identity publishes the request. Media blocks new access and schedules object erasure.
-      Implemented consumers are tracked in service descriptors.
+      Identity periodically republishes pending requests with a stable event ID.
+      Notification, Nutrition, User, Health and Progress implement local deletion.
+      Media blocks new access and schedules object erasure.
+      Progress still requires operator reconciliation after loss of stream history.
       No acknowledgement/finalization protocol exists. The account
       therefore remains DELETION_PENDING. event_id and
       occurred_at are mandatory envelope fields and are intentionally not
@@ -204,9 +206,14 @@ events:
     producer: nutrition
     consumers: [progress, notification]
     local_date_range: 0001-01-01 through 9999-12-31 inclusive
-    payload: [userId, localDate, totalMl, lastConsumedAt, zoneProvenance, sourceSeq]
+    payload: [userId, localDate, totalMl, lastConsumedAt, hourlyConsumptionTimes, zoneProvenance, sourceSeq]
     aggregate_version: positive monotonic version scoped to userId and localDate, survives empty days
-    implementation_note: totalMl is an integer in [0, 2147483647]; overflow is rejected atomically by Nutrition. lastConsumedAt is explicitly null when totalMl is zero; complete snapshot, never a delta
+    implementation_note: >-
+      Full snapshot. Nutrition rejects totalMl outside [0, 2147483647] atomically.
+      hourlyConsumptionTimes is optional for older v1 producers. New snapshots include
+      up to 120 sorted, distinct instants, the first and last drink per UTC hour.
+      lastConsumedAt equals the maximum. Empty days have totalMl zero, a null maximum
+      and an empty array.
 
     aggregate_version_required: true
 

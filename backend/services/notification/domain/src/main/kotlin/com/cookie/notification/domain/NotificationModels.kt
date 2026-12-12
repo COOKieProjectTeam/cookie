@@ -64,9 +64,12 @@ data class PushDevice(val id: UUID, val userId: UUID, val platform: DevicePlatfo
     override fun toString() = "PushDevice(id=$id,platform=$platform,token=[redacted])"
 }
 
+// A literal URI path segment, excluding dot segments, percent escapes and matrix parameters.
+private val ROUTABLE_DEVICE_ID = Regex("""^(?!\.{1,2}$)[A-Za-z0-9._~!$&'()*+,=:@-]{1,255}$""")
+
 data class RegisterDevice(val platform: DevicePlatform, val deviceId: String, val token: String) {
     init {
-        if (deviceId.isBlank() || deviceId.length > 255 || token.isBlank() || token.length > 4096 || token.any { it.isISOControl() }) {
+        if (!ROUTABLE_DEVICE_ID.matches(deviceId) || token.isBlank() || token.length > 4096 || token.any { it.isISOControl() }) {
             throw InvalidNotificationInput("Invalid push device")
         }
     }

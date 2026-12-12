@@ -82,7 +82,7 @@ class PushSubmissionIntegrationTest {
     }
 
     @ParameterizedTest(name = "concurrent mutation during eligibility: {0}")
-    @ValueSource(strings = ["transfer", "delete", "disable"])
+    @ValueSource(strings = ["transfer", "delete", "unregisterById", "disable"])
     fun `ownership changes cannot complete between target validation and provider submission`(mutation: String) {
         val user = UUID.randomUUID()
         val token = "token-$user"
@@ -103,6 +103,7 @@ class PushSubmissionIntegrationTest {
                 when (mutation) {
                     "transfer" -> notifications.registerDevice(UUID.randomUUID(), RegisterDevice(DevicePlatform.ANDROID, "new-installation", token))
                     "delete" -> deleteAccount(user)
+                    "unregisterById" -> notifications.unregisterDeviceByRegistrationId(user, requireNotNull(job.deviceId))
                     "disable" -> notifications.updateSettings(user, SettingsPatch(foodEnabled = false))
                 }
             }
@@ -115,12 +116,13 @@ class PushSubmissionIntegrationTest {
         delivery.get(5, TimeUnit.SECONDS)
         change.get(5, TimeUnit.SECONDS)
         assertThat(requests.get()).isEqualTo(1)
+        if (mutation == "unregisterById") assertThat(notifications.devices(user)).isEmpty()
         if (mutation == "delete") assertThat(notifications.isDeleted(user)).isTrue()
         else assertThat(status(job)).isEqualTo("ACCEPTED")
     }
 
     @ParameterizedTest(name = "mutation completed before submission: {0}")
-    @ValueSource(strings = ["transfer", "delete", "unregister", "disable"])
+    @ValueSource(strings = ["transfer", "delete", "unregister", "unregisterById", "disable"])
     fun `completed ownership and preference changes suppress even a previously cached target`(mutation: String) {
         val user = UUID.randomUUID()
         val token = "token-$user"
@@ -130,6 +132,7 @@ class PushSubmissionIntegrationTest {
             "transfer" -> notifications.registerDevice(UUID.randomUUID(), RegisterDevice(DevicePlatform.ANDROID, "new-installation", token))
             "delete" -> deleteAccount(user)
             "unregister" -> notifications.unregisterDevice(user, "installation")
+            "unregisterById" -> notifications.unregisterDeviceByRegistrationId(user, requireNotNull(job.deviceId))
             "disable" -> notifications.updateSettings(user, SettingsPatch(foodEnabled = false))
         }
         worker(eligibility).process(job)

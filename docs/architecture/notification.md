@@ -7,10 +7,20 @@ deployable application. PostgreSQL is authoritative; Redis is recoverable.
 ## Public API
 
 `contracts/openapi/public/notification.yaml` generates server interfaces/models
-and the active mobile client. The four stable operations are `registerDevice`,
-`unregisterDevice`, `getNotificationSettings`, `updateNotificationSettings` under
+and the active mobile client. The operations are `registerDevice`,
+`unregisterDevice`, `unregisterDeviceByRegistrationId`, `getNotificationSettings` and `updateNotificationSettings` under
 `/v1/notifications`. Only a verified Identity JWT `sub` selects an account.
 Probes remain `/healthz` and `/readyz` outside the public API/gateway.
+
+Use an installation UUID as `deviceId` and save the returned `PushDevice.id`.
+Registration now rejects IDs outside the contract's single literal ASCII path
+segment, including slashes, escapes, matrix parameters and dot segments.
+The existing `DELETE /devices/{deviceId}` still accepts legacy client IDs.
+For a previously registered ID that cannot be routed, use
+`DELETE /device-registrations/{registrationId}` with the server UUID.
+Both methods require the account lock and verify ownership. Missing and
+other-account registrations return 404. Removing a registration prevents
+subsequent submissions for the old binding.
 
 GET lazily creates default settings unless a deletion tombstone exists. PATCH
 merges supplied nested fields and rejects unknown fields, scalar type coercion,
@@ -93,9 +103,16 @@ positive monotonic `aggregate_version` and the following full snapshots:
 | `user.profile.updated` | `userId`; locale updates affect defaults, not an explicitly chosen locale; settings timezone stays authoritative |
 | `nutrition.meal.created/updated` | `mealId,userId,eatenAt`; version belongs to the meal |
 | `nutrition.meal.deleted` | `mealId,userId`; higher-version tombstone |
-| `nutrition.water.changed` | `userId,localDate,totalMl,lastConsumedAt`; the timestamp is explicitly null for an empty day |
+| `nutrition.water.changed` | `userId,localDate,totalMl,lastConsumedAt` and optional `hourlyConsumptionTimes`. An empty day has a null maximum and an empty array. |
 | `health.weight.changed` | `measurementId,userId,deleted`; live measurements also contain `measuredAt,valueKg` |
 | `progress.day.updated` | `userId,localDate,timezone,calories,water`; version belongs to the daily snapshot |
+
+Nutrition supplies the first and last drink of each occupied UTC hour, sorted
+and deduplicated. Every intermediate drink's two-hour silence period is covered
+by the two endpoints. Planning and pre-submission checks ignore future entries
+until their time arrives. A later snapshot replaces the entire day, including
+after a correction or deletion. Deploy the consumer before the producer.
+Older snapshots retain only `lastConsumedAt` until the next update for that day.
 
 Progress v2 `calories` contains `consumed,goalState,goalId,goalRevision,low,high,cheatDay`.
 Calorie warnings use the inclusive range. Over-limit is strictly greater than
@@ -117,7 +134,9 @@ Deletion serializes with user updates, removes owned data, cancels pending jobs 
 retains a minimal lifecycle tombstone against late replay. Existing Identity JWTs
 may remain valid until expiry; the local tombstone closes Notification access once
 the deletion event is received. An already submitted provider request cannot be
-recalled.
+recalled. After a missed deletion, Identity periodically replays pending requests
+through JetStream from its durable ledger. Delivery can continue until local
+processing commits. See [reconciliation and its limits](../adr/0020-deletion-reconciliation.md).
 
 ## Reliability and operations
 

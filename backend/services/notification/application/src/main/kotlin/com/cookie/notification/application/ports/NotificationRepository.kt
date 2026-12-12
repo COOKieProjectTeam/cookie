@@ -8,4 +8,5 @@ interface NotificationRepository {
     fun updateSettings(userId: UUID, patch: SettingsPatch): NotificationSettings
     fun registerDevice(userId: UUID, command: RegisterDevice): DeviceRegistration
     fun unregisterDevice(userId: UUID, deviceId: String)
+    fun unregisterDeviceByRegistrationId(userId: UUID, registrationId: UUID)
 }

@@ -4,8 +4,8 @@
     {
       "id": "notification-api",
       "label": "Публичный API",
-      "value": "4 операции /v1/notifications",
-      "description": "registerDevice, unregisterDevice, getNotificationSettings, updateNotificationSettings; accountId не принимается от клиента.",
+      "value": "5 операций /v1/notifications",
+      "description": "Регистрация устройства, два способа удаления, чтение и изменение настроек. Владельца сервис определяет по проверенному JWT.",
       "source": {
         "path": "contracts/openapi/public/notification.yaml",
         "line": 15
@@ -38,7 +38,7 @@
       "description": "Контроллер требует Bearer без whitespace внутри токена и берёт userId только из результата проверки JWT sub.",
       "source": {
         "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/transport/NotificationsController.kt",
-        "line": 79
+        "line": 90
       }
     },
     {
@@ -95,10 +95,20 @@
       "id": "notification-devices",
       "label": "Устройства",
       "value": "(user_id,device_id) + уникальный активный SHA-256(FCM token) для обеих платформ",
-      "description": "deviceId — непустой ≤255; token — непрозрачный регистрозависимый FCM registration token ≤4096 без control chars для IOS и ANDROID. Trigger хранит digest32 bytes для bounded unique index; перенос проверяет также полный token. Повторная регистрация обновляет revision и отключает прежнего владельца. V006 отключает старые IOS APNs-привязки до регистрации FCM-токена.",
+      "description": "FCM-токен для iOS и Android содержит до 4096 символов без управляющих знаков. Регистр значим. Триггер хранит SHA-256 для уникального индекса, а при переносе сервис сверяет и сам токен. Повторная регистрация обновляет ревизию и отключает прежнюю привязку. После V006 для старых привязок APNs требуется повторная регистрация с FCM-токеном.",
       "source": {
         "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/persistence/JdbcNotificationRepository.kt",
         "line": 86
+      }
+    },
+    {
+      "id": "notification-device-id",
+      "label": "Идентификаторы устройства",
+      "value": "deviceId клиента и UUID регистрации",
+      "description": "Для новой регистрации нужен один сегмент пути из 1–255 разрешённых символов ASCII. Значения . и .., слеши, проценты и параметры пути запрещены. Сохраните PushDevice.id из ответа, чтобы снять регистрацию по UUID, в том числе для старого deviceId со слешем.",
+      "source": {
+        "path": "backend/services/notification/domain/src/main/kotlin/com/cookie/notification/domain/NotificationModels.kt",
+        "line": 68
       }
     },
     {
@@ -135,10 +145,10 @@
       "id": "notification-locale",
       "label": "Язык push",
       "value": "актуальные настройки; ru fallback",
-      "description": "Будущий user.profile.updated меняет default locale только пока locale_overridden=false. Явный PATCH locale сохраняет приоритет.",
+      "description": "Событие user.profile.updated меняет язык по умолчанию, пока пользователь не установит его через PATCH настроек.",
       "source": {
         "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/messaging/NotificationEventHandler.kt",
-        "line": 72
+        "line": 82
       }
     },
     {
@@ -168,7 +178,7 @@
       "description": "dirty() увеличивает generation и ставит due_at=min(old,new). Redis вызывается только после commit; ошибка индекса не превращает успешную мутацию в HTTP 500.",
       "source": {
         "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/persistence/JdbcNotificationRepository.kt",
-        "line": 117
+        "line": 123
       }
     },
     {
@@ -233,12 +243,22 @@
     },
     {
       "id": "notification-water",
-      "label": "Water policy",
-      "value": "2 h с последней записи или reminder",
-      "description": "Anchor учитывает activation, последнюю воду, резервирование и actual submission. Задержанная отправка сдвигает следующий distinct occurrence минимум на2 h; другие устройства того же occurrence разрешены. Quiet/outage сводят пропущенные интервалы в один reminder. Matching Progress consumed≥positive target подавляет воду; неизвестная цель — нет. TTL — 2 h от выпуска.",
+      "label": "Интервал напоминаний о воде",
+      "value": "2 часа с последней учтённой отметки",
+      "description": "Планировщик учитывает активацию, уже наступившие отметки воды, резервирование напоминания и фактическую отправку. Будущая отметка задаёт время пересчёта. Задержка сдвигает следующее напоминание минимум на 2 часа, сохраняя отправку на остальные устройства. Достигнутая цель из Progress отменяет напоминание. Срок действия задания 2 часа.",
       "source": {
         "path": "backend/services/notification/domain/src/main/kotlin/com/cookie/notification/domain/ReminderPlanner.kt",
-        "line": 83
+        "line": 85
+      }
+    },
+    {
+      "id": "notification-water-snapshot",
+      "label": "Отметки воды за день",
+      "value": "nutrition.water.changed v1 · до 120 отметок",
+      "description": "Для каждого часа UTC Nutrition передаёт в hourlyConsumptionTimes первую и последнюю отметки. Их двухчасовые интервалы перекрываются и покрывают все промежуточные записи. Для старого снимка без массива доступна только последняя отметка lastConsumedAt.",
+      "source": {
+        "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/scheduler/JdbcReminderStateLoader.kt",
+        "line": 36
       }
     },
     {
@@ -305,10 +325,10 @@
       "id": "notification-nats-production",
       "label": "Production durable",
       "value": "notification-v1; ACK wait 30 s",
-      "description": "COOKIE_EVENTS; explicit ACK, deliver all, max_deliver=-1, max_ack_pending=128, max_waiting=16, max_batch=32, max_expires=5 s; 10 точных subject filters, replica=1.",
+      "description": "COOKIE_EVENTS; explicit ACK, deliver all, max_deliver=-1, max_ack_pending=128, max_waiting=16, max_batch=32, max_expires=5 s; 12 точных фильтров тем, replica=1.",
       "source": {
         "path": "deploy/production/config/notification-consumer.json",
-        "line": 2
+        "line": 9
       }
     },
     {
@@ -354,11 +374,11 @@
     {
       "id": "notification-projections",
       "label": "Inbox и projections",
-      "value": "event_id dedup; aggregate_version strictly increasing",
-      "description": "Проверяются v1, matching subject, expected producer; snapshots требуют положительный целочисленный 64-bit aggregate_version. Старые/равные версии игнорируются; хранится allowlist, не блюда и не valueKg.",
+      "value": "Дедупликация по event_id и проверка версии снимка",
+      "description": "Сервис сверяет тему, отправителя и версию события. Нужна положительная целочисленная aggregate_version. Для одного типа снимка обновление требует более новой версии. Для Progress переход с v1 на v2 разрешён независимо от номера, возврат к v1 запрещён. В проекции остаются только нужные для напоминаний поля.",
       "source": {
         "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/messaging/NotificationEventHandler.kt",
-        "line": 52
+        "line": 73
       }
     },
     {
@@ -548,7 +568,7 @@
       "description": "account.deletion.requested сериализуется с account operations; удаляются devices/settings/projections/deadlines/occurrences/user delivery jobs и cascade attempts. Поздние события и действующий JWT не могут восстановить state после tombstone.",
       "source": {
         "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/messaging/NotificationEventHandler.kt",
-        "line": 83
+        "line": 92
       }
     },
     {
@@ -578,7 +598,7 @@
       "description": "Invalid input400; invalid JWT401; deleted account403; missing own device404; body limit413; DB/transaction/unusable keys503 с Retry-After:1. Ответы controller/advice и settings/device имеют no-store; body-limit filter413 этот header не устанавливает.",
       "source": {
         "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/transport/ApiExceptionHandler.kt",
-        "line": 26
+        "line": 27
       }
     },
     {
@@ -665,7 +685,7 @@
           "detail": "Ровно один Bearer; ES256 at+jwt, issuer/audience/expiry и UUIDv7 sub/sid/jti. userId=verified sub. Невалидный token401, недоступный пригодный keyset503.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/transport/NotificationsController.kt",
-            "line": 79
+            "line": 90
           }
         },
         {
@@ -679,11 +699,11 @@
         },
         {
           "node": "notification",
-          "label": "Проверить тело",
-          "detail": "16 KiB filter; только platform/deviceId/token без null/coercion. Platform IOS/ANDROID, deviceId≤255, token≤4096 и без control characters.",
+          "label": "Проверить поля регистрации",
+          "detail": "Максимальный размер тела 16 КиБ. Допускаются только platform, deviceId и token. Для IOS и ANDROID нужен FCM-токен до 4096 символов без управляющих знаков. Новый deviceId должен помещаться в один сегмент пути. Ошибка в полях даёт 400.",
           "source": {
-            "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/transport/NotificationRequestBodyAdvice.kt",
-            "line": 24
+            "path": "backend/services/notification/domain/src/main/kotlin/com/cookie/notification/domain/NotificationModels.kt",
+            "line": 72
           }
         },
         {
@@ -701,7 +721,7 @@
           "detail": "due_at становится не позднее текущего времени, generation увеличивается; commit сохраняет device и deadline атомарно.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/persistence/JdbcNotificationRepository.kt",
-            "line": 117
+            "line": 125
           }
         },
         {
@@ -710,35 +730,36 @@
           "detail": "ZADD userId:generation только после commit; ошибка Redis переносится на PostgreSQL fallback/rebuild и не меняет успешный HTTP результат.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/persistence/JdbcNotificationRepository.kt",
-            "line": 122
+            "line": 128
           }
         },
         {
           "node": "mobile_client",
           "label": "201/200 + no-store",
-          "detail": "PushDevice содержит id,deviceId,platform,token,enabled; один logical device имеет стабильный id при обновлении.",
+          "detail": "PushDevice возвращает поля id, deviceId, platform, token и enabled. В пределах аккаунта обновление того же deviceId сохраняет UUID регистрации. Снять привязку можно по любому из двух идентификаторов.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/transport/NotificationsController.kt",
-            "line": 64
+            "line": 72
           }
         }
       ]
     },
     {
       "id": "notification-unregister-device",
-      "title": "Удаление своего устройства",
+      "title": "Удаление устройства по deviceId или UUID регистрации",
       "operationIds": [
-        "unregisterDevice"
+        "unregisterDevice",
+        "unregisterDeviceByRegistrationId"
       ],
-      "description": "DELETE использует клиентский deviceId, а не database UUID. Нельзя удалить устройство другого account; отсутствующий device возвращает404.",
+      "description": "Владелец может удалить привязку по клиентскому deviceId или по PushDevice.id из ответа на регистрацию. Второй маршрут работает и для старых идентификаторов со слешем.",
       "steps": [
         {
           "node": "mobile_client",
-          "label": "DELETE /devices/{deviceId}",
-          "detail": "HTTPS /v1/notifications; access JWT в Authorization: Bearer. Владелец не передаётся в JSON.",
+          "label": "Выбрать один из двух маршрутов DELETE",
+          "detail": "Передайте deviceId в /v1/notifications/devices/{deviceId} или UUID регистрации в /v1/notifications/device-registrations/{registrationId}. Оба запроса требуют Bearer JWT. UUID должен содержать все пять групп символов в формате 8-4-4-4-12. Неверный формат даёт 400.",
           "source": {
             "path": "contracts/openapi/public/notification.yaml",
-            "line": 73
+            "line": 96
           }
         },
         {
@@ -756,7 +777,7 @@
           "detail": "Ровно один Bearer; ES256 at+jwt, issuer/audience/expiry и UUIDv7 sub/sid/jti. userId=verified sub. Невалидный token401, недоступный пригодный keyset503.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/transport/NotificationsController.kt",
-            "line": 79
+            "line": 90
           }
         },
         {
@@ -770,8 +791,8 @@
         },
         {
           "node": "notification_db",
-          "label": "Удалить в account transaction",
-          "detail": "Advisory lock и deletion tombstone check; DELETE WHERE user_id=JWT sub AND device_id=path. 0 deleted rows →404; при успехе204. Redis deadline здесь не меняется.",
+          "label": "Удалить привязку владельца",
+          "detail": "Сервис блокирует аккаунт и проверяет, не удалён ли он. DELETE ограничен user_id из JWT и ищет device_id или серверный id. Для чужой и отсутствующей записи ответ одинаковый, 404. Срок в Redis остаётся прежним.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/persistence/JdbcNotificationRepository.kt",
             "line": 107
@@ -789,10 +810,10 @@
         {
           "node": "mobile_client",
           "label": "204 No Content",
-          "detail": "Успешное удаление без response body.",
+          "detail": "После удаления сервис отвечает без тела. Повторный DELETE для той же отсутствующей регистрации вернёт 404.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/transport/NotificationsController.kt",
-            "line": 74
+            "line": 86
           }
         }
       ]
@@ -811,7 +832,7 @@
           "detail": "HTTPS /v1/notifications; access JWT в Authorization: Bearer. Владелец не передаётся в JSON.",
           "source": {
             "path": "contracts/openapi/public/notification.yaml",
-            "line": 92
+            "line": 127
           }
         },
         {
@@ -829,7 +850,7 @@
           "detail": "Ровно один Bearer; ES256 at+jwt, issuer/audience/expiry и UUIDv7 sub/sid/jti. userId=verified sub. Невалидный token401, недоступный пригодный keyset503.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/transport/NotificationsController.kt",
-            "line": 79
+            "line": 90
           }
         },
         {
@@ -856,7 +877,7 @@
           "detail": "timezone отсутствует до явного PATCH; ru default, food240 min, weigh08:00, quiet23:00–08:00, все switches true.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/transport/NotificationsController.kt",
-            "line": 36
+            "line": 37
           }
         }
       ]
@@ -875,7 +896,7 @@
           "detail": "HTTPS /v1/notifications; access JWT в Authorization: Bearer. Владелец не передаётся в JSON.",
           "source": {
             "path": "contracts/openapi/public/notification.yaml",
-            "line": 114
+            "line": 149
           }
         },
         {
@@ -893,7 +914,7 @@
           "detail": "Ровно один Bearer; ES256 at+jwt, issuer/audience/expiry и UUIDv7 sub/sid/jti. userId=verified sub. Невалидный token401, недоступный пригодный keyset503.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/transport/NotificationsController.kt",
-            "line": 79
+            "line": 90
           }
         },
         {
@@ -911,7 +932,7 @@
           "detail": "16 KiB; отвергаются null, unknown fields, coercion, пустой patch/section. IANA timezone, ru/en, HH:mm, food1..10080 min.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/transport/NotificationsController.kt",
-            "line": 39
+            "line": 40
           }
         },
         {
@@ -938,7 +959,7 @@
           "detail": "ZSET ускоряет пересчёт; падение Redis компенсируется PG sweep30 s и bounded rebuild60 s.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/persistence/JdbcNotificationRepository.kt",
-            "line": 122
+            "line": 128
           }
         },
         {
@@ -947,7 +968,7 @@
           "detail": "Возвращается полная актуальная форма настроек, не только patch.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/transport/NotificationsController.kt",
-            "line": 61
+            "line": 62
           }
         }
       ]
@@ -991,7 +1012,7 @@
           "detail": "Проверяются type/version/subject/producer, supported template, expiry и registration attempt. Просроченное письмо не создаёт job.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/messaging/NotificationEventHandler.kt",
-            "line": 26
+            "line": 31
           }
         },
         {
@@ -1000,7 +1021,7 @@
           "detail": "inbox(consumer,eventId) защищает от redelivery. enqueueEmail ON CONFLICT(dedup_key) DO NOTHING хранит JWE, attemptId и expiry; payload не раскрывается.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/messaging/NotificationEventHandler.kt",
-            "line": 52
+            "line": 64
           }
         },
         {
@@ -1070,9 +1091,9 @@
     },
     {
       "id": "notification-snapshot-ingestion",
-      "title": "Domain snapshots → локальные projections",
+      "title": "События сервисов и данные для напоминаний",
       "operationIds": [],
-      "description": "User profile и Nutrition meal/water producers реализованы и проверены через JetStream с Notification до inbox/projections. Health/Progress остаются planned с contract fixtures. Production rollout User/Nutrition ещё не активирован.",
+      "description": "Сервис принимает снимки из User, Nutrition, Health и Progress. Для расчёта интервала между напоминаниями о воде нужны отметки Nutrition. Достижение цели проверяется по данным Progress.",
       "steps": [
         {
           "node": "user",
@@ -1080,52 +1101,61 @@
           "detail": "user.profile.updated: userId, optional locale, positive aggregate_version. Обновляет default locale, timezone не задаёт.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/messaging/NotificationEventHandler.kt",
-            "line": 94
+            "line": 105
           }
         },
         {
           "node": "nutrition",
-          "label": "Реализовано: meal/water snapshots",
-          "detail": "Meal create/update/delete дают mealId и eatenAt/tombstone; water.changed — localDate,totalMl,lastConsumedAt (explicit null для empty day). Producer Nutrition реализован; реальный ingestion проверен локально, rollout не утверждается.",
+          "label": "Приёмы пищи и вода",
+          "detail": "Для приёма пищи сервис передаёт mealId и время либо признак удаления. При изменении воды в снимке дня остаются totalMl и lastConsumedAt. В hourlyConsumptionTimes попадают первая и последняя отметки каждого часа UTC без повторов.",
           "source": {
-            "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/messaging/NotificationEventHandler.kt",
-            "line": 99
+            "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
+            "line": 254
           }
         },
         {
           "node": "health",
-          "label": "Планируется: weight snapshot",
-          "detail": "measurementId,userId,deleted; live record требует measuredAt,valueKg; Notification сохраняет только время, без weight value.",
+          "label": "Измерения веса",
+          "detail": "Для действующего измерения нужны время и значение. После проверки Notification оставляет время и идентификатор измерения. При удалении сохраняется признак удаления.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/messaging/NotificationEventHandler.kt",
-            "line": 111
+            "line": 120
           }
         },
         {
           "node": "progress",
-          "label": "Планируется: resolved daily goals",
-          "detail": "progress.day.updated — localDate,timezone,calories(consumed,target,unlimitedCalories),water(consumedMl,targetMl); unknown выражается explicit null.",
+          "label": "Цели на день",
+          "detail": "Событие progress.day.updated содержит дату, зону, калории и воду. В v2 для калорий передаются состояние цели и диапазон. Для воды обе версии содержат consumedMl и targetMl с явным null для неизвестных значений.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/messaging/NotificationEventHandler.kt",
-            "line": 117
+            "line": 134
           }
         },
         {
           "node": "nats",
-          "label": "Точные v1 subjects",
-          "detail": "Consumer принимает только10 перечисленных subject filters, producer field дополнительно проверяется handler.",
+          "label": "Фильтры подписки",
+          "detail": "У потребителя notification-v1 в production 12 точных фильтров. Для веса и дневной цели доступны v1 и v2. Для воды сохранена тема cookie.events.nutrition.water.changed.v1.",
           "source": {
             "path": "deploy/production/config/notification-consumer.json",
             "line": 9
           }
         },
         {
-          "node": "notification_db",
-          "label": "Atomic inbox + monotonic projection",
-          "detail": "Per-user lock; eventId dedup; только version>stored version меняет allowlisted projection. Сохраняются entity tombstones; account tombstone блокирует любые поздние updates.",
+          "node": "notification",
+          "label": "Проверить отметки воды",
+          "detail": "Если поле hourlyConsumptionTimes присутствует, сервис проверяет порядок, число и диапазон отметок, а также соответствие lastConsumedAt и totalMl. У пустого дня массив пуст, последняя отметка равна null.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/messaging/NotificationEventHandler.kt",
-            "line": 52
+            "line": 170
+          }
+        },
+        {
+          "node": "notification_db",
+          "label": "Записать событие и проекцию",
+          "detail": "Под блокировкой аккаунта сервис исключает повторы по event_id и проверяет версию снимка. Устаревший снимок не заменяет новый. Для Progress переход на v2 имеет приоритет. Запись об удалении аккаунта блокирует поздние изменения.",
+          "source": {
+            "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/messaging/NotificationEventHandler.kt",
+            "line": 58
           }
         },
         {
@@ -1134,7 +1164,7 @@
           "detail": "Применённая новая версия вызывает dirty и afterCommit hint; stale/equal version не меняет deadline. Внешний provider в ingest transaction не вызывается.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/messaging/NotificationEventHandler.kt",
-            "line": 67
+            "line": 84
           }
         },
         {
@@ -1146,6 +1176,9 @@
             "line": 81
           }
         }
+      ],
+      "nextFlows": [
+        "notification-reminder-delivery"
       ]
     },
     {
@@ -1179,6 +1212,15 @@
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/scheduler/ReminderScheduler.kt",
             "line": 56
+          }
+        },
+        {
+          "node": "notification",
+          "label": "Определить срок напоминания о воде",
+          "detail": "Учитываются только наступившие отметки. Например, в 12:00 запись на 13:00 не скрывает питьё в 11:55. В 13:00 планировщик пересмотрит срок. Перед самой отправкой сервис снова проверяет двухчасовой интервал.",
+          "source": {
+            "path": "backend/services/notification/domain/src/main/kotlin/com/cookie/notification/domain/ReminderPlanner.kt",
+            "line": 160
           }
         },
         {
@@ -1241,7 +1283,7 @@
           "detail": "Внешний участок доставки, управляемый Firebase. Ключ Apple настроен в Firebase; Notification не делает отдельный HTTP-запрос в APNs. ACCEPTED — подтверждение FCM, не показ и не прочтение.",
           "source": {
             "path": "docs/architecture/notification.md",
-            "line": 36
+            "line": 46
           }
         },
         {
@@ -1319,17 +1361,17 @@
     },
     {
       "id": "notification-account-deletion",
-      "title": "Account deletion и защита от поздних событий",
+      "title": "Удаление данных Notification и защита от поздних событий",
       "operationIds": [],
-      "description": "После получения deletion request Notification запрещает доступ даже с ещё не истёкшим Identity JWT. Завершённый внешний provider request отозвать невозможно.",
+      "description": "Один обработчик принимает как исходный запрос, так и повторы. После фиксации удаления сервис запрещает доступ даже с действующим JWT. Уже отправленный провайдеру запрос отозвать нельзя.",
       "steps": [
         {
           "node": "identity",
           "label": "account.deletion.requested v1",
-          "detail": "Реальный producer формирует accountId,deletionRequestId,requestedAt и пишет transactional outbox.",
+          "detail": "Identity помещает в outbox идентификаторы аккаунта и заявки вместе с исходным временем запроса. Identity сохраняет отдельный event_id в заявке для повторных публикаций.",
           "source": {
             "path": "backend/services/identity/src/main/kotlin/com/cookie/identity/messaging/OutboxIdentityEventRecorder.kt",
-            "line": 76
+            "line": 78
           }
         },
         {
@@ -1343,11 +1385,20 @@
         },
         {
           "node": "notification_db",
-          "label": "Account lock + inbox + permanent tombstone",
-          "detail": "В одной transaction INSERT tombstone, удалить user delivery_jobs (attempts cascade), devices/settings/projections/deadlines/occurrences.",
+          "label": "Исключить повторную обработку",
+          "detail": "Сервис проверяет event_id в inbox. Если запись inbox уже истекла или событие старого запроса восстановлено с другим event_id, постоянная отметка удаления продолжает защищать аккаунт.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/messaging/NotificationEventHandler.kt",
-            "line": 83
+            "line": 60
+          }
+        },
+        {
+          "node": "notification_db",
+          "label": "Удалить данные под блокировкой аккаунта",
+          "detail": "В одной транзакции сервис сохраняет постоянную отметку удаления и очищает устройства, настройки, проекции, расписание, задания и историю попыток. Только после фиксации обработчик разрешает ACK.",
+          "source": {
+            "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/messaging/NotificationEventHandler.kt",
+            "line": 92
           }
         },
         {
@@ -1356,7 +1407,7 @@
           "detail": "Handler записывает dedup и игнорирует mutation для tombstoned account; repository transactions отвечают ACCOUNT_DELETED403. Tombstone не истекает.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/persistence/JdbcNotificationRepository.kt",
-            "line": 131
+            "line": 139
           }
         },
         {
@@ -1384,6 +1435,7 @@
     "registerDevice": {
       "notes": [
         "POST /v1/notifications/devices; body≤16 KiB: {platform: IOS|ANDROID,deviceId,token}.",
+        "deviceId должен быть одним сегментом пути длиной 1–255 символов. Сохраните поле id ответа для последующего удаления регистрации по UUID.",
         "201 новый logical device;200 upsert того же (JWT sub,deviceId). Активный FCM-токен переносится с прежнего владельца независимо от платформы; регистр токена сохраняется для IOS и ANDROID.",
         "JWT sub — единственный источник account ownership. PostgreSQL account/token locks и unique active token; Redis hint только after commit.",
         "Invalid JSON400; invalid JWT401; deleted account403; body413; dependency503 с Retry-After:1.",
@@ -1393,9 +1445,15 @@
     },
     "unregisterDevice": {
       "notes": [
-        "DELETE /v1/notifications/devices/{deviceId}; path — клиентский deviceId, не внутренний UUID.",
-        "Удаляется только запись текущего JWT sub:204 success,404 отсутствующее/чужое устройство.",
-        "Account transaction проверяет tombstone; Redis не обновляется. Уже queued jobs проверят device перед provider и будут отменены."
+        "Передайте клиентский deviceId в /v1/notifications/devices/{deviceId}. Для старого идентификатора со слешем используйте unregisterDeviceByRegistrationId.",
+        "Успешное удаление возвращает 204. Чужая и отсутствующая привязки возвращают 404. Перед отправкой сервис проверит, осталось ли устройство зарегистрированным."
+      ],
+      "flowId": "notification-unregister-device"
+    },
+    "unregisterDeviceByRegistrationId": {
+      "notes": [
+        "В /v1/notifications/device-registrations/{registrationId} передайте UUID из PushDevice.id. Этот маршрут работает и для старых deviceId, которые нельзя передать в пути.",
+        "Удаление разрешено только владельцу из JWT. Успех даёт 204, неверный UUID даёт 400. Для удалённого аккаунта возвращается 403, для чужой или отсутствующей привязки 404."
       ],
       "flowId": "notification-unregister-device"
     },

@@ -108,6 +108,12 @@ class JdbcNotificationRepository(
         if (jdbc.update("DELETE FROM push_devices WHERE user_id=? AND device_id=?",userId,deviceId) == 0) throw NotificationDeviceNotFound()
     }
 
+    override fun unregisterDeviceByRegistrationId(userId: UUID, registrationId: UUID): Unit = transaction(userId) {
+        if (jdbc.update("DELETE FROM push_devices WHERE user_id=? AND id=?", userId, registrationId) == 0) {
+            throw NotificationDeviceNotFound()
+        }
+    }
+
     fun lockUser(userId: UUID) {
         jdbc.queryForObject("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", Any::class.java,"notification:user:$userId")
     }
