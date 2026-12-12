@@ -1,0 +1,80 @@
+package com.cookie.food_catalog.infrastructure.off
+
+import com.cookie.food_catalog.application.Budget
+import com.cookie.food_catalog.configuration.FoodCatalogProperties
+import com.cookie.food_catalog.domain.*
+import io.micrometer.core.instrument.MeterRegistry
+import org.springframework.core.io.ClassPathResource
+import org.springframework.data.redis.core.StringRedisTemplate
+import org.springframework.data.redis.core.script.DefaultRedisScript
+import org.springframework.stereotype.Component
+import java.time.Duration
+import java.util.UUID
+import java.util.concurrent.*
+
+@Component
+class OffRequestBudget(
+    private val redis: StringRedisTemplate, config: FoodCatalogProperties, private val metrics: MeterRegistry,
+) : Budget {
+    private val flights = ConcurrentHashMap<String, CompletableFuture<Any>>()
+    private val script = DefaultRedisScript<Long>().apply {
+        setLocation(ClassPathResource("budget.lua"))
+        setResultType(Long::class.javaObjectType)
+    }
+    private val prefix = "off:{${config.egress}}:"
+    private val journal = config.journal.takeIf { it.isNotBlank() }?.let { FileBudget(it) }
+
+    @Suppress("UNCHECKED_CAST")
+    override fun <T : Any> load(source: String, key: String, cached: () -> T?, request: () -> T): T {
+        val promise = CompletableFuture<Any>()
+        flights.putIfAbsent(key, promise)?.let {
+            try { return it.get(7, TimeUnit.SECONDS) as T }
+            catch (e: ExecutionException) { throw e.cause ?: e }
+        }
+        try {
+            val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(7500)
+            val limit = if (source == "product") 12 else 6
+            val owner = UUID.randomUUID().toString()
+            val root = prefix + source
+            val keys = listOf(prefix + "initialized", root + ":window", root + ":slots", root + ":cooldown",
+                root + ":lease:" + key, root + ":failures")
+            fun update(action: String, delay: Long = 0): Long = try {
+                journal?.update(source, owner, action, delay, limit)
+                    ?: redis.execute(script, keys, action, owner, delay.toString(), limit.toString(),
+                        ThreadLocalRandom.current().nextLong(2000,4001).toString())
+            } catch (_: Exception) { unavailable() }
+            while (System.nanoTime() < deadline) {
+                cached()?.let { promise.complete(it); return it }
+                val status = update("reserve")
+                if (status == -1L) { Thread.sleep(80); continue }
+                if (status < 0) unavailable()
+                if (status > 0) throw CatalogFailure("RATE_LIMITED", 429, status)
+                try {
+                    // Another process may have committed between our first read and acquisition.
+                    val value = cached() ?: request()
+                    update("success")
+                    promise.complete(value)
+                    return value
+                } catch (e: Exception) {
+                    val failure = e as? CatalogFailure
+                    if (failure?.status in listOf(404,422)) update("success")
+                    else {
+                        val retry = failure?.retry ?: 0L
+                        val wait = update(if (failure?.status == 429) "limited" else "failure", retry)
+                        metrics.counter("cookie.catalog.off.cooldown", "source", source).increment()
+                        if (failure?.status != 429 && retry == 0L && wait in 1..4000 &&
+                            System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(wait + 4100) < deadline && source == "product") {
+                            Thread.sleep(wait)
+                            continue
+                        }
+                    }
+                    throw e
+                }
+            }
+            unavailable()
+        } catch (e: Exception) {
+            promise.completeExceptionally(e)
+            throw e
+        } finally { flights.remove(key, promise) }
+    }
+}

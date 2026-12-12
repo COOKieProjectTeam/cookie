@@ -79,29 +79,6 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthorized"
 
-  /foods/barcodes/{barcode}:
-    get:
-      tags: [food]
-      operationId: getFoodByBarcode
-      summary: Найти продукт по штрихкоду через Open Food Facts
-      parameters:
-        - name: barcode
-          in: path
-          required: true
-          schema:
-            type: string
-      responses:
-        "200":
-          description: Найденный продукт
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/OpenFoodFactsItem"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "404":
-          $ref: "#/components/responses/NotFound"
-
   /foods/custom:
     get:
       tags: [food]

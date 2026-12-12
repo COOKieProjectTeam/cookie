@@ -1,0 +1,3 @@
+cookie:
+  catalog:
+    provision-local-broker: true

@@ -1,0 +1,144 @@
+{
+  "serviceId": "food_catalog",
+  "facts": [
+    {
+      "id": "catalog-scope",
+      "label": "Реализовано",
+      "value": "Карточка, меры, атрибуция, JWT и удаление",
+      "description": "Без маршрута production. Клиент переносит снимок в дневник.",
+      "source": {
+        "path": "backend/services/food_catalog/src/main/kotlin/com/cookie/food_catalog/api/FoodController.kt",
+        "line": 25
+      }
+    },
+    {
+      "id": "catalog-future",
+      "label": "Отложено",
+      "value": "Персональные продукты и сканирование",
+      "description": "Список, создание, чтение, правка, архив, избранное, объединённый поиск, камера, OCR и анализ фото.",
+      "source": {
+        "path": "contracts/openapi/planned.yaml",
+        "line": 85
+      }
+    },
+    {
+      "id": "catalog-design",
+      "label": "Требует проектирования",
+      "value": "Модерация и права",
+      "description": "Общие предложения, объединение дублей, версии, конфликты, меры и удаление.",
+      "source": {
+        "path": "docs/architecture/food-catalog.md",
+        "line": 41
+      }
+    }
+  ],
+  "flows": [
+    {
+      "id": "food-catalog-card",
+      "title": "Food Catalog · карточка",
+      "description": "Штрихкод остаётся строкой. Недостаточные данные дают 422.",
+      "operationIds": [
+        "getFoodByBarcode"
+      ],
+      "steps": [
+        {
+          "node": "catalog_gateway",
+          "label": "Код",
+          "detail": "Только локальный вход.",
+          "source": {
+            "path": "deploy/docker/food-catalog.compose.yaml",
+            "line": 43
+          }
+        },
+        {
+          "node": "food_catalog",
+          "label": "Проверить JWT",
+          "detail": "ES256 и локальный доступ до кэша.",
+          "source": {
+            "path": "backend/services/food_catalog/src/main/kotlin/com/cookie/food_catalog/api/FoodController.kt",
+            "line": 31
+          }
+        },
+        {
+          "node": "identity",
+          "label": "Публичный JWKS",
+          "detail": "Без передачи JWT.",
+          "source": {
+            "path": "backend/services/food_catalog/src/main/kotlin/com/cookie/food_catalog/security/IdentityTokens.kt",
+            "line": 31
+          }
+        },
+        {
+          "node": "catalog_db",
+          "label": "Проверить удаление",
+          "detail": "Повторить перед ответом.",
+          "source": {
+            "path": "backend/services/food_catalog/src/main/kotlin/com/cookie/food_catalog/security/AccountAccess.kt",
+            "line": 18
+          }
+        },
+        {
+          "node": "catalog_redis",
+          "label": "Карточка",
+          "detail": "TTL 3600 секунд.",
+          "source": {
+            "path": "backend/services/food_catalog/src/main/kotlin/com/cookie/food_catalog/infrastructure/redis/OffCache.kt",
+            "line": 21
+          }
+        },
+        {
+          "node": "open_food_facts",
+          "label": "Product API",
+          "detail": "Ограниченный HTTPS и проверка кода.",
+          "source": {
+            "path": "backend/services/food_catalog/src/main/kotlin/com/cookie/food_catalog/infrastructure/off/OffProductClient.kt",
+            "line": 66
+          }
+        }
+      ]
+    },
+    {
+      "id": "food-catalog-deletion",
+      "title": "Food Catalog · удаление аккаунта",
+      "description": "Общий OFF-кэш сохраняется.",
+      "operationIds": [],
+      "steps": [
+        {
+          "node": "nats",
+          "label": "Получить запрос",
+          "detail": "Durable с явным ACK.",
+          "source": {
+            "path": "backend/services/food_catalog/src/main/kotlin/com/cookie/food_catalog/infrastructure/messaging/AccountDeletionConsumer.kt",
+            "line": 24
+          }
+        },
+        {
+          "node": "food_catalog",
+          "label": "Проверить envelope",
+          "detail": "Ошибки изолируются в карантине.",
+          "source": {
+            "path": "backend/services/food_catalog/src/main/kotlin/com/cookie/food_catalog/infrastructure/messaging/AccountDeletionConsumer.kt",
+            "line": 70
+          }
+        },
+        {
+          "node": "catalog_db",
+          "label": "Запретить доступ",
+          "detail": "Inbox и tombstone в одной транзакции. ACK после фиксации.",
+          "source": {
+            "path": "backend/services/food_catalog/src/main/kotlin/com/cookie/food_catalog/infrastructure/messaging/AccountDeletionConsumer.kt",
+            "line": 92
+          }
+        }
+      ]
+    }
+  ],
+  "operationNotes": {
+    "getFoodByBarcode": {
+      "flowId": "food-catalog-card",
+      "notes": [
+        "Код передаётся строкой. Карточка кешируется на час."
+      ]
+    }
+  }
+}

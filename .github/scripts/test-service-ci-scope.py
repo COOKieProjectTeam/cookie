@@ -14,6 +14,12 @@ SPEC.loader.exec_module(scope)
 
 
 class ServiceScopeTest(unittest.TestCase):
+    def test_catalog_runtime_and_contract(self):
+        services = scope.load_services(Path(__file__).resolve().parents[2])
+        for path in ["contracts/openapi/public/food_catalog.yaml", "deploy/docker/food-catalog.compose.yaml",
+                     "backend/platform/starter-web/src/main/kotlin/Verifier.kt"]:
+            self.assertIn("food_catalog", scope.select(services, [path]))
+
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)

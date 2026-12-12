@@ -1,0 +1,47 @@
+schema_version: 1
+id: food_catalog
+runtime: kotlin_jvm
+stateful: true
+database: food_catalog
+public_openapi:
+  source: contracts/openapi/public/food_catalog.yaml
+runtime_openapi: contracts/openapi/runtime.yaml
+messaging:
+  publishes: []
+  consumes:
+    - type: account.deletion.requested
+      version: 1
+synchronous_dependencies: [open_food_facts, identity]
+infrastructure_dependencies: [postgresql, redis, nats_jetstream, identity_jwks]
+probes:
+  liveness: /healthz
+  readiness: /readyz
+ci: {
+  "check": "food_catalog",
+  "image": null,
+  "runtime_inputs": [
+    "backend/platform/starter-web/**",
+    "backend/platform/starter-postgres/**",
+    "backend/platform/starter-messaging/**",
+    "contracts/openapi/public/food_catalog.yaml",
+    "contracts/openapi/runtime.yaml",
+    "contracts/openapi/generation.yaml"
+  ],
+  "test_inputs": [
+    "backend/platform/starter-testing/**",
+    "build-logic/*/CookieKotlinMultiplatformPlugin.kt",
+    "apps/mobile/shared/src/**",
+    "apps/mobile/shared/build.gradle.kts",
+    "contracts/openapi/public/*.yaml",
+    "docs/architecture/model/**",
+    "deploy/docker/food_catalog.Dockerfile",
+    "deploy/docker/food-catalog.compose.yaml",
+    "deploy/docker/food-catalog.Caddyfile",
+    "deploy/docker/food-catalog.init.sql",
+    "deploy/docker/compose.yaml"
+  ],
+  "descriptor_outputs": [
+    "service_contracts",
+    "compose"
+  ]
+}
