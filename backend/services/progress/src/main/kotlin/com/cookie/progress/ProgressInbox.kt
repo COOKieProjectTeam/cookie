@@ -24,20 +24,23 @@ internal data class SourceCut(val owner: String, val boundary: Instant, val befo
 internal class InvalidProgressEvent(val reason: String) : RuntimeException(reason)
 
 internal class ProgressInbox(private val store: ProgressStore, private val mapper: ObjectMapper) {
-    fun receive(subject: String, bytes: ByteArray, streamSequence: Long? = null) {
+    fun receive(subject: String, bytes: ByteArray, streamSequence: Long? = null): Boolean {
         val input = parse(subject, bytes)
-        store.transactions.executeWithoutResult {
+        return store.transactions.execute {
             store.lock(input.user)
             streamSequence?.let(store::recordBrokerReceipt)
-            if (!store.acceptInbox(input.id) || store.deleted(input.user)) return@executeWithoutResult
+            if (!store.acceptInbox(input.id, input.type)) return@execute false
+            if (store.deleted(input.user)) return@execute true
             if (input.change is Deletion) {
                 store.erase(input.user, input.change.request, input.change.at)
-                return@executeWithoutResult
+                return@execute true
             }
             store.ensureAccount(input.user)
             when (val change = input.change) {
                 is Fact -> {
-                    if (input.id == change.original || store.acceptInbox(change.original)) store.recordFact(input.user, change.fact, change.original)
+                    if (input.id == change.original || store.acceptInbox(change.original, change.fact.kind)) {
+                        store.recordFact(input.user, change.fact, change.original)
+                    }
                     change.fact.sequence?.let { store.advance(input.user, change.fact.owner) }
                 }
                 is Group -> {
@@ -48,7 +51,8 @@ internal class ProgressInbox(private val store: ProgressStore, private val mappe
                 is Deletion -> error("Deletion was already handled")
             }
             store.wake(input.user)
-        }
+            true
+        } == true
     }
 
     private sealed interface Change
@@ -56,7 +60,7 @@ internal class ProgressInbox(private val store: ProgressStore, private val mappe
     private data class Fact(val original: UUID, val fact: SourceFact) : Change
     private data class Group(val group: SourceGroup) : Change
     private data class Cut(val cut: SourceCut) : Change
-    private data class Input(val id: UUID, val user: UUID, val change: Change)
+    private data class Input(val id: UUID, val user: UUID, val type: String, val change: Change)
 
     private fun parse(subject: String, bytes: ByteArray): Input = try {
         require(bytes.size <= 65536)
@@ -71,7 +75,7 @@ internal class ProgressInbox(private val store: ProgressStore, private val mappe
         if (type == "account.deletion.requested") {
             val user = payload.uuid("accountId")
             require(owner == "identity" && event.string("aggregate_type") == "account" && event.uuid("aggregate_id") == user)
-            Input(id, user, Deletion(payload.uuid("deletionRequestId"), payload.instant("requestedAt")))
+            Input(id, user, type, Deletion(payload.uuid("deletionRequestId"), payload.instant("requestedAt")))
         } else {
             require(owner == type.substringBefore('.'))
             val user = payload.uuid("userId")
@@ -101,8 +105,12 @@ internal class ProgressInbox(private val store: ProgressStore, private val mappe
                 }
                 else -> Fact(id, readFact(type, owner, event, payload))
             }
-            if (change !is Fact || change.original != id) require(event.uuid("aggregate_id") == user)
-            Input(id, user, change)
+            if (change !is Fact || type.endsWith(".progress_fact.replayed")) {
+                val aggregate = event.string("aggregate_type")
+                require(aggregate == "progress_source" || (owner == "user" && aggregate == "user"))
+                require(event.uuid("aggregate_id") == user)
+            }
+            Input(id, user, type, change)
         }
     } catch (_: Exception) {
         throw InvalidProgressEvent("invalid_progress_envelope")
@@ -165,7 +173,6 @@ internal class ProgressInbox(private val store: ProgressStore, private val mappe
             "nutrition.water.changed" -> {
                 val water = payload.count("totalMl")
                 require(water <= Int.MAX_VALUE && payload.has("lastConsumedAt"))
-                if (!payload.path("lastConsumedAt").isNull) payload.instant("lastConsumedAt") else require(water == 0L)
                 payload.provenance()
                 payload.waterHours()
             }
@@ -178,7 +185,8 @@ internal class ProgressInbox(private val store: ProgressStore, private val mappe
             }
             "health.weight.changed" -> if (!payload.bool("deleted")) {
                 payload.instant("measuredAt")
-                require(payload.quantity("valueKg")?.signum() == 1)
+                val kg = checkNotNull(payload.quantity("valueKg"))
+                require(kg.signum() > 0 && kg <= "999.99".toBigDecimal() && kg.stripTrailingZeros().scale() <= 2)
                 require(payload.has("measurementLocalDate"))
                 if (!payload.path("measurementLocalDate").isNull) payload.date("measurementLocalDate")
                 require(payload.string("source") in setOf("MANUAL", "APPLE_HEALTH", "HEALTH_CONNECT"))
@@ -229,30 +237,33 @@ internal data class WaterHour(val first: Instant, val volumeMl: Long)
 
 /** Volumes are aligned with occupied UTC hours, each represented by its first and last drink. */
 internal fun JsonNode.waterHours(): List<WaterHour> {
-    if (!has("hourlyConsumptionMl")) return emptyList() // Legacy snapshots have no breakdown.
-    val times = path("hourlyConsumptionTimes")
-    val volumes = path("hourlyConsumptionMl")
-    require(times.isArray && times.size() <= 120 && volumes.isArray && volumes.size() <= 60)
     val day = date("localDate")
     val start = day.atStartOfDay().toInstant(ZoneOffset.MAX)
     val end = day.plusDays(1).atStartOfDay().toInstant(ZoneOffset.MIN)
     val origin = path("zoneProvenance")
     val zone = if (origin.string("state") == "SINGLE") origin.zone("timezone") else null
-    val drinks = times.asSequence().map { value ->
-        val at = Instant.parse(requireNotNull(value.stringValue()))
+    fun checkDate(at: Instant) {
         require(at >= start && at < end && (zone == null || at.atZone(zone).toLocalDate() == day))
-        at
-    }.toList()
-    require(drinks.isEmpty() == (origin.string("state") == "EMPTY"))
-    require(drinks.zipWithNext().all { (a, b) -> a < b })
-    require(drinks.lastOrNull() == if (path("lastConsumedAt").isNull) null else instant("lastConsumedAt"))
+    }
+    val total = count("totalMl")
+    val last = if (path("lastConsumedAt").isNull) null else instant("lastConsumedAt").also(::checkDate)
+    require((total == 0L) == (last == null) && (last == null) == (origin.string("state") == "EMPTY"))
+    // Legacy snapshots may omit either the volumes or both arrays, never the timestamps alone.
+    if (!has("hourlyConsumptionTimes") && !has("hourlyConsumptionMl")) return emptyList()
+    val times = path("hourlyConsumptionTimes")
+    require(times.isArray && times.size() <= 120 && times.size() <= total)
+    val drinks = times.asSequence().map { Instant.parse(requireNotNull(it.stringValue())).also(::checkDate) }.toList()
+    require(drinks.zipWithNext().all { (a, b) -> a < b } && drinks.lastOrNull() == last)
     val hours = drinks.groupBy { it.truncatedTo(ChronoUnit.HOURS) }.values
-    require(hours.size == volumes.size())
+    require(hours.all { it.size <= 2 })
+    if (!has("hourlyConsumptionMl")) return emptyList()
+    val volumes = path("hourlyConsumptionMl")
+    require(volumes.isArray && volumes.size() <= 60 && hours.size == volumes.size())
     return hours.mapIndexed { index, marks ->
         val volume = volumes.path(index)
-        require(marks.size <= 2 && volume.isIntegralNumber && volume.canConvertToInt() && volume.intValue() >= marks.size)
+        require(volume.isIntegralNumber && volume.canConvertToInt() && volume.intValue() >= marks.size)
         WaterHour(marks.first(), volume.longValue())
-    }.also { require(it.sumOf(WaterHour::volumeMl) == count("totalMl")) }
+    }.also { require(it.sumOf(WaterHour::volumeMl) == total) }
 }
 
 private fun JsonNode.checkBand(field: String, allowed: Set<String>, positiveLow: Boolean = false) {

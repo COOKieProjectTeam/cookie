@@ -21,6 +21,7 @@ import org.testcontainers.junit.jupiter.Testcontainers
 import org.testcontainers.postgresql.PostgreSQLContainer
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
+import java.io.IOException
 import java.math.BigDecimal
 import java.net.ServerSocket
 import java.net.URI
@@ -142,18 +143,40 @@ class ProgressProcessE2eTest {
         expect(accepted, 202)
         val location = accepted.headers().firstValue("Location").orElseThrow()
         eventually("User commits the Health result") {
-            assertThat(json(call("user", location, token)).path("status").stringValue()).isEqualTo("COMPLETED")
+            assertThat(json(call("user", location, token)).path("status").asString("")).isEqualTo("COMPLETED")
         }
         val dayPath = "/v1/progress/days/$day"
-        eventually("Progress applies the first accepted goal to the existing meal") {
-            val row = json(call("progress", dayPath, token))
-            assertThat(row.path("calendar").path("state").stringValue()).isEqualTo("OPEN")
-            assertThat(row.path("goal").path("state").stringValue()).isEqualTo("CALCULATED")
+        var previousVersion = 0L
+        fun awaitProjection(description: String, verify: (JsonNode, JsonNode) -> Unit) {
+            eventually(description) {
+                val row = json(call("progress", dayPath, token))
+                assertThat(row.path("projectionState").asString("")).isEqualTo("READY")
+                val (version, snapshot) = notificationSnapshot(account, day)
+                assertThat(version).isGreaterThan(previousVersion)
+                assertThat(snapshot.path("wireVersion").isIntegralNumber).isTrue()
+                assertThat(snapshot.path("wireVersion").intValue()).isEqualTo(2)
+                assertThat(snapshot.path("localDate").asString("")).isEqualTo(day.toString())
+                assertThat(snapshot.path("timezone").asString("")).isEqualTo("UTC")
+                assertThat(snapshot.path("calories").path("goalRevision").isIntegralNumber).isTrue()
+                assertThat(snapshot.path("calories").path("goalRevision").longValue()).isEqualTo(1)
+                verify(row, snapshot)
+                previousVersion = version
+            }
+        }
+        awaitProjection("Progress applies the first accepted goal to the existing meal") { row, snapshot ->
+            assertThat(row.path("calendar").path("state").asString("")).isEqualTo("OPEN")
+            assertThat(row.path("goal").path("state").asString("")).isEqualTo("CALCULATED")
+            assertThat(row.path("goal").path("revision").isIntegralNumber).isTrue()
             assertThat(row.path("goal").path("revision").longValue()).isEqualTo(1)
+            assertThat(row.path("facts").path("mealCount").isIntegralNumber).isTrue()
             assertThat(row.path("facts").path("mealCount").longValue()).isEqualTo(1)
+            assertThat(row.path("facts").path("caloriesKcal").isString).isTrue()
             assertThat(row.path("facts").path("caloriesKcal").stringValue().toBigDecimal()).isEqualByComparingTo(kcal)
-            assertThat(row.path("achievement").path("stage").stringValue()).isEqualTo("PROVISIONAL")
-            assertThat(row.path("achievement").path("outcome").stringValue()).isEqualTo("MACROS_MET")
+            assertThat(snapshot.path("calories").path("consumed").isNumber).isTrue()
+            assertThat(snapshot.path("calories").path("consumed").decimalValue()).isEqualByComparingTo(kcal)
+            assertThat(row.path("achievement").path("stage").asString("")).isEqualTo("PROVISIONAL")
+            assertThat(row.path("achievement").path("outcome").asString("")).isEqualTo("MACROS_MET")
+            assertThat(row.path("streak").path("current").isIntegralNumber).isTrue()
             assertThat(row.path("streak").path("current").longValue()).isEqualTo(1)
             assertThat(row.path("streak").path("confirmedBest").longValue()).isZero()
             db("progress") { connection ->
@@ -174,13 +197,10 @@ class ProgressProcessE2eTest {
         val extra = BigDecimal("301")
         postMeal(token, day, mapOf("calories" to extra, "proteinG" to BigDecimal.ZERO, "fatG" to BigDecimal.ZERO,
             "totalCarbohydrateG" to BigDecimal.ZERO, "fiberG" to BigDecimal.ZERO))
-        eventually("Notification consumes the protected over-target v2 snapshot") {
-            val row = json(call("progress", dayPath, token))
-            assertThat(row.path("projectionState").stringValue()).isEqualTo("READY")
+        awaitProjection("Notification consumes the protected over-target v2 snapshot") { row, snapshot ->
             assertThat(row.path("achievement").path("outcome").asString("")).isEqualTo("CHEAT_DAY_CREDIT")
+            assertThat(row.path("streak").path("current").isIntegralNumber).isTrue()
             assertThat(row.path("streak").path("current").longValue()).isEqualTo(1)
-            val snapshot = notificationSnapshot(account, day)
-            assertThat(snapshot.path("wireVersion").intValue()).isEqualTo(2)
             // Progress may already be READY while Notification still holds an earlier
             // snapshot. Jackson's strict numeric accessors throw for a JSON null,
             // bypassing the assertion retry. Wait for typed values before comparing.
@@ -198,6 +218,7 @@ class ProgressProcessE2eTest {
             assertThat(calories.path("goalId").isString).describedAs("Notification goal").isTrue()
             assertThat(calories.path("consumed").isNumber).describedAs("Notification consumed calories").isTrue()
             assertThat(calories.path("high").isNumber).describedAs("Notification upper bound").isTrue()
+            assertThat(row.path("goal").path("id").isString).isTrue()
             assertThat(calories.path("goalId").stringValue()).isEqualTo(row.path("goal").path("id").stringValue())
             assertThat(calories.path("consumed").decimalValue()).isEqualByComparingTo(kcal + extra)
             assertThat(calories.path("consumed").decimalValue()).isGreaterThan(calories.path("high").decimalValue())
@@ -218,37 +239,57 @@ class ProgressProcessE2eTest {
             assertThat(warnings(account)).isZero()
         }
         expect(call("user", overridePath, token, "DELETE", keyed = true), 204)
-        eventually("Removing the override allows one scheduler occurrence and push job for the same intake") {
-            val row = json(call("progress", dayPath, token))
-            assertThat(row.path("projectionState").stringValue()).isEqualTo("READY")
+        awaitProjection("Removing the override allows one scheduler occurrence and push job for the same intake") { row, snapshot ->
             assertThat(row.path("achievement").path("outcome").asString("")).isEqualTo("OUT_OF_TARGET")
+            assertThat(row.path("streak").path("current").isIntegralNumber).isTrue()
             assertThat(row.path("streak").path("current").longValue()).isZero()
-            assertThat(notificationSnapshot(account, day).path("calories").path("unlimitedCalories").booleanValue()).isFalse()
+            assertThat(snapshot.path("calories").path("unlimitedCalories").booleanValue()).isFalse()
+            assertThat(snapshot.path("calories").path("consumed").isNumber).isTrue()
+            assertThat(snapshot.path("calories").path("consumed").decimalValue()).isEqualByComparingTo(kcal + extra)
             assertThat(warnings(account)).isOne()
             assertThat(notificationCount("""SELECT count(*) FROM delivery_jobs j JOIN reminder_occurrences o
                 ON o.id=j.occurrence_id WHERE o.user_id=? AND o.kind='CALORIES_EXCEEDED'""", account)).isOne()
         }
 
         // Moving a drink changes reminder timing even when both services keep the same total.
-        val target = notificationSnapshot(account, day).path("water").path("targetMl").intValue()
+        val hydrationPath = "/v1/me/goals/hydration"
+        val hydration = json(call("user", hydrationPath, token))
+        assertThat(hydration.path("revision").longValue()).isEqualTo(1)
+        val target = hydration.path("targetMl").intValue()
+        assertThat(target).isEqualTo(1500)
         val evening = day.atTime(19, 30).toInstant(ZoneOffset.UTC).toString()
         val entry = call("nutrition", "/v1/water", token, "POST", mapOf(
             "clientGeneratedId" to UUID.randomUUID(), "localDate" to day.toString(),
             "consumedAt" to evening, "timezone" to "UTC", "amountMl" to target,
         ))
         expect(entry, 201)
-        fun checkWater(instant: String) = eventually("Notification receives water goal timing for $instant") {
-            val water = notificationSnapshot(account, day).path("water")
-            assertThat(water.path("reminderSuppressionFrom").asString("")).isEqualTo(instant)
-            assertThat(water.path("consumedMl").intValue()).isEqualTo(target)
-            assertThat(water.path("targetMl").intValue()).isEqualTo(target)
+        fun checkWater(consumed: Int, goal: Int, instant: String?) {
+            awaitProjection("Water consumed=$consumed ml, goal=$goal ml, quiet from $instant") { row, snapshot ->
+                val water = snapshot.path("water")
+                assertThat(row.path("facts").path("waterMl").intValue()).isEqualTo(consumed)
+                assertThat(row.path("facts").path("hasWaterEntries").booleanValue()).isEqualTo(consumed > 0)
+                assertThat(row.path("goal").path("waterTargetMl").isIntegralNumber).isTrue()
+                assertThat(row.path("goal").path("waterTargetMl").intValue()).isEqualTo(goal)
+                assertThat(water.path("consumedMl").isIntegralNumber).isTrue()
+                assertThat(water.path("consumedMl").intValue()).isEqualTo(consumed)
+                assertThat(water.path("targetMl").isIntegralNumber).isTrue()
+                assertThat(water.path("targetMl").intValue()).isEqualTo(goal)
+                if (instant == null) assertThat(water.has("reminderSuppressionFrom")).isFalse()
+                else assertThat(water.path("reminderSuppressionFrom").asString("")).isEqualTo(instant)
+            }
         }
-        checkWater(evening)
+        checkWater(target, target, evening)
         val morning = day.atTime(8, 15).toInstant(ZoneOffset.UTC).toString()
         val entryId = mapper.readTree(entry.body()).path("id").stringValue()
         expect(call("nutrition", "/v1/water/$entryId", token, "PATCH",
             mapOf("version" to 1, "consumedAt" to morning)), 200)
-        checkWater(morning)
+        checkWater(target, target, morning)
+        val changed = json(call("user", hydrationPath, token, "PUT", mapOf("targetMl" to target + 100), keyed = true))
+        assertThat(changed.path("revision").longValue()).isEqualTo(2)
+        assertThat(changed.path("targetMl").intValue()).isEqualTo(target + 100)
+        checkWater(target, target + 100, null)
+        expect(call("nutrition", "/v1/water/$entryId", token, "DELETE", ifMatchVersion = 2), 204)
+        checkWater(0, target + 100, null)
     }
 
     private fun registerAndLogin(): String {
@@ -285,13 +326,26 @@ class ProgressProcessE2eTest {
         )), 201)
     }
 
-    private fun notificationSnapshot(account: UUID, day: LocalDate): JsonNode = db("notification") { connection ->
-        connection.prepareStatement("SELECT payload::text FROM event_projections WHERE user_id=? AND kind='PROGRESS' AND entity_id=?").use {
-            it.setObject(1, account)
-            it.setString(2, "UTC:$day")
-            it.executeQuery().use { rows ->
-                assertThat(rows.next()).isTrue()
-                mapper.readTree(rows.getString(1))
+    private fun notificationSnapshot(account: UUID, day: LocalDate): Pair<Long, JsonNode> {
+        val published = db("progress") { connection ->
+            connection.prepareStatement("SELECT version FROM notification_versions WHERE user_id=? AND local_date=? AND zone_id='UTC'").use {
+                it.setObject(1, account)
+                it.setObject(2, day)
+                it.executeQuery().use { rows ->
+                    assertThat(rows.next()).isTrue()
+                    rows.getLong(1)
+                }
+            }
+        }
+        return db("notification") { connection ->
+            connection.prepareStatement("SELECT version,payload::text FROM event_projections WHERE user_id=? AND kind='PROGRESS' AND entity_id=?").use {
+                it.setObject(1, account)
+                it.setString(2, "UTC:$day")
+                it.executeQuery().use { rows ->
+                    assertThat(rows.next()).isTrue()
+                    assertThat(rows.getLong(1)).describedAs("Notification version for Progress day").isEqualTo(published)
+                    published to mapper.readTree(rows.getString(2))
+                }
             }
         }
     }
@@ -356,7 +410,15 @@ class ProgressProcessE2eTest {
     private fun runSqlFile(service: String, filename: String) {
         val source = root.resolve("backend/services/$service/ops/$filename")
         val destination = "/tmp/$service-$filename"
-        postgres.copyFileToContainer(Transferable.of(Files.readAllBytes(source)), destination)
+        // The container API may close the idle connection during six JVM migrations.
+        // Overwriting the same fixture is idempotent. Never retry its SQL execution.
+        val script = Transferable.of(Files.readAllBytes(source))
+        try {
+            postgres.copyFileToContainer(script, destination)
+        } catch (failure: RuntimeException) {
+            if (failure.cause !is IOException) throw failure
+            postgres.copyFileToContainer(script, destination)
+        }
         val result = postgres.execInContainer("psql", "-X", "-U", postgres.username, "-d", service,
             "-v", "ON_ERROR_STOP=1", "-f", destination)
         assertThat(result.exitCode).withFailMessage("%s", result.stderr).isZero()
@@ -404,17 +466,18 @@ class ProgressProcessE2eTest {
     }
 
     private fun call(service: String, path: String, token: String? = null, method: String = "GET",
-                     body: Any? = null, keyed: Boolean = false): HttpResponse<String> =
-        request(URI("http://127.0.0.1:" + ports.getValue(service) + path), token, method, body, keyed)
+                     body: Any? = null, keyed: Boolean = false, ifMatchVersion: Long? = null): HttpResponse<String> =
+        request(URI("http://127.0.0.1:" + ports.getValue(service) + path), token, method, body, keyed, ifMatchVersion)
 
     private fun request(uri: URI, token: String? = null, method: String = "GET", body: Any? = null,
-                        keyed: Boolean = false): HttpResponse<String> {
+                        keyed: Boolean = false, ifMatchVersion: Long? = null): HttpResponse<String> {
         val content = body?.let { HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(it)) }
             ?: HttpRequest.BodyPublishers.noBody()
         val builder = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(12))
             .header("Content-Type", "application/json").method(method, content)
         token?.let { builder.header("Authorization", "Bearer $it") }
         if (keyed) builder.header("Idempotency-Key", UUID.randomUUID().toString())
+        ifMatchVersion?.let { builder.header("If-Match-Version", it.toString()) }
         return http.send(builder.build(), HttpResponse.BodyHandlers.ofString())
     }
 

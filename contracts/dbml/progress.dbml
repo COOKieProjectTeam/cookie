@@ -18,13 +18,17 @@ Table account_tombstones {
 Table inbox_events {
   event_id uuid [pk]
   received_at timestamptz [not null]
+  consumer_name text [not null, default: 'progress-v1']
+  event_type text [not null, default: 'unknown']
 }
 
 Table message_quarantine {
-  stream_sequence bigint [pk]
+  stream_sequence bigint [not null]
   reason text [not null]
   event_hash text [not null]
   recorded_at timestamptz [not null]
+  stream_created_at timestamptz [not null, default: '-infinity']
+  indexes { (stream_created_at, stream_sequence) [pk] }
 }
 
 Table source_cursors {
@@ -56,7 +60,10 @@ Table source_groups {
   last_seq bigint [not null]
   committed_at timestamptz [not null]
   end_lsn pg_lsn [not null]
-  indexes { (user_id, owner, first_seq) [pk] }
+  indexes {
+    (user_id, owner, first_seq) [pk]
+    (user_id, owner, last_seq)
+  }
 }
 
 Table source_cuts {
@@ -66,7 +73,10 @@ Table source_cuts {
   before_seq bigint [not null]
   through_seq bigint [not null]
   end_lsn pg_lsn [not null]
-  indexes { (user_id, owner, boundary) [pk] }
+  indexes {
+    (user_id, owner, boundary) [pk]
+    (user_id, owner, through_seq)
+  }
 }
 
 Table source_requests {
@@ -124,6 +134,8 @@ Table outbox_events {
   claim_id uuid
   claimed_until timestamptz
   attempts integer [not null]
+  last_error text
+  indexes { user_id }
 }
 
 Table progress_broker_checkpoint {
@@ -133,6 +145,7 @@ Table progress_broker_checkpoint {
   ack_floor bigint [not null]
   ack_delivery_floor bigint [not null]
   reconciliation_required boolean [not null]
+  reads_allowed boolean [not null, default: false]
   verified_through bigint [not null]
   sample_first bigint
   sample_last bigint

@@ -9,6 +9,7 @@ import tools.jackson.databind.ObjectMapper
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.Clock
+import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
@@ -43,8 +44,9 @@ internal class ProgressReads(
     }
 
     fun today(user: UUID): Map<String, Any?> = account(user) {
-        val date = currentDate(user)
-        views(user, date, date).single().dto
+        val now = clock.instant()
+        val date = currentDate(user, now)
+        views(user, date, date, now).single().dto
     }
 
     fun range(user: UUID, from: LocalDate, to: LocalDate): Map<String, Any?> = account(user) {
@@ -55,8 +57,7 @@ internal class ProgressReads(
 
     fun weights(user: UUID, from: LocalDate, to: LocalDate): Map<String, Any?> = account(user) {
         validateRange(from, to)
-        val weights = allWeights(user)
-        val points = dailyWeights(weights).filter { it.date in from..to }
+        val points = dailyWeights(user, from, to)
         val connectionCount = store.latest(user, CONNECTIONS, user.toString())?.payload?.count("activeConnectionCount")
         val state = when (connectionCount) {
             null -> "UNKNOWN"
@@ -64,13 +65,17 @@ internal class ProgressReads(
             else -> "CONNECTED"
         }
         val open = calendar.active(user)
-        val activeGoal = if (open != null && open.state == "OPEN" && clock.instant() < checkNotNull(open.closesAt))
-            calendar.chooseGoal(user, open, store.cursor(user, "user"), minOf(open.closesAt, clock.instant().plusNanos(1)))
-        else calendar.goal(user, calendar.streak(user).second?.let { calendar.day(user, it)?.goalSequence })
+        val now = clock.instant()
+        val activeGoal = when {
+            !store.baselineKnown(user) -> null
+            open != null && open.state == "OPEN" && now < checkNotNull(open.closesAt) ->
+                calendar.chooseGoal(user, open, store.cursor(user, "user"), minOf(open.closesAt, now.plusNanos(1)))
+            else -> calendar.goal(user, calendar.streak(user).second?.let { calendar.day(user, it)?.goalSequence })
+        }
         mapOf(
-            "points" to points.map(Weight::dto), "latestKnown" to weights.maxWithOrNull(weightOrder)?.dto(),
+            "points" to points.map(Weight::dto), "latestKnown" to latestWeight(user)?.dto(),
             "targetWeightKg" to activeGoal?.payload?.path("targetWeightKg")?.exact()?.toPlainString(),
-            "periodChangeKg" to if (points.size < 2) null else points.last().kg.subtract(points.first().kg).setScale(2).toPlainString(),
+            "periodChangeKg" to if (points.size < 2) null else points.last().kg.subtract(points.first().kg).let { it.setScale(maxOf(2, it.scale())).toPlainString() },
             "connectionState" to state, "activeConnectionCount" to connectionCount,
         )
     }
@@ -82,38 +87,40 @@ internal class ProgressReads(
         read()
     })
 
-    private fun currentDate(user: UUID): LocalDate {
-        val now = clock.instant()
+    private fun currentDate(user: UUID, now: Instant): LocalDate {
         val open = calendar.active(user)
-        if (open?.state == "OPEN" && now < checkNotNull(open.closesAt)) return open.date
+        if (open?.state == "OPEN" && now < checkNotNull(open.closesAt) && store.baselineKnown(user)) return open.date
         val profile = store.latest(user, PROFILE, user.toString())
         return now.atZone(profile?.payload?.zone("timezone") ?: ZoneOffset.UTC).toLocalDate()
     }
 
-    private fun views(user: UUID, from: LocalDate, to: LocalDate): List<View> {
-        val calendars = calendar.days(user, from, to).associateBy(CalendarDay::date)
-        val confirmations = calendar.confirmations(user, from, to)
+    private fun views(user: UUID, from: LocalDate, to: LocalDate, now: Instant = clock.instant()): List<View> {
+        val profileKnown = store.baselineKnown(user)
+        val calendars = if (profileKnown) calendar.days(user, from, to).associateBy(CalendarDay::date) else emptyMap()
+        val confirmations = if (profileKnown) calendar.confirmations(user, from, to) else emptyMap()
         val facts = latestDayFacts(user, from, to).associateBy { it.kind to it.key }
-        val weights = dailyWeights(allWeights(user)).associateBy(Weight::date)
+        val weights = dailyWeights(user, from, to).associateBy(Weight::date)
         val revisions = store.history(user, GOAL).map { GoalRevision(it.first) }.associateBy { it.source.sequence }
         val hydration = store.history(user, HYDRATION).map { it.first }
         val appliedDates = db.query("SELECT goal_seq,min(local_date) FROM calendar_days WHERE user_id=? AND goal_seq IS NOT NULL GROUP BY goal_seq",
             { row, _ -> row.getLong(1) to row.getObject(2, LocalDate::class.java) }, user).toMap()
         val firstDate = db.query("SELECT local_date FROM calendar_days WHERE user_id=? ORDER BY local_date LIMIT 1",
             { row, _ -> row.getObject(1, LocalDate::class.java) }, user).singleOrNull()
-        val profileKnown = store.latest(user, PROFILE, user.toString()) != null
-        val gap = listOf("user", "nutrition").any { store.cursor(user, it) < store.highEvidence(user, it) }
-        val (streak, lastDate) = calendar.streak(user)
-        val current = currentDate(user)
-        val active = calendar.active(user)
-        val closing = active?.state == "CLOSING" || active?.closesAt?.let { clock.instant() >= it } == true
+        val userGap = store.cursor(user, "user") < store.highEvidence(user, "user")
+        val gap = userGap || store.cursor(user, "nutrition") < store.highEvidence(user, "nutrition")
+        val (streak, lastDate) = if (profileKnown) calendar.streak(user) else com.cookie.progress.domain.Streak() to null
+        val current = currentDate(user, now)
+        val active = if (profileKnown) calendar.active(user) else null
+        val closing = active?.state == "CLOSING" || active?.closesAt?.let { now >= it } == true
         val liveDate = active?.date
         val liveGoal = if (active != null && !closing) {
-            calendar.chooseGoal(user, active, store.cursor(user, "user"), minOf(checkNotNull(active.closesAt), clock.instant().plusNanos(1)))
+            calendar.chooseGoal(user, active, store.cursor(user, "user"), minOf(checkNotNull(active.closesAt), now.plusNanos(1)))
         } else null
         val liveFood = liveDate?.let { store.latest(user, FOOD, it.toString()) }.food()
         val liveAssessment = liveDate?.let { assessDay(liveFood, liveGoal?.nutrition, calendar.cheatDay(user, it)) }
-        val provisional = if (gap || closing) null else if (liveAssessment != null) streak.provisional(liveAssessment) else streak.confirmed
+        val awaitingOpening = active == null && (lastDate == null || current > lastDate)
+        val pending = gap || closing || !profileKnown || awaitingOpening
+        val provisional = if (pending) null else if (liveAssessment != null) streak.provisional(liveAssessment) else streak.confirmed
         return from.datesUntil(to.plusDays(1)).map { date ->
             val day = calendars[date]
             val closed = confirmations[date]
@@ -133,9 +140,10 @@ internal class ProgressReads(
                 day != null -> day.state
                 !profileKnown -> "AWAITING_SOURCE"
                 firstDate != null && date < firstDate -> "BEFORE_TRACKING"
+                date <= current -> "AWAITING_SOURCE"
                 else -> "UPCOMING"
             }
-            val stale = !profileKnown || gap || state == "CLOSING" || (closing && date == current && day == null)
+            val stale = !profileKnown || gap || state == "CLOSING" || state == "AWAITING_SOURCE"
             val achievement = when {
                 closed != null -> mapOf("stage" to "FINAL", "outcome" to closed.result.outcome.name,
                     "credit" to closed.result.credit, "macrosMet" to closed.result.macrosMet,
@@ -155,16 +163,17 @@ internal class ProgressReads(
                         "openedAt" to day?.openedAt, "closesAt" to day?.closesAt),
                     "projectionState" to if (stale) "AWAITING_SOURCE" else "READY", "cheatDay" to cheat,
                     "goal" to goalDto(goal, if (day != null) appliedDates[goal?.source?.sequence] ?: day.date.takeIf { open && goal != null } else null, goalWater,
-                        profileKnown && day != null && day.state != "TRAVEL_SKIPPED"),
+                        profileKnown && day != null && day.state != "TRAVEL_SKIPPED" &&
+                            (closed != null || goal != null || (!userGap && !closing))),
                     "facts" to mapOf("mealCount" to food.mealCount, "caloriesKcal" to food.calories?.toPlainString(),
                         "proteinG" to food.protein?.toPlainString(), "fatG" to food.fat?.toPlainString(),
                         "carbsG" to food.carbs?.toPlainString(), "fiberG" to food.fiber?.toPlainString(),
                         "waterMl" to row.water, "hasWaterEntries" to row.hasWater, "steps" to row.steps,
                         "activeKcal" to row.activeKcal?.toPlainString(), "weight" to weights[date]?.dto()),
                     "achievement" to achievement, "streak" to mapOf(
-                        "state" to if (closing || !profileKnown || gap) "AWAITING_SOURCE"
+                        "state" to if (pending) "AWAITING_SOURCE"
                             else if (provisional == null) "NOT_APPLICABLE" else "APPLICABLE",
-                        "current" to provisional, "provisionalCredit" to if (closing || gap) 0 else liveAssessment?.credit ?: 0,
+                        "current" to provisional, "provisionalCredit" to if (pending) 0 else liveAssessment?.credit ?: 0,
                         "confirmedBest" to streak.best, "lastConfirmed" to lastDate,
                     ),
                 ), row, closed, state == "TRAVEL_SKIPPED",
@@ -179,16 +188,22 @@ internal class ProgressReads(
            ORDER BY f.kind,f.entity_key,f.version DESC""", store.factRow, user, from.toString(), to.toString(),
     )
 
-    private fun allWeights(user: UUID): List<Weight> = db.query(
-        """SELECT * FROM (
-             SELECT DISTINCT ON (entity_key) entity_key,payload FROM source_facts
-             WHERE user_id=? AND kind='health.weight.changed' ORDER BY entity_key,version DESC
-           ) current WHERE payload->>'deleted'='false' AND payload->>'measurementLocalDate' IS NOT NULL""",
-        { row, _ -> Weight(UUID.fromString(row.getString("entity_key")), mapper.readTree(row.getString("payload"))) }, user,
+    private val weightRow = org.springframework.jdbc.core.RowMapper { row, _ ->
+        Weight(UUID.fromString(row.getString("entity_key")), mapper.readTree(row.getString("payload")))
+    }
+
+    private fun dailyWeights(user: UUID, from: LocalDate, to: LocalDate): List<Weight> = db.query(
+        """$CURRENT_WEIGHTS
+           SELECT DISTINCT ON (day) entity_key,payload FROM live WHERE day BETWEEN ? AND ?
+           ORDER BY day,measured DESC,entity_key::uuid DESC""",
+        weightRow, user, from.toString(), to.toString(),
     )
 
-    private fun dailyWeights(weights: List<Weight>): List<Weight> = weights.groupBy(Weight::date).toSortedMap().values
-        .map { it.maxWith(weightOrder) }
+    private fun latestWeight(user: UUID): Weight? = db.query(
+        """$CURRENT_WEIGHTS
+           SELECT entity_key,payload FROM live ORDER BY measured DESC,entity_key::uuid DESC LIMIT 1""",
+        weightRow, user,
+    ).singleOrNull()
 
     private fun summary(views: List<View>): Map<String, Any?> {
         val closed = views.filter { it.closed != null }
@@ -251,6 +266,18 @@ internal class ProgressReads(
         private const val WATER = "nutrition.water.changed"
         private const val ACTIVITY = "health.activity.changed"
         private const val CONNECTIONS = "health.connection_summary.changed"
-        private val weightOrder = compareBy<Weight> { it.measuredAt }.thenBy { it.id.toString() }
+        // Filter dates only after selecting the current version: corrections can move a point.
+        // Compare timestamps as instants (Health uses microsecond precision). For a local
+        // measurement at the lower date boundary ISO year 0000 corresponds to PostgreSQL 1 BC.
+        private const val CURRENT_WEIGHTS = """WITH current AS (
+            SELECT DISTINCT ON (entity_key) entity_key,payload FROM source_facts
+            WHERE user_id=? AND kind='health.weight.changed' ORDER BY entity_key,version DESC
+        ), live AS (
+            SELECT entity_key,payload,payload->>'measurementLocalDate' AS day,
+                   CASE WHEN payload->>'measuredAt' LIKE '0000-%'
+                        THEN ('0001' || substr(payload->>'measuredAt',5) || ' BC')::timestamptz
+                        ELSE (payload->>'measuredAt')::timestamptz END AS measured
+            FROM current WHERE payload->>'deleted'='false' AND payload->>'measurementLocalDate' IS NOT NULL
+        )"""
     }
 }

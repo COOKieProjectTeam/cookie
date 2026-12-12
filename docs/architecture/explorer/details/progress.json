@@ -5,10 +5,10 @@
       "id": "progress-period",
       "label": "Интервал чтения",
       "value": "1–366 дат",
-      "description": "Сводки используют только закрытые дни и считают покрытие отдельно по каждой метрике.",
+      "description": "Для метрик сводки учитывается покрытие по закрытым дням. Общий объём воды за период включает и открытые дни. В истории веса остаётся последнее действующее измерение за каждую местную дату.",
       "source": {
         "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/ProgressReads.kt",
-        "line": 238
+        "line": 253
       }
     },
     {
@@ -18,17 +18,17 @@
       "description": "PostgreSQL фиксирует момент открытия и двухстороннее доказательство полноты перед необратимым зачётом.",
       "source": {
         "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/Calendar.kt",
-        "line": 109
+        "line": 129
       }
     },
     {
       "id": "progress-readiness",
       "label": "Восстановление чтения",
       "value": "Поток, durable и ACK",
-      "description": "Progress сверяет число сохранённых сообщений по темам подписки с квитанциями по позициям потока. Утрата сообщения или непроверенного интервала блокирует чтение. Повтор запроса на удаление из Identity не снимает блокировку. Порядок ручной сверки описан в backend/services/progress/ops/recovery.md.",
+      "description": "Progress сверяет сохранённый интервал и текущее содержимое потока с квитанциями. При неоднозначном результате все экземпляры приостанавливают чтение до следующей успешной проверки. Потеря истории или смена поколения требует сверки по инструкции в backend/services/progress/ops/recovery.md.",
       "source": {
         "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/ProgressEvidenceGate.kt",
-        "line": 131
+        "line": 155
       }
     },
     {
@@ -65,19 +65,19 @@
         {
           "node": "progress",
           "label": "Identity JWT",
-          "detail": "Идентификатор владельца берётся из проверенного токена.",
+          "detail": "Владелец определяется по проверенному JWT. Для дат допускается только формат ГГГГ-ММ-ДД. Ответы содержат Cache-Control с директивой no-store.",
           "source": {
             "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/ProgressController.kt",
-            "line": 36
+            "line": 60
           }
         },
         {
           "node": "progress_db",
           "label": "Согласованное чтение",
-          "detail": "Общая блокировка аккаунта защищает проекцию от гонки с удалением.",
+          "detail": "Общая блокировка аккаунта защищает чтение от гонки с удалением. До исходного профиля User итог и серия недоступны. Пробел в истории отмечается как AWAITING_SOURCE.",
           "source": {
             "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/ProgressReads.kt",
-            "line": 79
+            "line": 84
           }
         }
       ],
@@ -117,7 +117,7 @@
           "detail": "При перелёте используется уже открытая календарная дата до её границы.",
           "source": {
             "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/ProgressReads.kt",
-            "line": 88
+            "line": 92
           }
         }
       ]
@@ -130,19 +130,19 @@
         {
           "node": "progress",
           "label": "Закрытие по дедлайну",
-          "detail": "Планировщик переводит дату в CLOSING.",
+          "detail": "Планировщик проверяет готовность перед каждым аккаунтом. При ошибке он откладывает повтор на 30 секунд и продолжает работу с другими аккаунтами.",
           "source": {
             "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/Calendar.kt",
-            "line": 106
+            "line": 126
           }
         },
         {
           "node": "nats",
           "label": "Запрос доказательств",
-          "detail": "Адресованные запросы идут в Nutrition и User, повтор доставляет нужные сохранённые факты.",
+          "detail": "User и Nutrition подтверждают границу. Если throughSeq опережает применённые группы, Progress запрашивает повтор до 64 позиций за раз. Противоречие между отсечкой и известной группой до полуночи оставляет день в CLOSING.",
           "source": {
             "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/Calendar.kt",
-            "line": 277
+            "line": 297
           }
         },
         {
@@ -151,7 +151,7 @@
           "detail": "Результат, защита от повторов и рекорд записываются одной транзакцией.",
           "source": {
             "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/Calendar.kt",
-            "line": 161
+            "line": 181
           }
         }
       ],
@@ -167,10 +167,10 @@
         {
           "node": "progress",
           "label": "Проверить почасовые объёмы",
-          "detail": "В nutrition.water.changed v1 поле hourlyConsumptionMl необязательно. Если оно есть, Progress сверяет порядок отметок, число часов с записями и сумму объёмов с totalMl. Одному такому часу соответствуют одна или две отметки в hourlyConsumptionTimes.",
+          "detail": "В nutrition.water.changed v1 поле hourlyConsumptionMl необязательно. Progress проверяет порядок и местную дату почасовых отметок и в старом формате. При наличии объёмов сверяет часы и сумму с totalMl.",
           "source": {
             "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/ProgressInbox.kt",
-            "line": 231
+            "line": 253
           }
         },
         {
@@ -203,10 +203,10 @@
         {
           "node": "nats",
           "label": "Публикация после commit",
-          "detail": "Публикация из durable outbox с исходным event ID.",
+          "detail": "Без исходного профиля User публикация снимков дня приостановлена. После ошибки отправки Progress повторяет попытку с тем же event ID через 1–300 секунд. Если освободить запись не удалось, срок её захвата истечёт через 30 секунд.",
           "source": {
             "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/ProgressMessaging.kt",
-            "line": 109
+            "line": 136
           }
         },
         {
@@ -231,13 +231,13 @@
           "detail": "Progress принимает account.deletion.requested v1 от Identity и извлекает идентификаторы аккаунта и заявки вместе с исходным временем запроса.",
           "source": {
             "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/ProgressInbox.kt",
-            "line": 71
+            "line": 75
           }
         },
         {
           "node": "progress_db",
           "label": "Проверить состояние потока",
-          "detail": "До записи в inbox сервис проверяет поколение подписки и фиксирует позицию сообщения. Если требуется сверка, транзакция прерывается без подтверждения события. Повторный запрос Identity сам по себе блокировку не снимает.",
+          "detail": "До обработки пакета Progress сверяет поколения потока и подписки, проверяет фильтры и доставку тел сообщений. Квитанция и результат обработки или карантин сохраняются одной транзакцией. ACK отправляется после commit. Смена поколения требует сверки.",
           "source": {
             "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/ProgressStore.kt",
             "line": 29
@@ -258,7 +258,7 @@
           "detail": "При установленном флаге reconciliation_required запросы чтения получают 503 с кодом PROJECTION_RECONCILIATION_REQUIRED.",
           "source": {
             "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/ProgressEvidenceGate.kt",
-            "line": 57
+            "line": 70
           }
         },
         {

@@ -22,15 +22,15 @@ internal class ProgressStore(
         jdbc.query("SELECT $function(hashtextextended(?,0))", { _, _ -> Unit }, user.toString())
     }
 
-    fun recordBrokerReceipt(streamSequence: Long) {
+    fun recordBrokerReceipt(streamSequence: Long): OffsetDateTime {
         // A delivery before the first monitor sample must retry. No ACK without a pinned epoch.
-        check(jdbc.queryForObject("""WITH epoch AS (
+        return checkNotNull(jdbc.queryForObject("""WITH epoch AS (
                 SELECT stream_created_at,consumer_created_at FROM progress_broker_checkpoint
-                WHERE singleton AND consumer_created_at IS NOT NULL AND NOT reconciliation_required
+                WHERE singleton AND consumer_created_at IS NOT NULL AND NOT reconciliation_required FOR SHARE
             ), receipt AS (
                 INSERT INTO progress_broker_receipts SELECT stream_created_at,consumer_created_at,? FROM epoch
                 ON CONFLICT DO NOTHING
-            ) SELECT EXISTS (SELECT FROM epoch)""", Boolean::class.java, streamSequence) == true)
+            ) SELECT stream_created_at FROM epoch""", OffsetDateTime::class.java, streamSequence))
     }
 
     fun deleted(user: UUID): Boolean =
@@ -41,8 +41,12 @@ internal class ProgressStore(
         jdbc.update("DELETE FROM progress_accounts WHERE user_id=?", user)
     }
 
-    fun acceptInbox(eventId: UUID): Boolean =
-        jdbc.update("INSERT INTO inbox_events(event_id) VALUES (?) ON CONFLICT DO NOTHING", eventId) == 1
+    fun acceptInbox(eventId: UUID, type: String): Boolean =
+        jdbc.update("INSERT INTO inbox_events(event_id,event_type) VALUES (?,?) ON CONFLICT DO NOTHING", eventId, type) == 1
+
+    // A profile patch from a pre-journal account does not establish enrolment or absence of earlier goals.
+    fun baselineKnown(user: UUID): Boolean =
+        jdbc.queryForObject("SELECT progress_baseline_known(?)", Boolean::class.java, user) == true
 
     fun ensureAccount(user: UUID) {
         jdbc.update("INSERT INTO progress_accounts(user_id) VALUES (?) ON CONFLICT DO NOTHING", user)
@@ -127,8 +131,9 @@ internal class ProgressStore(
     fun highEvidence(user: UUID, owner: String): Long = jdbc.queryForObject(
         """SELECT GREATEST(
                 (SELECT max(last_seq) FROM source_groups WHERE user_id=? AND owner=?),
-                (SELECT max(source_seq) FROM source_facts WHERE user_id=? AND owner=?),0)""",
-        Long::class.java, user, owner, user, owner,
+                (SELECT max(source_seq) FROM source_facts WHERE user_id=? AND owner=?),
+                (SELECT max(through_seq) FROM source_cuts WHERE user_id=? AND owner=?),0)""",
+        Long::class.java, user, owner, user, owner, user, owner,
     )!!
 
     fun latest(user: UUID, kind: String, key: String, through: Long? = null): SourceFact? = jdbc.query(

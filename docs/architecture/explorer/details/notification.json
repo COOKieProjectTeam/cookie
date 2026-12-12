@@ -395,10 +395,10 @@
       "id": "notification-upstream-status",
       "label": "Сквозная проверка снимков Progress",
       "value": "User и Nutrition → Progress → Notification",
-      "description": "Тест запускает сервисы отдельными процессами и ждёт, пока Notification получит из progress.day.updated v2 цель по воде, цель по калориям и фактическую калорийность. Затем переносит запись о воде с вечера на утро и проверяет, что время отключения напоминаний изменилось при той же дневной сумме.",
+      "description": "Сквозной тест сверяет версии и содержимое progress.day.updated v2 в Progress и Notification. Он проверяет калории, перенос воды с вечера на утро при прежней сумме, смену цели с 1500 на 1600 мл и удаление записи.",
       "source": {
         "path": "backend/services/progress/src/test/kotlin/com/cookie/progress/ProgressProcessE2eTest.kt",
-        "line": 177
+        "line": 150
       }
     },
     {
