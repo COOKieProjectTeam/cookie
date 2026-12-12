@@ -191,6 +191,18 @@ class KeyMaterialConfigurationTest {
         assertThat(material.retiringSigningKeys).hasSize(15)
     }
 
+    @Test
+    fun `notification encryption kid must fit the receiver key ring and JWE header`() {
+        val signing = signingKey("active")
+        val key = notificationPublicKey()
+        fun material(length: Int) = KeyMaterial(
+            signing, emptyList(), RSAKey.Builder(key).keyID("k".repeat(length)).build(),
+        )
+
+        assertThat(material(128).notificationEncryptionKey.keyID).hasSize(128)
+        assertThatThrownBy { material(129) }.isInstanceOf(IllegalArgumentException::class.java)
+    }
+
     private fun signingKey(kid: String): ECKey = ECKeyGenerator(Curve.P_256)
         .keyUse(KeyUse.SIGNATURE)
         .algorithm(JWSAlgorithm.ES256)

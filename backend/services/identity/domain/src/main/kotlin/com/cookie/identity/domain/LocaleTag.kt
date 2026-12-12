@@ -24,6 +24,7 @@ class LocaleTag private constructor(val value: String) {
             } catch (_: IllformedLocaleException) {
                 throw InvalidLocaleTagException()
             }
+            if (canonical.length > MAX_LENGTH) throw InvalidLocaleTagException()
             return LocaleTag(canonical)
         }
 
@@ -33,6 +34,11 @@ class LocaleTag private constructor(val value: String) {
                 parse(canonicalValue)
             } catch (exception: InvalidLocaleTagException) {
                 throw IllegalStateException("Stored locale tag is invalid", exception)
+            }
+            // JDK 25 emits "und-x-…" for "UND-x-…" but drops "und" on the next parse.
+            // Retain the originally persisted tag used by the registration fingerprint.
+            if (parsed.value.startsWith("x-") && canonicalValue == "und-${parsed.value}") {
+                return LocaleTag(canonicalValue)
             }
             check(parsed.value == canonicalValue) { "Stored locale tag is not canonical" }
             return parsed

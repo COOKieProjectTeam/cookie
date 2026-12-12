@@ -10,6 +10,7 @@ import com.nimbusds.jose.crypto.ECDSAVerifier
 import com.nimbusds.jose.jwk.ECKey
 import com.nimbusds.jwt.SignedJWT
 import org.springframework.stereotype.Component
+import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 
@@ -28,6 +29,7 @@ class NimbusAccessTokenVerifier(
         require(header.algorithm == JWSAlgorithm.ES256)
         require(header.type == ACCESS_TOKEN_TYPE)
         require(header.criticalParams.isNullOrEmpty())
+        require(header.jwk == null && header.getJWKURL() == null && header.x509CertURL == null)
         val keyId = requireNotNull(header.keyID).also { require(it.isNotBlank()) }
         val key = requireNotNull(verificationKeys[keyId])
         require(token.verify(ECDSAVerifier(key.toECPublicKey())))
@@ -40,6 +42,7 @@ class NimbusAccessTokenVerifier(
         require(!issuedAt.isAfter(now))
         require(expiresAt.isAfter(now))
         require(expiresAt.isAfter(issuedAt))
+        require(Duration.between(issuedAt, expiresAt) <= IdentityProperties.MAX_ACCESS_TOKEN_TTL)
         claims.notBeforeTime?.toInstant()?.let { notBefore -> require(!notBefore.isAfter(now)) }
 
         val accountId = requireUuidV7(requireNotNull(claims.subject))
@@ -49,6 +52,7 @@ class NimbusAccessTokenVerifier(
     }
 
     private fun requireUuidV7(rawValue: String): UUID = UUID.fromString(rawValue).also { value ->
+        require(value.toString().equals(rawValue, ignoreCase = true))
         require(value.version() == UUID_V7 && value.variant() == RFC_4122_VARIANT)
     }
 

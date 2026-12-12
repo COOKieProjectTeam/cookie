@@ -6,6 +6,12 @@ requests and ES256 JWKS. The public transport is generated from the service-owne
 `contracts/openapi/public/identity.yaml`; generated sources live under
 `build/generated` and are never committed.
 
+The generated request models accept JSON strings for text fields and the standard
+hyphenated UUID representation for registration attempts. Numbers and booleans
+are never converted to passwords or other text. Locale tags must fit 255
+characters both before and after canonicalization. Identity preserves stored
+private-use tags on reload so retry fingerprints remain valid.
+
 Email confirmation is an idempotent state transition and does not issue a
 session. After a successful `204`, the client uses the regular email/password
 login endpoint. Repeating the same successfully redeemed confirmation token is
@@ -55,6 +61,14 @@ the successor rotates, the exact retry is stale and is rejected without
 revoking the session. Reuse of a redeemed credential with a different key
 atomically revokes the whole logical device session even when its business
 rate-limit bucket is saturated; only a new rotation spends that family bucket.
+
+Refresh and logout reject request tokens outside the OpenAPI 32–512 character
+bounds with `400`. Refresh and account deletion each require a single UUIDv4
+header in standard hyphenated form. Logout verifies the credential again under
+the family lock. Its family counter commits with revocation, so a failed save
+does not consume the last retry. The IP limit still applies independently.
+If database time goes backwards, Identity blocks issuance but still records
+verified reuse or logout at the latest known family activity.
 
 Within the supported `.ru`/`.рф` provider set, email local parts are a
 case-insensitive product identifier and are stored in lower case. Providers
@@ -144,13 +158,16 @@ until Caddy/Kubernetes deployment manifests exist.
 
 Identity never sends email directly. It writes an encrypted
 `notification.email.requested` event to its transactional outbox; the local
-Notification sink decrypts the compact JWE and delivers it to Mailpit.
-The development message displays the raw verification token for manual testing;
-only the future production Notification template will render it as a verified
-HTTPS universal/app link.
+Notification service decrypts the compact JWE and delivers it to Mailpit.
+The default Notification service renders an HTTPS link with the verification
+token in its fragment. Mailpit receives the same link locally. Verified app
+association and the mobile coordinator are separate rollout steps. The optional
+legacy development sink still exposes the raw token for manual testing.
 
 Retention runs every minute, drains all owned tables fairly in configurable
-batches, and has both batch-count and wall-time budgets. Outbox publication,
+batches, and has both batch-count and wall-time budgets. A timed-out table is
+retried next poll. Polls resume from the next cleaner on the same instance.
+Outbox publication,
 metrics, retention and deletion reconciliation share the scheduler pool.
 
 The code has explicit hexagonal boundaries: `domain` contains aggregates,
@@ -174,7 +191,8 @@ key material and never generates or writes it:
   JWK files with `use=sig` and `alg=ES256`, retained during verification-key
   rotation;
 - `COOKIE_NOTIFICATION_PUBLIC_KEY_PATH`: public-only Notification Service RSA
-  JWK (at least 2048 bits) with `use=enc` and `alg=RSA-OAEP-256`;
+  JWK (at least 2048 bits) with `use=enc`, `alg=RSA-OAEP-256` and a nonblank
+  `kid` of at most 128 characters, matching the Notification receiver;
 - `COOKIE_IDENTITY_RATE_LIMIT_HMAC_KEY`: canonical base64url encoding of a
   dedicated 32-byte secret used to pseudonymise IP, email, token and session
   rate-limit dimensions, including the account scope used by deletion;
@@ -251,6 +269,23 @@ conservative. Remove the compatibility column only in a later contract migration
 after every old binary is gone and every family created under the old policy has
 expired.
 
+## Upgrade and rollback
+
+V007 indexes pending registration attempts by email and unpublished outbox
+records in claim order. Allow a write maintenance window for the index builds.
+New and changed revoked families require a reason. The check is `NOT VALID`
+to avoid scanning old families under an exclusive lock. Inspect historical
+exceptions before validating it separately. The migration never infers a reason.
+
+V008 limits `identity_app` in the production `identity.public` schema. The
+migrator owns schema changes. The app can insert deletion receipts and maintain
+their replay fields, but cannot delete receipts, rewrite outbox payloads or
+modify Flyway history. New tables require explicit grants. The service process
+still loads both sets of credentials at startup. Existing volumes are upgraded
+by Flyway. Pair a fresh bootstrap with an image containing V008. Keep both
+migrations on application rollback and retain the compatible keys. Rehearse
+Flyway validation with the rollback image before rollout.
+
 ## Key rotation
 
 Publish the next ES256 public key to every replica before switching the active
@@ -267,6 +302,13 @@ more than 16 signing keys (one active plus at most 15 retiring public keys). The
 bounds are shared with Notification in `IdentityAccessKeyPolicy`; active and
 retiring keys are checked alike. Correct incompatible configuration before an
 upgrade: this is an intentional fail-fast configuration restriction.
+
+Deletion verification uses the same 24-hour maximum JWT lifetime, full UUIDv7
+claims and locally selected key policy as the platform verifier. A shorter
+configured issuance TTL does not invalidate older tokens early.
+HTTP error logs and backlog diagnostics report failure types only. Publisher
+failures store the exception type in `last_error` going forward. Pre-upgrade
+diagnostics expire through normal processing and retention.
 
 Outbox release/completion failures never discard durable work or abort unrelated
 records in the batch. A failed release leaves its fenced 30-second lease eligible

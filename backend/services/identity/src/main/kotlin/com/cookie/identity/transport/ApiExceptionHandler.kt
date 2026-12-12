@@ -173,7 +173,7 @@ class ApiExceptionHandler {
 
     @ExceptionHandler(IdentityUnavailableException::class)
     fun unavailable(exception: Exception, request: HttpServletRequest): ResponseEntity<Error> {
-        logger.warn("Identity dependency unavailable", exception)
+        logger.warn("Identity dependency unavailable cause={}", exception.javaClass.simpleName)
         return unavailableResponse(request)
     }
 
@@ -185,7 +185,7 @@ class ApiExceptionHandler {
         TransactionTimedOutException::class,
     )
     fun databaseUnavailable(exception: Exception, request: HttpServletRequest): ResponseEntity<Error> {
-        logger.warn("Identity database temporarily unavailable", exception)
+        logger.warn("Identity database temporarily unavailable cause={}", exception.javaClass.simpleName)
         return unavailableResponse(request)
     }
 
@@ -201,7 +201,7 @@ class ApiExceptionHandler {
 
     @ExceptionHandler(Exception::class)
     fun unexpected(exception: Exception, request: HttpServletRequest): ResponseEntity<Error> {
-        logger.error("Unexpected Identity request failure", exception)
+        logger.error("Unexpected Identity request failure cause={}", exception.javaClass.simpleName)
         return response(HttpStatus.INTERNAL_SERVER_ERROR, "INTERNAL_ERROR", "Internal server error", request)
     }
 

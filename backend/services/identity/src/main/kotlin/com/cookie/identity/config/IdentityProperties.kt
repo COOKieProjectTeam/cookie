@@ -106,7 +106,7 @@ class IdentityProperties(
 
     companion object {
         private val MIN_TOKEN_TTL: Duration = Duration.ofSeconds(1)
-        private val MAX_ACCESS_TOKEN_TTL: Duration = Duration.ofHours(24)
+        internal val MAX_ACCESS_TOKEN_TTL: Duration = Duration.ofHours(24)
         private val MAX_REFRESH_FAMILY_TTL: Duration = Duration.ofDays(365)
         private val MAX_REGISTRATION_ATTEMPT_TTL: Duration = Duration.ofDays(7)
         private val MAX_VERIFICATION_TOKEN_TTL: Duration = Duration.ofHours(24)

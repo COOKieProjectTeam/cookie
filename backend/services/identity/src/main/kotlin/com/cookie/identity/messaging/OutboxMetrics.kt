@@ -34,7 +34,9 @@ class OutboxMetrics(
                 pendingCount.set(snapshot.pendingCount)
                 oldestPendingAgeMillis.set((snapshot.oldestPendingAgeSeconds * MILLIS_PER_SECOND).toLong())
             }
-            .onFailure { exception -> logger.warn("Could not refresh Identity outbox backlog metrics", exception) }
+            .onFailure { exception ->
+                logger.warn("Could not refresh Identity outbox backlog metrics cause={}", exception.javaClass.simpleName)
+            }
     }
 
     fun recordPublishAttempt(eventType: String) = counter(eventType, "attempt").increment()

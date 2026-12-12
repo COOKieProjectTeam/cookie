@@ -95,11 +95,15 @@ class AuthController(
         refreshTokenRequest: RefreshTokenRequest,
     ): ResponseEntity<TokenPair> =
         secretResponse(
-            refreshSession.execute(refreshTokenRequest.refreshToken, idempotencyKey, clientIp()).toTransport(),
+            refreshSession.execute(
+                refreshTokenRequest.checkedToken(),
+                strictIdempotencyKey(idempotencyKey),
+                clientIp(),
+            ).toTransport(),
         )
 
     override fun logout(refreshTokenRequest: RefreshTokenRequest): ResponseEntity<Unit> {
-        logout.execute(refreshTokenRequest.refreshToken, clientIp())
+        logout.execute(refreshTokenRequest.checkedToken(), clientIp())
         return ResponseEntity.noContent().build()
     }
 
@@ -111,7 +115,7 @@ class AuthController(
             AccountDeletionCommand(
                 accessToken = bearerAccessToken(),
                 currentPassword = accountDeletionRequest.currentPassword,
-                idempotencyKey = strictDeletionIdempotencyKey(idempotencyKey),
+                idempotencyKey = strictIdempotencyKey(idempotencyKey),
                 ip = clientIp(),
             ),
         )
@@ -140,8 +144,13 @@ class AuthController(
             ?: throw InvalidAccessTokenException()
     }
 
+    private fun RefreshTokenRequest.checkedToken(): String {
+        if (refreshToken.codePointCount(0, refreshToken.length) !in 32..512) throw InvalidRequestException()
+        return refreshToken
+    }
+
     /** Spring's UUID converter accepts abbreviated input, so preserve the RFC 4122 wire contract explicitly. */
-    private fun strictDeletionIdempotencyKey(converted: UUID): UUID {
+    private fun strictIdempotencyKey(converted: UUID): UUID {
         val values = request.getHeaders(IDEMPOTENCY_KEY_HEADER).toList()
         if (values.size != 1 || !CANONICAL_UUID_V4.matches(values.single())) {
             throw InvalidRequestException()
