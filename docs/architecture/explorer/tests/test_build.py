@@ -160,6 +160,16 @@ class ExplorerBuildTest(unittest.TestCase):
             with self.subTest(path=path), self.assertRaises(build.BuildError):
                 repository.read_source(path)
 
+    def test_mobile_transfer_client_can_be_linked_without_opening_the_app_tree(self):
+        helper = "apps/mobile/shared/src/commonMain/kotlin/com/cookie/mobile/PhotoTransfers.kt"
+        repository = build.Repository(self.root)
+        self.write(helper, "class PhotoTransfers")
+        self.assertIn("PhotoTransfers", repository.read_source(helper))
+        other = helper.replace("PhotoTransfers.kt", "Other.kt")
+        self.write(other, "class Other")
+        with self.assertRaises(build.BuildError):
+            repository.read_source(other)
+
     def test_details_validate_operation_ids_nodes_and_line_locations(self):
         path = "docs/architecture/explorer/details/alpha.json"
         detail = {"service": "alpha", "flows": [{"id": "alpha-read", "operationIds": ["getAlpha"],

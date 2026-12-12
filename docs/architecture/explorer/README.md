@@ -5,10 +5,14 @@
 Для удобного просмотра в IDE можно запустить `make architecture-serve` и
 открыть `http://127.0.0.1:8099/`.
 
-Атлас показывает реализацию в рабочем дереве, а не состояние запущенного
-production. Identity, Notification, User и Nutrition определяются по service descriptors.
-Nutrition показан с локальным HTTP входом, собственной БД и mounted public
-JWKS; production Compose/ingress пока включает только Identity и Notification.
+Атлас показывает реализацию в рабочем дереве. Реализованные сервисы определяются по их дескрипторам.
+Nutrition и Media показаны с локальным HTTP, собственными БД и файлами
+публичных ключей. На карте Media видны прямые PUT/GET клиента в закрытый
+бакет и отдельный путь обработки снимка. Для обмена файлами в общей
+KMP-библиотеке есть PhotoTransfers. Nutrition проверяет новые вложения через
+внутренний API Media и после записи подтверждает их событием
+nutrition.media.attached. Для этого нужен настроенный клиент Media. В production пока подключены
+только Identity и Notification согласно конфигурации Compose и ingress.
 Целевая модель, ещё не реализованные producers и consumers отмечены отдельно.
 Legacy Go bootstrap и development notification sink не являются доменными
 сервисами и не входят в перечень активных сервисов.
@@ -19,7 +23,8 @@ Legacy Go bootstrap и development notification sink не являются до�
   открывает детали. Масштаб изменяется кнопками; большая схема прокручивается.
 - **HTTP-запросы:** все активные операции, path/query/header parameters,
   request body, обязательность, ограничения, ответы, headers и security.
-  Вложенные схемы доступны в таблицах и полном JSON. Probes выделены отдельно
+  Вложенные схемы доступны в таблицах и полном JSON. Для внутренней операции
+  список вызывающих сервисов берётся из политики владельца. Probes выделены отдельно
   внутри каждого сервиса и не показаны как публичные gateway routes.
 - **События:** точные subjects, envelope, payload, producer и consumers
   с отдельным статусом реализации. Группы — по producer; после выбора сервиса

@@ -79,7 +79,7 @@ class ServiceScopeTest(unittest.TestCase):
     def test_repository_descriptors_select_every_platform_runtime_consumer(self):
         services = scope.load_services(scope.ROOT)
         selected = scope.select(services, ["backend/platform/starter-web/src/main/kotlin/Changed.kt"])
-        self.assertTrue({"identity", "notification", "user", "nutrition", "health", "progress"}.issubset(selected))
+        self.assertTrue({"identity", "notification", "user", "nutrition", "health", "progress", "media"}.issubset(selected))
 
     def test_assessment_protocol_selects_both_consumers_and_progress_acceptance(self):
         services = scope.load_services(scope.ROOT)

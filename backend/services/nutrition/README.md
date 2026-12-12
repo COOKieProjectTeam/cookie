@@ -2,8 +2,8 @@
 
 Autonomous Kotlin service on the Identity/platform foundation from main. Owns
 meals, editable food snapshots, saved dishes and hydration. No Food Catalog read
-is needed to record a client-provided snapshot. Recipe import and Media attachments
-remain planned until their authenticated internal contracts and services exist.
+is needed to record a client-provided snapshot. Media attachments are optional.
+Recipe import remains planned.
 
 ## Behavioral invariants (implementation acceptance criteria)
 
@@ -38,13 +38,45 @@ remain planned until their authenticated internal contracts and services exist.
    Identity deletion-completion protocol.
 10. HTTP request IDs are passed explicitly into persisted event correlation_id.
     Retries do not replace the original correlation or create additional events.
+11. Attaching images requires Media to confirm the caller, delegated owner, purpose
+    and readiness for all requested IDs. A failed check cannot commit diary data.
+    Nutrition only persists IDs. Read failures leave diary facts available without
+    expired links. Media checks occur outside local transactions, with version,
+    replay and account checks repeated before writing. A committed attachment
+    publishes a single nutrition.media.attached v1 via the same outbox. Failed
+    batches, transaction rollbacks and idempotent replays emit no confirmation.
+
+## Media attachments
+
+See [ADR 0018](../../../docs/adr/0018-media-service.md). Enable by setting
+`COOKIE_NUTRITION_MEDIA_ORIGIN` to the internal HTTPS origin and
+`COOKIE_NUTRITION_MEDIA_WORKLOAD_TOKEN_PATH` to a mounted rotating workload JWT
+file for Nutrition with audience Media. The JWT is read on each batch. Plain
+HTTP is restricted to loopback in dev/test. The generated client forwards the
+delegated access JWT and traceparent separately. Connect and read timeouts are
+two seconds each, without retries or redirects.
+
+The default disabled mode permits all existing diary operations. Adding attachments
+while disabled or unreachable returns 503. Foreign, missing, non-ready and
+wrong-purpose IDs yield INVALID_MEDIA. Dishes have up to five DISH_PHOTO IDs
+in order. Empty arrays detach all. A saved dish accepts one SAVED_DISH_PHOTO
+ID. An explicit null or `clearMedia: true` detaches it. Consuming a saved dish continues to copy
+its name and items only. Reads resolve fresh links in batches of up to 100 IDs
+and omit missing photos. IDs remain available during Media outages.
+
+An attachment check extends provisional Media retention for 24 hours. Successful
+writes confirm all IDs in one outbox event (up to 250 distinct IDs). The event
+contains userId, purpose and mediaIds only. It never advances the Progress
+sequence. Monitor oldest pending confirmation age against the retention window.
+If delivery takes longer, a cleaned-up photo may be unavailable. Detaching or
+deleting a meal preserves shared images until explicit Media or account deletion.
 
 ## Explicit follow-ups
 
 - Full notification delivery/scheduling and Identity HTTP → Nutrition lifecycle
   remain outside the Nutrition → Notification ingestion test. That test now runs
   the actual Notification JAR, migrations and consumer against a separate DB.
-- Recipe and Media integrations require their real services and contracts.
+- Recipe import requires the authenticated Recipe service and its contract.
 - Production rollout is outside this PR; do not deploy or merge automatically.
 
 ## Build and verification
@@ -92,11 +124,15 @@ Provision stream `COOKIE_EVENTS` with `cookie.events.>` and durable consumer
 `nutrition-account-deletion-v1`, filter
 `cookie.events.account.deletion.requested.v1`, explicit ACK, 30-second ACK wait,
 and max 20 unacknowledged messages. Production runtime must only publish
-the five exact subjects `cookie.events.nutrition.meal.created.v1`,
+the exact subjects `cookie.events.nutrition.media.attached.v1`,
+`cookie.events.nutrition.meal.created.v1`,
 `cookie.events.nutrition.meal.updated.v1`, `cookie.events.nutrition.meal.deleted.v1`,
-`cookie.events.nutrition.day.changed.v3`, and `cookie.events.nutrition.water.changed.v1`;
-use its `_INBOX.cookie.nutrition.>` replies,
-pull/ACK its own consumer, and bind/read consumer information. It does not need
+`cookie.events.nutrition.day.changed.v3`, `cookie.events.nutrition.water.changed.v1`,
+`cookie.events.nutrition.progress_commit.recorded.v1`,
+`cookie.events.nutrition.progress_cut.confirmed.v1` and
+`cookie.events.nutrition.progress_fact.replayed.v1`. Use its
+`_INBOX.cookie.nutrition.>` replies, pull/ACK its own consumer, and bind/read
+consumer information. It does not need
 stream administration or arbitrary stream-message retrieval. Operator replay
 must use separate credentials; metadata-only rejection rows identify originals.
 

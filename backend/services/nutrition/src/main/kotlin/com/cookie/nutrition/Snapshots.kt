@@ -24,8 +24,8 @@ class Snapshots(val mapper: ObjectMapper) {
         if (!v.isString || v.stringValue().isBlank() || v.stringValue().length > max) invalid()
         return v.stringValue()
     }
-    fun uuid(n: JsonNode, field: String): UUID = try {
-        val raw = text(n, field, 36)
+    fun uuid(n: JsonNode, field: String): UUID = uuid(text(n, field, 36))
+    private fun uuid(raw: String): UUID = try {
         UUID.fromString(raw).also { if (it.toString() != raw.lowercase()) invalid() }
     } catch (_: IllegalArgumentException) { invalid() }
     fun fields(n: JsonNode, allowed: Set<String>, required: Set<String> = emptySet()) {
@@ -133,11 +133,26 @@ class Snapshots(val mapper: ObjectMapper) {
         }
         return item.path("nutrition").path(key).takeIf { it.isNumber }?.decimalValue()
     }
+    fun dishPhotos(input: JsonNode): List<UUID> {
+        val array=input.get("mediaIds") ?: return emptyList()
+        if (!array.isArray || array.size() > 5) invalid()
+        val ids = array.toList().map { value -> if (value.isString) uuid(value.stringValue()) else invalid() }
+        if (ids.distinct().size != ids.size) invalid()
+        return ids
+    }
     fun dish(input: JsonNode, mealId: String): ObjectNode {
-        fields(input,setOf("name","items"),setOf("items"))
+        fields(input,setOf("name","items","mediaIds"),setOf("items"))
         val items=entries(input.path("items"))
         return obj("id" to UUID.randomUUID().toString(),"mealId" to mealId,"name" to input.get("name")?.let { text(input,"name") },
-            "photos" to emptyList<String>(),"items" to items,"nutrition" to total(items),"version" to 1L)
+            "mediaIds" to dishPhotos(input),"photos" to emptyList<String>(),"items" to items,"nutrition" to total(items),"version" to 1L)
+    }
+    fun savedPatch(patch: JsonNode): JsonNode {
+        if (!patch.has("clearMedia")) return patch
+        if (!patch.path("clearMedia").isBoolean || !patch.path("clearMedia").booleanValue() || patch.hasNonNull("mediaId")) invalid()
+        return (patch.deepCopy() as ObjectNode).also {
+            it.remove("clearMedia")
+            it.putNull("mediaId")
+        }
     }
     fun merge(target: ObjectNode, patch: JsonNode, allowed: Set<String>): ObjectNode {
         fields(patch,allowed+"version",setOf("version"))
@@ -145,7 +160,7 @@ class Snapshots(val mapper: ObjectMapper) {
         if(version(patch)!=version(target)) conflict()
         val result=target.deepCopy()
         patch.properties().filter { it.key!="version" }.forEach { (key,value) ->
-            if(value.isNull && key!="brand") invalid()
+            if(value.isNull && key!="brand" && key!="mediaId") invalid()
             result.set(key,value)
         }
         result.put("version",Math.addExact(version(target),1))

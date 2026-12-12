@@ -1,6 +1,6 @@
 schema_version: 1
 model_status: target
-updated_at: 2026-11-24
+updated_at: 2026-12-12
 source:
   miro_board: https://miro.com/app/board/uXjVGuhJKXc=/
 
@@ -52,7 +52,7 @@ calls:
     implementation: planned
   - caller: nutrition
     callee: media
-    purpose: validate ownership/readiness and resolve media URLs for dishes
+    purpose: validate ownership, purpose and readiness of dish or saved dish photos and resolve temporary URLs in batches
   - caller: shopping
     callee: recipe
     purpose: resolve pinned selection into scaled purchase ingredients
@@ -65,10 +65,11 @@ calls:
     purpose: product search and barcode lookup; responses are cached in Redis
   - caller: media
     callee: object_storage
-    purpose: create pre-signed URLs, verify uploaded object metadata and delete objects
+    purpose: sign PUT and GET, verify incoming objects, read originals, write processed images and delete objects
   - caller: mobile_client
     callee: object_storage
-    purpose: direct pre-signed PUT/GET without proxying bytes through backend services
+    purpose: direct pre-signed PUT/GET using the shared KMP photo transfer client
+    implementation_source: apps/mobile/shared/src/commonMain/kotlin/com/cookie/mobile/PhotoTransfers.kt
   - caller: notification
     callee: fcm
     purpose: send Android and iOS push through FCM HTTP v1; Firebase manages downstream APNs delivery

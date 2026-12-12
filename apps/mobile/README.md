@@ -37,3 +37,21 @@ bootstrap нужно подключить Firebase Messaging SDK, запроси
 Для iOS ключ APNs загружается в Firebase. Миграция V006 отключает старые iOS
 APNs-привязки: приложение должно зарегистрировать FCM-токен заново.
 Native push SDK и coordinator регистрации устройств пока не реализованы.
+
+## Ошибки загрузки фото
+
+Для запросов к Media используйте [`mediaCall`](shared/src/commonMain/kotlin/com/cookie/mobile/MediaCall.kt),
+например `mediaCall { api.createMediaUpload(key, request) }`. Успешный вызов
+возвращает тело ответа. При ошибке `MediaRequestException` содержит причину
+`problem`, HTTP-статус при наличии и проверенный UUID запроса `requestId` для
+поддержки. Поле `retryAfterSeconds` заполняется, если сервер передал
+положительное число секунд в `Retry-After` при 429 или 503. Интерфейс может
+отложить повторную попытку на этот срок. Адаптер сам не повторяет запросы
+и передаёт отмену корутины вызывающему коду.
+
+[Текст для загрузки фото](shared/src/commonMain/kotlin/com/cookie/mobile/PhotoUploadMessage.kt)
+клиент выбирает через `MediaRequestException.photoUploadMessage()` по HTTP-статусу,
+коду и причине квоты. При 409 он различает неподтверждённое фото и конфликт
+резервирования. Для несовместимых сочетаний статуса и кода, неизвестных
+кодов и ответов без корректного JSON предусмотрено общее сообщение.
+Прямой обмен с S3 через `PhotoTransfers` обрабатывается отдельно.

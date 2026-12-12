@@ -1,6 +1,6 @@
 schema_version: 1
 model_status: target
-updated_at: 2026-11-24
+updated_at: 2026-12-12
 source:
   miro_board: https://miro.com/app/board/uXjVGuhJKXc=/
 
@@ -44,9 +44,9 @@ events:
     consumers: [user, food_catalog, nutrition, recipe, shopping, health, progress, notification, media, meal_planner]
     payload: [accountId, deletionRequestId, requestedAt]
     implementation_note: >-
-      Identity publishes the request; Notification, Nutrition and User consume it and erase
-      their owned data with minimal tombstones. Other listed consumers are target
-      data owners. No acknowledgement/finalization protocol exists; the account
+      Identity publishes the request. Media blocks new access and schedules object erasure.
+      Implemented consumers are tracked in service descriptors.
+      No acknowledgement/finalization protocol exists. The account
       therefore remains DELETION_PENDING. event_id and
       occurred_at are mandatory envelope fields and are intentionally not
       duplicated in this PII-free business payload.
@@ -135,6 +135,18 @@ events:
     producer: user
     consumers: [progress]
     payload: [userId, event]
+
+  - type: nutrition.media.attached
+    version: 1
+    producer: nutrition
+    consumers: [media]
+    aggregate_type: media_attachment
+    payload: [userId, purpose, mediaIds]
+    implementation_note: >-
+      The Nutrition outbox records each committed attachment batch as a new aggregate at version 1.
+      Each event contains 1 to 250 distinct
+      media IDs for one owner and purpose (DISH_PHOTO or SAVED_DISH_PHOTO). Media cancels
+      expiry only for matching photos after this event. An HTTP check alone extends the grace period.
 
   - type: nutrition.meal.created
     version: 1

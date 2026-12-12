@@ -1,0 +1,121 @@
+openapi: 3.0.3
+info:
+  title: COOKie Media internal API
+  version: 1.0.0
+servers:
+  - url: /
+tags:
+  - name: mediaInternal
+    description: Private diary photo access for Nutrition
+paths:
+  /internal/v1/media/resolve:
+    post:
+      tags: [mediaInternal]
+      operationId: resolveMedia
+      summary: Resolve the verified user's ready photos for an expected purpose
+      description: >
+        With attach=true the whole batch must be available. Media extends provisional
+        retention for 24 hours pending the nutrition.media.attached v1 event committed
+        with the diary mutation. With attach=false, resolution is read-only and omits
+        unavailable objects. Results are identified by ID regardless of order.
+      security:
+        - workloadIdentity: []
+      x-cookie-permission: media.resolve
+      x-cookie-user-context: required
+      parameters:
+        - {name: X-Cookie-User-Token, in: header, schema: {type: string}, description: Delegated Identity access JWT}
+        - {name: traceparent, in: header, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ResolveMediaRequest'}
+      responses:
+        '200':
+          description: Temporary signed links for authorized media
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ResolveMediaResponse'}
+        '400':
+          description: Invalid batch
+          headers:
+            X-Request-Id: {required: true, schema: {type: string, format: uuid}}
+          content:
+            application/json:
+              schema: {$ref: '../public/media.yaml#/components/schemas/MediaError'}
+        '401':
+          description: Invalid workload credential
+          headers:
+            X-Request-Id: {required: true, schema: {type: string, format: uuid}}
+            WWW-Authenticate: {required: true, schema: {type: string, example: Bearer}}
+          content:
+            application/json:
+              schema: {$ref: '../public/media.yaml#/components/schemas/MediaError'}
+        '403':
+          description: Caller or delegated user context denied
+          headers:
+            X-Request-Id: {required: true, schema: {type: string, format: uuid}}
+          content:
+            application/json:
+              schema: {$ref: '../public/media.yaml#/components/schemas/MediaError'}
+        '404':
+          description: At least one requested attachment is unavailable
+          headers:
+            X-Request-Id: {required: true, schema: {type: string, format: uuid}}
+          content:
+            application/json:
+              schema: {$ref: '../public/media.yaml#/components/schemas/MediaError'}
+        '413':
+          description: Request body too large
+          headers:
+            X-Request-Id: {required: true, schema: {type: string, format: uuid}}
+          content:
+            application/json:
+              schema: {$ref: '../public/media.yaml#/components/schemas/MediaError'}
+        '500':
+          description: Unexpected failure
+          headers:
+            X-Request-Id: {required: true, schema: {type: string, format: uuid}}
+          content:
+            application/json:
+              schema: {$ref: '../public/media.yaml#/components/schemas/MediaError'}
+        '503':
+          description: Verification or storage unavailable
+          headers:
+            X-Request-Id: {required: true, schema: {type: string, format: uuid}}
+          content:
+            application/json:
+              schema: {$ref: '../public/media.yaml#/components/schemas/MediaError'}
+components:
+  securitySchemes:
+    workloadIdentity: {type: http, scheme: bearer, bearerFormat: workload+jwt}
+  schemas:
+    ResolveMediaRequest:
+      type: object
+      required: [mediaIds, purpose, attach]
+      properties:
+        mediaIds:
+          type: array
+          minItems: 1
+          maxItems: 100
+          description: Distinct identifiers
+          items: {type: string, format: uuid}
+        purpose:
+          type: string
+          enum: [DISH_PHOTO, SAVED_DISH_PHOTO]
+        attach: {type: boolean}
+    ResolveMediaResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items: {$ref: '#/components/schemas/ResolvedMedia'}
+    ResolvedMedia:
+      type: object
+      required: [id, url, thumbnailUrl]
+      properties:
+        id: {type: string, format: uuid}
+        url: {type: string}
+        thumbnailUrl: {type: string}

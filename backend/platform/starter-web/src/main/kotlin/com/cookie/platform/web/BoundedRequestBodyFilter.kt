@@ -15,8 +15,9 @@ import java.nio.charset.Charset
 import java.nio.charset.StandardCharsets
 
 /** Buffers a deliberately small API body so chunked requests cannot bypass the size limit. */
-class BoundedRequestBodyFilter(
+class BoundedRequestBodyFilter @JvmOverloads constructor(
     private val maximumBytes: Int,
+    private val writeRejection: ((HttpServletRequest, HttpServletResponse) -> Unit)? = null,
 ) : OncePerRequestFilter() {
     init {
         require(maximumBytes > 0) { "Maximum request body size must be positive" }
@@ -46,6 +47,7 @@ class BoundedRequestBodyFilter(
         response.status = HttpServletResponse.SC_REQUEST_ENTITY_TOO_LARGE
         response.characterEncoding = StandardCharsets.UTF_8.name()
         response.contentType = "application/json"
+        if (writeRejection != null) return writeRejection.invoke(request, response)
         val requestId = request.getAttribute(RequestIdFilter.REQUEST_ID_ATTRIBUTE) as? String
         val suffix = requestId?.let { ",\"requestId\":\"$it\"" }.orEmpty()
         response.writer.write(

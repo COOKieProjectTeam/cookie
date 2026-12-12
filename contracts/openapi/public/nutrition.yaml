@@ -1,9 +1,10 @@
 openapi: 3.0.3
 info:
   title: COOKie Nutrition Public API
-  version: 0.1.0
-  description: Autonomous diary, saved snapshots and hydration. Recipe import and
-    Media attachments remain planned.
+  version: 0.2.0
+  description: Diary, saved snapshots and hydration with optional Media attachments.
+    Invalid attachments return 400 INVALID_MEDIA. Unavailable Media returns 503 on
+    attachment and degrades to missing links on read. Recipe import remains planned.
 servers:
 - url: https://api.cookie.app/v1
   description: Production
@@ -1007,6 +1008,13 @@ components:
             $ref: '#/components/schemas/Meal'
         total:
           $ref: '#/components/schemas/Nutrition'
+    DiaryPhoto:
+      type: object
+      required: [id, url, thumbnailUrl]
+      properties:
+        id: {type: string, format: uuid}
+        url: {type: string, format: uri}
+        thumbnailUrl: {type: string, format: uri}
     Dish:
       type: object
       required:
@@ -1024,21 +1032,20 @@ components:
         mealId:
           type: string
           format: uuid
+        mediaIds:
+          type: array
+          maxItems: 5
+          description: Ordered distinct DISH_PHOTO identifiers. An empty array removes the attachments.
+          items: {type: string, format: uuid}
         name:
           type: string
           nullable: true
         photos:
           type: array
+          maxItems: 5
           items:
-            type: object
-            properties:
-              id:
-                type: string
-                format: uuid
-              url:
-                type: string
-                format: uri
-          description: Empty until real Media integration is available.
+            $ref: '#/components/schemas/DiaryPhoto'
+          description: Temporary signed URLs in attachment order, excluding unavailable photos.
         items:
           type: array
           items:
@@ -1062,6 +1069,11 @@ components:
           items:
             $ref: '#/components/schemas/FoodEntryInput'
           maxItems: 100
+        mediaIds:
+          type: array
+          maxItems: 5
+          description: Ordered distinct DISH_PHOTO identifiers. An empty array removes the attachments.
+          items: {type: string, format: uuid}
     DishPatch:
       type: object
       required:
@@ -1074,6 +1086,11 @@ components:
           format: int64
         name:
           type: string
+        mediaIds:
+          type: array
+          maxItems: 5
+          description: Ordered distinct DISH_PHOTO identifiers. An empty array removes the attachments.
+          items: {type: string, format: uuid}
     Error:
       type: object
       description: Стабильная публичная ошибка. Для валидации используются коды INVALID_EMAIL_FORMAT,
@@ -1420,6 +1437,13 @@ components:
           format: uuid
         name:
           type: string
+        mediaId:
+          type: string
+          format: uuid
+          nullable: true
+          description: Optional SAVED_DISH_PHOTO identifier. Explicit null removes the attachment.
+        media:
+          $ref: '#/components/schemas/DiaryPhoto'
         items:
           type: array
           items:
@@ -1436,6 +1460,11 @@ components:
       properties:
         name:
           type: string
+        mediaId:
+          type: string
+          format: uuid
+          nullable: true
+          description: Optional SAVED_DISH_PHOTO identifier. Explicit null removes the attachment.
         items:
           type: array
           minItems: 1
@@ -1473,6 +1502,14 @@ components:
           items:
             $ref: '#/components/schemas/FoodEntryInput'
           maxItems: 100
+        mediaId:
+          type: string
+          format: uuid
+          nullable: true
+          description: Optional SAVED_DISH_PHOTO identifier. Explicit null removes the attachment.
+        clearMedia:
+          type: boolean
+          description: Send true to detach with clients that omit null values. Cannot be combined with a non-null mediaId.
     Serving:
       type: object
       required:

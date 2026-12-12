@@ -21,7 +21,18 @@ class NutritionService(val jdbc: JdbcTemplate, val tx: TransactionTemplate, val 
     data class Result(val status: Int, val body: JsonNode? = null)
     private data class Row(val id: UUID, val version: Long, val day: LocalDate?, val document: ObjectNode?)
 
-    fun execute(user: UUID, operation: String, args: Map<String, Any?>, input: JsonNode? = null, correlationId: UUID? = null): Result =
+    fun execute(user: UUID, operation: String, args: Map<String, Any?>, input: JsonNode? = null,
+                correlationId: UUID? = null, resolver: MediaResolver? = null): Result {
+        val photos = DiaryPhotos(snapshots, resolver) { purpose, ids ->
+            // Runs only in the committing mutation, never during the external check or a replay.
+            event(user, "nutrition.media.attached", "media_attachment", UUID.randomUUID().toString(), 1L,
+                snapshots.obj("userId" to user, "purpose" to purpose.value, "mediaIds" to ids), correlationId)
+        }
+        return photos.execute { executeLocal(user, operation, args, input, correlationId, photos) }
+    }
+
+    private fun executeLocal(user: UUID, operation: String, args: Map<String, Any?>, input: JsonNode?,
+                             correlationId: UUID?, photos: DiaryPhotos): Result =
         requireNotNull(tx.execute {
             lock(user)
             if(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM account_tombstones WHERE user_id=?)",Boolean::class.java,user)==true)
@@ -32,7 +43,7 @@ class NutritionService(val jdbc: JdbcTemplate, val tx: TransactionTemplate, val 
             fun expected(): Long = expectedVersion(args)
             when(operation) {
                 "getDiaryDay" -> Result(200,day(user,snapshots.date(arg("date"))))
-                "createMeal" -> createMeal(user,p,correlationId=correlationId)
+                "createMeal" -> createMeal(user,p,photos,correlationId=correlationId)
                 "updateMeal" -> {
                     val old=row("meals",user,id("mealId"))
                     val changed=snapshots.merge(old.document!!,p,setOf("eatenAt","localDate"))
@@ -46,7 +57,7 @@ class NutritionService(val jdbc: JdbcTemplate, val tx: TransactionTemplate, val 
                     dayEvent(user,old.day!!,correlationId); Result(204)
                 }
                 "addDishToMeal","updateDish","deleteDish","addFoodEntry","updateFoodEntry","deleteFoodEntry" ->
-                    mutateChild(user,operation,args,p,correlationId)
+                    mutateChild(user,operation,args,p,correlationId,photos)
                 "getRecentFoods" -> {
                     val limit=limit(args)
                     val docs=documents("meals",user)
@@ -57,8 +68,10 @@ class NutritionService(val jdbc: JdbcTemplate, val tx: TransactionTemplate, val 
                     Result(200,snapshots.obj("items" to entries))
                 }
                 "createSavedDish" -> {
-                    snapshots.fields(p,setOf("name","items"),setOf("name","items"))
+                    snapshots.fields(p,setOf("name","items","mediaId"),setOf("name","items"))
                     val value=snapshots.obj("id" to UUID.randomUUID(),"name" to snapshots.text(p,"name"),"items" to snapshots.entries(p.path("items")),"version" to 1L)
+                    photos.attachSaved(p)
+                    if (p.hasNonNull("mediaId")) value.set("mediaId", p.get("mediaId"))
                     jdbc.update("INSERT INTO saved_dishes(id,user_id,version,document) VALUES (?,?,1,?::jsonb)",UUID.fromString(value.path("id").stringValue()),user,value.toString())
                     Result(201,value)
                 }
@@ -72,9 +85,10 @@ class NutritionService(val jdbc: JdbcTemplate, val tx: TransactionTemplate, val 
                 }
                 "updateSavedDish" -> {
                     val old=row("saved_dishes",user,id("savedDishId"))
-                    val changed=snapshots.merge(old.document!!,p,setOf("name","items"))
+                    val changed=snapshots.merge(old.document!!,snapshots.savedPatch(p),setOf("name","items","mediaId"))
                     snapshots.text(changed,"name")
                     if(p.has("items")) changed.set("items",mapper.valueToTree(snapshots.entries(p.path("items"))))
+                    photos.attachSaved(p)
                     jdbc.update("UPDATE saved_dishes SET version=?,document=?::jsonb WHERE id=? AND user_id=?",snapshots.version(changed),changed.toString(),old.id,user)
                     Result(200,changed)
                 }
@@ -91,7 +105,7 @@ class NutritionService(val jdbc: JdbcTemplate, val tx: TransactionTemplate, val 
                     val saved=row("saved_dishes",user,savedId).document!!
                     val meal=(p.deepCopy() as ObjectNode)
                     meal.set("dishes",mapper.valueToTree(listOf(snapshots.obj("name" to saved.path("name"),"items" to saved.path("items").toList().map(snapshots::entryInput)))))
-                    val created=createMeal(user,meal,hash,correlationId)
+                    val created=createMeal(user,meal,photos,hash,correlationId)
                     Result(201,created.body!!.path("meal"))
                 }
                 "listWaterEntries" -> Result(200,snapshots.obj("items" to documents("water_entries",user,snapshots.date(arg("date")))))
@@ -160,7 +174,7 @@ class NutritionService(val jdbc: JdbcTemplate, val tx: TransactionTemplate, val 
     private fun update(table: String,user: UUID,id: UUID,value: ObjectNode) {
         jdbc.update("UPDATE $table SET local_date=?,version=?,document=?::jsonb WHERE id=? AND user_id=?",snapshots.date(value),snapshots.version(value),value.toString(),id,user)
     }
-    private fun createMeal(user: UUID,p: JsonNode,requestHash: String = hash(p),correlationId: UUID? = null): Result {
+    private fun createMeal(user: UUID,p: JsonNode,photos: DiaryPhotos,requestHash: String = hash(p),correlationId: UUID? = null): Result {
         snapshots.fields(p,setOf("clientGeneratedId","localDate","eatenAt","timezone","dishes"),setOf("clientGeneratedId","localDate","eatenAt","timezone","dishes"))
         snapshots.validateTime(p,"eatenAt")
         val clientId=snapshots.uuid(p,"clientGeneratedId")
@@ -171,12 +185,13 @@ class NutritionService(val jdbc: JdbcTemplate, val tx: TransactionTemplate, val 
         val dishes=inputDishes.toList().map { snapshots.dish(it,id.toString()) }
         val value=snapshots.obj("id" to id,"localDate" to p.path("localDate"),"eatenAt" to snapshots.timestamp(p,"eatenAt").toInstant().toString(),
             "timezone" to p.path("timezone"),"dishes" to dishes,"nutrition" to snapshots.total(dishes),"version" to 1L)
+        photos.attachDishes(dishes)
         insert("meals",user,id,clientId,requestHash,value)
         mealEvent(user,value,"created",correlationId)
         val totals=dayEvent(user,snapshots.date(value),correlationId)
         return Result(201,snapshots.obj("meal" to value,"dayTotals" to totals))
     }
-    private fun mutateChild(user: UUID,op: String,args: Map<String,Any?>,p: JsonNode,correlationId: UUID?): Result {
+    private fun mutateChild(user: UUID,op: String,args: Map<String,Any?>,p: JsonNode,correlationId: UUID?,photos: DiaryPhotos): Result {
         val childId=args["dishId"]?.toString() ?: args["itemId"]?.toString()
         val mealId=if(op=="addDishToMeal") UUID.fromString(args["mealId"].toString()) else {
             val path=if(args.containsKey("dishId")) "$.dishes[*] ? (@.id == \$id)" else "$.dishes[*].items[*] ? (@.id == \$id)"
@@ -190,7 +205,13 @@ class NutritionService(val jdbc: JdbcTemplate, val tx: TransactionTemplate, val 
             val dish=dishes.firstOrNull { it.path("id").stringValue()==childId || it.path("items").any { item -> item.path("id").stringValue()==childId } } ?: missing()
             val items=dish.path("items").toList().map { (it.deepCopy() as ObjectNode) }.toMutableList()
             when(op) {
-                "updateDish" -> { val changed=snapshots.merge(dish,p,setOf("name"));snapshots.text(changed,"name");dishes[dishes.indexOf(dish)]=changed;result=changed }
+                "updateDish" -> {
+                    val changed=snapshots.merge(dish,p,setOf("name","mediaIds"))
+                    if (p.has("name")) snapshots.text(changed,"name")
+                    if (p.has("mediaIds")) changed.set("mediaIds", mapper.valueToTree(snapshots.dishPhotos(p)))
+                    dishes[dishes.indexOf(dish)]=changed
+                    result=changed
+                }
                 "deleteDish" -> { if(expectedVersion(args)!=snapshots.version(dish)) conflict();dishes.remove(dish) }
                 "addFoodEntry" -> { if(items.size>=100) invalid();result=snapshots.entry(p);items.add(result) }
                 "updateFoodEntry" -> {
@@ -209,6 +230,9 @@ class NutritionService(val jdbc: JdbcTemplate, val tx: TransactionTemplate, val 
             }
         }
         meal.set("dishes",mapper.valueToTree(dishes));meal.set("nutrition",snapshots.total(dishes));meal.put("version",old.version+1)
+        if (op == "addDishToMeal" || (op == "updateDish" && p.has("mediaIds"))) {
+            photos.attachDishes(listOf(requireNotNull(result)))
+        }
         saveMeal(user,old,meal,correlationId)
         return Result(if(op.startsWith("delete")) 204 else if(op.startsWith("add")) 201 else 200,result)
     }

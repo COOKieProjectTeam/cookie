@@ -5,20 +5,60 @@
       "id": "nutrition-scope",
       "label": "Граница сервиса",
       "value": "Дневник · блюда · снимки продуктов · вода",
-      "description": "Автономный сервис. Recipe/Media не вызываются; внешний source хранит происхождение, а не подтверждение пищевых значений.",
+      "description": "Nutrition хранит записи дневника и идентификаторы фотографий. При подключённом Media проверяет вложения и запрашивает ссылки для чтения. Recipe не вызывается.",
       "source": {
         "path": "backend/services/nutrition/service.yaml",
-        "line": 24
+        "line": 36
       }
     },
     {
       "id": "nutrition-deployment",
       "label": "Статус запуска",
-      "value": "Реализовано; вне production Compose/ingress",
-      "description": "Для совместного локального запуска используйте PORT=8083: Notification занимает8082. Нужны отдельная БД и public JWKS mount; карта не утверждает развёртывание.",
+      "value": "Локальный запуск на порту 8083",
+      "description": "При совместном запуске укажите PORT=8083. Порт 8082 занимает Notification. Нужны своя БД и файл публичных ключей Identity. В production Compose и ingress сервиса пока нет.",
       "source": {
         "path": "backend/services/nutrition/README.md",
-        "line": 119
+        "line": 155
+      }
+    },
+    {
+      "id": "nutrition-media",
+      "label": "Вложения",
+      "value": "До 5 фотографий блюда · 1 у шаблона",
+      "description": "DISH_PHOTO относится к блюду дневника, SAVED_DISH_PHOTO к шаблону. Пустой список снимает привязку к блюду. Для шаблона можно указать clearMedia=true. Удалять фото нужно отдельно через Media.",
+      "source": {
+        "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/DiaryMedia.kt",
+        "line": 69
+      }
+    },
+    {
+      "id": "nutrition-media-client",
+      "label": "Запрос к Media",
+      "value": "До 100 ID · 2 с на соединение и 2 с на чтение",
+      "description": "Подключение опционально. Для resolveMedia нужны адрес Media, файл с JWT сервиса и исходный токен пользователя. Клиент не следует перенаправлениям и не запускает повторные запросы.",
+      "source": {
+        "path": "backend/clients/media/src/main/kotlin/com/cookie/media/client/MediaClient.kt",
+        "line": 42
+      }
+    },
+    {
+      "id": "nutrition-media-read",
+      "label": "Чтение фотографий",
+      "value": "Ссылки только в HTTP-ответе",
+      "description": "После транзакции Nutrition получает ссылки на готовые фотографии. Если Media недоступен, дневник сохраняет ID и возвращает доступные данные без недостающих ссылок. Новое вложение при сбое отклоняется с 503.",
+      "source": {
+        "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/DiaryMedia.kt",
+        "line": 85
+      }
+    },
+    {
+      "id": "nutrition-media-event",
+      "label": "Подтверждение вложения",
+      "value": "nutrition.media.attached v1 · до 250 ID",
+      "description": "Подтверждение сохраняется в outbox вместе с записью дневника или шаблона. В событие входят ID пользователя, назначение и уникальные ID фотографий. Ссылок и байтов в сообщении нет.",
+      "source": {
+        "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
+        "line": 28
       }
     },
     {
@@ -48,7 +88,7 @@
       "description": "Все операции входят в transaction, проверяют tombstone; чужой объект даёт404, локально удалённый аккаунт403. ID клиента не выбирает владельца.",
       "source": {
         "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-        "line": 22
+        "line": 37
       }
     },
     {
@@ -98,7 +138,7 @@
       "description": "Внутри JSONB/events сохраняются числа BigDecimal; только HTTP представление нутриентов становится строками. Количество остаётся числовым.",
       "source": {
         "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/DiaryController.kt",
-        "line": 19
+        "line": 27
       }
     },
     {
@@ -108,7 +148,7 @@
       "description": "Новый meal содержит минимум1 dish; последующее удаление детей может оставить пустой meal. Saved-dish содержит1…100 items.",
       "source": {
         "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-        "line": 167
+        "line": 183
       }
     },
     {
@@ -118,7 +158,7 @@
       "description": "PATCH проверяет version, DELETE — ifMatchVersion. Child edit увеличивает version родительского meal. Stale version и изменённый idempotency payload дают409.",
       "source": {
         "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/Snapshots.kt",
-        "line": 124
+        "line": 157
       }
     },
     {
@@ -128,7 +168,7 @@
       "description": "Первое создание201, exact replay200 с текущей записью. Изменённый body либо удалённый client key →409. Saved-dish CRUD не имеет такой creation idempotency.",
       "source": {
         "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-        "line": 150
+        "line": 166
       }
     },
     {
@@ -138,17 +178,17 @@
       "description": "Timezone фиксирован для записи. Перенос даты требует согласованного timestamp и публикует snapshots старого и нового дня.",
       "source": {
         "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/Snapshots.kt",
-        "line": 50
+        "line": 52
       }
     },
     {
       "id": "nutrition-saved",
       "label": "Saved-dish consumption",
       "value": "Независимые IDs и снимки",
-      "description": "Replay проверяется до чтения изменяемого шаблона. Изменение/удаление saved-dish не меняет уже записанный meal. CRUD шаблонов не публикует diary events.",
+      "description": "Replay проверяется до чтения изменяемого шаблона. Изменение/удаление saved-dish не меняет уже записанный meal. CRUD шаблонов не публикует diary events. Фотография шаблона не переносится в дневник.",
       "source": {
         "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-        "line": 83
+        "line": 104
       }
     },
     {
@@ -158,7 +198,7 @@
       "description": "Превышение daily cap откатывает весь write/outbox. Пустой день публикует totalMl=0 и lastConsumedAt=null; water day version сохраняется.",
       "source": {
         "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-        "line": 236
+        "line": 267
       }
     },
     {
@@ -168,7 +208,7 @@
       "description": "Progress получает число приёмов, признак наличия еды, итоги по нутриентам и зоны приёмов с едой. Notification получает события изменения приёмов и воды.",
       "source": {
         "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-        "line": 236
+        "line": 257
       }
     },
     {
@@ -258,7 +298,7 @@
       "description": "Миграции применяет schema owner; runtime-grants.sql проверяет ownership, flags, memberships и effective/default grants. Runtime не меняет schema/history и не update/delete tombstones.",
       "source": {
         "path": "backend/services/nutrition/README.md",
-        "line": 81
+        "line": 115
       }
     },
     {
@@ -299,7 +339,7 @@
           "detail": "Локальный HTTP к Nutrition с PORT=8083; в текущем production gateway маршрута Nutrition нет.",
           "source": {
             "path": "contracts/openapi/public/nutrition.yaml",
-            "line": 22
+            "line": 19
           }
         },
         {
@@ -317,7 +357,7 @@
           "detail": "Пятисекундная transaction: advisory lock, проверка account tombstone и SQL ownership. Чужая запись404, tombstone403.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-            "line": 22
+            "line": 37
           }
         },
         {
@@ -326,7 +366,16 @@
           "detail": "День агрегирует сохранённые meals; recent foods сканирует собственные meals, сортирует по eatenAt, dedup source+name и ограничивает limit1…100.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-            "line": 48
+            "line": 249
+          }
+        },
+        {
+          "node": "media",
+          "label": "Получить ссылки для ответа",
+          "detail": "Если ответ содержит ID фотографий, Nutrition после транзакции запрашивает недостающие ссылки с attach=false. При сбое в ответе остаются ID. В БД и события ссылки не попадают.",
+          "source": {
+            "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/DiaryMedia.kt",
+            "line": 104
           }
         },
         {
@@ -335,7 +384,7 @@
           "detail": "После commit HTTP возвращает decimal strings для нутриентов; null не превращается в0. Generated server/client используют активный контракт.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/DiaryController.kt",
-            "line": 19
+            "line": 27
           }
         }
       ]
@@ -356,7 +405,7 @@
           "detail": "Локальный HTTP к Nutrition с PORT=8083; в текущем production gateway маршрута Nutrition нет.",
           "source": {
             "path": "contracts/openapi/public/nutrition.yaml",
-            "line": 57
+            "line": 54
           }
         },
         {
@@ -374,7 +423,7 @@
           "detail": "Пятисекундная transaction: advisory lock, проверка account tombstone и SQL ownership. Чужая запись404, tombstone403.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-            "line": 22
+            "line": 37
           }
         },
         {
@@ -383,7 +432,16 @@
           "detail": "IANA date/time, bounded exact decimals и account-scoped clientGeneratedId/hash. Exact create replay200, первый201; изменённый request или stale version409.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-            "line": 161
+            "line": 177
+          }
+        },
+        {
+          "node": "media",
+          "label": "Проверить новые фотографии",
+          "detail": "Если переданы вложения, Nutrition освобождает блокировку и запрашивает resolveMedia с attach=true. Media проверяет владельца, назначение DISH_PHOTO и готовность всех фото. Затем Nutrition заново проверяет запись под блокировкой.",
+          "source": {
+            "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/DiaryMedia.kt",
+            "line": 62
           }
         },
         {
@@ -392,7 +450,25 @@
           "detail": "Mutation публикует meal event и day snapshot, при переносе — оба дня. Delete хранит key/hash/version tombstone и публикует более новую meal.deleted version.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-            "line": 212
+            "line": 189
+          }
+        },
+        {
+          "node": "nutrition_db",
+          "label": "Подтвердить привязку в той же транзакции",
+          "detail": "При успешном добавлении вложений Nutrition сохраняет в outbox событие nutrition.media.attached. Откат не оставляет подтверждения, повтор создания не порождает дубликат.",
+          "source": {
+            "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
+            "line": 28
+          }
+        },
+        {
+          "node": "media",
+          "label": "Получить ссылки для ответа",
+          "detail": "Если ответ содержит ID фотографий, Nutrition после транзакции запрашивает недостающие ссылки с attach=false. При сбое в ответе остаются ID. В БД и события ссылки не попадают.",
+          "source": {
+            "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/DiaryMedia.kt",
+            "line": 104
           }
         },
         {
@@ -401,7 +477,7 @@
           "detail": "После commit HTTP возвращает decimal strings для нутриентов; null не превращается в0. Generated server/client используют активный контракт.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/DiaryController.kt",
-            "line": 19
+            "line": 27
           }
         }
       ],
@@ -428,7 +504,7 @@
           "detail": "Локальный HTTP к Nutrition с PORT=8083; в текущем production gateway маршрута Nutrition нет.",
           "source": {
             "path": "contracts/openapi/public/nutrition.yaml",
-            "line": 317
+            "line": 179
           }
         },
         {
@@ -446,7 +522,7 @@
           "detail": "Пятисекундная transaction: advisory lock, проверка account tombstone и SQL ownership. Чужая запись404, tombstone403.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-            "line": 22
+            "line": 37
           }
         },
         {
@@ -455,7 +531,16 @@
           "detail": "Поиск childId выполняется с user_id. Меняются собственный snapshot, child/parent versions и meal totals; immutable source остаётся provenance.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-            "line": 177
+            "line": 194
+          }
+        },
+        {
+          "node": "media",
+          "label": "Проверить новые фотографии",
+          "detail": "Если переданы вложения, Nutrition освобождает блокировку и запрашивает resolveMedia с attach=true. Media проверяет владельца, назначение DISH_PHOTO и готовность всех фото. Затем Nutrition заново проверяет запись под блокировкой.",
+          "source": {
+            "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/DiaryMedia.kt",
+            "line": 62
           }
         },
         {
@@ -464,7 +549,25 @@
           "detail": "Приём и снимок дня записываются вместе. Удаление последней строки еды сохраняет приём и сбрасывает hasFoodEntries.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-            "line": 236
+            "line": 239
+          }
+        },
+        {
+          "node": "nutrition_db",
+          "label": "Подтвердить привязку в той же транзакции",
+          "detail": "При успешном добавлении вложений Nutrition сохраняет в outbox событие nutrition.media.attached. Откат не оставляет подтверждения, повтор создания не порождает дубликат.",
+          "source": {
+            "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
+            "line": 28
+          }
+        },
+        {
+          "node": "media",
+          "label": "Получить ссылки для ответа",
+          "detail": "Если ответ содержит ID фотографий, Nutrition после транзакции запрашивает недостающие ссылки с attach=false. При сбое в ответе остаются ID. В БД и события ссылки не попадают.",
+          "source": {
+            "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/DiaryMedia.kt",
+            "line": 104
           }
         },
         {
@@ -473,7 +576,7 @@
           "detail": "После commit HTTP возвращает decimal strings для нутриентов; null не превращается в0. Generated server/client используют активный контракт.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/DiaryController.kt",
-            "line": 19
+            "line": 27
           }
         }
       ],
@@ -491,7 +594,7 @@
         "updateSavedDish",
         "deleteSavedDish"
       ],
-      "description": "Независимые шаблоны; без событий до consumption.",
+      "description": "Шаблон хранит ссылку на фотографию по ID. Изменение вложений подтверждается через outbox. События дневника появятся при использовании шаблона.",
       "steps": [
         {
           "node": "nutrition_client",
@@ -499,7 +602,7 @@
           "detail": "Локальный HTTP к Nutrition с PORT=8083; в текущем production gateway маршрута Nutrition нет.",
           "source": {
             "path": "contracts/openapi/public/nutrition.yaml",
-            "line": 480
+            "line": 477
           }
         },
         {
@@ -517,7 +620,16 @@
           "detail": "Пятисекундная transaction: advisory lock, проверка account tombstone и SQL ownership. Чужая запись404, tombstone403.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-            "line": 22
+            "line": 37
+          }
+        },
+        {
+          "node": "media",
+          "label": "Проверить новые фотографии",
+          "detail": "Если переданы вложения, Nutrition освобождает блокировку и запрашивает resolveMedia с attach=true. Media проверяет владельца, назначение SAVED_DISH_PHOTO и готовность всех фото. Затем Nutrition заново проверяет запись под блокировкой.",
+          "source": {
+            "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/DiaryMedia.kt",
+            "line": 62
           }
         },
         {
@@ -526,7 +638,25 @@
           "detail": "Список: UUID cursor, limit1…100. PATCH/DELETE проверяют version. Удаление физическое; ранее consumed meals не меняются.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-            "line": 64
+            "line": 70
+          }
+        },
+        {
+          "node": "nutrition_db",
+          "label": "Подтвердить привязку в той же транзакции",
+          "detail": "При успешном добавлении вложений Nutrition сохраняет в outbox событие nutrition.media.attached. Откат не оставляет подтверждения, повтор создания не порождает дубликат.",
+          "source": {
+            "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
+            "line": 28
+          }
+        },
+        {
+          "node": "media",
+          "label": "Получить ссылки для ответа",
+          "detail": "Если ответ содержит ID фотографий, Nutrition после транзакции запрашивает недостающие ссылки с attach=false. При сбое в ответе остаются ID. В БД и события ссылки не попадают.",
+          "source": {
+            "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/DiaryMedia.kt",
+            "line": 104
           }
         },
         {
@@ -535,9 +665,12 @@
           "detail": "После commit HTTP возвращает decimal strings для нутриентов; null не превращается в0. Generated server/client используют активный контракт.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/DiaryController.kt",
-            "line": 19
+            "line": 27
           }
         }
+      ],
+      "nextFlows": [
+        "nutrition-outbox"
       ]
     },
     {
@@ -546,7 +679,7 @@
       "operationIds": [
         "consumeSavedDish"
       ],
-      "description": "Создаётся независимый meal; exact replay работает даже после изменения шаблона.",
+      "description": "Из шаблона создаётся самостоятельный приём пищи без фотографии шаблона. Повтор исходного запроса после изменения шаблона возвращает запись дневника.",
       "steps": [
         {
           "node": "nutrition_client",
@@ -554,7 +687,7 @@
           "detail": "Локальный HTTP к Nutrition с PORT=8083; в текущем production gateway маршрута Nutrition нет.",
           "source": {
             "path": "contracts/openapi/public/nutrition.yaml",
-            "line": 675
+            "line": 665
           }
         },
         {
@@ -572,7 +705,7 @@
           "detail": "Пятисекундная transaction: advisory lock, проверка account tombstone и SQL ownership. Чужая запись404, tombstone403.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-            "line": 22
+            "line": 37
           }
         },
         {
@@ -581,7 +714,7 @@
           "detail": "Hash включает savedDishId и input. Existing exact retry200; иначе клонируются snapshots с новыми child IDs.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-            "line": 83
+            "line": 104
           }
         },
         {
@@ -590,7 +723,7 @@
           "detail": "Первый consumption201. Meal/day outbox записываются атомарно с meal.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-            "line": 161
+            "line": 177
           }
         },
         {
@@ -599,7 +732,7 @@
           "detail": "После commit HTTP возвращает decimal strings для нутриентов; null не превращается в0. Generated server/client используют активный контракт.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/DiaryController.kt",
-            "line": 19
+            "line": 27
           }
         }
       ],
@@ -623,7 +756,7 @@
           "detail": "Локальный HTTP к Nutrition с PORT=8083; в текущем production gateway маршрута Nutrition нет.",
           "source": {
             "path": "contracts/openapi/public/nutrition.yaml",
-            "line": 757
+            "line": 719
           }
         },
         {
@@ -641,7 +774,7 @@
           "detail": "Пятисекундная transaction: advisory lock, проверка account tombstone и SQL ownership. Чужая запись404, tombstone403.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-            "line": 22
+            "line": 37
           }
         },
         {
@@ -650,7 +783,7 @@
           "detail": "Версии и idempotency account-scoped. В каждой затронутой дате totalMl≤Int.MAX_VALUE; overflow откатывает всю mutation. Empty day сохраняет version и публикует0/null.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-            "line": 236
+            "line": 267
           }
         },
         {
@@ -659,7 +792,7 @@
           "detail": "После commit HTTP возвращает decimal strings для нутриентов; null не превращается в0. Generated server/client используют активный контракт.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/DiaryController.kt",
-            "line": 19
+            "line": 27
           }
         }
       ],
@@ -669,9 +802,9 @@
     },
     {
       "id": "nutrition-outbox",
-      "title": "Nutrition: PostgreSQL → JetStream → Notification",
+      "title": "Доставка событий Nutrition через JetStream",
       "operationIds": [],
-      "description": "Nutrition публикует сохранённые события. Progress получает снимки дня и воды, Notification получает события о приёмах и воде.",
+      "description": "Progress получает снимки дня и воды, Notification получает события о приёмах и воде. Media получает подтверждения вложений.",
       "steps": [
         {
           "node": "nutrition_db",
@@ -708,20 +841,12 @@
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/Messaging.kt",
             "line": 30
           }
-        },
-        {
-          "node": "notification",
-          "label": "Inbox и projections после commit",
-          "detail": "Actual Notification process принимает meal/water snapshots, dedup event_id и отклоняет stale aggregate_version / локально deleted accounts.",
-          "source": {
-            "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/messaging/NotificationEventHandler.kt",
-            "line": 19
-          }
         }
       ],
       "nextFlows": [
         "notification-snapshot-ingestion",
-        "progress-notification"
+        "progress-notification",
+        "media-attachment"
       ]
     },
     {
@@ -856,139 +981,231 @@
     "getDiaryDay": {
       "flowId": "nutrition-read",
       "notes": [
-        "Nutrition реализован автономно; локальный PORT=8083, production ingress/Compose пока не подключены."
+        "Локальный порт 8083. Маршрут через production ingress пока не подключён."
+      ],
+      "factIds": [
+        "nutrition-jdbc",
+        "nutrition-body",
+        "nutrition-transaction",
+        "nutrition-jwks",
+        "nutrition-media",
+        "nutrition-media-client",
+        "nutrition-media-read"
       ]
     },
     "getRecentFoods": {
       "flowId": "nutrition-read",
       "notes": [
-        "Nutrition реализован автономно; локальный PORT=8083, production ingress/Compose пока не подключены."
+        "Локальный порт 8083. Маршрут через production ingress пока не подключён."
       ]
     },
     "listWaterEntries": {
       "flowId": "nutrition-read",
       "notes": [
-        "Nutrition реализован автономно; локальный PORT=8083, production ingress/Compose пока не подключены."
+        "Локальный порт 8083. Маршрут через production ingress пока не подключён."
       ]
     },
     "createMeal": {
       "flowId": "nutrition-meal",
       "notes": [
-        "Nutrition реализован автономно; локальный PORT=8083, production ingress/Compose пока не подключены."
+        "Локальный порт 8083. Маршрут через production ingress пока не подключён.",
+        "Запрос с новыми вложениями требует доступного Media. При недопустимом ID сервис возвращает 400, при недоступности проверки — 503."
+      ],
+      "factIds": [
+        "nutrition-jdbc",
+        "nutrition-body",
+        "nutrition-transaction",
+        "nutrition-jwks",
+        "nutrition-media",
+        "nutrition-media-client",
+        "nutrition-media-read",
+        "nutrition-media-event"
       ]
     },
     "updateMeal": {
       "flowId": "nutrition-meal",
       "notes": [
-        "Nutrition реализован автономно; локальный PORT=8083, production ingress/Compose пока не подключены."
+        "Локальный порт 8083. Маршрут через production ingress пока не подключён."
+      ],
+      "factIds": [
+        "nutrition-jdbc",
+        "nutrition-body",
+        "nutrition-transaction",
+        "nutrition-jwks",
+        "nutrition-media",
+        "nutrition-media-client",
+        "nutrition-media-read"
       ]
     },
     "deleteMeal": {
       "flowId": "nutrition-meal",
       "notes": [
-        "Nutrition реализован автономно; локальный PORT=8083, production ingress/Compose пока не подключены."
+        "Локальный порт 8083. Маршрут через production ingress пока не подключён."
       ]
     },
     "addDishToMeal": {
       "flowId": "nutrition-children",
       "notes": [
-        "Nutrition реализован автономно; локальный PORT=8083, production ingress/Compose пока не подключены."
+        "Локальный порт 8083. Маршрут через production ingress пока не подключён.",
+        "Запрос с новыми вложениями требует доступного Media. При недопустимом ID сервис возвращает 400, при недоступности проверки — 503."
+      ],
+      "factIds": [
+        "nutrition-jdbc",
+        "nutrition-body",
+        "nutrition-transaction",
+        "nutrition-jwks",
+        "nutrition-media",
+        "nutrition-media-client",
+        "nutrition-media-read",
+        "nutrition-media-event"
       ]
     },
     "updateDish": {
       "flowId": "nutrition-children",
       "notes": [
-        "Nutrition реализован автономно; локальный PORT=8083, production ingress/Compose пока не подключены."
+        "Локальный порт 8083. Маршрут через production ingress пока не подключён.",
+        "Запрос с новыми вложениями требует доступного Media. При недопустимом ID сервис возвращает 400, при недоступности проверки — 503."
+      ],
+      "factIds": [
+        "nutrition-jdbc",
+        "nutrition-body",
+        "nutrition-transaction",
+        "nutrition-jwks",
+        "nutrition-media",
+        "nutrition-media-client",
+        "nutrition-media-read",
+        "nutrition-media-event"
       ]
     },
     "deleteDish": {
       "flowId": "nutrition-children",
       "notes": [
-        "Nutrition реализован автономно; локальный PORT=8083, production ingress/Compose пока не подключены."
+        "Локальный порт 8083. Маршрут через production ingress пока не подключён."
       ]
     },
     "addFoodEntry": {
       "flowId": "nutrition-children",
       "notes": [
-        "Nutrition реализован автономно; локальный PORT=8083, production ingress/Compose пока не подключены."
+        "Локальный порт 8083. Маршрут через production ingress пока не подключён."
       ]
     },
     "updateFoodEntry": {
       "flowId": "nutrition-children",
       "notes": [
-        "Nutrition реализован автономно; локальный PORT=8083, production ingress/Compose пока не подключены."
+        "Локальный порт 8083. Маршрут через production ingress пока не подключён."
       ]
     },
     "deleteFoodEntry": {
       "flowId": "nutrition-children",
       "notes": [
-        "Nutrition реализован автономно; локальный PORT=8083, production ingress/Compose пока не подключены."
+        "Локальный порт 8083. Маршрут через production ingress пока не подключён."
       ]
     },
     "createSavedDish": {
       "flowId": "nutrition-saved",
       "notes": [
-        "Nutrition реализован автономно; локальный PORT=8083, production ingress/Compose пока не подключены."
+        "Локальный порт 8083. Маршрут через production ingress пока не подключён.",
+        "Запрос с новыми вложениями требует доступного Media. При недопустимом ID сервис возвращает 400, при недоступности проверки — 503."
+      ],
+      "factIds": [
+        "nutrition-jdbc",
+        "nutrition-body",
+        "nutrition-transaction",
+        "nutrition-jwks",
+        "nutrition-media",
+        "nutrition-media-client",
+        "nutrition-media-read",
+        "nutrition-media-event"
       ]
     },
     "getSavedDish": {
       "flowId": "nutrition-saved",
       "notes": [
-        "Nutrition реализован автономно; локальный PORT=8083, production ingress/Compose пока не подключены."
+        "Локальный порт 8083. Маршрут через production ingress пока не подключён."
+      ],
+      "factIds": [
+        "nutrition-jdbc",
+        "nutrition-body",
+        "nutrition-transaction",
+        "nutrition-jwks",
+        "nutrition-media",
+        "nutrition-media-client",
+        "nutrition-media-read"
       ]
     },
     "listSavedDishes": {
       "flowId": "nutrition-saved",
       "notes": [
-        "Nutrition реализован автономно; локальный PORT=8083, production ingress/Compose пока не подключены."
+        "Локальный порт 8083. Маршрут через production ingress пока не подключён."
+      ],
+      "factIds": [
+        "nutrition-jdbc",
+        "nutrition-body",
+        "nutrition-transaction",
+        "nutrition-jwks",
+        "nutrition-media",
+        "nutrition-media-client",
+        "nutrition-media-read"
       ]
     },
     "updateSavedDish": {
       "flowId": "nutrition-saved",
       "notes": [
-        "Nutrition реализован автономно; локальный PORT=8083, production ingress/Compose пока не подключены."
+        "Локальный порт 8083. Маршрут через production ingress пока не подключён.",
+        "Запрос с новыми вложениями требует доступного Media. При недопустимом ID сервис возвращает 400, при недоступности проверки — 503."
+      ],
+      "factIds": [
+        "nutrition-jdbc",
+        "nutrition-body",
+        "nutrition-transaction",
+        "nutrition-jwks",
+        "nutrition-media",
+        "nutrition-media-client",
+        "nutrition-media-read",
+        "nutrition-media-event"
       ]
     },
     "deleteSavedDish": {
       "flowId": "nutrition-saved",
       "notes": [
-        "Nutrition реализован автономно; локальный PORT=8083, production ingress/Compose пока не подключены."
+        "Локальный порт 8083. Маршрут через production ingress пока не подключён."
       ]
     },
     "consumeSavedDish": {
       "flowId": "nutrition-consume",
       "notes": [
-        "Nutrition реализован автономно; локальный PORT=8083, production ingress/Compose пока не подключены."
+        "Локальный порт 8083. Маршрут через production ingress пока не подключён.",
+        "Фотография шаблона остаётся у шаблона."
       ]
     },
     "addWaterEntry": {
       "flowId": "nutrition-water",
       "notes": [
-        "Nutrition реализован автономно; локальный PORT=8083, production ingress/Compose пока не подключены."
+        "Локальный порт 8083. Маршрут через production ingress пока не подключён."
       ]
     },
     "updateWaterEntry": {
       "flowId": "nutrition-water",
       "notes": [
-        "Nutrition реализован автономно; локальный PORT=8083, production ingress/Compose пока не подключены."
+        "Локальный порт 8083. Маршрут через production ingress пока не подключён."
       ]
     },
     "deleteWaterEntry": {
       "flowId": "nutrition-water",
       "notes": [
-        "Nutrition реализован автономно; локальный PORT=8083, production ingress/Compose пока не подключены."
+        "Локальный порт 8083. Маршрут через production ingress пока не подключён."
       ]
     },
     "nutrition:getLiveness": {
       "flowId": "nutrition-liveness",
       "notes": [
-        "Nutrition реализован автономно; локальный PORT=8083, production ingress/Compose пока не подключены."
+        "Локальный порт 8083. Маршрут через production ingress пока не подключён."
       ]
     },
     "nutrition:getReadiness": {
       "flowId": "nutrition-readiness",
       "notes": [
-        "Nutrition реализован автономно; локальный PORT=8083, production ingress/Compose пока не подключены."
+        "Локальный порт 8083. Маршрут через production ingress пока не подключён."
       ]
     }
   }

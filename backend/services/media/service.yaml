@@ -1,0 +1,58 @@
+schema_version: 1
+id: media
+runtime: kotlin_jvm
+stateful: true
+database: media
+public_openapi:
+  source: contracts/openapi/public/media.yaml
+runtime_openapi: contracts/openapi/runtime.yaml
+internal_openapi:
+  source: contracts/openapi/internal/media.yaml
+access:
+  http:
+    - id: media-resolve
+      contract: internal
+      operations: [resolveMedia]
+      permission: media.resolve
+      exposure: internal
+      authentication:
+        workload_identity: required
+        user_context: required
+      callers:
+        - service: nutrition
+messaging:
+  publishes: []
+  consumes:
+    - {type: account.deletion.requested, version: 1}
+    - {type: nutrition.media.attached, version: 1}
+synchronous_dependencies: [object_storage]
+infrastructure_dependencies: [postgresql, nats_jetstream, identity_public_jwks]
+probes:
+  liveness: /healthz
+  readiness: /readyz
+ci: {
+  "check": "media",
+  "image": null,
+  "runtime_inputs": [
+    "backend/platform/starter-web/**",
+    "backend/platform/starter-postgres/**",
+    "backend/platform/starter-messaging/**",
+    "backend/clients/media/**",
+    "contracts/openapi/public/media.yaml",
+    "contracts/openapi/internal/media.yaml",
+    "contracts/openapi/runtime.yaml",
+    "contracts/openapi/generation.yaml"
+  ],
+  "test_inputs": [
+    "backend/platform/starter-testing/**",
+    "backend/services/nutrition/**",
+    "apps/mobile/shared/src/commonMain/**",
+    "apps/mobile/shared/src/jvmMain/**",
+    "apps/mobile/shared/build.gradle.kts",
+    "contracts/openapi/public/*.yaml",
+    "docs/architecture/model/events.yaml",
+    "docs/architecture/model/sync-calls.yaml",
+    "deploy/docker/media.*"
+  ],
+  "descriptor_outputs": ["service_contracts"]
+}

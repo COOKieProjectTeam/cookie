@@ -1,0 +1,259 @@
+openapi: 3.0.3
+info:
+  title: COOKie Media API
+  version: 1.0.0
+  description: >-
+    Private diary photos. Send metadata only. Transfer bytes directly to and from
+    the signed object URLs, without a gateway bearer token. Signed URLs and
+    headers are sensitive and must not be logged or persisted in diary entries.
+servers:
+  - url: /v1
+tags:
+  - name: media
+    description: Personal photo upload reservations, variants and removal
+paths:
+  /media/uploads:
+    post:
+      tags: [media]
+      operationId: createMediaUpload
+      security: [{accessToken: []}]
+      summary: Reserve capacity and obtain a temporary PUT for one photo
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: A new UUID per logical upload. Retry only while pending. Receipts survive at least 24 hours unless the account is erased.
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/MediaUploadRequest'}
+      responses:
+        '201':
+          description: Reservation granted or replayed. Send exactly the requested bytes with the returned headers.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MediaUpload'}
+        '400': {$ref: '#/components/responses/Media400'}
+        '401': {$ref: '#/components/responses/Media401'}
+        '403': {$ref: '#/components/responses/Media403'}
+        '409': {$ref: '#/components/responses/Media409'}
+        '413': {$ref: '#/components/responses/Media413'}
+        '429': {$ref: '#/components/responses/Media429'}
+        '500': {$ref: '#/components/responses/Media500'}
+        '503': {$ref: '#/components/responses/Media503'}
+  /media/{mediaId}/complete:
+    post:
+      tags: [media]
+      operationId: completeMediaUpload
+      security: [{accessToken: []}]
+      summary: Verify the uploaded object and request processing
+      description: Up to six storage checks per pending upload, including missing objects and timeouts. After processing starts, repeats return the current status. Poll getMedia for READY or FAILED.
+      parameters:
+        - $ref: '#/components/parameters/MediaId'
+      responses:
+        '200': {$ref: '#/components/responses/MediaDetails'}
+        '400': {$ref: '#/components/responses/Media400'}
+        '401': {$ref: '#/components/responses/Media401'}
+        '403': {$ref: '#/components/responses/Media403'}
+        '404': {$ref: '#/components/responses/Media404'}
+        '409': {$ref: '#/components/responses/Media409'}
+        '413': {$ref: '#/components/responses/Media413'}
+        '429': {$ref: '#/components/responses/Media429'}
+        '500': {$ref: '#/components/responses/Media500'}
+        '503': {$ref: '#/components/responses/Media503'}
+  /media/{mediaId}:
+    get:
+      tags: [media]
+      operationId: getMedia
+      security: [{accessToken: []}]
+      summary: Get the status and fresh download links for the owner's processed photo
+      parameters:
+        - $ref: '#/components/parameters/MediaId'
+      responses:
+        '200': {$ref: '#/components/responses/MediaDetails'}
+        '400': {$ref: '#/components/responses/Media400'}
+        '401': {$ref: '#/components/responses/Media401'}
+        '403': {$ref: '#/components/responses/Media403'}
+        '404': {$ref: '#/components/responses/Media404'}
+        '500': {$ref: '#/components/responses/Media500'}
+        '503': {$ref: '#/components/responses/Media503'}
+    delete:
+      tags: [media]
+      operationId: deleteMedia
+      security: [{accessToken: []}]
+      summary: Stop issuing links and schedule removal of the upload and its variants
+      parameters:
+        - $ref: '#/components/parameters/MediaId'
+      responses:
+        '204':
+          description: Removal accepted. Previously issued links may work until expiry or physical cleanup.
+        '400': {$ref: '#/components/responses/Media400'}
+        '401': {$ref: '#/components/responses/Media401'}
+        '403': {$ref: '#/components/responses/Media403'}
+        '404': {$ref: '#/components/responses/Media404'}
+        '500': {$ref: '#/components/responses/Media500'}
+        '503': {$ref: '#/components/responses/Media503'}
+components:
+  securitySchemes:
+    accessToken:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: >-
+        Identity access JWT: ES256, typ=at+jwt, expected issuer and audience,
+        and mandatory valid sub, sid, jti, iat and exp claims.
+  parameters:
+    MediaId: {name: mediaId, in: path, required: true, schema: {type: string, format: uuid}}
+  schemas:
+    MediaUploadRequest:
+      type: object
+      additionalProperties: false
+      required: [contentType, purpose, sizeBytes]
+      properties:
+        contentType: {type: string, enum: [image/jpeg, image/png, image/webp]}
+        purpose: {type: string, enum: [DISH_PHOTO, SAVED_DISH_PHOTO]}
+        sizeBytes: {type: integer, format: int64, minimum: 1, maximum: 10485760}
+    MediaUpload:
+      type: object
+      required: [mediaId, uploadUrl, uploadMethod, uploadHeaders, expiresAt]
+      properties:
+        mediaId: {type: string, format: uuid}
+        uploadUrl: {type: string, description: Signed URL restricted to one incoming object}
+        uploadMethod: {type: string, pattern: '^PUT$'}
+        uploadHeaders:
+          type: object
+          description: Required signed headers including Content-Type, Content-Length and If-None-Match.
+          additionalProperties: {type: string}
+        expiresAt: {type: string, format: date-time}
+    MediaObject:
+      type: object
+      required: [id, purpose, contentType, sizeBytes, status]
+      properties:
+        id: {type: string, format: uuid}
+        purpose: {type: string, pattern: '^(DISH_PHOTO|SAVED_DISH_PHOTO)$'}
+        contentType: {type: string}
+        sizeBytes: {type: integer, format: int64}
+        status: {type: string, pattern: '^(PENDING|PROCESSING|READY|FAILED|DELETED)$'}
+        url: {type: string, nullable: true, description: Temporary full image URL for READY only}
+        thumbnailUrl: {type: string, nullable: true, description: Temporary preview URL for READY only}
+        expiresAt: {type: string, format: date-time, nullable: true}
+    MediaError:
+      type: object
+      additionalProperties: false
+      required: [code, requestId]
+      properties:
+        code:
+          type: string
+          pattern: '^[A-Z][A-Z0-9_]*$'
+          description: Stable machine-readable code. Clients choose localized text and handle unknown codes.
+        requestId:
+          type: string
+          format: uuid
+          description: Matches the X-Request-Id response header.
+        details:
+          $ref: '#/components/schemas/MediaErrorDetails'
+    MediaErrorDetails:
+      type: object
+      additionalProperties: false
+      description: Present only for account quota errors. The most restrictive applicable reason is reported.
+      required: [reason, limit]
+      properties:
+        reason:
+          type: string
+          description: >-
+            ACTIVE_UPLOADS counts pending and processing uploads. STORAGE_LIMIT is reserved plus occupied bytes.
+            DAILY_UPLOAD_COUNT and DAILY_UPLOAD_BYTES use the last 24 hours. UPLOAD_RATE uses the last minute.
+            Clients must tolerate unknown reasons.
+        limit:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Configured maximum in bytes for STORAGE_LIMIT and DAILY_UPLOAD_BYTES, in uploads otherwise.
+  headers:
+    MediaRequestId:
+      description: Correlation ID matching the error body.
+      required: true
+      schema: {type: string, format: uuid}
+  responses:
+    MediaDetails:
+      description: Current status. Only a processed photo can have download links.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/MediaObject'}
+    Media400:
+      headers:
+        X-Request-Id: {$ref: '#/components/headers/MediaRequestId'}
+      description: Invalid input
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/MediaError'}
+    Media401:
+      headers:
+        X-Request-Id: {$ref: '#/components/headers/MediaRequestId'}
+        WWW-Authenticate:
+          required: true
+          schema: {type: string, example: Bearer}
+      description: Invalid or missing access token
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/MediaError'}
+    Media403:
+      headers:
+        X-Request-Id: {$ref: '#/components/headers/MediaRequestId'}
+      description: Account is unavailable
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/MediaError'}
+    Media404:
+      headers:
+        X-Request-Id: {$ref: '#/components/headers/MediaRequestId'}
+      description: Photo is missing or not accessible
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/MediaError'}
+    Media409:
+      headers:
+        X-Request-Id: {$ref: '#/components/headers/MediaRequestId'}
+      description: Conflicting reservation or upload cannot be completed
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/MediaError'}
+    Media413:
+      headers:
+        X-Request-Id: {$ref: '#/components/headers/MediaRequestId'}
+      description: Metadata exceeds 16 KiB or the photo exceeds the configured maximum
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/MediaError'}
+    Media429:
+      headers:
+        X-Request-Id: {$ref: '#/components/headers/MediaRequestId'}
+        Retry-After:
+          description: >-
+            Seconds until all applicable time windows allow a new reservation at the observed usage.
+            Omitted for active uploads, storage capacity and exhausted verification attempts.
+          schema: {type: integer, format: int64, minimum: 1}
+      description: >-
+        MEDIA_QUOTA_EXCEEDED covers account limits, including 30 new reservations
+        and 100 MiB per rolling 24 hours by default. MEDIA_CAPACITY_EXCEEDED
+        covers project limits. VERIFICATION_LIMIT_EXCEEDED applies to pending
+        upload checks. Clients select the user-facing message by error code.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/MediaError'}
+    Media500:
+      description: Unexpected failure. No implementation details are exposed.
+      headers:
+        X-Request-Id: {$ref: '#/components/headers/MediaRequestId'}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/MediaError'}
+    Media503:
+      headers:
+        X-Request-Id: {$ref: '#/components/headers/MediaRequestId'}
+      description: Media temporarily unavailable
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/MediaError'}

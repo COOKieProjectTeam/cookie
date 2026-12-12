@@ -18,7 +18,7 @@
   let state = {view:"map", item:"notification", service:"", planned:false, direction:"all", flow:"", query:"", response:"", step:-1, zoom:1};
   let toastTimer;
   let filterFocus = "";
-  const titles = {mobile_client:"Мобильный клиент",gateway:"API Gateway",identity:"Identity",notification:"Notification",user:"User",user_db:"User DB",health:"Health",health_db:"Health DB",health_gateway:"Локальный Caddy",identity_db:"Identity DB",nutrition:"Nutrition",nutrition_db:"Nutrition DB",nutrition_client:"HTTP клиент",nutrition_jwks:"Public JWKS файл",notification_db:"Notification DB",nats:"NATS JetStream",redis:"Redis",smtp:"SMTP",apns:"APNs",fcm:"FCM",object_storage:"Object storage",infrastructure:"Инфраструктура"};
+  const titles = {mobile_client:"Клиент KMP",gateway:"API Gateway",identity:"Identity",notification:"Notification",user:"User",user_db:"User DB",health:"Health",health_db:"Health DB",health_gateway:"Локальный Caddy",identity_db:"Identity DB",nutrition:"Nutrition",nutrition_db:"Nutrition DB",nutrition_client:"HTTP клиент",nutrition_jwks:"Public JWKS файл",notification_db:"Notification DB",nats:"NATS JetStream",redis:"Redis",smtp:"SMTP",apns:"APNs",fcm:"FCM",media_client:"Клиент Media",media_db:"Media DB",media_jwks:"Ключи Media",object_storage:"Object Storage",progress_gateway:"Локальный Caddy",progress_db:"Progress DB",infrastructure:"Инфраструктура"};
   function title(id) { return titles[id] || serviceById.get(id)?.name?.replace(/ Service$/, "") || asArray(D.externalSystems).find(e => e.id === id)?.name || id; }
   function serviceMark(id) { return `<span class="service-dot ${esc(id)}"></span>${esc(title(id))}`; }
   function statusPill(status) { return `<span class="pill ${esc(status)}">${status === "implemented" ? "Реализовано" : "План"}</span>`; }
@@ -73,7 +73,7 @@
     $("navigation").innerHTML = views.map(v => `<a href="${esc(hashFor(v))}" class="nav-button ${state.view === v && !state.query ? "active" : ""}" ${state.view === v ? 'aria-current="page"' : ""}><svg viewBox="0 0 24 24" aria-hidden="true">${icons[v]}</svg>${viewNames[v]}${counts[v] ? `<span class="count">${counts[v]}</span>` : ""}</a>`).join("");
     $("service-filters").innerHTML = D.services.filter(s => s.status === "implemented" || state.planned).map(s => `<button type="button" class="service-filter ${s.status} ${state.service === s.id ? "active" : ""}" data-action="filter" data-service="${esc(s.id)}" aria-pressed="${state.service === s.id}">${serviceMark(s.id)}<span class="mini-status">${s.status === "implemented" ? publicOps.filter(o => o.service === s.id).length + " API" : "план"}</span></button>`).join("");
     $("show-planned").checked = state.planned;
-    $("snapshot").innerHTML = `${D.services.filter(s => s.status === "implemented").length} сервиса реализовано · ${publicOps.length} ручек<br><code>${esc(D.meta?.revision || D.meta?.fingerprint?.slice(0,12) || "local")}</code><button type="button" data-action="about">Источники и обновление</button>`;
+    $("snapshot").innerHTML = `Реализовано сервисов · ${D.services.filter(s => s.status === "implemented").length} · ${publicOps.length} ручек<br><code>${esc(D.meta?.revision || D.meta?.fingerprint?.slice(0,12) || "local")}</code><button type="button" data-action="about">Источники и обновление</button>`;
   }
   function heading(name, description, actions = "") {
     return `<div class="page-heading"><div><h1>${esc(name)}</h1><p>${esc(description)}</p></div>${actions ? `<div class="heading-actions">${actions}</div>` : ""}</div>`;
@@ -107,11 +107,16 @@
     if (state.view === "facts") renderFacts();
   }
   const baseNodes = [
+    {id:"media_client",x:1020,y:450,w:196,sub:"KMP · Media API :8087",kind:"client"},
+    {id:"media",x:766,y:740,w:188,sub:"Фотографии и квоты",kind:"service"},
+    {id:"object_storage",x:1020,y:740,w:196,sub:"Закрытый бакет S3",kind:"store"},
+    {id:"media_db",x:1020,y:890,w:196,sub:"PostgreSQL · inbox / jobs",kind:"store"},
+    {id:"media_jwks",x:1020,y:1040,w:196,sub:"JWT сервиса и владельца",kind:"store"},
     {id:"progress_gateway",x:18,y:1040,w:176,sub:"Локальный Caddy · :8086",kind:"gateway"},
     {id:"progress",x:278,y:1040,w:206,sub:"Дневные проекции и серия",kind:"service"},
     {id:"progress_db",x:516,y:1040,w:210,sub:"PostgreSQL · факты и границы",kind:"store"},
     {id:"user",x:276,y:582,w:182,sub:"Local :8083 · без deploy",kind:"service"},
-    {id:"health_gateway",x:18,y:841,w:176,sub:"Только локально · :8085",kind:"gateway"},
+    {id:"health_gateway",x:18,y:841,w:176,sub:"Локально · :8085",kind:"gateway"},
     {id:"health",x:278,y:880,w:180,sub:"Kotlin · assessment / import",kind:"service"},
     {id:"health_db",x:766,y:930,w:188,sub:"PostgreSQL · weight / inbox",kind:"store"},
     {id:"user_db",x:516,y:582,w:188,sub:"PostgreSQL · goals / inbox",kind:"store"},
@@ -132,15 +137,22 @@
     {id:"apns",x:1047,y:333,w:165,sub:"iOS · через Firebase",kind:"external"}
   ];
   const baseEdges = [
+    {id:"local-media",from:"media_client",to:"media",kind:"http",label:"/v1/media",path:"M1056 524V683H921V740",lx:1060,ly:666},
+    {id:"client-s3",from:"media_client",to:"object_storage",kind:"http",label:"PUT / GET",path:"M1162 524V740",lx:1081,ly:603},
+    {id:"nutrition-media",from:"nutrition",to:"media",kind:"http",label:"resolveMedia · опция",path:"M486 798H766",lx:547,ly:787},
+    {id:"nats-media",from:"nats",to:"media",kind:"event",label:"Вложения и удаление",path:"M682 494V555H722V704H825V740",lx:747,ly:696},
+    {id:"media-s3",from:"media",to:"object_storage",kind:"store",label:"Файлы",path:"M954 777H1020",lx:966,ly:761},
+    {id:"media-db",from:"media",to:"media_db",kind:"store",label:"Резерв и задания",path:"M944 814V870H1102V890",lx:1004,ly:858},
+    {id:"media-jwks",from:"media",to:"media_jwks",kind:"store",label:"JWKS",path:"M890 814V883H991V1077H1020",lx:953,ly:1032},
     {id:"local-progress",from:"progress_gateway",to:"progress",kind:"http",label:"/v1/progress",path:"M194 1077H278",lx:196,ly:1060},
     {id:"progress-db",from:"progress",to:"progress_db",kind:"store",label:"Факты / календарь",path:"M484 1077H516",lx:477,ly:1129},
-    {id:"local-health",from:"health_gateway",to:"health",kind:"http",label:"/v1/health/*",path:"M194 878H247V915H278",lx:200,ly:867},
-    {id:"health-publish",from:"health",to:"nats",kind:"event",label:"Health events",path:"M458 894H740V494H700",lx:744,ly:748},
-    {id:"health-db",from:"health",to:"health_db",kind:"store",label:"Weight / outbox / inbox",path:"M458 912H743V967H766",lx:650,ly:904},
-    {id:"user-db",from:"user",to:"user_db",kind:"store",label:"state + outbox / inbox",path:"M458 619H516",lx:465,ly:674},
+    {id:"local-health",from:"health_gateway",to:"health",kind:"http",label:"/v1/health/*",path:"M194 878H240V915H278",lx:198,ly:867},
+    {id:"health-publish",from:"health",to:"nats",kind:"event",label:"Health events",path:"M458 894H740V494H700",lx:639,ly:882},
+    {id:"health-db",from:"health",to:"health_db",kind:"store",label:"Weight / outbox / inbox",path:"M458 912H743V967H766",lx:509,ly:907},
+    {id:"user-db",from:"user",to:"user_db",kind:"store",label:"State + outbox / inbox",path:"M458 619H516",lx:516,ly:676},
     {id:"user-jwks",from:"user",to:"identity",kind:"http",label:"JWKS",path:"M276 605H247V214H276",lx:207,ly:530},
-    {id:"user-publish",from:"user",to:"nats",kind:"event",label:"User events",path:"M415 582V540H610V494",lx:438,ly:529},
-    {id:"user-consume",from:"nats",to:"user",kind:"event",label:"Identity lifecycle",path:"M550 494V515H330V582",lx:340,ly:503},
+    {id:"user-publish",from:"user",to:"nats",kind:"event",label:"User events",path:"M415 582V540H610V494",lx:439,ly:535},
+    {id:"user-consume",from:"nats",to:"user",kind:"event",label:"Identity lifecycle",path:"M550 494V521H330V582",lx:336,ly:512},
     {id:"client-gateway",from:"mobile_client",to:"gateway",kind:"http",label:"HTTPS",path:"M106 154V258",lx:118,ly:210},
     {id:"gateway-identity",from:"gateway",to:"identity",kind:"http",label:"/v1/auth/*",path:"M194 282H227V191H276",lx:200,ly:166},
     {id:"gateway-notification",from:"gateway",to:"notification",kind:"http",label:"/v1/notifications/*",path:"M194 313H720V210H748",lx:440,ly:301},
@@ -149,14 +161,14 @@
     {id:"nats-notification",from:"nats",to:"notification",kind:"event",label:"Pull · ACK после commit",path:"M704 449H735V253H817V228",lx:745,ly:350},
     {id:"notification-jwks",from:"notification",to:"identity",kind:"http",label:"GET /v1/auth/jwks",path:"M788 154V72H415V154",lx:518,ly:60},
     {id:"notification-db",from:"notification",to:"notification_db",kind:"store",label:"Inbox · расписание · jobs",path:"M885 228V420",lx:902,ly:389},
-    {id:"notification-redis",from:"notification",to:"redis",kind:"store",label:"После commit",path:"M938 210H996V619H960",lx:1006,ly:550},
-    {id:"notification-smtp",from:"notification",to:"smtp",kind:"http",label:"SMTP",path:"M938 174H1008V72H1047",lx:976,ly:115},
-    {id:"notification-fcm",from:"notification",to:"fcm",kind:"http",label:"FCM HTTP v1",path:"M938 192H1023V221H1047",lx:951,ly:181},
+    {id:"notification-redis",from:"notification",to:"redis",kind:"store",label:"После commit",path:"M938 210H996V619H960",lx:899,ly:557},
+    {id:"notification-smtp",from:"notification",to:"smtp",kind:"http",label:"SMTP",path:"M938 174H1008V72H1047",lx:962,ly:115},
+    {id:"notification-fcm",from:"notification",to:"fcm",kind:"http",label:"HTTP v1",path:"M938 192H1023V221H1047",lx:946,ly:163},
     {id:"local-nutrition",from:"nutrition_client",to:"nutrition",kind:"http",label:"HTTP :8083",path:"M194 777H276",lx:196,ly:762},
-    {id:"nutrition-db",from:"nutrition",to:"nutrition_db",kind:"store",label:"Transaction + outbox/inbox",path:"M381 814V967H516",lx:396,ly:953},
-    {id:"nutrition-nats",from:"nutrition",to:"nats",kind:"event",label:"5 событий · PubAck",path:"M486 765H610V494",lx:620,ly:700},
-    {id:"nats-nutrition",from:"nats",to:"nutrition",kind:"event",label:"Account deletion · pull",path:"M552 494V690H415V740",lx:280,ly:677},
-    {id:"nutrition-jwks-file",from:"nutrition",to:"nutrition_jwks",kind:"store",label:"Чтение на каждый verify",path:"M276 794H255V967H228",lx:35,ly:895},
+    {id:"nutrition-db",from:"nutrition",to:"nutrition_db",kind:"store",label:"Транзакция и outbox",path:"M406 814V852H483V967H516",lx:273,ly:842},
+    {id:"nutrition-nats",from:"nutrition",to:"nats",kind:"event",label:"Outbox · PubAck",path:"M486 765H610V714H504V559H652V494",lx:516,ly:706},
+    {id:"nats-nutrition",from:"nats",to:"nutrition",kind:"event",label:"Подписки Nutrition",path:"M525 494V550H492V687H415V740",lx:282,ly:677},
+    {id:"nutrition-jwks-file",from:"nutrition",to:"nutrition_jwks",kind:"store",label:"JWKS",path:"M276 794H265V968H228",lx:213,ly:834},
     {id:"fcm-apns",from:"fcm",to:"apns",kind:"http",label:"Доставка iOS",path:"M1129 258V333",lx:1018,ly:300}
   ];
   function topology() {
@@ -165,7 +177,7 @@
     const flowNodes = new Set(flows.find(f => f.id === state.flow)?.steps.map(s=>s.node) || []);
     let extra = D.services.filter(s => !present.has(s.id) && (state.planned || s.status === "implemented" || flowNodes.has(s.id)));
     if (state.planned) extra = extra.concat(asArray(D.externalSystems).filter(s => !present.has(s.id) && s.id !== "mobile_client").map(s => ({...s,status:"planned"})));
-    extra.forEach((s,i) => { if (present.has(s.id)) return; present.add(s.id); nodes.push({id:s.id,x:25+(i%5)*244,y:1120+Math.floor(i/5)*160,w:202,h:78,sub:s.status === "implemented" ? "Реализованный сервис" : "Целевая архитектура",kind:"service",planned:s.status !== "implemented"}); });
+    extra.forEach((s,i) => { if (present.has(s.id)) return; present.add(s.id); nodes.push({id:s.id,x:25+(i%5)*244,y:1220+Math.floor(i/5)*160,w:202,h:78,sub:s.status === "implemented" ? "Реализованный сервис" : "Целевая архитектура",kind:"service",planned:s.status !== "implemented"}); });
     const edges = baseEdges.map(e => ({...e}));
     const nodeMap = new Map(nodes.map(n => [n.id,n]));
     const selected = state.item || state.service;
@@ -174,7 +186,8 @@
       D.calls.forEach(c => {
         if (c.caller !== selected && c.callee !== selected && !(flowNodes.has(c.caller)&&flowNodes.has(c.callee))) return;
         if (!nodeMap.has(c.caller) || !nodeMap.has(c.callee)) return;
-        if (baseEdges.some(e => e.from === c.caller && e.to === c.callee)) return;
+        const from=c.caller==="mobile_client" && c.callee==="object_storage" ? "media_client" : c.caller;
+        if (baseEdges.some(e => e.from === from && e.to === c.callee)) return;
         targets.push({from:c.caller,to:c.callee,label:"sync",kind:c.status === "implemented" ? "http" : "planned"});
       });
       D.events.forEach(e => {
@@ -194,7 +207,7 @@
         edges.push({...e,id:"model-"+key,path:`M${a.x+a.w/2} ${a.y+a.h}C${a.x+a.w/2} ${a.y+a.h+55} ${b.x+b.w/2} ${b.y-55} ${b.x+b.w/2} ${b.y}`,lx:(a.x+b.x)/2,ly:(a.y+b.y)/2});
       });
     }
-    return {nodes,edges,height:extra.length ? 1120+Math.ceil(extra.length/5)*160 : 1060};
+    return {nodes,edges,height:extra.length ? 1220+Math.ceil(extra.length/5)*160 : 1150};
   }
   function renderMap() {
     const {nodes,edges,height} = topology();
@@ -215,8 +228,8 @@
       `<div class="map-layout ${!selectedFlow&&!chosenEdge&&!selected?"overview":""}"><section class="map-area" aria-label="Интерактивная схема сервисов"><div class="map-toolbar"><span class="map-caption">${selectedFlow ? esc(selectedFlow.title) : "Реализация в коде · deployment status указан отдельно"}</span><div class="map-tools">${actionButton("zoom-out","−",'aria-label="Уменьшить масштаб"',"icon-button")}${actionButton("fit","⌖",'aria-label="Вписать схему"',"icon-button")}${actionButton("zoom-in","+",'aria-label="Увеличить масштаб"',"icon-button")}</div></div><div class="map-stage"><svg class="map-svg" viewBox="0 0 1240 ${height}" role="group" aria-label="Компоненты и направления взаимодействия" style="width:${100*state.zoom}%">
       <defs>${["http","event","store","planned"].map(k=>`<marker id="arrow-${k}" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto" markerUnits="strokeWidth"><path d="M0 0L6 3L0 6" fill="none" stroke="${({http:"#386aab",event:"#a16b22",store:"#9daec2",planned:"#9daabd"})[k]}" stroke-width="1.2"/></marker>`).join("")}</defs>
       ${edges.map(e=>`<g data-action="edge" data-edge="${esc(e.id)}" tabindex="0" role="button" aria-label="${esc(title(e.from)+" → "+title(e.to)+": "+e.label)}"><path d="${e.path}" fill="none" stroke="transparent" stroke-width="16"/><path d="${e.path}" class="map-edge ${e.kind} ${edgeClass(e)}" marker-end="url(#arrow-${e.kind})"/><text x="${e.lx}" y="${e.ly}" class="edge-label ${edgeClass(e)==="dimmed"?"dimmed":""}">${esc(e.label)}</text></g>`).join("")}
-      ${nodes.some(n=>n.y>=1120) ? '<text x="25" y="1084" class="node-title">Модель сервисов</text><text x="205" y="1084" class="node-subtitle">Плановые компоненты отмечены пунктирной рамкой</text>' : ""}
-      <text x="25" y="715" class="node-subtitle">Nutrition: реализован; production Compose и ingress ещё не подключены</text>
+      ${nodes.some(n=>n.y>=1220) ? '<text x="25" y="1184" class="node-title">Модель сервисов</text><text x="205" y="1184" class="node-subtitle">Плановые компоненты отмечены пунктирной рамкой</text>' : ""}
+      <text x="25" y="715" class="node-subtitle">Nutrition и Media пока доступны локально</text>
       ${nodes.map(n=>`<g transform="translate(${n.x},${n.y})" class="diagram-node ${n.id} ${n.planned?"planned":""} ${n.id===selected||n.id===selectedStep?.node?"selected":""} ${(selectedFlow&&!flowNodes.has(n.id)) || (!selectedFlow&&selected&&!relevant.has(n.id)&&!chosenEdge) ? "dimmed":""}" data-action="node" data-node="${esc(n.id)}" tabindex="0" role="button" aria-label="${esc(title(n.id))}${n.planned?", запланирован":""}"><rect width="${n.w}" height="${n.h}" rx="${n.kind==="store"?6:10}"/><text x="15" y="26" class="node-title">${esc(title(n.id).length>23?title(n.id).slice(0,21)+"…":title(n.id))}</text><text x="15" y="47" class="node-subtitle">${esc(n.sub)}</text>${n.kind==="service"&&!n.planned?'<circle cx="15" cy="62" r="2.5" fill="#448477"/><text x="23" y="66" class="node-status">реализовано</text>':""}</g>`).join("")}</svg></div><div class="map-legend"><span><i class="legend-line"></i>HTTP / SMTP</span><span><i class="legend-line event"></i>События</span><span><i class="legend-line store"></i>Хранилище</span>${state.planned?'<span><i class="legend-line planned"></i>План</span>':""}</div></section><aside class="inspector" aria-label="Детали выбранного элемента">${selectedFlow ? flowInspector(selectedFlow) : `${actionButton("clear-flow","Свернуть детали","","text-button")}<div style="height:15px"></div>${chosenEdge ? edgeInspector(chosenEdge) : nodeInspector(selected)}`}</aside></div>`;
   }
   function nodeInspector(id) {
@@ -230,11 +243,16 @@
       gateway:"Начальный production ingress — Yandex API Gateway. Маршрутизирует /v1/auth/* в Identity и /v1/notifications/* в Notification. Caddy — отдельный компонент целевой модели.",
       identity_db:"Изолированная PostgreSQL БД Identity. Владеет аккаунтами, попытками регистрации, сессиями, лимитами и transactional outbox. Другие сервисы не читают её таблицы.",
       notification_db:"Источник истины для настроек, устройств, inbox, проекций, tombstones, расписания, quarantine и заданий доставки.",
-      nutrition:"Автономный дневник, сохранённые блюда и вода. Реализован и проверен локально; production Compose и ingress не подключены. Recipe/Media остаются планом.",
-      nutrition_client:"Прямой локальный HTTP к Nutrition, PORT=8083 при совместном запуске с Notification. Это путь ручной проверки API, не готовый экран мобильного приложения и не production gateway route.",
+      nutrition:"Дневник, сохранённые блюда и вода. Для прикрепления фотографий нужен настроенный клиент Media. При недоступности ссылок дневник открывается без фотографий.",
+      media:"Media выдаёт подписанные ссылки для личных фотографий, контролирует квоты и обрабатывает изображения в фоне. Публичный маршрут в production ещё не подключён.",
+      media_client:"Клиент запрашивает разрешение и подтверждает загрузку через API Media. Класс PhotoTransfers из общей KMP-библиотеки передаёт файлы напрямую между устройством и S3.",
+      media_db:"PostgreSQL хранит состояние загрузок, квоты, ключи вариантов, задания очистки и подтверждения обработки событий.",
+      media_jwks:"Для личных снимков Media проверяет токен владельца. Внутренний вызов также требует отдельной подписи вызывающего сервиса.",
+      object_storage:"Закрытый бакет. Клиент загружает оригинал по временному PUT и читает обработанные варианты по временному GET. Фоновая обработка выполняется в Media.",
+      nutrition_client:"Прямой локальный HTTP к Nutrition. При совместном запуске с Notification используйте PORT=8083. Маршрут через production ingress пока не подключён.",
       nutrition_db:"Собственная PostgreSQL БД: JSONB meals/water/saved dishes, day versions, transactional outbox, deletion inbox и append-only tombstones. Runtime работает с отдельными ограниченными grants.",
-      nutrition_jwks:"Публичный-only JWKS Identity, атомарно обновляемый оператором в mounted file. Nutrition читает файл при проверке токена; remote JWKS HTTP/cache здесь нет. Приватные ключи Identity не передаются.",
-      nats:"Durable stream COOKIE_EVENTS, at-least-once. Реальные producers — Identity, User и Nutrition. Notification потребляет их события; User потребляет activation/deletion, Nutrition — account deletion. Остальные producers пока представлены контрактами/fixtures.",
+      nutrition_jwks:"Файл публичных ключей Identity. Nutrition читает его при каждой проверке токена. При ротации оператор атомарно заменяет файл.",
+      nats:"Поток COOKIE_EVENTS допускает повторную доставку. Подписчики фиксируют обработку в своей базе до подтверждения сообщения. Одна подписка Media получает события об удалении аккаунта и о вложениях в дневнике.",
       redis:"Эфемерный индекс сроков Notification: только идентификаторы, версии и timestamps. Потеря Redis компенсируется PostgreSQL sweep и восстановлением индекса.",
       smtp:"Email provider. Сохраняется исходный JWE; адрес и одноразовый токен расшифровываются только в памяти. Неопределённый результат после SMTP_SUBMITTING заканчивается UNKNOWN без повторов.",
       apns:"Apple Push Notification service получает iOS-сообщения от Firebase. Ключ Apple загружается в Firebase; Notification не подключается к APNs напрямую. Подтверждение FCM означает ACCEPTED, а не прочтение.",
@@ -256,7 +274,9 @@
     return `<div class="eyeline"><span class="pill">${eventEdge?"JetStream":edge.kind==="store"?"Хранилище":edge.kind==="planned"?"Целевая связь":"Синхронный вызов"}</span></div><h2>${esc(title(edge.from))} → ${esc(title(edge.to))}</h2><p class="muted">${esc(edge.label)}</p>
       ${eventEdge?`<div class="callout">At-least-once. Дубли допустимы; порядок не гарантирован. Потребитель фиксирует inbox и изменения в одной транзакции до ACK; invalid envelope следует отдельной durable rejection policy.</div><h3>Точные subjects</h3>${relevantEvents.map(e=>linkButton("events",eventKey(e),`<code>${esc(e.subject)}</code>`,"mini-link",{service:""})).join("")}`:
       edge.id==="notification-jwks"?`<div class="callout">Публичное получение ключей с фиксированного origin. Это не вызов доменного internal API.</div>${linkButton("api","getIdentityJwks","Открыть JWKS-контракт")}`:
-      (edge.from==="gateway"||edge.id==="local-nutrition")?publicOps.filter(o=>o.service===edge.to).map(o=>linkButton("api",o.id,`${methodPill(o.method)}<code>${esc(o.path)}</code>`,"mini-link",{service:""})).join(""):
+      (edge.from==="gateway"||edge.id==="local-nutrition"||edge.id==="local-media")?publicOps.filter(o=>o.service===edge.to).map(o=>linkButton("api",o.id,`${methodPill(o.method)}<code>${esc(o.path)}</code>`,"mini-link",{service:""})).join(""):
+      edge.id==="nutrition-media"?linkButton("api","media:resolveMedia","Внутренний контракт Media","mini-link",{service:"media"}):
+      edge.id==="client-s3"?linkButton("flows","media-upload","Загрузка напрямую в S3","mini-link",{service:"media"})+linkButton("flows","media-download","Получение фотографии","mini-link",{service:"media"}):
       edge.kind==="planned"?'<div class="callout warning">Разрешённая целевая зависимость. Реализация вызова, активный internal contract и его таймауты ещё не определены.</div>':
       `<p class="muted">Подробные условия обработки и значения таймаутов связаны с исходным кодом.</p>${linkButton("facts","","Открыть параметры","button",{service:serviceById.has(edge.from)?edge.from:""})}`}
       <section class="inspector-section">${linkButton("map",edge.from,"Компонент отправителя")}</section>`;
@@ -308,12 +328,15 @@
     const configuredFacts=notes[op.id]?.factIds;
     const missingSecurity=[...new Set(security.flatMap(requirement=>Object.keys(requirement)))].filter(name=>!Object.hasOwn(op.securitySchemes||{},name));
     const privateRoute = op.visibility !== "public";
-    const caller = op.visibility === "workload" ? "Mobile BFF" : "Оркестратор / оператор";
+    const grants = asArray(serviceById.get(op.service)?.descriptor?.access?.http);
+    const callers = grants.filter(grant => grant.contract === "internal" && asArray(grant.operations).includes(op.originalOperationId))
+      .flatMap(grant => asArray(grant.callers).map(item => title(item.service)));
+    const caller = op.visibility === "workload" ? callers.join(", ") || "Сервис" : "Оркестратор / оператор";
     return `<div class="eyeline">${serviceMark(op.service)}<span class="pill ${privateRoute?"internal":"implemented"}">${privateRoute?"Закрыт на ingress":"Публичный маршрут"}</span><code>${esc(op.id)}</code></div>
       <div class="operation-path">${methodPill(op.method)}<code>${esc(op.path)}</code></div><h2>${esc(op.summary)}</h2><p class="description">${esc(op.description||"")}</p>${sourceLink(op.source,op.source?.path||"OpenAPI")}
-      <div class="flow-strip">${privateRoute?`${caller} <span class="arrow">→</span> ${esc(title(op.service))} <span class="pill internal">без публичного gateway</span>`:`${route?esc(route):`Клиент <span class="arrow">→</span> ${op.service==="nutrition"?"Локальный HTTP :8083 (ingress не подключён)":"API Gateway"} <span class="arrow">→</span> ${esc(title(op.service))}`}`} ${flow?`<span class="arrow">·</span>${mapFlowLink(flow,"Путь запроса","")}`:""}</div>
+      <div class="flow-strip">${privateRoute?`${esc(caller)} <span class="arrow">→</span> ${esc(title(op.service))} <span class="pill internal">без публичного gateway</span>`:`${route?esc(route):`Клиент <span class="arrow">→</span> ${op.service==="nutrition"?"Локальный HTTP :8083 (ingress не подключён)":"API Gateway"} <span class="arrow">→</span> ${esc(title(op.service))}`}`} ${flow?`<span class="arrow">·</span>${mapFlowLink(flow,"Путь запроса","")}`:""}</div>
       ${opNotes.length?`<ul class="note-list">${opNotes.map(n=>`<li>${esc(n)}</li>`).join("")}</ul>`:""}
-      <section class="detail-section"><h3>Авторизация</h3>${security.length?`<div class="callout">${security.map(requirement=>Object.keys(requirement).map(name=>`<code>${esc(name)}</code>${op.securitySchemes?.[name]?.scheme==="bearer"?" · Authorization: Bearer &lt;access JWT&gt;":""}`).join(" + ")).join(" или ")}</div>${missingSecurity.length?`<div class="callout warning">Пробел контракта: ${esc(missingSecurity.join(", "))} используется в security, но не объявлен в components.securitySchemes этого файла.${op.service==="notification"?" Реализация требует Authorization: Bearer &lt;access JWT&gt;; проверка описана в сценарии и исходниках ниже.":""}</div>`:""}${rawDetails("Security schemes",op.securitySchemes||{})}`:`<p class="response-description">${op.visibility==="internal"?"Без пользовательского токена на уровне приложения. Доступ ограничен deployment-сетью.":"Bearer JWT не требуется. Proof, refresh credentials и rate limits могут проверяться самим handler."}</p>`}</section>
+      <section class="detail-section"><h3>Авторизация</h3>${security.length?`<div class="callout">${security.map(requirement=>Object.keys(requirement).map(name=>`<code>${esc(name)}</code>${op.securitySchemes?.[name]?.scheme==="bearer"?` · Authorization: Bearer &lt;${op.visibility==="workload"?"workload":"access"} JWT&gt;`:""}`).join(" + ")).join(" или ")}</div>${missingSecurity.length?`<div class="callout warning">Пробел контракта: ${esc(missingSecurity.join(", "))} используется в security, но не объявлен в components.securitySchemes этого файла.${op.service==="notification"?" Реализация требует Authorization: Bearer &lt;access JWT&gt;; проверка описана в сценарии и исходниках ниже.":""}</div>`:""}${rawDetails("Security schemes",op.securitySchemes||{})}`:`<p class="response-description">${op.visibility==="internal"?"Без пользовательского токена на уровне приложения. Доступ ограничен deployment-сетью.":"Bearer JWT не требуется. Proof, refresh credentials и rate limits могут проверяться самим handler."}</p>`}</section>
       <section class="detail-section"><h3>Параметры пути, query и headers <span class="count">${asArray(op.parameters).length}</span></h3>${parametersMarkup(op.parameters)}</section>
       <section class="detail-section"><h3>Тело запроса ${body?`<span class="pill">${body.required?"Обязательно":"Необязательно"}</span>`:""}</h3>${body?contentMarkup(body.content):'<p class="response-description">Тело запроса не определено контрактом.</p>'}</section>
       <section class="detail-section"><h3>Ответы</h3><div class="response-tabs" role="tablist" aria-label="Коды ответа">${statuses.map(s=>`<button type="button" role="tab" aria-selected="${s===selected}" class="response-tab ${s===selected?"active":""}" data-action="response" data-response="${esc(s)}">${esc(s)}</button>`).join("")}</div><div id="response-body">${responseMarkup(op.responses?.[selected])}</div></section>
@@ -445,7 +468,7 @@
   }
   function about() {
     $("source-title").textContent="Как устроен этот атлас";
-    $("source-content").innerHTML=`<div class="about-body"><h2>Архитектура рядом с кодом</h2><p>Снимок показывает реализацию в рабочем дереве. Он не опрашивает сервисы и не подтверждает состояние production. Файл работает без сети и не отправляет запросы к API.</p><h3>Источники</h3><ul><li><code>backend/services/*/service.yaml</code> — перечень реализованных сервисов.</li><li><code>contracts/openapi/public/*.yaml</code> — ручки, все параметры, ответы и схемы.</li><li><code>docs/architecture/model/*.yaml</code> — события, разрешённые синхронные связи и целевая модель.</li><li><code>details/*.json</code> — пути обработки, таймауты и правила со ссылками на код.</li></ul><p>Значения из кода — конфигурационные defaults или явно отмеченные production overrides. Они не являются latency, SLA или сведениями о запущенном окружении. Запланированные сервисы и потребители обозначены отдельно.</p><h3>Обновление</h3><p>Из корня репозитория: <code>make architecture-build</code>. Проверка актуальности: <code>make architecture-check</code>. Новый service descriptor добавляет сервис и OpenAPI автоматически; сценарии и пояснения добавляются отдельным JSON.</p><h3>Навигация</h3><p><kbd>/</kbd> — поиск. <kbd>Esc</kbd> — закрыть источник или поиск. Нажимайте на узлы и связи, открывайте шаги сценария. Текущий раздел и фильтр сохраняются в URL; ссылку с fragment можно переслать вместе с HTML.</p><h3>Версия данных</h3><code>${esc(D.meta?.fingerprint||D.meta?.revision)}</code><p class="muted">Дата архитектурной модели: ${esc(D.meta?.modelUpdatedAt||"не указана")}. Fingerprint меняется вместе с источниками. Полный снимок встроен в этот HTML.</p></div>`;
+    $("source-content").innerHTML=`<div class="about-body"><h2>Архитектура рядом с кодом</h2><p>Снимок показывает реализацию в рабочем дереве. Он не опрашивает сервисы и не подтверждает состояние production. Файл работает без сети и не отправляет запросы к API.</p><h3>Источники</h3><ul><li><code>backend/services/*/service.yaml</code> — перечень реализованных сервисов.</li><li><code>contracts/openapi/public/*.yaml</code> и <code>contracts/openapi/internal/*.yaml</code> — публичные и внутренние операции, параметры, ответы и схемы.</li><li><code>docs/architecture/model/*.yaml</code> — события, разрешённые синхронные связи и целевая модель.</li><li><code>details/*.json</code> — пути обработки, таймауты и правила со ссылками на код.</li></ul><p>Значения из кода — конфигурационные defaults или явно отмеченные production overrides. Они не являются latency, SLA или сведениями о запущенном окружении. Запланированные сервисы и потребители обозначены отдельно.</p><h3>Обновление</h3><p>Из корня репозитория: <code>make architecture-build</code>. Проверка актуальности: <code>make architecture-check</code>. Новый service descriptor добавляет сервис и OpenAPI автоматически; сценарии и пояснения добавляются отдельным JSON.</p><h3>Навигация</h3><p><kbd>/</kbd> — поиск. <kbd>Esc</kbd> — закрыть источник или поиск. Нажимайте на узлы и связи, открывайте шаги сценария. Текущий раздел и фильтр сохраняются в URL; ссылку с fragment можно переслать вместе с HTML.</p><h3>Версия данных</h3><code>${esc(D.meta?.fingerprint||D.meta?.revision)}</code><p class="muted">Дата архитектурной модели: ${esc(D.meta?.modelUpdatedAt||"не указана")}. Fingerprint меняется вместе с источниками. Полный снимок встроен в этот HTML.</p></div>`;
     $("source-dialog").showModal();
   }
   function notify(message) { clearTimeout(toastTimer);$("toast").textContent=message;$("toast").classList.add("visible");toastTimer=setTimeout(()=>$("toast").classList.remove("visible"),2200); }
@@ -467,7 +490,9 @@
     if(["step","prev-step","next-step"].includes(action))panToSelectedNode();
   }
   function panToSelectedNode() {
-    const stage=document.querySelector(".map-stage"),node=document.querySelector(".diagram-node.selected");
+    const stage=document.querySelector(".map-stage");
+    const start=flows.find(f=>f.id===state.flow)?.steps[0]?.node;
+    const node=document.querySelector(".diagram-node.selected") || (start && document.querySelector('[data-node="'+CSS.escape(start)+'"]'));
     if(!stage||!node)return;
     const box=node.getBoundingClientRect(),viewport=stage.getBoundingClientRect();
     if(box.top<viewport.top||box.bottom>viewport.bottom)stage.scrollTop+=box.top-viewport.top-40;

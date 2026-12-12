@@ -28,6 +28,11 @@ check is available in GitHub's selector.
 | Notification source, tests, or Gradle files | Notification and User process integration; main/build changes also select Nutrition |
 | `backend/services/notification/service.yaml` | Service contracts and deployment subject alignment |
 | `contracts/openapi/public/notification.yaml` | Contracts, Notification, generated-client compatibility |
+| Nutrition implementation | Nutrition and the Media integration flow |
+| Media implementation | Media unit and integration tests, Boot JAR, generated internal client and Docker build |
+| `contracts/openapi/public/media.yaml` | Service contracts, Media, Nutrition and generated public client |
+| `contracts/openapi/internal/media.yaml` | Service contracts, Media and Nutrition |
+| `backend/clients/media/**` | Media and Nutrition |
 | `backend/clients/identity/**` | Notification (JWKS consumer) |
 | `backend/tools/service-template/**` | All Gradle convention consumers and template Python syntax |
 | `backend/services/identity/service.yaml` | Service contracts |
@@ -40,14 +45,16 @@ check is available in GitHub's selector.
 | `contracts/openapi/runtime.yaml` | Contracts, Identity and Notification |
 | `contracts/openapi/generation.yaml` | Generation configuration validation, Identity, Notification, generated-client compatibility and both image builds |
 | Deleted legacy `contracts/openapi/openapi.yaml` | Contracts, planned OpenAPI and generated-client compatibility; deletion must be confirmed against the Git base/head trees |
-| `apps/mobile/shared/src/commonMain/**`, `commonTest/**`, `jvmMain/**`, `jvmTest/**`, mobile build files | Configured Mobile JVM/shared checks |
+| `apps/mobile/shared/src/commonMain/**`, `commonTest/**`, `jvmMain/**`, `jvmTest/**`, mobile build files | Configured Mobile JVM/shared checks. Shared commonMain, jvmMain and build inputs also select Media integration |
 | Supported `deploy/docker/**`, `deploy/production/**`, `.dockerignore`, `Makefile` | Compose/deployment bundle |
 | Terraform dev, production, or naming-module implementation | Terraform only |
 | Repository docs and component `README.md`/`AGENTS.md` files outside `src/**` | No component tests; aggregate gate only |
 
 A public OpenAPI change compiles the generated KMP client because that contract
-is its actual source, but it does not run the direct Mobile job. An ordinary
-backend implementation change never starts either client job. Shared
+is its actual source. The direct Mobile job is scoped to the mobile inputs.
+Media integration tests exercise the shared client, so changes to the public
+bundle also select Media. An ordinary backend implementation change never
+starts either client job. Shared
 Gradle/build-logic or CI-selector changes deliberately run every
 potentially affected check. On pull requests, a changed production service
 image input is also built fully without publishing; the merge-to-`main` run then

@@ -86,3 +86,12 @@ The [Progress frame](https://miro.com/app/board/uXjVGuhJKXc=/?moveToWidget=34587
 also shows an outgoing `account.deletion.completed`. Progress consumes the
 request and erases its own data under ADR 0011. Boundaries and evidence for
 Progress are specified in [ADR 0017](../adr/0017-progress-day-boundaries.md).
+
+## Media implementation update (2026-12-12)
+
+The [Media frame](https://miro.com/app/board/uXjVGuhJKXc=/?moveToWidget=3458764681084188822)
+and [ADR 0018](../adr/0018-media-service.md) describe direct signed transfers
+between Mobile and object storage. The Git model now records the processing
+and cleanup jobs, provisional Nutrition checks, committed attachment event
+and account erasure. Recipe photo access remains planned. This update changes
+the Git snapshot only. The live Miro board has not been edited.

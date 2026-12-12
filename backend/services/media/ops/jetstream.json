@@ -1,0 +1,17 @@
+{
+  "stream": "COOKIE_EVENTS",
+  "durable": "media-v1",
+  "ack_policy": "explicit",
+  "deliver_policy": "all",
+  "ack_wait_seconds": 60,
+  "max_ack_pending": 100,
+  "filter_subjects": ["cookie.events.account.deletion.requested.v1", "cookie.events.nutrition.media.attached.v1"],
+  "runtime_permissions": {
+    "publish": [
+      "$JS.API.CONSUMER.INFO.COOKIE_EVENTS.media-v1",
+      "$JS.API.CONSUMER.MSG.NEXT.COOKIE_EVENTS.media-v1",
+      "$JS.ACK.COOKIE_EVENTS.media-v1.>"
+    ],
+    "subscribe": ["_INBOX.cookie.media.>"]
+  }
+}

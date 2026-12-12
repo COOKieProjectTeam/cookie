@@ -26,3 +26,6 @@ ADR фиксируют долгоживущие технические реше�
 
 - [0016 — Health data, nutrition assessment and goal acceptance](0016-health-data-service.md)
 - [0017 — Progress day boundaries and achievements](0017-progress-day-boundaries.md)
+
+- [0018 — Прямой обмен фотографиями с S3](0018-media-service.md)
+- [0019 — Ошибки Media API](0019-media-errors.md)

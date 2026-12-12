@@ -1,15 +1,47 @@
 %% media service schema — derived from media.dbml
-%% Cross-service references are intentionally omitted.
 erDiagram
-  MediaObjects {
+  media_objects {
     uuid id PK
-    uuid owner_user_id
-    varchar purpose
-    varchar storage_key
-    varchar content_type
-    bigint size_bytes
-    varchar status
+    uuid owner_id
+    uuid request_key
+    text purpose
+    text input_type
+    bigint input_size
     timestamptz created_at
-    timestamptz completed_at
-    timestamptz deleted_at
+    timestamptz put_until
+    timestamptz expire_at
+    text status
+    bigint output_reservation
+    boolean input_removed
+    timestamptz input_cleanup_at
+    smallint verification_attempts
+    timestamptz available_at
+    uuid lease_id
+    integer attempts
+    uuid ready_id
   }
+  media_variants {
+    uuid media_id PK
+    uuid generation PK
+    timestamptz cleanup_at
+    text content_type
+    bigint full_size
+    bigint thumbnail_size
+  }
+  retired_generations {
+    uuid generation PK
+  }
+  account_tombstones {
+    uuid account_id PK
+    uuid deletion_request_id
+    timestamptz requested_at
+  }
+  inbox_events {
+    uuid event_id PK
+    timestamptz received_at
+  }
+  message_quarantine {
+    bigint stream_sequence PK
+    text reason
+  }
+  media_objects ||--o{ media_variants : "processing attempts"

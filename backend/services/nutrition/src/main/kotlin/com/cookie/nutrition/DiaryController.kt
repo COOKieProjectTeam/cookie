@@ -11,10 +11,11 @@ import java.time.LocalDate
 import java.util.UUID
 
 @Controller
-class DiaryController(private val service: NutritionService, private val request: HttpServletRequest, private val mapper: ObjectMapper) : DiaryApi {
+class DiaryController(private val service: NutritionService, private val request: HttpServletRequest, private val mapper: ObjectMapper, private val media: DiaryMedia) : DiaryApi {
     private fun execute(operation: String,args: Map<String,Any?>,input: JsonNode?=null) =
         service.execute(request.getAttribute("nutrition.user") as UUID,operation,args,input,
-            UUID.fromString(request.getAttribute(com.cookie.platform.web.RequestIdFilter.REQUEST_ID_ATTRIBUTE) as String))
+            UUID.fromString(request.getAttribute(com.cookie.platform.web.RequestIdFilter.REQUEST_ID_ATTRIBUTE) as String),
+            media.forUser(request.getAttribute("nutrition.token") as String, request.getHeader("traceparent")))
 
     private fun publicBody(node: JsonNode?): JsonNode? {
         if(node==null) return null
