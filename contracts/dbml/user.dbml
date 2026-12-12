@@ -10,11 +10,11 @@ Table profiles as Profiles {
   height_cm decimal(5,2)
   activity_level varchar [note: 'INACTIVE | LOW_ACTIVE | ACTIVE | VERY_ACTIVE']
   timezone varchar [not null, default: 'UTC']
-  locale varchar [not null, default: 'ru']
+  locale varchar [not null]
   onboarding_completed boolean [not null, default: false]
   created_at timestamptz [not null]
   updated_at timestamptz [not null]
-  profile_version bigint [not null, default: 1, note: 'Exposed as Profile.version; profile PATCH only']
+  profile_version bigint [not null, default: 1, note: 'Profile.version advances on PATCH and completed assessments']
   aggregate_version bigint [not null, default: 1, note: 'Account-wide User event sequence']
   goal_revision bigint [not null, default: 0]
   hydration_revision bigint [not null, default: 0]
@@ -38,13 +38,18 @@ Table nutrition_goal_versions as NutritionGoalVersions {
   created_at timestamptz [not null]
 
   indexes {
-    (user_id, effective_from) [name: 'idx_goal_versions_user_date']
+    (user_id, revision) [unique]
+    (user_id, effective_from, revision) [name: 'nutrition_goal_current']
   }
 
   Note: 'Service: User'
 }
 
 Table hydration_goal_versions as HydrationGoalVersions {
+  indexes {
+    (user_id, revision) [unique]
+    (user_id, effective_from, revision) [name: 'hydration_goal_current']
+  }
   id uuid [pk]
   user_id uuid [not null, ref: > Profiles.user_id]
   revision bigint [not null, note: 'Per-user hydration goal revision; immutable']
@@ -87,7 +92,7 @@ Table daily_goal_overrides as DailyGoalOverrides {
   fat_g decimal(8,2) [null]
   carbs_g decimal(8,2) [null]
   fiber_g decimal(8,2) [null]
-  unlimited_calories boolean [not null, default: false]
+  unlimited_calories boolean [not null, note: 'true for CHEAT_DAY']
   type varchar [not null, note: 'CHEAT_DAY']
   cheat_month date [null, note: 'Generated from local_date for CHEAT_DAY; NULL otherwise']
   created_at timestamptz [not null]
@@ -139,6 +144,10 @@ Table outbox_events as UserOutbox {
   attempt_count integer [not null]
   published_at timestamptz
   last_error text
+  indexes {
+    user_id [name: 'user_outbox_account']
+    available_at [name: 'outbox_pending', note: 'Unpublished rows only']
+  }
   Note: 'User: immutable payload; runtime updates delivery columns only. RLS deletion requires account tombstone'
 }
 Table message_quarantine as UserQuarantine {
@@ -151,7 +160,7 @@ Table message_quarantine as UserQuarantine {
 }
 
 Table legacy_profile_activity as UserLegacyActivity {
-  user_id uuid [pk]
+  user_id uuid [pk, ref: > Profiles.user_id]
   activity_level text [not null]
 }
 
@@ -171,6 +180,8 @@ Table goal_attempts as UserGoalAttempts {
   next_retry_at timestamptz [not null]
   indexes {
     (user_id,receipt_id) [unique]
+    user_id [name: 'user_one_goal_attempt', unique, note: 'Only PENDING']
+    (next_retry_at,id) [name: 'user_due_goal_attempts', note: 'Only PENDING']
     (user_id,id) [unique]
   }
 }
@@ -192,8 +203,92 @@ Table accepted_goal_versions as UserAcceptedGoals {
   indexes {
     (user_id,revision) [unique]
     (user_id,attempt_id) [unique]
+    (user_id,effective_from,revision) [name: 'user_accepted_goal_current']
   }
 }
 
 Ref: UserAcceptedGoals.(user_id, attempt_id) > UserGoalAttempts.(user_id, id)
 Ref: UserGoalAttempts.user_id > Profiles.user_id
+
+Ref: UserAcceptedGoals.user_id > Profiles.user_id
+
+Table legacy_custom_overrides {
+  id uuid
+  user_id uuid [ref: > Profiles.user_id]
+  local_date date
+  calorie_target decimal(8,2)
+  protein_g decimal(8,2)
+  fat_g decimal(8,2)
+  carbs_g decimal(8,2)
+  fiber_g decimal(8,2)
+  unlimited_calories boolean
+  type text
+  cheat_month date
+  created_at timestamptz
+  updated_at timestamptz
+  indexes { user_id [name: 'user_archived_override_account'] }
+}
+
+Table progress_source_accounts {
+  user_id uuid [pk]
+  latest_seq bigint [not null]
+  captured_seq bigint [not null]
+  observed_at timestamptz
+  admission_boundary timestamptz
+  fenced_through timestamptz
+  evidence_fault boolean [not null]
+}
+
+Table progress_commit_markers {
+  marker_id uuid [pk]
+  user_id uuid [not null, ref: > progress_source_accounts.user_id]
+  source_seq bigint
+  boundary timestamptz
+  expected_seq bigint
+  indexes {
+    (user_id, source_seq) [unique]
+    (user_id, boundary) [unique]
+  }
+}
+
+Table progress_source_facts {
+  user_id uuid [not null, ref: > progress_source_accounts.user_id]
+  source_seq bigint [not null]
+  event_id uuid [unique, not null]
+  envelope jsonb [not null]
+  indexes { (user_id, source_seq) [pk] }
+}
+
+Table progress_source_commits {
+  user_id uuid [not null, ref: > progress_source_accounts.user_id]
+  first_seq bigint [not null]
+  last_seq bigint [not null]
+  committed_at timestamptz [not null]
+  end_lsn pg_lsn [not null, unique]
+  indexes {
+    (user_id, first_seq) [pk]
+    (user_id, committed_at, last_seq) [name: 'progress_source_commits_at']
+  }
+}
+
+Table progress_source_faults {
+  user_id uuid [not null, ref: > progress_source_accounts.user_id]
+  end_lsn pg_lsn [not null, unique]
+  committed_at timestamptz [not null]
+  marker_ids uuid[] [not null]
+  indexes { (user_id, end_lsn) [pk] }
+}
+
+Table progress_source_cuts {
+  user_id uuid [not null, ref: > progress_source_accounts.user_id]
+  boundary timestamptz [not null]
+  before_seq bigint [not null]
+  through_seq bigint [not null]
+  end_lsn pg_lsn [not null]
+  indexes { (user_id, boundary) [pk] }
+}
+
+Table progress_wal_cursor {
+  singleton boolean [pk]
+  end_lsn pg_lsn [not null]
+}

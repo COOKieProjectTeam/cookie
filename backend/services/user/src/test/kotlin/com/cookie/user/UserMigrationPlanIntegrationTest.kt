@@ -1,5 +1,16 @@
 package com.cookie.user
 
+import org.springframework.jdbc.datasource.DriverManagerDataSource
+import org.springframework.jdbc.core.JdbcTemplate
+import org.flywaydb.core.Flyway
+import org.springframework.transaction.support.TransactionTemplate
+import org.springframework.jdbc.datasource.DataSourceTransactionManager
+import com.cookie.user.persistence.JdbcUserStore
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
+import java.util.UUID
+
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
@@ -41,6 +52,36 @@ class UserMigrationPlanIntegrationTest {
             }
             connection.rollback()
         }
+    }
+
+    @Test fun `v5 upgrade preserves receipts and journal and removes old default grants`() {
+        val source = DriverManagerDataSource(postgres.jdbcUrl, postgres.username, postgres.password)
+        val owner = JdbcTemplate(source)
+        owner.execute("CREATE ROLE user_app LOGIN PASSWORD 'runtime-test-only'")
+        Flyway.configure().dataSource(source).target("5").load().migrate()
+        owner.execute("ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO user_app")
+        owner.execute("ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO user_app")
+        val runtime = DriverManagerDataSource(postgres.jdbcUrl, "user_app", "runtime-test-only")
+        val db = JdbcTemplate(runtime)
+        val tx = TransactionTemplate(
+            DataSourceTransactionManager(runtime),
+        )
+        val store = JdbcUserStore(db, tx, JsonMapper.builder().findAndAddModules().build(),
+            Clock.fixed(Instant.parse("2026-03-08T06:59:59Z"), ZoneOffset.UTC))
+        val account = store.newId()
+        val key = UUID.randomUUID()
+        val original = store.setHydration(account, key, 2200)
+        val facts = db.queryForList("SELECT envelope::text FROM progress_source_facts ORDER BY source_seq", String::class.java)
+        assertThat(facts).hasSize(2)
+        Flyway.configure().dataSource(source).load().migrate()
+        owner.execute("SELECT user_apply_runtime_grants()")
+        assertThat(store.setHydration(account, key, 2200)).isEqualTo(original)
+        assertThat(db.queryForList("SELECT envelope::text FROM progress_source_facts ORDER BY source_seq", String::class.java))
+            .isEqualTo(facts)
+        owner.execute("CREATE TABLE private_table(id bigint)")
+        owner.execute("CREATE SEQUENCE private_sequence")
+        assertThat(db.queryForObject("SELECT has_table_privilege('private_table','SELECT')", Boolean::class.java)).isFalse()
+        assertThat(db.queryForObject("SELECT has_sequence_privilege('private_sequence','USAGE')", Boolean::class.java)).isFalse()
     }
 
     companion object { @Container @JvmStatic val postgres=PostgreSQLContainer("postgres:18-alpine") }

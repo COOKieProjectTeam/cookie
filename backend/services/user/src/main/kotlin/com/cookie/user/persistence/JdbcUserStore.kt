@@ -56,16 +56,29 @@ class JdbcUserStore(val jdbc: JdbcTemplate, val transactions: TransactionTemplat
         // first reads must not deadlock while upgrading. Recheck tombstones under it.
         return requireNotNull(transactions.execute { lock(userId); active(userId); block() })
     }
-    internal fun <T : Any> command(userId: UUID, key: UUID, operation: String, input: Any, type: Class<T>, block: () -> T): T =
+    internal fun <T : Any> command(userId: UUID, key: UUID, operation: String, input: Any, type: Class<T>,
+                                   legacyOperation: String? = null, block: () -> T): T =
         requireNotNull(transactions.execute {
             lock(userId); active(userId)
             ensure(key.version() == 4 && key.variant() == 2)
             val fingerprint = MessageDigest.getInstance("SHA-256").digest(canonical(mapper.valueToTree(input)).toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
-            val previous = jdbc.query("SELECT fingerprint,response::text FROM idempotency_commands WHERE user_id=? AND operation=? AND key=?",
-                { rs, _ -> rs.getString(1) to rs.getString(2) },userId,operation,key).singleOrNull()
+            // V004 changed the command names without changing the route or the fingerprint.
+            // Prefer a receipt issued under the current API if both namespaces were used.
+            fun lookup(name: String) = jdbc.query(
+                "SELECT fingerprint,response::text FROM idempotency_commands WHERE user_id=? AND operation=? AND key=?",
+                { rs, _ -> rs.getString(1) to rs.getString(2) }, userId, name, key,
+            ).singleOrNull()
+            val previous = lookup(operation) ?: legacyOperation?.let(::lookup)
             if (previous != null) {
                 if(previous.first != fingerprint) throw UserFailure("IDEMPOTENCY_CONFLICT",409)
-                mapper.readValue(previous.second,type)
+                if (type == Profile::class.java) {
+                    // Follow V004 for retired activity categories without modifying the stored receipt.
+                    val response = mapper.readTree(previous.second) as ObjectNode
+                    if (response.path("activityLevel").asString("") in setOf("LOW", "MODERATE", "HIGH")) {
+                        response.putNull("activityLevel")
+                    }
+                    mapper.treeToValue(response, type)
+                } else mapper.readValue(previous.second, type)
             } else {
                 val result = block()
                 jdbc.update("INSERT INTO idempotency_commands(user_id,operation,key,fingerprint,response) VALUES (?,?,?,?,?::jsonb)",
@@ -167,7 +180,7 @@ class JdbcUserStore(val jdbc: JdbcTemplate, val transactions: TransactionTemplat
         DailyOverride(r.getObject("id",UUID::class.java),date,OverrideCommand(OverrideType.valueOf(r.getString("type")),r.getBigDecimal("calorie_target"),
             r.getBigDecimal("protein_g"),r.getBigDecimal("fat_g"),r.getBigDecimal("carbs_g"),r.getBigDecimal("fiber_g"),r.getBoolean("unlimited_calories"))) },userId,date).singleOrNull()
     override fun setOverride(userId: UUID,key: UUID,date: LocalDate,value: OverrideCommand): DailyOverride =
-        command(userId,key,"cheat-day:$date",value,DailyOverride::class.java) {
+        command(userId,key,"cheat-day:$date",value,DailyOverride::class.java, "override:$date") {
             if (value.type != OverrideType.CHEAT_DAY) invalid()
             if(value.type==OverrideType.CHEAT_DAY && jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM daily_goal_overrides WHERE user_id=? AND cheat_month=? AND local_date<>?)",
                     Boolean::class.java,userId,date.withDayOfMonth(1),date)==true) throw UserFailure("CHEAT_DAY_LIMIT_REACHED",409)
@@ -181,7 +194,7 @@ class JdbcUserStore(val jdbc: JdbcTemplate, val transactions: TransactionTemplat
             result
         }
     override fun deleteOverride(userId: UUID,key: UUID,date: LocalDate) {
-        command(userId,key,"delete-cheat-day:$date",date,String::class.java) {
+        command(userId,key,"delete-cheat-day:$date",date,String::class.java, "delete-override:$date") {
             val count=jdbc.update("DELETE FROM daily_goal_overrides WHERE user_id=? AND local_date=?",userId,date)
             if(count==0) throw UserFailure("OVERRIDE_NOT_FOUND",404)
             event(userId,"user.goal_override.changed",bump(userId),mapOf("userId" to userId,"localDate" to date,"override" to null),2)

@@ -260,6 +260,71 @@ class UserRuntimeIntegrationTest {
             assertThat(current.path("timezone").stringValue()).isEqualTo("Asia/Tokyo")
         } finally { notification.destroy();if(!notification.waitFor(5,java.util.concurrent.TimeUnit.SECONDS)) notification.destroyForcibly() }
     }
+    @Test fun `malformed HTTP parameters are client errors`() {
+        val jwt = token(id())
+        for (path in listOf("goals/history?limit=abc", "goals/overrides/2026-02-30", "goal-attempts/not-a-uuid", "goal-attempts/1-1-4000-8000-1")) {
+            val result = send("GET", "/v1/me/$path", jwt)
+            assertThat(result.statusCode()).describedAs(path).isEqualTo(400)
+            assertThat(result.body()).contains("INVALID_REQUEST")
+        }
+    }
+
+    @Test fun `oversized bodies return non-cacheable User errors`() {
+        val result = send("PATCH", "/v1/me/profile", token(id()), " ".repeat(16385), UUID.randomUUID())
+        assertThat(result.statusCode()).isEqualTo(413)
+        assertThat(result.headers().firstValue("Cache-Control").orElse("")).contains("no-store")
+        assertThat(mapper.readTree(result.body()).properties().map { it.key }).containsExactlyInAnyOrder("code", "message")
+    }
+
+    @Test fun `profile rejects heights outside exact decimal contract before binding to double`() {
+        val jwt = token(id())
+        for (height in listOf("300.00000000000000001", "29.99999999999999999", "175.510000000000001")) {
+            val result = send("PATCH", "/v1/me/profile", jwt, """{"version":1,"heightCm":$height}""", UUID.randomUUID())
+            assertThat(result.statusCode()).describedAs(height).isEqualTo(400)
+        }
+        val key = UUID.randomUUID()
+        fun patch(value: String) = send("PATCH", "/v1/me/profile", jwt, """{"version":1,"heightCm":$value}""", key)
+        val valid = patch("175.5100")
+        assertThat(valid.statusCode()).isEqualTo(200)
+        assertThat(patch("175.51").body()).isEqualTo(valid.body())
+    }
+
+    @Test fun `duplicate allergy fields cannot silently clear an allergy`() {
+        val jwt = token(id())
+        fun patch(body: String) = send("PATCH", "/v1/me/profile", jwt, body, UUID.randomUUID())
+        assertThat(patch("""{"version":1,"allergies":["MILK"]}""").statusCode()).isEqualTo(200)
+        assertThat(patch("""{"version":2,"allergies":["MILK"],"allergies":[]}""").statusCode()).isEqualTo(400)
+        assertThat(patch("""{"version":2,"allergies":null}""").statusCode()).isEqualTo(400)
+        val partial = patch("""{"version":2,"locale":"en"}""")
+        assertThat(mapper.readTree(partial.body()).path("allergies").single().asString()).isEqualTo("MILK")
+        assertThat(mapper.readTree(patch("""{"version":3,"allergies":[]}""").body()).path("allergies").size()).isZero()
+    }
+
+    @Test fun `only one canonical command key is allowed`() {
+        val jwt = token(id())
+        for (keys in listOf(listOf("1-1-4000-8000-1"), List(2) { UUID.randomUUID().toString() })) {
+            val request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:$port/v1/me/goals/hydration"))
+                .header("Authorization", "Bearer $jwt").header("Content-Type", "application/json")
+                .PUT(HttpRequest.BodyPublishers.ofString("""{"targetMl":1500}"""))
+            keys.forEach { request.header("Idempotency-Key", it) }
+            assertThat(http.send(request.build(), HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(400)
+        }
+    }
+
+    @Test fun `changed cheat day retry does not change the stored day or append a fact`() {
+        val user = id()
+        val jwt = token(user)
+        val key = UUID.randomUUID()
+        val path = "/v1/me/goals/overrides/2026-03-08"
+        val body = """{"type":"CHEAT_DAY","unlimitedCalories":true}"""
+        val original = send("PUT", path, jwt, body, key)
+        assertThat(original.statusCode()).isEqualTo(200)
+        assertThat(send("PUT", path, jwt, body.replace("true", "false"), key).statusCode()).isEqualTo(400)
+        assertThat(send("PUT", path, jwt, body, key).body()).isEqualTo(original.body())
+        assertThat(send("GET", path, jwt).body()).isEqualTo(original.body())
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM progress_source_facts WHERE user_id=?", Int::class.java, user)).isEqualTo(2)
+    }
+
     companion object {
         @Container @JvmStatic val postgres=PostgreSQLContainer("postgres:18-alpine")
         @Container @JvmStatic val nats=GenericContainer("nats:2.14-alpine").withExposedPorts(4222).withCommand("-js")

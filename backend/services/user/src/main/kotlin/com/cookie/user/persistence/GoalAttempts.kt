@@ -4,6 +4,8 @@ import com.cookie.contracts.assessment.AssessmentKeyUnavailable
 import com.cookie.contracts.assessment.AssessmentWire
 import com.cookie.user.config.AssessmentKeys
 import com.cookie.user.domain.UserFailure
+import com.nimbusds.jose.JWEObject
+import com.nimbusds.jwt.SignedJWT
 import io.micrometer.core.instrument.MeterRegistry
 import io.micrometer.core.instrument.Gauge
 import org.springframework.jdbc.core.RowMapper
@@ -50,6 +52,9 @@ class GoalAttempts(private val store: JdbcUserStore, private val keys: Assessmen
             val claims = try {
                 AssessmentWire.claims(receipt, keys.receipt(), account, now)
             } catch (_: AssessmentKeyUnavailable) {
+                // All configured keys must have an ID. Rotation cannot fix a missing ID.
+                val header = runCatching { SignedJWT.parse(receipt).header }.getOrNull()
+                if (header != null && header.keyID.isNullOrBlank()) throw UserFailure("NEEDS_NEW_PREVIEW", 409)
                 throw UserFailure("ASSESSMENT_KEY_UNAVAILABLE", 503)
             } catch (_: Exception) {
                 throw UserFailure("NEEDS_NEW_PREVIEW", 409)
@@ -74,6 +79,16 @@ class GoalAttempts(private val store: JdbcUserStore, private val keys: Assessmen
             if (profile.onboardingCompleted != (purpose == "RECALC")) throw UserFailure("ATTEMPT_NOT_ALLOWED", 409)
             if (profile.version != claims.getLongClaim("profileVersion") || revision != claims.getLongClaim("goalRevision")) {
                 throw UserFailure("NEEDS_NEW_PREVIEW", 409)
+            }
+
+            // Health persists the first weight using the supplied offset. Refuse an
+            // impossible local day before creating an attempt that cannot complete.
+            if (purpose == "INITIAL") {
+                val measuredAt = OffsetDateTime.parse(input.path("measuredAt").asString())
+                val offset = ZoneOffset.ofTotalSeconds(input.path("measurementOffsetMinutes").asInt() * 60)
+                if (measuredAt.withOffsetSameInstant(offset).year !in 1..9999) {
+                    throw UserFailure("INVALID_REQUEST", 400)
+                }
             }
 
             val attempt = store.newId()
@@ -127,8 +142,18 @@ class GoalAttempts(private val store: JdbcUserStore, private val keys: Assessmen
                             WHERE id=? AND user_id=? AND status='PENDING' AND next_retry_at<=now()""",
                         candidate.id, candidate.account,
                     )
-                    if (updated == 1) send(candidate.account, candidate.id, requireNotNull(candidate.command))
+                    if (updated != 1) return@executeWithoutResult
+                    // The publisher owns an unacknowledged command, including an expired lease.
+                    // Only reissue a published command whose result may have been lost.
+                    val queued = db.queryForObject(
+                        """SELECT EXISTS(SELECT 1 FROM outbox_events WHERE user_id=? AND event_type=?
+                            AND published_at IS NULL AND payload->>'attemptId'=?)""",
+                        Boolean::class.java, candidate.account, AssessmentWire.REQUEST, candidate.id.toString(),
+                    )
+                    if (queued != true) send(candidate.account, candidate.id, requireNotNull(candidate.command))
                 }
+            } catch (_: org.springframework.transaction.TransactionException) {
+                retryFailures.increment()
             } catch (_: org.springframework.dao.DataAccessException) {
                 retryFailures.increment()
             }
@@ -140,14 +165,18 @@ class GoalAttempts(private val store: JdbcUserStore, private val keys: Assessmen
             require(subject == SUBJECT && bytes.size in 1..65536)
             val event = mapper.readTree(bytes)
             require(event.path("event_type").asString() == AssessmentWire.RESULT && event.path("producer").asString() == "health")
-            require(event.path("event_version").isIntegralNumber && event.path("event_version").asLong() == 1L)
+            val version = event.path("event_version")
+            require(version.isIntegralNumber && version.canConvertToInt() && version.intValue() == 1)
+            val aggregate = event.path("aggregate_version")
+            require(aggregate.isIntegralNumber && aggregate.canConvertToLong() && aggregate.longValue() > 0)
             require(event.path("aggregate_type").asString() == "goal_attempt")
             Instant.parse(event.path("occurred_at").asString())
             val p = event.path("payload")
-            val id = UUID.fromString(p.path("attemptId").asString())
-            require(event.path("aggregate_id").asString() == id.toString())
-            Incoming(UUID.fromString(event.path("event_id").asString()), UUID.fromString(p.path("accountId").asString()),
-                id, p.path("encryptedPayload").asString())
+            val id = p.uuid("attemptId")
+            require(event.uuid("aggregate_id") == id)
+            val encrypted = p.path("encryptedPayload")
+            require(encrypted.isString && encrypted.stringValue().isNotBlank())
+            Incoming(event.uuid("event_id"), p.uuid("accountId"), id, encrypted.stringValue())
         } catch (_: Exception) { throw InvalidUserEvent("invalid_assessment_result") }
 
         store.transactions.executeWithoutResult {
@@ -167,23 +196,30 @@ class GoalAttempts(private val store: JdbcUserStore, private val keys: Assessmen
         val result = try {
             AssessmentWire.decrypt(keys.own(), incoming.encrypted, mapper)
         } catch (e: AssessmentKeyUnavailable) {
+            val header = runCatching { JWEObject.parse(incoming.encrypted).header }.getOrNull()
+            if (header != null && header.keyID.isNullOrBlank()) throw InvalidUserEvent("invalid_assessment_result_ciphertext")
             throw e
-        } catch (_: com.nimbusds.jose.JOSEException) {
-            throw InvalidUserEvent("invalid_assessment_result_ciphertext")
-        } catch (_: java.text.ParseException) {
+        } catch (_: Exception) {
+            // Header, JWE and decrypted JSON errors are permanent. Storage reads below remain retryable.
             throw InvalidUserEvent("invalid_assessment_result_ciphertext")
         }
-        if (result.path("attemptId").asString() != attempt.id.toString() ||
-            result.path("accountId").asString() != attempt.account.toString() ||
-            result.path("receiptId").asString() != attempt.receipt.toString() ||
-            result.path("resultHash").asString() != attempt.resultHash) throw InvalidUserEvent("assessment_result_mismatch")
-        val outcome = result.path("outcome").asString()
+        if (result.textField("attemptId") != attempt.id.toString() ||
+            result.textField("accountId") != attempt.account.toString() ||
+            result.textField("receiptId") != attempt.receipt.toString() ||
+            result.textField("resultHash") != attempt.resultHash) throw InvalidUserEvent("assessment_result_mismatch")
+        val outcome = result.textField("outcome")
+        val weight = result.get("initialWeightId")?.takeUnless { it.isNull }
+        if (attempt.purpose == "INITIAL" && outcome != "NEEDS_NEW_PREVIEW") {
+            result.uuid("initialWeightId")
+        } else if (weight != null) {
+            throw InvalidUserEvent("invalid_assessment_result")
+        }
         if (outcome == "NEEDS_NEW_PREVIEW") {
             finish(attempt, "NEEDS_NEW_PREVIEW", status(attempt.id, "NEEDS_NEW_PREVIEW", mapOf("reason" to "ASSESSMENT_INCOMPATIBLE")))
             return
         }
         val assessment = result.path("assessment")
-        if (outcome !in setOf("CALCULATED", "NO_CALORIE_GOAL") || outcome != assessment.path("outcome").asString() ||
+        if (outcome !in setOf("CALCULATED", "NO_CALORIE_GOAL") || outcome != assessment.textField("outcome") ||
             AssessmentWire.hash(mapper, assessment, attempt.receipt) != attempt.resultHash) {
             throw InvalidUserEvent("invalid_assessment_result")
         }
@@ -237,7 +273,7 @@ class GoalAttempts(private val store: JdbcUserStore, private val keys: Assessmen
         val water = createDefaultWater(attempt)
         finish(attempt, "COMPLETED", status(attempt.id, "COMPLETED", mapOf(
             "outcome" to outcome, "reason" to reason, "goalRevision" to revision, "hydrationRevision" to water,
-            "initialWeightId" to result.get("initialWeightId")?.takeUnless { it.isNull },
+            "initialWeightId" to weight,
         )))
     }
 
@@ -262,6 +298,17 @@ class GoalAttempts(private val store: JdbcUserStore, private val keys: Assessmen
             """UPDATE goal_attempts SET status=?,response=?::jsonb,encrypted_input=NULL,encrypted_command=NULL
                 WHERE user_id=? AND id=? AND status='PENDING'""", state, response.toString(), a.account, a.id,
         )
+    }
+
+    private fun JsonNode.textField(field: String): String =
+        path(field).takeIf { it.isString }?.stringValue() ?: throw InvalidUserEvent("invalid_assessment_result")
+
+    private fun JsonNode.uuid(field: String): UUID {
+        val raw = path(field)
+        if (!raw.isString) throw InvalidUserEvent("invalid_assessment_result")
+        val id = runCatching { UUID.fromString(raw.stringValue()) }.getOrNull()
+        if (id == null || !id.toString().equals(raw.stringValue(), true)) throw InvalidUserEvent("invalid_assessment_result")
+        return id
     }
 
     private fun json(value: Any): JsonNode = mapper.valueToTree(value)

@@ -96,6 +96,19 @@ class GoalAcceptanceIntegrationTest {
         }
     }
 
+    @Test fun rejectsInitialWeightWhoseMeasurementDayPrecedesYearOne() {
+        val token = createAccount()
+        val body = input(token, "INITIAL", 0L, true) + mapOf(
+            "measuredAt" to "0001-01-01T00:00:00Z", "measurementOffsetMinutes" to -60,
+        )
+        val receipt = preview(token, body).path("receipt").asString()
+        val accepted = request(userPort, "POST", "/v1/me/onboarding",
+            mapper.writeValueAsString(mapOf("receipt" to receipt, "input" to body)), token, keyed(UUID.randomUUID()))
+        assertThat(accepted.statusCode()).isEqualTo(400)
+        assertThat(accepted.body()).contains("INVALID_REQUEST")
+        assertThat(get(userPort, "/v1/me/profile", token).body()).contains("\"onboardingCompleted\":false")
+    }
+
     @Test
     fun identityUserHealthRestartE2E() {
         assertThat(get(gateway.getMappedPort(8085),"/healthz").statusCode()).isEqualTo(404)
@@ -103,6 +116,14 @@ class GoalAcceptanceIntegrationTest {
         val accountToken = createAccount()
         val otherToken = createAccount()
         var input = input(accountToken, "INITIAL", 0L, false)
+        for (stale in listOf(input + ("goalRevision" to 1L), input + ("profileVersion" to 42L))) {
+            val receipt = preview(accountToken, stale).path("receipt").asString()
+            val response = request(userPort, "POST", "/v1/me/onboarding",
+                mapper.writeValueAsString(mapOf("receipt" to receipt, "input" to stale)), accountToken, keyed(UUID.randomUUID()))
+            assertThat(response.statusCode()).isEqualTo(409)
+            assertThat(response.body()).contains("NEEDS_NEW_PREVIEW")
+        }
+        assertThat(count("user_service","goal_attempts")).isZero()
         val healthPreview = preview(accountToken, input)
         assertThat(healthPreview.path("outcome").asString()).isEqualTo("NO_CALORIE_GOAL")
         assertThat(count("health","weight_measurements")).isZero()
@@ -127,12 +148,20 @@ class GoalAcceptanceIntegrationTest {
         assertThat(secondKey.statusCode()).isEqualTo(202)
         assertThat(secondKey.headers().firstValue("Location").orElseThrow()).isEqualTo(statusUrl)
         assertThat(count("user_service","goal_attempts")).isEqualTo(1)
-        // The command must be durable in JetStream before the producer stops.
+        // Simulate loss of a result after the broker ACK is durable on both sides.
+        // An unpublished command follows the publisher lease path instead.
         Nats.connect(brokerUrl("admin")).use { connection ->
             val manager = connection.jetStreamManagement()
             await().atMost(Duration.ofSeconds(15)).until {
                 runCatching {
-                    manager.getLastMessage("COOKIE_EVENTS", "cookie.events.user.goal_assessment.requested.v1").seq > 0
+                    val message = manager.getLastMessage("COOKIE_EVENTS", "cookie.events.user.goal_assessment.requested.v1")
+                    val id = UUID.fromString(mapper.readTree(message.data).path("event_id").asString())
+                    DriverManager.getConnection(database("user_service"), postgres.username, postgres.password).use { db ->
+                        db.prepareStatement("SELECT published_at IS NOT NULL FROM outbox_events WHERE event_id=?").use { query ->
+                            query.setObject(1, id)
+                            query.executeQuery().use { rows -> rows.next() && rows.getBoolean(1) }
+                        }
+                    }
                 }.getOrDefault(false)
             }
         }
@@ -177,6 +206,15 @@ class GoalAcceptanceIntegrationTest {
         assertThat(recalcStatus.path("outcome").asString()).isEqualTo("CALCULATED")
         assertThat(count("health","weight_measurements")).isEqualTo(1)
         assertThat(count("user_service","accepted_goal_versions")).isEqualTo(2)
+        val current = mapper.readTree(get(userPort, "/v1/me/goals/current", accountToken).body())
+        assertThat(current.path("revision").asLong()).isEqualTo(2)
+        assertThat(current.path("latestRevision").asLong()).isEqualTo(2)
+        val history = "/v1/me/goals/history?limit=1"
+        val page = mapper.readTree(get(userPort, history, accountToken).body())
+        assertThat(page.path("items").single().path("id")).isEqualTo(current.path("id"))
+        val previous = mapper.readTree(get(userPort, history + "&cursor=" + page.path("nextCursor").asString(), accountToken).body())
+        assertThat(previous.path("items").single().path("revision").asLong()).isOne()
+        assertThat(previous.path("items").single().path("outcome").asString()).isEqualTo("NO_CALORIE_GOAL")
         assertThat(count("user_service","hydration_goal_versions")).isEqualTo(2)
         assertThat(mapper.readTree(get(userPort,"/v1/me/goals/hydration",accountToken).body()).path("targetMl").asInt()).isEqualTo(2100)
 

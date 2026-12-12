@@ -36,7 +36,10 @@ class UserProperties {
 @Configuration
 @EnableScheduling
 class UserConfiguration {
-    @Bean fun bodyLimit()=BoundedRequestBodyFilter(16384)
+    @Bean fun bodyLimit() = BoundedRequestBodyFilter(16384) { _, response ->
+        response.setHeader("Cache-Control", "no-store")
+        response.writer.write("""{"code":"PAYLOAD_TOO_LARGE","message":"Request body is too large"}""")
+    }
     @Bean fun clock():Clock=Clock.systemUTC()
     @Bean fun transactions(manager:PlatformTransactionManager)=TransactionTemplate(manager)
     @Bean fun service(store:JdbcUserStore)=UserService(store)

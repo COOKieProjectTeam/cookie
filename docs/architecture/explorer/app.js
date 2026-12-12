@@ -152,7 +152,7 @@
     {id:"user-db",from:"user",to:"user_db",kind:"store",label:"State + outbox / inbox",path:"M458 619H516",lx:516,ly:676},
     {id:"user-jwks",from:"user",to:"identity",kind:"http",label:"JWKS",path:"M276 605H247V214H276",lx:207,ly:530},
     {id:"user-publish",from:"user",to:"nats",kind:"event",label:"User events",path:"M415 582V540H610V494",lx:439,ly:535},
-    {id:"user-consume",from:"nats",to:"user",kind:"event",label:"Identity lifecycle",path:"M550 494V521H330V582",lx:336,ly:512},
+    {id:"user-consume",from:"nats",to:"user",kind:"event",label:"Подписки User",path:"M550 494V521H330V582",lx:336,ly:512},
     {id:"client-gateway",from:"mobile_client",to:"gateway",kind:"http",label:"HTTPS",path:"M106 154V258",lx:118,ly:210},
     {id:"gateway-identity",from:"gateway",to:"identity",kind:"http",label:"/v1/auth/*",path:"M194 282H227V191H276",lx:200,ly:166},
     {id:"gateway-notification",from:"gateway",to:"notification",kind:"http",label:"/v1/notifications/*",path:"M194 313H720V210H748",lx:440,ly:301},

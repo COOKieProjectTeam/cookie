@@ -9,6 +9,7 @@ import jakarta.servlet.http.HttpServletRequest
 import org.springframework.http.CacheControl
 import org.springframework.http.ResponseEntity
 import org.springframework.stereotype.Controller
+import org.springframework.web.servlet.HandlerMapping
 import java.math.BigDecimal
 import java.net.URI
 import tools.jackson.databind.JsonNode
@@ -30,11 +31,17 @@ class ProfileController(private val service:UserService,private val tokens:Ident
         if(headers.size!=1 || !headers.single().startsWith("Bearer ",true)) throw UserFailure("INVALID_ACCESS_TOKEN",401)
         return tokens.verify(headers.single().substring(7))
     }
+    private fun commandKey(key: UUID): UUID {
+        val raw = request.getHeaders("Idempotency-Key").toList().singleOrNull()
+        ensure(key.toString().equals(raw, ignoreCase = true))
+        return key
+    }
+
     private fun <T> ok(value:T)=ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(value)
     override fun getProfile()=ok(service.profile(account()).dto())
     override fun updateProfile(idempotencyKey:UUID,profilePatch:ProfilePatch):ResponseEntity<ProfileDto> {
         val p=profilePatch
-        return ok(service.update(account(),idempotencyKey,ProfileChange(p.version,p.heightCm?.let(BigDecimal::valueOf),
+        return ok(service.update(account(),commandKey(idempotencyKey),ProfileChange(p.version,p.heightCm?.let(BigDecimal::valueOf),
             p.activityLevel?.value?.let(com.cookie.user.domain.ActivityLevel::valueOf),p.timezone,p.locale?.value,
             p.dietPreferences?.map { com.cookie.user.domain.DietType.valueOf(it.value) }?.sortedBy { it.name }?.toSet(),
             p.allergies?.map { com.cookie.user.domain.Allergen.valueOf(it.value) }?.sortedBy { it.name }?.toSet())).dto())
@@ -50,23 +57,27 @@ class ProfileController(private val service:UserService,private val tokens:Ident
         accept(idempotencyKey, goalAcceptance, "RECALC")
 
     private fun accept(key: UUID, request: GoalAcceptance, purpose: String): ResponseEntity<GoalAttempt> {
-        val value = attempts.accept(account(), key, purpose, request.receipt, mapper.valueToTree<JsonNode>(request.input))
+        val value = attempts.accept(account(), commandKey(key), purpose, request.receipt, mapper.valueToTree<JsonNode>(request.input))
         val response = mapper.treeToValue(value, GoalAttempt::class.java)
         return ResponseEntity.accepted().location(URI.create(response.statusUrl)).cacheControl(CacheControl.noStore()).body(response)
     }
 
-    override fun getGoalAttempt(onboardingId: UUID): ResponseEntity<GoalAttempt> =
-        ok(mapper.treeToValue(attempts.read(account(), onboardingId), GoalAttempt::class.java))
+    override fun getGoalAttempt(onboardingId: UUID): ResponseEntity<GoalAttempt> {
+        val user = account()
+        val path = request.getAttribute(HandlerMapping.URI_TEMPLATE_VARIABLES_ATTRIBUTE) as? Map<*, *>
+        ensure(onboardingId.toString().equals(path?.get("onboardingId") as? String, ignoreCase = true))
+        return ok(mapper.treeToValue(attempts.read(user, onboardingId), GoalAttempt::class.java))
+    }
 
     override fun getHydrationGoal()=ok(service.hydration(account()).dto())
-    override fun setHydrationGoal(idempotencyKey:UUID,hydrationGoalInput:HydrationGoalInput)=ok(service.setHydration(account(),idempotencyKey,hydrationGoalInput.targetMl).dto())
+    override fun setHydrationGoal(idempotencyKey:UUID,hydrationGoalInput:HydrationGoalInput)=ok(service.setHydration(account(),commandKey(idempotencyKey),hydrationGoalInput.targetMl).dto())
     override fun getDailyGoalOverride(date:LocalDate)=ok(service.override(account(),date).dto())
     override fun setDailyGoalOverride(date:LocalDate,idempotencyKey:UUID,dailyGoalOverrideInput:DailyGoalOverrideInput):ResponseEntity<DailyGoalOverride> {
         val p=dailyGoalOverrideInput
-        return ok(service.setOverride(account(),idempotencyKey,date,OverrideCommand(OverrideType.valueOf(p.type.value),unlimitedCalories=p.unlimitedCalories)).dto())
+        return ok(service.setOverride(account(),commandKey(idempotencyKey),date,OverrideCommand(OverrideType.valueOf(p.type.value),unlimitedCalories=p.unlimitedCalories)).dto())
     }
     override fun deleteDailyGoalOverride(date:LocalDate,idempotencyKey:UUID):ResponseEntity<Unit> {
-        service.deleteOverride(account(),idempotencyKey,date);return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build()
+        service.deleteOverride(account(),commandKey(idempotencyKey),date);return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build()
     }
 }
 fun com.cookie.user.domain.Profile.dto()=ProfileDto(sex?.name?.let(com.cookie.user.generated.model.Sex::forValue),birthDate,heightCm?.toDouble(),

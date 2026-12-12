@@ -8,6 +8,8 @@ import org.springframework.http.ResponseEntity
 import org.springframework.http.converter.HttpMessageNotReadableException
 import org.springframework.transaction.TransactionException
 import org.springframework.web.ErrorResponse
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException
+import org.springframework.web.bind.MissingRequestHeaderException
 import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.RestControllerAdvice
 
@@ -15,7 +17,8 @@ import org.springframework.web.bind.annotation.RestControllerAdvice
 class ApiErrors {
     @ExceptionHandler(UserFailure::class)
     fun domain(e:UserFailure):ResponseEntity<UserError> = response(e.status,e.code)
-    @ExceptionHandler(HttpMessageNotReadableException::class,IllegalArgumentException::class)
+    @ExceptionHandler(HttpMessageNotReadableException::class, IllegalArgumentException::class,
+        MethodArgumentTypeMismatchException::class, MissingRequestHeaderException::class)
     fun invalid()=response(400,"INVALID_REQUEST")
     @ExceptionHandler(DataAccessException::class,TransactionException::class)
     fun unavailable()=response(503,"SERVICE_UNAVAILABLE")

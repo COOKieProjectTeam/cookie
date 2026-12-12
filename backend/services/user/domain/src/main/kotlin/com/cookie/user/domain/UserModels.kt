@@ -25,6 +25,11 @@ data class ProfileChange(
     val timezone: String? = null, val locale: String? = null,
     val dietPreferences: Set<DietType>? = null, val allergies: Set<Allergen>? = null,
 ) {
+    companion object {
+        fun validHeight(value: BigDecimal) = value >= BigDecimal("30") && value <= BigDecimal("300") &&
+            value.stripTrailingZeros().scale() <= 2
+    }
+
     fun validate() {
         ensure(version > 0)
         dietPreferences?.let {
@@ -32,7 +37,7 @@ data class ProfileChange(
                 throw UserFailure("CONFLICTING_MACRO_PROFILES",400)
             }
         }
-        heightCm?.let { ensure(it >= BigDecimal("30") && it <= BigDecimal("300") && it.stripTrailingZeros().scale() <= 2) }
+        heightCm?.let { ensure(validHeight(it)) }
         timezone?.let { ensure(it in ZoneId.getAvailableZoneIds()) }
         locale?.let { ensure(it in setOf("ru", "en")) }
         ensure(heightCm != null || activityLevel != null || timezone != null || locale != null || dietPreferences != null || allergies != null)
