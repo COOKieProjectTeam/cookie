@@ -26,6 +26,11 @@ APNs bindings until the client re-registers. Local email uses Mailpit.
 V007 enforces one active FCM-token owner across platforms. V008 grants runtime
 only named application tables, append-only account tombstones and age-bounded
 quarantine retention; privileged replay uses a separate database role.
+V009 indexes the attempt history by delivery and push jobs by occurrence.
+Lease recovery commits independently of the 30-day history cleanup. A timed-out
+account or token lock defers the push for one second before any provider call.
+An FCM sender mismatch fails only the affected job. General authentication
+failures still pause the channel.
 Production runtime and replay never receive the migrator password. A one-shot
 `--cookie.notification.mode=migrate` process applies Flyway using only migration
 credentials, after old workers stop and before the new runtime starts. It loads

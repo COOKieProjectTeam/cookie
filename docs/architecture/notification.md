@@ -70,6 +70,9 @@ The settings transaction also recalculates queued daily job expiry at midnight
 in the new zone. Naturally expired, entirely unsent daily jobs may resume only
 while their occurrence date is current; submitted/accepted work is never reopened.
 Workers read the current expiry under the account lock before submission/retry.
+Changing quiet hours or timezone makes pending pushes deferred for `QUIET_HOURS`
+due for revalidation. A daily job reopened after natural expiry uses the last
+attempt to identify this deferral. Other retry deadlines and active leases stay intact.
 Delivery rechecks current preferences, quiet hours, token ownership/revision,
 deletion and relevant projections. Invalidated diary data cancels pending pushes.
 Fully unsent cancelled daily occurrences can resume when a correction makes them
@@ -126,8 +129,17 @@ credentials cannot fetch arbitrary messages from the shared stream.
 
 Redis `cookie:notification:reminder_deadlines` stores opaque deadline identifiers
 and versions. Startup/reconnect and bounded periodic reconciliation rebuild it.
-A PostgreSQL overdue sweep remains active regardless of Redis health. Workers
-recheck authoritative deadlines and occurrence uniqueness before issuing work.
+A PostgreSQL overdue sweep reads up to 100 deadlines every 30 seconds in addition
+to the 100 Redis hints per tick. When both batches contain an account, its
+PostgreSQL generation takes precedence. Workers recheck authoritative deadlines
+and occurrence uniqueness before issuing work.
+
+Push delivery waits up to two seconds for each account and token lock. A timeout
+acquiring either lock rolls back the transaction before submission. The worker
+then releases its claim and schedules a one-second retry (`PUSH_LOCK_BUSY`) using
+the current lease token. This deferral does not count as a provider failure.
+Recovery of expired leases commits before the separate history cleanup transaction.
+A failed cleanup cannot undo an SMTP transition to `UNKNOWN` or strand a reclaimed job.
 
 SMTP uses mandatory production STARTTLS, certificate/hostname checks, one recipient
 and a stable Message-ID. Only proven pre-submission failures/negative transient
@@ -136,8 +148,10 @@ it. FCM is the sole bounded push adapter for Android and iOS. Its platform-speci
 payload preserves Android TTL/tag and Apple expiration/collapse ID. FCM honors
 `Retry-After` as seconds or an HTTP date, with a one-minute minimum for throttling,
 a ten-second minimum for server errors and a one-day maximum.
-FCM authentication failures pause both platforms. Apple credential failures pause
-only iOS, keeping Android delivery available; neither disables the device.
+An HTTP 403 with a typed `SENDER_ID_MISMATCH` fails only that job and leaves the
+registration enabled. General FCM authentication failures pause both platforms.
+Apple credential failures pause only iOS, keeping Android delivery available.
+Neither authentication failure disables the device.
 `UNREGISTERED` disables only the submitted token revision.
 Only retryable provider failures consume the persistent ten-failure budget and
 advance exponential backoff. Queue claims, unavailable channels, authentication or

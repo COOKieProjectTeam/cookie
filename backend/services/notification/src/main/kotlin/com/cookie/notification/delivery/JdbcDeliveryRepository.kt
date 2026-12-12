@@ -3,6 +3,7 @@ package com.cookie.notification.delivery
 import com.cookie.notification.application.ports.DeliveryQueue
 import com.cookie.notification.domain.ReminderPolicy
 import com.cookie.notification.persistence.JdbcNotificationRepository
+import org.springframework.dao.DataAccessException
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.stereotype.Repository
 import org.springframework.transaction.support.TransactionTemplate
@@ -10,6 +11,7 @@ import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.TransactionDefinition
 import org.springframework.transaction.support.TransactionSynchronizationManager
 import java.sql.ResultSet
+import java.sql.SQLException
 import java.sql.Timestamp
 import java.time.Duration
 import java.time.Instant
@@ -25,7 +27,7 @@ class JdbcDeliveryRepository(
 ) :
     DeliveryQueue, DeliveryRepository {
     private val transactions = TransactionTemplate(transactionManager).apply { timeout = 5 }
-    private val submissionTransaction = TransactionTemplate(transactionManager).apply {
+    private val independentTransaction = TransactionTemplate(transactionManager).apply {
         timeout = 5
         propagationBehavior = TransactionDefinition.PROPAGATION_REQUIRES_NEW
     }
@@ -65,7 +67,7 @@ class JdbcDeliveryRepository(
         }
     }
 
-    override fun beginSmtpSubmission(job: DeliveryJob): Boolean = submissionTransaction.execute {
+    override fun beginSmtpSubmission(job: DeliveryJob): Boolean = independentTransaction.execute {
         jdbc.update("""UPDATE delivery_jobs
         SET status='SMTP_SUBMITTING' WHERE id=? AND lease_token=? AND status='CLAIMED'
         AND lease_until>clock_timestamp() AND expires_at>clock_timestamp() AND channel='EMAIL'""",
@@ -83,22 +85,38 @@ class JdbcDeliveryRepository(
      * transaction. At most eight workers hold connections; the default pool leaves four for API,
      * consumer and heartbeat work. A rollback retains existing at-least-once push retry semantics.
      */
-    override fun withPushSubmission(job: DeliveryJob, submit: (PushTarget) -> Unit): Boolean =
+    override fun withPushSubmission(job: DeliveryJob, submit: (PushTarget) -> Unit): Boolean = try {
         pushSubmissionTransaction.execute {
             require(job.channel == "PUSH")
             jdbc.execute("SET LOCAL lock_timeout = '2s'")
             jdbc.execute("SET LOCAL statement_timeout = '5s'")
-            jdbc.queryForObject("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", Any::class.java,
-                "notification:user:${requireNotNull(job.userId)}")
+            lockPushOwner("notification:user:${requireNotNull(job.userId)}")
             val initial = currentPushTarget(job) ?: return@execute false
-            jdbc.queryForObject("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", Any::class.java,
-                "notification:token:FCM:${initial.token}")
+            lockPushOwner("notification:token:FCM:${initial.token}")
             // A transfer can finish while this transaction waits for the token lock.
             val current = currentPushTarget(job) ?: return@execute false
             check(current.platform == initial.platform && current.token == initial.token)
             submit(current)
             true
         } == true
+    } catch (_: PushLockBusy) {
+        // The aborted transaction has rolled back before any provider I/O. Only the
+        // current lease can reschedule this attempt, without spending provider budget.
+        retry(job, "PUSH_LOCK_BUSY", Duration.ofSeconds(1))
+        true
+    }
+
+    private class PushLockBusy(cause: DataAccessException) : RuntimeException(cause)
+
+    private fun lockPushOwner(key: String) {
+        try {
+            jdbc.queryForObject("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", Any::class.java, key)
+        } catch (failure: DataAccessException) {
+            // Only lock_not_available during these pre-submission locks is safe to defer.
+            if ((failure.mostSpecificCause as? SQLException)?.sqlState == "55P03") throw PushLockBusy(failure)
+            throw failure
+        }
+    }
 
     override fun markPushSubmission(job: DeliveryJob) {
         check(TransactionSynchronizationManager.isActualTransactionActive()) { "Push submission requires its ownership fence" }
@@ -186,7 +204,7 @@ class JdbcDeliveryRepository(
     }
 
     override fun maintain() {
-        transactions.executeWithoutResult {
+        independentTransaction.executeWithoutResult {
             jdbc.update("""WITH expired AS MATERIALIZED (
                 SELECT id,lease_token,status FROM delivery_jobs WHERE status IN ('CLAIMED','SMTP_SUBMITTING')
                   AND lease_until<=clock_timestamp() ORDER BY lease_until LIMIT 500 FOR UPDATE SKIP LOCKED
@@ -204,8 +222,12 @@ class JdbcDeliveryRepository(
                 WHERE status='PENDING' AND expires_at<=clock_timestamp()
                 AND id IN (SELECT id FROM delivery_jobs WHERE status='PENDING'
                   AND expires_at<=clock_timestamp() ORDER BY expires_at LIMIT 500 FOR UPDATE SKIP LOCKED)""")
+        }
+        // A slow or failed cascade must not roll back recovered leases or terminal SMTP outcomes.
+        independentTransaction.executeWithoutResult {
             jdbc.update("""DELETE FROM delivery_jobs WHERE id IN (SELECT id FROM delivery_jobs
-                WHERE finished_at<clock_timestamp()-interval '30 days' ORDER BY finished_at LIMIT 500)""")
+                WHERE finished_at<clock_timestamp()-interval '30 days'
+                ORDER BY finished_at LIMIT 500 FOR UPDATE SKIP LOCKED)""")
         }
     }
 

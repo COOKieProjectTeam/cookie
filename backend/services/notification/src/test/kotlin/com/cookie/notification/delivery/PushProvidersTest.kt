@@ -74,7 +74,8 @@ class PushProvidersTest {
         assertThat(send(404, fcmError("UNREGISTERED"))).isEqualTo(ProviderResult.Failed("FCM_UNREGISTERED", true))
         assertThat(send(401, fcmError("THIRD_PARTY_AUTH_ERROR"))).isEqualTo(ProviderResult.Unavailable("FCM_THIRD_PARTY_AUTH"))
         assertThat(send(401, "{} ")).isEqualTo(ProviderResult.Unavailable("FCM_AUTH"))
-        assertThat(send(403, fcmError("SENDER_ID_MISMATCH"))).isEqualTo(ProviderResult.Unavailable("FCM_AUTH"))
+        assertThat(send(403, "{}")).isEqualTo(ProviderResult.Unavailable("FCM_AUTH"))
+        assertThat(send(403, fcmError("SENDER_ID_MISMATCH"))).isEqualTo(ProviderResult.Failed("FCM_SENDER_ID_MISMATCH"))
     }
 
     @ParameterizedTest(name = "FCM {0}, Retry-After {1}: wait {2} seconds on both platforms")

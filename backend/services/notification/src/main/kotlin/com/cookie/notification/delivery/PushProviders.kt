@@ -84,6 +84,8 @@ class FcmPushSender(
                 response.statusCode() == 200 -> ProviderResult.Accepted(json?.path("name")?.takeIf { it.isString }?.stringValue())
                 "THIRD_PARTY_AUTH_ERROR" in fcmErrors -> ProviderResult.Unavailable("FCM_THIRD_PARTY_AUTH")
                 "UNREGISTERED" in fcmErrors -> ProviderResult.Failed("FCM_UNREGISTERED", true)
+                response.statusCode() == 403 && "SENDER_ID_MISMATCH" in fcmErrors ->
+                    ProviderResult.Failed("FCM_SENDER_ID_MISMATCH")
                 response.statusCode() == 401 || response.statusCode() == 403 -> ProviderResult.Unavailable("FCM_AUTH")
                 response.statusCode() == 429 -> ProviderResult.Retry("FCM_RATE_LIMIT",
                     retryAfter(response.headers().firstValue("Retry-After").orElse(null), clock.instant()))

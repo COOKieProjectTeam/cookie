@@ -2,12 +2,14 @@ package com.cookie.notification.delivery
 
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.flywaydb.core.Flyway
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
+import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.datasource.DataSourceTransactionManager
 import org.springframework.jdbc.datasource.DriverManagerDataSource
@@ -56,6 +58,48 @@ class JdbcDeliveryIntegrationTest {
         } finally {
             meters.close()
         }
+    }
+
+    @Test fun `a failed retention cascade cannot roll back recovery of expired leases`() {
+        fun claimEmail(): DeliveryJob {
+            val now = Instant.now()
+            repository.enqueueEmail(UUID.randomUUID(), UUID.randomUUID(), "ciphertext", now.plusSeconds(600), now)
+            return repository.claim(1).single()
+        }
+
+        val old = claimEmail()
+        repository.finish(old, "FAILED", "PERMANENT_FAILURE")
+        jdbc.update("UPDATE delivery_jobs SET finished_at=now()-interval '31 days' WHERE id=?", old.id)
+        val submitting = claimEmail()
+        assertThat(repository.beginSmtpSubmission(submitting)).isTrue()
+        val preparing = claimEmail()
+        jdbc.update("UPDATE delivery_jobs SET lease_until=now()-interval '1 second' WHERE lease_token IS NOT NULL")
+
+        // Make the cascade fail deterministically, without relying on row counts or query timings.
+        jdbc.execute("CREATE TABLE protected_attempt (id uuid PRIMARY KEY REFERENCES delivery_attempts(id))")
+        try {
+            jdbc.update("INSERT INTO protected_attempt VALUES (?)", old.leaseToken)
+            assertThatThrownBy { repository.maintain() }.isInstanceOf(DataIntegrityViolationException::class.java)
+            assertThat(jdbc.queryForObject("SELECT status FROM delivery_jobs WHERE id=?", String::class.java, submitting.id))
+                .isEqualTo("UNKNOWN")
+            assertThat(jdbc.queryForObject("SELECT encrypted_payload FROM delivery_jobs WHERE id=?", String::class.java, submitting.id))
+                .isNull()
+            assertThat(jdbc.queryForObject("SELECT outcome FROM delivery_attempts WHERE id=?", String::class.java, submitting.leaseToken))
+                .isEqualTo("UNKNOWN")
+            assertThat(repository.claim(2).single().id).isEqualTo(preparing.id)
+        } finally {
+            jdbc.execute("DROP TABLE protected_attempt")
+        }
+        repository.maintain()
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM delivery_attempts WHERE delivery_id=?", Int::class.java, old.id)).isZero()
+    }
+
+    @Test fun `delivery history and occurrence lookups have indexes on their join keys`() {
+        fun indexedKeys(table: String) = jdbc.queryForList(
+            """SELECT pg_get_indexdef(indexrelid, 1, true) FROM pg_index
+                WHERE indrelid=?::regclass AND indisvalid""", String::class.java, table)
+        assertThat(indexedKeys("delivery_attempts")).contains("delivery_id")
+        assertThat(indexedKeys("delivery_jobs")).contains("occurrence_id")
     }
 
     @Test fun `preparation lease may be reclaimed but stale worker cannot submit or complete`() {

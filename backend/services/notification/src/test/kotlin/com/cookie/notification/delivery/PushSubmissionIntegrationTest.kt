@@ -195,6 +195,44 @@ class PushSubmissionIntegrationTest {
             Timestamp::class.java, job.occurrenceId)).isNotNull()
     }
 
+    @Test fun `slow first device defers a competing claim without losing it or spending provider budget`() {
+        val user = UUID.randomUUID()
+        val first = createJob(user, "first-token")
+        val device = notifications.registerDevice(user, RegisterDevice(DevicePlatform.IOS, "second", "second-token")).device
+        deliveries.enqueuePush(requireNotNull(first.occurrenceId), user, device.id, "FOOD", "ru", first.expiresAt)
+        val second = deliveries.claim(1).single()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val slow = worker(eligibility) {
+            entered.countDown()
+            check(release.await(10, TimeUnit.SECONDS))
+        }
+        val other = worker(eligibility)
+        val sending = executor.submit { slow.process(first) }
+        try {
+            check(entered.await(5, TimeUnit.SECONDS))
+            other.process(second)
+            assertThat(requests.get()).isEqualTo(1)
+            assertThat(status(second)).isEqualTo("PENDING")
+            assertThat(jdbc.queryForObject("""SELECT lease_token IS NULL AND lease_until IS NULL
+                AND provider_failure_count=0 AND last_code='PUSH_LOCK_BUSY'
+                AND next_attempt_at <= clock_timestamp()+interval '2 seconds'
+                FROM delivery_jobs WHERE id=?""", Boolean::class.java, second.id)).isTrue()
+            assertThat(jdbc.queryForObject("SELECT outcome FROM delivery_attempts WHERE id=?",
+                String::class.java, second.leaseToken)).isEqualTo("RETRY")
+        } finally { release.countDown() }
+        sending.get(5, TimeUnit.SECONDS)
+        assertThat(status(first)).isEqualTo("ACCEPTED")
+        jdbc.update("UPDATE delivery_jobs SET next_attempt_at=clock_timestamp() WHERE id=?", second.id)
+        val reclaimed = deliveries.claim(1).single()
+        assertThat(reclaimed.leaseToken).isNotEqualTo(second.leaseToken)
+        other.process(second)
+        assertThat(status(reclaimed)).isEqualTo("CLAIMED")
+        other.process(reclaimed)
+        assertThat(status(second)).isEqualTo("ACCEPTED")
+        assertThat(requests.get()).isEqualTo(2)
+    }
+
     @Test fun `stale claimed worker cannot dispatch after lease recovery`() {
         val job = createJob(UUID.randomUUID(), "lease-token")
         jdbc.update("UPDATE delivery_jobs SET lease_until=clock_timestamp()-interval '1 second' WHERE id=?", job.id)

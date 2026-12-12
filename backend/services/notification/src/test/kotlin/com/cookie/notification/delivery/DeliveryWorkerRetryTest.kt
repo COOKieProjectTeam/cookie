@@ -136,6 +136,31 @@ class DeliveryWorkerRetryTest {
         assertThat(requests.get()).isEqualTo(1)
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = ["IOS", "ANDROID"])
+    fun `sender mismatch fails only that job and another account sends immediately`(healthyPlatform: String) {
+        val worker = worker()
+        repository.target = target("IOS")
+        responseStatus.set(403)
+        responseBody.set("""{"error":{"details":[{"@type":"type.googleapis.com/google.firebase.fcm.v1.FcmError","errorCode":"SENDER_ID_MISMATCH"}]}}""")
+        worker.process(repository.claim(1).single())
+        assertThat(repository.status).isEqualTo("FAILED")
+        assertThat(repository.code).isEqualTo("FCM_SENDER_ID_MISMATCH")
+        assertThat(repository.invalidations).isZero()
+        assertThat(repository.providerFailures).isZero()
+        assertThat(repository.claim(1)).isEmpty()
+
+        val device = UUID.randomUUID()
+        val healthy = DeliveryJob(UUID.randomUUID(), "PUSH", UUID.randomUUID(), device, null, "FOOD",
+            "ru", null, repository.expiresAt, UUID.randomUUID(), 1, UUID.randomUUID())
+        repository.target = PushTarget(device, healthyPlatform, "another-account-token", clock.instant())
+        responseStatus.set(200)
+        responseBody.set("""{"name":"test-message"}""")
+        worker.process(healthy)
+        assertThat(repository.status).isEqualTo("ACCEPTED")
+        assertThat(requests.get()).isEqualTo(2)
+    }
+
     @Test fun `Apple credential errors pause iOS while Android still sends without waiting`() {
         val worker = worker()
         repository.target = target("IOS")

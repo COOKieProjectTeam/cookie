@@ -98,7 +98,7 @@
       "description": "deviceId — непустой ≤255; token — непрозрачный регистрозависимый FCM registration token ≤4096 без control chars для IOS и ANDROID. Trigger хранит digest32 bytes для bounded unique index; перенос проверяет также полный token. Повторная регистрация обновляет revision и отключает прежнего владельца. V006 отключает старые IOS APNs-привязки до регистрации FCM-токена.",
       "source": {
         "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/persistence/JdbcNotificationRepository.kt",
-        "line": 74
+        "line": 86
       }
     },
     {
@@ -168,7 +168,7 @@
       "description": "dirty() увеличивает generation и ставит due_at=min(old,new). Redis вызывается только после commit; ошибка индекса не превращает успешную мутацию в HTTP 500.",
       "source": {
         "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/persistence/JdbcNotificationRepository.kt",
-        "line": 105
+        "line": 117
       }
     },
     {
@@ -194,8 +194,8 @@
     {
       "id": "notification-scheduler-poll",
       "label": "Планировщик",
-      "value": "tick 1000 ms; batch ≤100",
-      "description": "cookie.notification.poll-millis переопределяет tick; COOKIE_NOTIFICATION_SCHEDULER_ENABLED отключает scheduler. PostgreSQL overdue sweep каждые 30 s действует даже при исправном Redis.",
+      "value": "Каждую секунду до 100 из Redis, каждые 30 с ещё до 100 из PostgreSQL",
+      "description": "Параметр cookie.notification.poll-millis задаёт интервал опроса. COOKIE_NOTIFICATION_SCHEDULER_ENABLED управляет запуском планировщика. При совпадении аккаунта в двух выборках планировщик берёт версию из PostgreSQL.",
       "source": {
         "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/scheduler/ReminderScheduler.kt",
         "line": 36
@@ -218,7 +218,7 @@
       "description": "В одной PostgreSQL transaction сохраняются occurrence, задания на активные устройства, время резервирования воды и следующий deadline. Unique(user_id,kind,cycle_key) предотвращает дубли; полностью неотправленный FOOD и отменённые дневные reminders текущей даты можно возобновить с прежними ID; submission evidence запрещает повтор. Providers вызываются отдельно от scheduler/ingestion transaction.",
       "source": {
         "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/scheduler/ReminderScheduler.kt",
-        "line": 49
+        "line": 56
       }
     },
     {
@@ -408,7 +408,7 @@
       "description": "Каждый claim получает новый lease_token и увеличивает attempt_count; heartbeat/finish/retry fenced по token и живой lease. beginSmtpSubmission фиксируется отдельной REQUIRES_NEW transaction; её timeout 5 s.",
       "source": {
         "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/delivery/JdbcDeliveryRepository.kt",
-        "line": 57
+        "line": 59
       }
     },
     {
@@ -445,10 +445,10 @@
       "id": "notification-expired-lease",
       "label": "Истёкшая lease",
       "value": "CLAIMED → PENDING; SMTP_SUBMITTING → UNKNOWN",
-      "description": "Maintenance обрабатывает до500 leases, затем до500 просроченных PENDING и до500 старых terminal jobs. UNKNOWN никогда автоматически не сбрасывается; ciphertext удаляется.",
+      "description": "Сервис восстанавливает до 500 заданий с истёкшей арендой и помечает до 500 просроченных заданий PENDING. Для SMTP_SUBMITTING он сохраняет UNKNOWN и удаляет шифротекст. После фиксации результата отдельная транзакция удаляет до 500 старых завершённых заданий.",
       "source": {
         "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/delivery/JdbcDeliveryRepository.kt",
-        "line": 188
+        "line": 206
       }
     },
     {
@@ -475,7 +475,7 @@
       "id": "notification-fcm",
       "label": "FCM",
       "value": "send ≤15 s; OAuth ≤10 s; refresh lock ≤5 s",
-      "description": "IOS и ANDROID; единый FCM HTTP v1. Android: normal priority, notification tag=occurrenceId, TTL=min(remaining lifetime,3600 s). iOS: apns headers; alert формируется Firebase из notification. 401/403 приостанавливают FCM; THIRD_PARTY_AUTH_ERROR приостанавливает только IOS без отключения устройства; UNREGISTERED отключает только submitted revision. 429 Retry-After≥60 s;5xx≥10 s, верхняя граница24 h.",
+      "description": "Обе платформы используют FCM HTTP v1. Android получает NORMAL, тег по occurrenceId и TTL до 3600 с. iOS получает заголовки APNs. Код SENDER_ID_MISMATCH при 403 завершает только текущее задание. Общая ошибка авторизации приостанавливает обе платформы, THIRD_PARTY_AUTH_ERROR затрагивает iOS, а UNREGISTERED отключает отправленную версию токена. При 429 повтор возможен через минуту, при 5xx через 10 с или позже с учётом Retry-After до 24 ч.",
       "source": {
         "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/delivery/PushProviders.kt",
         "line": 41
@@ -535,7 +535,7 @@
       "id": "notification-retention",
       "label": "Retention",
       "value": "inbox/quarantine/non-FOOD occurrences:30 days",
-      "description": "Очистка каждую60 s, до500 строк каждой таблицы; cookie.notification.retention-poll-millis меняет период. FOOD cycle evidence и account tombstones не истекают автоматически. Terminal delivery jobs удаляются спустя30 days.",
+      "description": "Раз в минуту удаляется до 500 записей из каждой таблицы истории событий, карантина и датированных напоминаний. История циклов FOOD и отметки об удалении аккаунтов не истекают автоматически. Раз в 30 с отдельная транзакция очищает до 500 завершённых заданий старше 30 дней.",
       "source": {
         "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/messaging/NotificationRetention.kt",
         "line": 8
@@ -595,10 +595,10 @@
       "id": "notification-push-submission-fence",
       "label": "Граница отправки push",
       "value": "user + token locks; transaction ≤45 s",
-      "description": "Отдельная transaction удерживает общие с регистрацией/удалением advisory locks до provider outcome. После token lock владелец и lease перечитываются; eligibility присоединяется к этой transaction. Lock timeout2 s, statement timeout5 s. Provider вызов никогда не входит в ingestion transaction. Push сохраняет at-least-once semantics при rollback.",
+      "description": "Транзакция удерживает блокировки аккаунта и токена до записи результата FCM. На каждую блокировку отводится 2 с, на SQL-запрос 5 с. При таймауте получения блокировки до вызова FCM транзакция откатывается. Исполнитель назначает повтор через 1 с с кодом PUSH_LOCK_BUSY без расхода лимита ошибок провайдера.",
       "source": {
         "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/delivery/JdbcDeliveryRepository.kt",
-        "line": 86
+        "line": 88
       }
     },
     {
@@ -692,7 +692,7 @@
           "detail": "Advisory lock account, запрет tombstone, lazy settings. IOS и ANDROID передают opaque case-sensitive FCM token; общий lock FCM/token отключает прежнего active owner и upsert(user_id,device_id) устанавливает новый token/revision. Trigger-maintained SHA-256 даёт bounded unique index; полная строка тоже проверяется при переносе.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/persistence/JdbcNotificationRepository.kt",
-            "line": 74
+            "line": 86
           }
         },
         {
@@ -701,7 +701,7 @@
           "detail": "due_at становится не позднее текущего времени, generation увеличивается; commit сохраняет device и deadline атомарно.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/persistence/JdbcNotificationRepository.kt",
-            "line": 105
+            "line": 117
           }
         },
         {
@@ -710,7 +710,7 @@
           "detail": "ZADD userId:generation только после commit; ошибка Redis переносится на PostgreSQL fallback/rebuild и не меняет успешный HTTP результат.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/persistence/JdbcNotificationRepository.kt",
-            "line": 109
+            "line": 122
           }
         },
         {
@@ -774,7 +774,7 @@
           "detail": "Advisory lock и deletion tombstone check; DELETE WHERE user_id=JWT sub AND device_id=path. 0 deleted rows →404; при успехе204. Redis deadline здесь не меняется.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/persistence/JdbcNotificationRepository.kt",
-            "line": 95
+            "line": 107
           }
         },
         {
@@ -926,7 +926,7 @@
         {
           "node": "notification_db",
           "label": "Поставить немедленный пересчёт",
-          "detail": "В той же transaction пересчитывается expiry daily jobs до полуночи новой timezone и dirty(deadline,generation). Естественно истёкшая unsent job возобновляется только для текущей даты; terminal submission evidence сохраняется.",
+          "detail": "Смена зоны пересчитывает срок до местной полуночи. Смена зоны или тихих часов возвращает отложенные по причине QUIET_HOURS задания на проверку. Для возобновлённого задания причина берётся из последней попытки. Задержки провайдера сохраняются.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/persistence/JdbcNotificationRepository.kt",
             "line": 47
@@ -938,7 +938,7 @@
           "detail": "ZSET ускоряет пересчёт; падение Redis компенсируется PG sweep30 s и bounded rebuild60 s.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/persistence/JdbcNotificationRepository.kt",
-            "line": 109
+            "line": 122
           }
         },
         {
@@ -1018,7 +1018,7 @@
           "detail": "SKIP LOCKED: PENDING→CLAIMED, lease120 s, новый fencing token и delivery_attempt; heartbeat15 s.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/delivery/JdbcDeliveryRepository.kt",
-            "line": 57
+            "line": 59
           }
         },
         {
@@ -1063,7 +1063,7 @@
           "detail": "Terminal finish очищает ciphertext. Expired SMTP_SUBMITTING lease также UNKNOWN; automatic retry и operator replay его не сбрасывают.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/delivery/JdbcDeliveryRepository.kt",
-            "line": 188
+            "line": 206
           }
         }
       ]
@@ -1155,21 +1155,21 @@
       "description": "PostgreSQL — источник истины; Redis — ускоряющий индекс. Планировщик использует чистый ReminderPlanner, а worker повторно проверяет те же правила перед provider.",
       "steps": [
         {
-          "node": "redis",
-          "label": "Извлечь due hints",
-          "detail": "Tick1000 ms выбирает до100 ZSET userId:generation с score≤now и удаляет выбранные hints. Redis failure возвращает пустую выборку и счётчик ошибки.",
+          "node": "notification_db",
+          "label": "Независимый overdue sweep",
+          "detail": "Раз в 30 с планировщик выбирает до 100 просроченных записей PostgreSQL. Полная выборка Redis их не вытесняет.",
           "source": {
-            "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/scheduler/RedisDeadlineIndex.kt",
-            "line": 27
+            "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/scheduler/ReminderScheduler.kt",
+            "line": 41
           }
         },
         {
-          "node": "notification_db",
-          "label": "Независимый overdue sweep",
-          "detail": "Каждые30 s выбираются до100 due deadlines. Невзятые/stale hints не являются потерей authoritative schedule.",
+          "node": "redis",
+          "label": "Извлечь due hints",
+          "detail": "Планировщик извлекает до 100 записей из Redis и объединяет их с выборкой PostgreSQL по аккаунту. При совпадении приоритет у версии из БД. При сбое Redis остаётся выборка из PostgreSQL.",
           "source": {
-            "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/scheduler/ReminderScheduler.kt",
-            "line": 40
+            "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/scheduler/RedisDeadlineIndex.kt",
+            "line": 27
           }
         },
         {
@@ -1178,7 +1178,7 @@
           "detail": "pg_try_advisory_xact_lock; проверить timezone/tombstone, due_at≤now и expected generation. Другая реплика не выпускает occurrence одновременно.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/scheduler/ReminderScheduler.kt",
-            "line": 49
+            "line": 56
           }
         },
         {
@@ -1196,7 +1196,7 @@
           "detail": "В одной transaction unique(user,kind,cycle), enqueue на каждое enabled устройство, last_water_reminder_at и следующий deadline/generation. Без устройств cycle не потребляется; повторная проверка≤60 s.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/scheduler/ReminderScheduler.kt",
-            "line": 60
+            "line": 71
           }
         },
         {
@@ -1205,7 +1205,7 @@
           "detail": "PostgreSQL commit предшествует обновлению ZSET; периодический/reconnect rebuild восстановит индекс при потерянной записи.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/scheduler/ReminderScheduler.kt",
-            "line": 86
+            "line": 96
           }
         },
         {
@@ -1214,22 +1214,22 @@
           "detail": "До8 worker slots; lease120 s, heartbeat15 s; jobs остаются durable при падении процесса.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/delivery/JdbcDeliveryRepository.kt",
-            "line": 57
+            "line": 59
           }
         },
         {
           "node": "notification",
           "label": "Final eligibility и quiet recheck",
-          "detail": "Отдельная push transaction≤45 s удерживает user/token locks до outcome; transfer/deletion сериализованы с отправкой. После lock перечитываются owner/revision/lease, projections и настройки. Quiet и интервал воды переносят отправку.",
+          "detail": "На транзакцию отправки отводится до 45 с. После блокировки аккаунта и токена сервис проверяет владельца, срок аренды, данные дневника и настройки. Таймаут блокировки до отправки приводит к повтору через 1 с. Тихие часы и интервал воды откладывают отправку.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/delivery/JdbcDeliveryRepository.kt",
-            "line": 86
+            "line": 88
           }
         },
         {
           "node": "fcm",
           "label": "Android и iOS: FCM bounded request",
-          "detail": "Refresh lock≤5 s, OAuth≤10 s, send≤15 s; generic text + deliveryId. Android: tag=occurrenceId, TTL≤1 h. iOS: expiration/collapse headers и alert из общего notification. Retry-After и UNREGISTERED учитываются; Apple credentials error приостанавливает только IOS и не отключает устройство.",
+          "detail": "На блокировку обновления ключа отводится до 5 с, на OAuth до 10 с, на отправку до 15 с. Android получает TTL до часа и тег, iOS получает заголовки APNs. Ответ 403 SENDER_ID_MISMATCH завершает одно задание без остановки канала. Ошибка учётных данных Apple приостанавливает iOS.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/delivery/PushProviders.kt",
             "line": 41
@@ -1356,7 +1356,7 @@
           "detail": "Handler записывает dedup и игнорирует mutation для tombstoned account; repository transactions отвечают ACCOUNT_DELETED403. Tombstone не истекает.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/persistence/JdbcNotificationRepository.kt",
-            "line": 119
+            "line": 131
           }
         },
         {
@@ -1365,7 +1365,7 @@
           "detail": "Оставшийся Redis member не создаёт state: scheduler перечитывает PostgreSQL, видит отсутствующие settings/deleted account и не выпускает reminder.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/scheduler/ReminderScheduler.kt",
-            "line": 49
+            "line": 56
           }
         },
         {

@@ -41,7 +41,7 @@ interface DeliveryRepository {
     fun beginSmtpSubmission(job: DeliveryJob): Boolean
     fun heartbeat(job: DeliveryJob): Boolean
     fun currentPushTarget(job: DeliveryJob): PushTarget?
-    /** Serializes target validation and submission with account/token mutations. */
+    /** True for a handled or deferred claim. False means the target is no longer eligible. */
     fun withPushSubmission(job: DeliveryJob, submit: (PushTarget) -> Unit): Boolean
     fun markPushSubmission(job: DeliveryJob)
     fun invalidateDevice(target: PushTarget)
