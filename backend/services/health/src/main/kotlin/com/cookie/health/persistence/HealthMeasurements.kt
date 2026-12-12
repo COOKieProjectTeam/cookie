@@ -2,6 +2,8 @@ package com.cookie.health.persistence
 
 import com.cookie.health.HealthFailure
 import com.cookie.health.domain.AssessmentPolicy
+import com.cookie.platform.web.RequestIdFilter
+import org.slf4j.MDC
 import org.springframework.jdbc.core.RowMapper
 import org.springframework.stereotype.Component
 import tools.jackson.databind.JsonNode
@@ -135,6 +137,7 @@ class HealthMeasurements(val db: HealthDatabase, val mapper: ObjectMapper, priva
     }
 
     private fun manual(user: UUID, id: UUID, version: Long): Weight {
+        if (version < 1) invalid("If-Match")
         val weight = jdbc.query("SELECT * FROM weight_measurements WHERE user_id=? AND id=? AND NOT deleted", weightRow, user, id)
             .singleOrNull() ?: missing()
         if (weight.source != "MANUAL") conflict("IMPORT_OWNED")
@@ -150,14 +153,14 @@ class HealthMeasurements(val db: HealthDatabase, val mapper: ObjectMapper, priva
         jdbc.query("SELECT * FROM weight_measurements WHERE user_id=? AND connection_id=? AND NOT deleted ORDER BY id LIMIT ?",
             weightRow, user, connection, limit)
 
-    fun insert(user: UUID, weight: Weight, external: String? = null, first: Boolean = false) {
+    fun insert(user: UUID, weight: Weight, external: String? = null, first: Boolean = false, cause: UUID? = null) {
         jdbc.update(
             """INSERT INTO weight_measurements(user_id,id,source,connection_id,external_id,first_weight,version,value_kg,measured_at,deleted,
                 measurement_offset_minutes,measurement_local_date) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
             user, weight.measurementId, weight.source, weight.connectionId, external, first,
             weight.version, weight.valueKg, weight.measuredAt, weight.deleted, weight.measurementOffsetMinutes, weight.measurementLocalDate,
         )
-        if (!weight.deleted) weightEvent(user, weight)
+        if (!weight.deleted) weightEvent(user, weight, cause)
     }
 
     fun update(user: UUID, weight: Weight) {
@@ -172,12 +175,8 @@ class HealthMeasurements(val db: HealthDatabase, val mapper: ObjectMapper, priva
         weight.copy(valueKg = null, measuredAt = null, deleted = true, version = weight.version + 1,
             measurementOffsetMinutes = null, measurementLocalDate = null).also { update(user, it) }
 
-    fun measurementDate(time: OffsetDateTime, offsetMinutes: Int): LocalDate {
-        if (offsetMinutes !in -1080..1080) invalid("measurementOffsetMinutes")
-        val date = time.withOffsetSameInstant(ZoneOffset.ofTotalSeconds(offsetMinutes * 60)).toLocalDate()
-        if (date.year !in 1..9999) invalid("measurementOffsetMinutes")
-        return date
-    }
+    fun measurementDate(time: OffsetDateTime, offsetMinutes: Int): LocalDate =
+        measurementDateOrNull(time, offsetMinutes) ?: invalid("measurementOffsetMinutes")
 
     fun validateWeight(weight: BigDecimal, time: OffsetDateTime) {
         if (!AssessmentPolicy.validWeight(weight)) invalid("valueKg")
@@ -190,7 +189,7 @@ class HealthMeasurements(val db: HealthDatabase, val mapper: ObjectMapper, priva
         "measurementLocalDate" to weight.measurementLocalDate,
     ))
 
-    private fun weightEvent(user: UUID, weight: Weight) {
+    private fun weightEvent(user: UUID, weight: Weight, cause: UUID? = null) {
         val properties = linkedMapOf<String, Any?>(
             "userId" to user, "measurementId" to weight.measurementId, "deleted" to weight.deleted,
         )
@@ -200,11 +199,12 @@ class HealthMeasurements(val db: HealthDatabase, val mapper: ObjectMapper, priva
             properties["measurementLocalDate"] = weight.measurementLocalDate
             properties["source"] = weight.source
         }
-        event(user, "health.weight.changed", 2, "weight_measurement", weight.measurementId.toString(), weight.version, properties, weight.connectionId)
+        event(user, "health.weight.changed", 2, "weight_measurement", weight.measurementId.toString(), weight.version,
+            properties, weight.connectionId, cause)
     }
 
     /** Called under the account lock by activation and connection transitions. */
-    fun connectionSummary(user: UUID) {
+    fun connectionSummary(user: UUID, cause: UUID? = null) {
         val active = jdbc.queryForObject("SELECT count(*) FROM connections WHERE user_id=? AND status='ACTIVE'", Long::class.java, user)!!
         val revision = jdbc.query(
             """INSERT INTO connection_summaries(user_id,active_count,version) VALUES (?,?,1)
@@ -213,14 +213,16 @@ class HealthMeasurements(val db: HealthDatabase, val mapper: ObjectMapper, priva
             { row, _ -> row.getLong(1) }, user, active,
         ).singleOrNull() ?: return
         event(user, "health.connection_summary.changed", 1, "health_connections", user.toString(), revision,
-            mapOf("userId" to user, "activeConnectionCount" to active))
+            mapOf("userId" to user, "activeConnectionCount" to active), cause = cause)
     }
 
-    fun event(user: UUID, type: String, wireVersion: Int, aggregate: String, id: String, version: Long, payload: Any, connection: UUID? = null) {
+    fun event(user: UUID, type: String, wireVersion: Int, aggregate: String, id: String, version: Long, payload: Any,
+              connection: UUID? = null, cause: UUID? = null) {
+        val requestId = MDC.get(RequestIdFilter.REQUEST_ID_MDC)?.let(UUID::fromString)
         jdbc.update(
-            """INSERT INTO outbox_events(event_id,user_id,event_type,event_version,aggregate_type,aggregate_id,aggregate_version,payload,connection_id)
-                VALUES (?,?,?,?,?,?,?,?::jsonb,?)""",
-            UUID.randomUUID(), user, type, wireVersion, aggregate, id, version, mapper.writeValueAsString(payload), connection,
+            """INSERT INTO outbox_events(event_id,user_id,event_type,event_version,aggregate_type,aggregate_id,aggregate_version,
+                payload,connection_id,correlation_id,causation_id) VALUES (?,?,?,?,?,?,?,?::jsonb,?,?,?)""",
+            UUID.randomUUID(), user, type, wireVersion, aggregate, id, version, mapper.writeValueAsString(payload), connection, requestId, cause,
         )
     }
 
@@ -241,6 +243,11 @@ class HealthMeasurements(val db: HealthDatabase, val mapper: ObjectMapper, priva
 }
 
 internal fun ResultSet.uuid(name: String): UUID = getObject(name, UUID::class.java)
+internal fun measurementDateOrNull(time: OffsetDateTime, offsetMinutes: Int): LocalDate? {
+    if (time.year !in 1..9999 || offsetMinutes !in -1080..1080) return null
+    return time.withOffsetSameInstant(ZoneOffset.ofTotalSeconds(offsetMinutes * 60)).toLocalDate()
+        .takeIf { it.year in 1..9999 }
+}
 internal fun invalid(field: String): Nothing = throw HealthFailure("INVALID_REQUEST", 400, field)
 internal fun conflict(code: String): Nothing = throw HealthFailure(code, 409)
 internal fun missing(): Nothing = throw HealthFailure("NOT_FOUND", 404)

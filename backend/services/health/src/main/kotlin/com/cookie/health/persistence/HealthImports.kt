@@ -24,6 +24,7 @@ class HealthImports(private val measurements: HealthMeasurements, private val cl
     )
     data class Primary(val connectionId: UUID, val effectiveFrom: LocalDate, val timezone: String, val revision: Long)
     private data class Activity(val timezone: String, val steps: Int?, val kcal: BigDecimal?, val deleted: Boolean)
+    private data class Packet(val generation: Long, val seq: Long, val fingerprint: String, val response: String?)
     private data class Purge(val purgeId: UUID, val status: String)
 
     private val connectionRow = RowMapper { row, _ ->
@@ -62,6 +63,7 @@ class HealthImports(private val measurements: HealthMeasurements, private val cl
 
     fun changeConnection(user: UUID, id: UUID, expected: Long, key: UUID, resume: Boolean): JsonNode =
         measurements.command(user, "connection:$id:$resume", key, expected) {
+            if (expected < 1) invalid("If-Match")
             val before = connection(user, id)
             when (before.status) {
                 "PURGING", "PURGED" -> missing()
@@ -125,23 +127,27 @@ class HealthImports(private val measurements: HealthMeasurements, private val cl
         if (source.generation != generation) conflict("STALE_GENERATION")
         if (source.status != "ACTIVE") conflict("CONNECTION_INACTIVE")
         if (key.version() != 4 || key.variant() != 2) invalid("Idempotency-Key")
-        val fingerprint = measurements.fingerprint(body)
+        val fingerprint = "v2:" + measurements.fingerprint(body)
         val keyed = jdbc.query(
-            "SELECT generation,seq,fingerprint FROM import_batches WHERE user_id=? AND connection_id=? AND idempotency_key=?",
-            { row, _ -> Triple(row.getLong(1), row.getLong(2), row.getString(3)) }, user, id, key,
+            """SELECT generation,seq,fingerprint,CASE WHEN created_at >= now()-interval '30 days' THEN response::text END
+                FROM import_batches WHERE user_id=? AND connection_id=? AND idempotency_key=?""",
+            { row, _ -> Packet(row.getLong(1), row.getLong(2), row.getString(3), row.getString(4)) }, user, id, key,
         ).singleOrNull()
-        if (keyed != null && keyed != Triple(generation, seq, fingerprint)) conflict("IDEMPOTENCY_CONFLICT")
-        if (seq > source.nextSeq) throw HealthFailure("SEQUENCE_GAP", 409, expectedSequence = source.nextSeq)
-        if (seq < source.nextSeq) {
-            val old = jdbc.query(
-                """SELECT fingerprint,idempotency_key,CASE WHEN created_at >= now()-interval '30 days' THEN response::text END
-                    FROM import_batches WHERE user_id=? AND connection_id=? AND generation=? AND seq=?""",
-                { row, _ -> Triple(row.getString(1),row.getObject(2,UUID::class.java),row.getString(3)) }, user, id, generation, seq,
-            ).singleOrNull()
-            if (old == null || old.first != fingerprint || old.second != key) conflict("IDEMPOTENCY_CONFLICT")
-            return@forAccount old.third?.let(measurements.mapper::readTree)
+        if (keyed != null) {
+            if (keyed.generation != generation || keyed.seq != seq || seq >= source.nextSeq) conflict("IDEMPOTENCY_CONFLICT")
+            // V1 stored the hash after parsing floating point tokens as doubles. Only a committed
+            // v1 sequence with its original key may use that equivalence, never a new write.
+            if (keyed.fingerprint != fingerprint) {
+                if (keyed.fingerprint.startsWith("v2:")) conflict("IDEMPOTENCY_CONFLICT")
+                val legacy = measurements.mapper.reader().without(tools.jackson.databind.DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+                    .readTree(body.toString())
+                if (keyed.fingerprint != measurements.fingerprint(legacy)) conflict("IDEMPOTENCY_CONFLICT")
+            }
+            return@forAccount keyed.response?.let(measurements.mapper::readTree)
                 ?: measurements.json(mapOf("seq" to seq, "nextSeq" to source.nextSeq, "status" to "ALREADY_APPLIED"))
         }
+        if (seq < source.nextSeq) conflict("IDEMPOTENCY_CONFLICT")
+        if (seq > source.nextSeq) throw HealthFailure("SEQUENCE_GAP", 409, expectedSequence = source.nextSeq)
         val affected = linkedSetOf<LocalDate>()
         val results = items.mapIndexed { index, item ->
             try {
@@ -172,7 +178,7 @@ class HealthImports(private val measurements: HealthMeasurements, private val cl
     }
 
     private fun weight(user: UUID, source: Connection, item: JsonNode, deleted: Boolean): Map<String, Any> {
-        val external = item.path("externalId").asString()
+        val external = item.path("externalId").takeIf { it.isString }?.stringValue() ?: invalid("externalId")
         if (external.isBlank() || external.length > 200 || external.any(Char::isISOControl)) invalid("externalId")
         if (source.platform == "APPLE_HEALTH" && !UUID.fromString(external).toString().equals(external, true)) invalid("externalId")
         val key = if (source.platform == "APPLE_HEALTH") external.lowercase() else external
@@ -229,8 +235,6 @@ class HealthImports(private val measurements: HealthMeasurements, private val cl
         if (previous == null && date < source.initialFrom) invalid("localDate")
         if (previous == Activity(timezone, steps, kcal, deleted)) return mapOf("status" to if (deleted) "ALREADY_DELETED" else "UNCHANGED")
         val at = now.atOffset(ZoneOffset.UTC)
-        val calendar = effectivePrimary(user, at)
-        if (calendar != null && date > now.atZone(zone(calendar.timezone)).toLocalDate()) invalid("localDate")
         val primary = jdbc.query(
             """SELECT * FROM primary_connection_periods WHERE user_id=? AND effective_from<=? AND effective_at<=?
                 ORDER BY revision DESC LIMIT 1""",
@@ -242,6 +246,8 @@ class HealthImports(private val measurements: HealthMeasurements, private val cl
             user, date, primary?.connectionId, primary?.timezone ?: timezone,
         )
         val fixed = jdbc.queryForMap("SELECT connection_id,timezone FROM activity_day_versions WHERE user_id=? AND local_date=?", user, date)
+        // A later calendar may still be on yesterday's date after crossing the date line.
+        if (date > now.atZone(zone(fixed["timezone"] as String)).toLocalDate()) invalid("localDate")
         if (id == fixed["connection_id"] && timezone != fixed["timezone"]) invalid("timezone")
         jdbc.update(
             """INSERT INTO activity_source_days(user_id,connection_id,local_date,timezone,steps,active_kcal,deleted)
@@ -274,6 +280,7 @@ class HealthImports(private val measurements: HealthMeasurements, private val cl
 
     fun startPurge(user: UUID, id: UUID, key: UUID, expected: Long): JsonNode =
         measurements.command(user, "purge-connection:$id", key, expected) {
+            if (expected < 1) invalid("If-Match")
             val source = connection(user, id)
             if (source.status in setOf("PURGING", "PURGED")) {
                 val purge = jdbc.queryForObject("SELECT id FROM purge_jobs WHERE user_id=? AND connection_id=?", UUID::class.java, user, id)!!
@@ -304,10 +311,19 @@ class HealthImports(private val measurements: HealthMeasurements, private val cl
             } catch (_: HealthFailure) {
                 // A concurrent account deletion has already removed its job.
             } catch (_: org.springframework.dao.DataAccessException) {
-                runCatching {
-                    jdbc.update("UPDATE purge_jobs SET retry_at=now()+interval '30 seconds' WHERE user_id=? AND connection_id=?", user, connection)
-                }
+                deferPurge(user, connection)
+            } catch (_: org.springframework.transaction.TransactionException) {
+                deferPurge(user, connection)
             }
+        }
+    }
+
+    private fun deferPurge(user: UUID, connection: UUID) {
+        try {
+            jdbc.update("UPDATE purge_jobs SET retry_at=now()+interval '30 seconds' WHERE user_id=? AND connection_id=? AND NOT completed",
+                user, connection)
+        } catch (_: org.springframework.dao.DataAccessException) {
+            // The original job remains due if the database is temporarily unavailable.
         }
     }
 
@@ -321,6 +337,11 @@ class HealthImports(private val measurements: HealthMeasurements, private val cl
     }
 
     private fun purgeChunk(user: UUID, id: UUID) {
+        // Another worker may have finished or deferred this job while we waited for the account.
+        val due = jdbc.query(
+            """SELECT id FROM purge_jobs WHERE user_id=? AND connection_id=? AND NOT completed
+                AND retry_at<=clock_timestamp() FOR UPDATE""", { row, _ -> row.uuid("id") }, user, id,
+        ).singleOrNull() ?: return
         if (connection(user, id).status != "PURGING") return
         val weights = measurements.importedForPurge(user, id, 100)
         for (weight in weights) measurements.delete(user, weight)
@@ -344,9 +365,17 @@ class HealthImports(private val measurements: HealthMeasurements, private val cl
             jdbc.update("DELETE FROM activity_source_days WHERE user_id=? AND connection_id=? AND local_date=?", user, id, date)
         }
         if (dates.isNotEmpty()) return
-        jdbc.update("DELETE FROM weight_measurements WHERE user_id=? AND connection_id=?", user, id)
-        jdbc.update("DELETE FROM import_batches WHERE user_id=? AND connection_id=?", user, id)
+        val removedWeights = jdbc.update(
+            """DELETE FROM weight_measurements WHERE (user_id,id) IN (
+                SELECT user_id,id FROM weight_measurements WHERE user_id=? AND connection_id=? LIMIT 500)""", user, id,
+        )
+        if (removedWeights == 500) return
+        val removedPackets = jdbc.update(
+            """DELETE FROM import_batches WHERE (user_id,connection_id,generation,seq) IN (
+                SELECT user_id,connection_id,generation,seq FROM import_batches WHERE user_id=? AND connection_id=? LIMIT 500)""", user, id,
+        )
+        if (removedPackets == 500) return
         jdbc.update("UPDATE connections SET status='PURGED' WHERE user_id=? AND id=?", user, id)
-        jdbc.update("UPDATE purge_jobs SET completed=true WHERE user_id=? AND connection_id=?", user, id)
+        jdbc.update("UPDATE purge_jobs SET completed=true WHERE user_id=? AND id=?", user, due)
     }
 }

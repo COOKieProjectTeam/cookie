@@ -8,12 +8,23 @@ import io.micrometer.core.instrument.MeterRegistry
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Component
 import tools.jackson.databind.ObjectMapper
+import tools.jackson.databind.JsonNode
 import java.security.MessageDigest
 import java.time.Instant
 import java.util.HexFormat
 import java.util.UUID
 
 class InvalidHealthEvent(val reason: String) : RuntimeException(reason)
+
+private fun JsonNode.isVersionOne(): Boolean =
+    isIntegralNumber && canConvertToLong() && longValue() == 1L
+
+private fun JsonNode.uuid(field: String): UUID {
+    val value = path(field)
+    require(value.isString)
+    val raw = value.stringValue()
+    return UUID.fromString(raw).also { require(it.toString().equals(raw, ignoreCase = true)) }
+}
 
 @Component
 class HealthDeletion(private val database: HealthDatabase, private val mapper: ObjectMapper) {
@@ -23,26 +34,22 @@ class HealthDeletion(private val database: HealthDatabase, private val mapper: O
         val request = try {
             require(subject == SUBJECT && body.size <= 65536)
             val event = mapper.readTree(body)
-            require(event.path("event_version").isIntegralNumber && event.path("event_version").asLong() == 1L)
+            require(event.path("event_version").isVersionOne())
             require(event.path("event_type").asString() == TYPE && event.path("producer").asString() == "identity")
             require(event.path("aggregate_type").asString() == "account")
             Instant.parse(event.path("occurred_at").asString())
             val payload = event.path("payload")
-            val account = UUID.fromString(payload.path("accountId").asString())
-            require(UUID.fromString(event.path("aggregate_id").asString()) == account)
-            Request(UUID.fromString(event.path("event_id").asString()), account,
-                UUID.fromString(payload.path("deletionRequestId").asString()),
+            val account = payload.uuid("accountId")
+            require(event.uuid("aggregate_id") == account)
+            Request(event.uuid("event_id"), account,
+                payload.uuid("deletionRequestId"),
                 Instant.parse(payload.path("requestedAt").asString()))
         } catch (_: Exception) {
             throw InvalidHealthEvent("invalid_deletion_envelope")
         }
         database.transactions.executeWithoutResult {
             database.lock(request.account)
-            val inserted = database.jdbc.update(
-                "INSERT INTO inbox_events(consumer_name,event_id,event_type) VALUES (?,?,?) ON CONFLICT DO NOTHING",
-                CONSUMER, request.event, TYPE,
-            )
-            if (inserted == 0) return@executeWithoutResult
+            if (!database.firstDelivery(CONSUMER, request.event, TYPE)) return@executeWithoutResult
             database.jdbc.update(
                 "INSERT INTO account_tombstones(user_id,deletion_request_id,deleted_at) VALUES (?,?,?) ON CONFLICT DO NOTHING",
                 request.account, request.deletion, java.sql.Timestamp.from(request.requestedAt),
@@ -55,23 +62,21 @@ class HealthDeletion(private val database: HealthDatabase, private val mapper: O
         val (id, account) = try {
             require(body.size <= 65536)
             val event = mapper.readTree(body)
-            require(event.path("event_version").isIntegralNumber && event.path("event_version").asLong() == 1L)
+            require(event.path("event_version").isVersionOne())
             require(event.path("event_type").asString() == "account.activated" && event.path("producer").asString() == "identity")
             require(event.path("aggregate_type").asString() == "account")
             Instant.parse(event.path("occurred_at").asString())
-            val user = UUID.fromString(event.path("payload").path("userId").asString())
-            require(UUID.fromString(event.path("aggregate_id").asString()) == user)
-            UUID.fromString(event.path("event_id").asString()) to user
+            val user = event.path("payload").uuid("userId")
+            require(event.uuid("aggregate_id") == user)
+            event.uuid("event_id") to user
         } catch (_: Exception) {
             throw InvalidHealthEvent("invalid_activation_envelope")
         }
         database.transactions.executeWithoutResult {
             database.lock(account)
-            val inserted = database.jdbc.update(
-                "INSERT INTO inbox_events(consumer_name,event_id,event_type) VALUES (?,?,?) ON CONFLICT DO NOTHING",
-                CONSUMER, id, "account.activated",
-            )
-            if (inserted != 0 && !database.deleted(account)) measurements.connectionSummary(account)
+            if (database.firstDelivery(CONSUMER, id, "account.activated") && !database.deleted(account)) {
+                measurements.connectionSummary(account, id)
+            }
         }
     }
 
@@ -96,6 +101,7 @@ class HealthConsumer(
     metrics: MeterRegistry,
 ) {
     private val failures = metrics.counter("cookie.health.inbox.failures")
+    private val recoveryFailures = metrics.counter("cookie.health.inbox.recovery.failures")
     private val quarantined = metrics.counter("cookie.health.inbox.quarantined")
     private val runner = JetStreamPullConsumer(
         connection = broker::connection,
@@ -119,6 +125,7 @@ class HealthConsumer(
         processed = { metrics.counter("cookie.health.inbox.processed").increment() },
         quarantined = { quarantined.increment() },
         failed = { failures.increment() },
+        recoveryFailed = { recoveryFailures.increment() },
     )
 
     @Scheduled(fixedDelay = 100)

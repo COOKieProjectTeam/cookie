@@ -31,6 +31,13 @@ object AssessmentWire {
     const val RESULT = "health.goal_assessment.resolved"
     const val TYPE = "health-receipt+jwt"
 
+    fun requireVersions(event: JsonNode) {
+        val wire = event.path("event_version")
+        val revision = event.path("aggregate_version")
+        require(wire.isIntegralNumber && wire.canConvertToLong() && wire.longValue() == 1L)
+        require(revision.isIntegralNumber && revision.canConvertToLong() && revision.longValue() > 0L)
+    }
+
     fun validInput(node: JsonNode): Boolean {
         val text = setOf("purpose","timezone","sex","birthDate","activity","macroProfile","measuredAt")
         val integral = setOf("profileVersion","goalRevision")
@@ -80,7 +87,7 @@ object AssessmentWire {
         require(receipt.length in 1..8192)
         val jwt = SignedJWT.parse(receipt)
         require(jwt.header.algorithm == JWSAlgorithm.ES256 && jwt.header.type == JOSEObjectType(TYPE))
-        require(jwt.header.criticalParams.isNullOrEmpty())
+        require(jwt.header.criticalParams.isNullOrEmpty() && !jwt.header.keyID.isNullOrBlank())
         val key = keys.singleOrNull { it.keyID == jwt.header.keyID } ?: throw AssessmentKeyUnavailable()
         require(key.curve == Curve.P_256 && jwt.verify(ECDSAVerifier(key.toPublicJWK())))
         val value = jwt.jwtClaimsSet
@@ -100,9 +107,30 @@ object AssessmentWire {
 
     fun encryptionKeys(path: String, privateKey: Boolean): List<RSAKey> =
         readKeys(path).map { key ->
-            if (key !is RSAKey || key.isPrivate != privateKey || key.size() < 2048) throw AssessmentKeyUnavailable()
+            if (key !is RSAKey || key.isPrivate != privateKey || key.modulus.decodeToBigInteger().bitLength() < 2048) {
+                throw AssessmentKeyUnavailable()
+            }
+            // Validate recipients at configuration time. Retained private keys can still decrypt.
+            if (!privateKey) encryptionHeader(key)
             key
         }
+
+    data class RecipientKeys(val own: List<RSAKey>, val recipient: RSAKey)
+
+    /** Validate both key sets each time a command or result is encrypted, including after key rotation. */
+    fun recipientKeys(privatePath: String, publicPath: String): RecipientKeys {
+        val own = encryptionKeys(privatePath, true)
+        val others = encryptionKeys(publicPath, false)
+        val localModuli = own.map { it.modulus.decodeToBigInteger() }.toSet()
+        if (others.any { it.modulus.decodeToBigInteger() in localModuli }) throw AssessmentKeyUnavailable()
+        return RecipientKeys(own, others.first())
+    }
+
+    fun uuid(value: JsonNode): UUID {
+        require(value.isString)
+        val raw = value.stringValue()
+        return UUID.fromString(raw).also { require(it.toString().equals(raw, ignoreCase = true)) }
+    }
 
     private fun readKeys(value: String): List<com.nimbusds.jose.jwk.JWK> {
         try {
@@ -120,9 +148,17 @@ object AssessmentWire {
         return keys
     }
 
+    private fun encryptionHeader(key: RSAKey): JWEHeader {
+        val header = JWEHeader.Builder(JWEAlgorithm.RSA_OAEP_256, EncryptionMethod.A256GCM)
+            .keyID(key.keyID).contentType("application/json").build()
+        // Reserve half the wire limit for the body, wrapped key and envelope. The same
+        // limit applies when User encrypts the saved input with its own public key.
+        if (header.toBase64URL().toString().length > 32768) throw AssessmentKeyUnavailable()
+        return header
+    }
+
     fun encrypt(key: RSAKey, payload: JsonNode): String =
-        JWEObject(JWEHeader.Builder(JWEAlgorithm.RSA_OAEP_256, EncryptionMethod.A256GCM)
-            .keyID(key.keyID).contentType("application/json").build(), Payload(payload.toString()))
+        JWEObject(encryptionHeader(key), Payload(payload.toString()))
             .apply { encrypt(RSAEncrypter(key)) }.serialize()
 
     fun decrypt(keys: List<RSAKey>, compact: String, mapper: ObjectMapper): JsonNode {
@@ -130,6 +166,7 @@ object AssessmentWire {
         val message = JWEObject.parse(compact)
         require(message.header.algorithm == JWEAlgorithm.RSA_OAEP_256 && message.header.encryptionMethod == EncryptionMethod.A256GCM)
         require(message.header.contentType == "application/json" && message.header.criticalParams.isNullOrEmpty())
+        require(!message.header.keyID.isNullOrBlank())
         val key = keys.singleOrNull { it.keyID == message.header.keyID } ?: throw AssessmentKeyUnavailable()
         message.decrypt(RSADecrypter(key))
         return mapper.readTree(message.payload.toBytes()).also { require(it.isObject) }

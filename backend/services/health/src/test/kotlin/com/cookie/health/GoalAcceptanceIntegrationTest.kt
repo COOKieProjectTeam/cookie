@@ -1,5 +1,10 @@
 package com.cookie.health
 
+import com.cookie.health.config.HealthProperties
+import com.cookie.health.domain.AssessmentPolicy
+import com.cookie.health.generated.model.HealthAssessmentInput
+import com.cookie.health.security.AssessmentReceipts
+import com.cookie.health.transport.calculateAssessment
 import com.cookie.mobile.generated.api.HealthApi
 import com.cookie.mobile.generated.model.HealthBatch
 import com.cookie.mobile.generated.model.HealthBatchResult
@@ -15,6 +20,7 @@ import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import org.springframework.mock.env.MockEnvironment
 import org.testcontainers.containers.GenericContainer
 import org.testcontainers.images.builder.Transferable
 import org.testcontainers.junit.jupiter.Container
@@ -44,12 +50,60 @@ import com.nimbusds.jose.jwk.gen.ECKeyGenerator
 import com.nimbusds.jose.jwk.gen.RSAKeyGenerator
 import tools.jackson.databind.JsonNode
 import java.time.Instant
+import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
 
 /** Runs actual Identity and domain JARs with PostgreSQL, JetStream and SMTP. */
 @Tag("integration")
 @Testcontainers
 class GoalAcceptanceIntegrationTest {
+    @Test
+    fun rejectUnstorablePreviewAndCoercedInputsWithoutEchoingHealthData() {
+        val token = createAccount()
+        val candidate = input(token, "INITIAL", 0, true)
+        val invalidDate = candidate + mapOf("measuredAt" to "0001-01-01T00:00:00Z", "measurementOffsetMinutes" to -60)
+        val connectionId = mapper.readTree(postConnection(token).body()).path("connectionId").asString()
+        fun invalid(path: String, data: String, method: String = "POST"): Int {
+            val response = request(healthPort, method, "/v1/health/$path", data, token, keyed(UUID.randomUUID()))
+            if (response.statusCode() == 400) {
+                assertThat(response.body()).doesNotContain("62.38", "VEGAN", "receipt", "0001-01")
+                assertThat(response.headers().firstValue("Cache-Control").orElse("")).contains("no-store")
+            }
+            return response.statusCode()
+        }
+        val date = candidate.getValue("measuredAt")
+        val item = """{"op":"WEIGHT_UPSERT","externalId":"scale","valueKg":62.380000000000001,
+            "measuredAt":"$date","measurementOffsetMinutes":0}"""
+        val statuses = listOf(
+            invalid("nutrition-assessments", mapper.writeValueAsString(invalidDate)),
+            invalid("weight", """{"valueKg":"62.38","measuredAt":"$date","measurementOffsetMinutes":0}"""),
+            invalid("connections/$connectionId/batches", """{"generation":1,"seq":1,"items":[$item]}"""),
+            invalid("activity/primary-connection", """{"connectionId":"$connectionId","revision":1.9}""", "PUT"),
+        )
+        assertThat(statuses).containsExactly(400, 400, 400, 400)
+        assertThat(mapper.readTree(get(healthPort, "/v1/health/weight", token).body()).path("items").size()).isZero()
+    }
+
+    private fun postConnection(token: String) = request(healthPort, "POST", "/v1/health/connections",
+        """{"platform":"HEALTH_CONNECT","timezone":"UTC"}""", token, keyed(UUID.randomUUID()))
+
+    @Test
+    fun batchCountAndByteLimitsAreInclusive() {
+        val token = createAccount()
+        val connection = mapper.readTree(postConnection(token).body())
+        val path = "/v1/health/connections/${connection.path("connectionId").asString()}/batches"
+        val item = """{"op":"ACTIVITY_SNAPSHOT","localDate":"${connection.path("initialTo").asString()}","timezone":"UTC","steps":0}"""
+        fun batch(size: Int) = """{"generation":1,"seq":1,"items":[${List(size) { item }.joinToString(",")}]}"""
+        fun send(data: String) = request(healthPort, "POST", path, data, token, keyed(UUID.randomUUID()))
+        assertThat(send(batch(0)).statusCode()).isEqualTo(400)
+        assertThat(send(batch(101)).statusCode()).isEqualTo(400)
+        val exact = batch(100).padEnd(256 * 1024)
+        assertThat(send("$exact ").statusCode()).isEqualTo(413)
+        val response = send(exact)
+        assertThat(response.statusCode()).isEqualTo(200)
+        assertThat(mapper.readTree(response.body()).path("items").size()).isEqualTo(100)
+    }
+
     @Test
     fun generatedClientImportsUnknownActivityMetrics() = runBlocking<Unit> {
         val token = createAccount()
@@ -101,11 +155,34 @@ class GoalAcceptanceIntegrationTest {
         val body = input(token, "INITIAL", 0L, true) + mapOf(
             "measuredAt" to "0001-01-01T00:00:00Z", "measurementOffsetMinutes" to -60,
         )
-        val receipt = preview(token, body).path("receipt").asString()
+        val rejected = post(gateway.getMappedPort(8085), "/v1/health/nutrition-assessments", body, token)
+        assertThat(rejected.statusCode()).isEqualTo(400)
+        assertThat(rejected.body()).contains("INVALID_ASSESSMENT").doesNotContain("receipt")
+
+        // Simulate a preview issued by the previous Health release. User must still
+        // reject it before enqueuing a command, even when the signature is valid.
+        val props = HealthProperties().apply {
+            receiptKeyPath = healthEnvironment.getValue("COOKIE_HEALTH_RECEIPT_KEY_PATH")
+            receiptVerificationKeys = healthEnvironment.getValue("COOKIE_HEALTH_RECEIPT_VERIFICATION_KEYS")
+        }
+        val signer = AssessmentReceipts(props, MockEnvironment(), mapper)
+        val account = UUID.fromString(com.nimbusds.jwt.SignedJWT.parse(token).jwtClaimsSet.subject)
+        val now = Instant.now().truncatedTo(ChronoUnit.SECONDS)
+        val date = now.atZone(ZoneOffset.UTC).toLocalDate()
+        val input = mapper.valueToTree<JsonNode>(body)
+        val result = calculateAssessment(mapper.treeToValue(input, HealthAssessmentInput::class.java), date)
+        val receipt = signer.issue(account, input, mapper.valueToTree(result), AssessmentPolicy.VERSION,
+            date, now, minOf(now.plusSeconds(1800), date.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant()))
         val accepted = request(userPort, "POST", "/v1/me/onboarding",
             mapper.writeValueAsString(mapOf("receipt" to receipt, "input" to body)), token, keyed(UUID.randomUUID()))
         assertThat(accepted.statusCode()).isEqualTo(400)
         assertThat(accepted.body()).contains("INVALID_REQUEST")
+        DriverManager.getConnection(database("user_service"), postgres.username, postgres.password).use { db ->
+            db.prepareStatement("SELECT id FROM goal_attempts WHERE user_id=?").use { query ->
+                query.setObject(1, account)
+                query.executeQuery().use { assertThat(it.next()).isFalse() }
+            }
+        }
         assertThat(get(userPort, "/v1/me/profile", token).body()).contains("\"onboardingCompleted\":false")
     }
 
@@ -115,6 +192,15 @@ class GoalAcceptanceIntegrationTest {
         assertThat(get(gateway.getMappedPort(8085),"/readyz").statusCode()).isEqualTo(404)
         val accountToken = createAccount()
         val otherToken = createAccount()
+        val account = UUID.fromString(com.nimbusds.jwt.SignedJWT.parse(accountToken).jwtClaimsSet.subject)
+        await().atMost(Duration.ofSeconds(15)).until {
+            DriverManager.getConnection(database("health"), postgres.username, postgres.password).use { db ->
+                db.prepareStatement("SELECT active_count FROM connection_summaries WHERE user_id=?").use { query ->
+                    query.setObject(1, account)
+                    query.executeQuery().use { rows -> rows.next() && rows.getInt(1) == 0 }
+                }
+            }
+        }
         var input = input(accountToken, "INITIAL", 0L, false)
         for (stale in listOf(input + ("goalRevision" to 1L), input + ("profileVersion" to 42L))) {
             val receipt = preview(accountToken, stale).path("receipt").asString()
@@ -130,6 +216,9 @@ class GoalAcceptanceIntegrationTest {
         val receipt = healthPreview.path("receipt").asString()
         val acceptance = mapOf("receipt" to receipt, "input" to input)
         val key = UUID.randomUUID()
+        val tampered = acceptance + ("input" to (input + ("measurementOffsetMinutes" to 0)))
+        assertThat(request(userPort, "POST", "/v1/me/onboarding", mapper.writeValueAsString(tampered),
+            accountToken, keyed(UUID.randomUUID())).statusCode()).isEqualTo(409)
         val wrongAccount = request(userPort, "POST", "/v1/me/onboarding", mapper.writeValueAsString(acceptance),
             otherToken, keyed(UUID.randomUUID()))
         assertThat(wrongAccount.statusCode()).isEqualTo(409)
@@ -295,6 +384,7 @@ class GoalAcceptanceIntegrationTest {
                   subscribe: ["_INBOX.cookie.identity.>"]
                 }},
                 {user: admin, password: fixture-only},
+                $healthBrokerUser,
                 {user: user, password: fixture-only, permissions: ${operatorConfig("user-nats-permissions.json")}}
               ]
             }
@@ -329,7 +419,8 @@ class GoalAcceptanceIntegrationTest {
             val key = temporary.resolve("notification-private.jwk")
             Nats.connect(brokerUrl("admin")).use { admin ->
                 DevelopmentJetStreamTopology.ensure(admin, "COOKIE_EVENTS", "health-lifecycle-v1",
-                    listOf("cookie.events.account.deletion.requested.v1", "cookie.events.user.goal_assessment.requested.v1"))
+                    listOf("cookie.events.account.activated.v1", "cookie.events.account.deletion.requested.v1",
+                        "cookie.events.user.goal_assessment.requested.v1"))
                 val userConsumer = ConsumerConfiguration.builder().json(operatorConfig("user-consumer.json")).build()
                 admin.jetStreamManagement().addOrUpdateConsumer("COOKIE_EVENTS", userConsumer)
             }
@@ -387,6 +478,7 @@ class GoalAcceptanceIntegrationTest {
             )
             userProcess = start("user", userEnvironment)
             healthEnvironment = assessment + mapOf(
+                "COOKIE_NATS_URL" to brokerUrl("health"),
                 "PORT" to healthPort.toString(), "COOKIE_HEALTH_DATABASE_URL" to database("health"),
                 "COOKIE_HEALTH_DATABASE_USER" to "health_app", "COOKIE_HEALTH_DATABASE_PASSWORD" to "runtime-test-only",
                 "COOKIE_HEALTH_RECEIPT_KEY_PATH" to keyFile("signing-private.json", signing.toJSONString()),

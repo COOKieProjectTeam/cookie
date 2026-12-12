@@ -104,8 +104,9 @@ Provisioning и deployment выполняются раздельно по
 User Service is implemented under [`backend/services/user`](backend/services/user/README.md)
 with an isolated PostgreSQL schema/database, Identity JWT verification, transactional
 outbox/inbox and generated public client operations. It is not deployed by the
-current production topology. User accepts signed Health previews asynchronously and
-records the confirmed goals for Progress (ADRs 0016 and 0017).
+current production topology. [Health](backend/services/health/README.md) issues signed previews and records
+the initial measurement once. User accepts goals asynchronously through JetStream
+and records the confirmed goals for Progress (ADRs 0016 and 0017).
 
 [Media Service](backend/services/media/README.md) supports direct S3 transfers, photo processing and private diary attachments. See [ADR 0018](docs/adr/0018-media-service.md) for access, quotas and deletion.
 

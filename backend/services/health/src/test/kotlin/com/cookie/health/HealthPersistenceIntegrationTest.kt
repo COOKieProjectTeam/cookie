@@ -44,6 +44,21 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
+internal val healthBrokerUser = """
+    {user: health, password: fixture-only, permissions: {
+      publish: {allow: [
+        "cookie.events.health.weight.changed.v2",
+        "cookie.events.health.connection_summary.changed.v1",
+        "cookie.events.health.activity.changed.v2",
+        "cookie.events.health.goal_assessment.resolved.v1",
+        "${'$'}JS.API.CONSUMER.INFO.COOKIE_EVENTS.health-lifecycle-v1",
+        "${'$'}JS.API.CONSUMER.MSG.NEXT.COOKIE_EVENTS.health-lifecycle-v1",
+        "${'$'}JS.ACK.COOKIE_EVENTS.health-lifecycle-v1.>"
+      ]},
+      subscribe: {allow: ["_INBOX.cookie.health.>"]}
+    }}
+""".trimIndent()
+
 @Tag("integration")
 @Testcontainers
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -70,7 +85,232 @@ class HealthPersistenceIntegrationTest {
 
     @BeforeEach
     fun cleanup() {
-        owner.execute("TRUNCATE account_tombstones,inbox_events,connections,command_receipts,outbox_events,assessment_executions CASCADE")
+        owner.execute("TRUNCATE account_tombstones,inbox_events,connections,connection_summaries,command_receipts,outbox_events,assessment_executions CASCADE")
+    }
+
+    @Test
+    fun readinessRequiresCurrentSchemaAndUpgradePreservesLegacyWeight() {
+        owner.execute("CREATE DATABASE health_upgrade")
+        val url = postgres.jdbcUrl.substringBeforeLast('/') + "/health_upgrade"
+        val admin = DriverManagerDataSource(url, postgres.username, postgres.password)
+        val runtime = DriverManagerDataSource(url, "health_app", "test-only-runtime")
+        val upgrading = HealthDatabase(JdbcTemplate(runtime), TransactionTemplate(DataSourceTransactionManager(runtime)))
+        Flyway.configure().dataSource(admin).target("3").load().migrate()
+        val user = UUID.randomUUID()
+        upgrading.jdbc.update("""INSERT INTO weight_measurements(user_id,id,source,version,value_kg,measured_at)
+            VALUES (?,?,'MANUAL',1,72,now())""", user, UUID.randomUUID())
+        assertThat(runCatching { upgrading.ready() }.getOrDefault(false)).isFalse()
+        Flyway.configure().dataSource(admin).target("4").load().migrate()
+        assertThat(runCatching { upgrading.ready() }.getOrDefault(false)).isFalse()
+        Flyway.configure().dataSource(admin).load().migrate()
+        assertThat(upgrading.ready()).isTrue()
+        val page = HealthMeasurements(upgrading, mapper, clock).page(user, null, null, null, null, 20)
+        assertThat(page.path("items")[0].path("measurementLocalDate").isNull).isTrue()
+        assertThatThrownBy { upgrading.jdbc.update("DELETE FROM flyway_schema_history") }
+            .isInstanceOf(org.springframework.dao.DataAccessException::class.java)
+    }
+
+    @Test
+    fun malformedExternalIdsCannotDeleteAnExistingStringId() {
+        val user = UUID.randomUUID()
+        val id = connection(user, "HEALTH_CONNECT")
+        imports.applyBatch(user, id, UUID.randomUUID(), batch(1, 1, (weight(70) as ObjectNode).put("externalId", "42")))
+        for (invalid in listOf("""{"op":"WEIGHT_DELETE","externalId":42}""",
+            """{"op":"WEIGHT_DELETE","externalId":null}""", """{"op":"WEIGHT_DELETE"}""")) {
+            assertThatThrownBy { imports.applyBatch(user, id, UUID.randomUUID(), batch(1, 2, activity(0), read(invalid))) }
+                .isInstanceOfSatisfying(HealthFailure::class.java) {
+                    assertThat(it.field).isEqualTo("externalId")
+                    assertThat(it.index).isEqualTo(1)
+                }
+        }
+        assertThat(measurements.byExternal(user, id, "42")!!.deleted).isFalse()
+        assertThat(owner.queryForObject("SELECT count(*) FROM activity_source_days", Int::class.java)).isZero()
+    }
+
+    @Test
+    fun interruptedPublisherDoesNotClaimMoreRows() {
+        connection(UUID.randomUUID(), "HEALTH_CONNECT")
+        val properties = HealthProperties().apply { natsUrl = "nats://admin:fixture-only@${nats.host}:${nats.getMappedPort(4222)}" }
+        val broker = HealthBroker(properties, MockEnvironment().withProperty("spring.profiles.active", "test"))
+        try {
+            val publisher = HealthPublisher(broker, db, properties, SimpleMeterRegistry(), mapper)
+            val task = java.util.concurrent.FutureTask {
+                Thread.currentThread().interrupt()
+                publisher.poll()
+                Thread.currentThread().isInterrupted
+            }
+            Thread(task).start()
+            assertThat(task.get(10, TimeUnit.SECONDS)).isTrue()
+            assertThat(owner.queryForObject("SELECT attempt_count FROM outbox_events", Int::class.java)).isZero()
+        } finally { broker.close() }
+    }
+
+    @Test
+    fun malformedAccountCannotEraseAValidAccount() {
+        val user = UUID.fromString("019ac52e-ea44-71fb-8bbf-96726be82d44")
+        connection(user, "HEALTH_CONNECT")
+        val deletion = mapper.writeValueAsBytes(mapOf(
+            "event_id" to UUID.randomUUID(), "event_type" to HealthDeletion.TYPE, "event_version" to 1,
+            "producer" to "identity", "aggregate_type" to "account", "aggregate_id" to user,
+            "occurred_at" to instant, "payload" to mapOf("accountId" to user.toString().drop(1),
+                "deletionRequestId" to UUID.randomUUID(), "requestedAt" to instant),
+        ))
+        assertThatThrownBy { HealthDeletion(db, mapper).handle(HealthDeletion.SUBJECT, deletion) }
+            .hasMessage("invalid_deletion_envelope")
+        assertThat(owner.queryForObject("SELECT count(*) FROM inbox_events", Int::class.java)).isZero()
+        assertThat(imports.list(user).path("items").size()).isEqualTo(1)
+    }
+
+    @Test
+    fun invalidEventVersionCannotActivateOrDeleteAnAccount() {
+        val user = UUID.randomUUID()
+        val handler = HealthDeletion(db, mapper)
+        val version = "18446744073709551617"
+        fun message(type: String, payload: String) = """{"event_id":"${UUID.randomUUID()}","event_type":"$type",
+            "event_version":$version,"producer":"identity","aggregate_type":"account","aggregate_id":"$user",
+            "occurred_at":"$instant","payload":$payload}""".toByteArray()
+        val delete = message(HealthDeletion.TYPE, """{"accountId":"$user","deletionRequestId":"${UUID.randomUUID()}","requestedAt":"$instant"}""")
+        assertThatThrownBy { handler.handle(HealthDeletion.SUBJECT, delete) }.hasMessage("invalid_deletion_envelope")
+        assertThatThrownBy { handler.activate(message("account.activated", """{"userId":"$user"}"""), measurements) }
+            .hasMessage("invalid_activation_envelope")
+        assertThat(db.deleted(user)).isFalse()
+    }
+
+    @Test
+    fun importDisconnectResumeAndPurgeShareTheAccountFence() {
+        val user = UUID.randomUUID()
+        val id = connection(user, "HEALTH_CONNECT")
+        val key = UUID.randomUUID()
+        val original = batch(1, 1, weight(72), activity(0))
+        val tasks = mutableListOf<CompletableFuture<Result<JsonNode>>>()
+        val workers = java.util.concurrent.Executor { Thread.startVirtualThread(it) }
+        val started = CountDownLatch(3)
+        db.transactions.executeWithoutResult {
+            db.lock(user)
+            for (action in listOf<() -> JsonNode>(
+                { imports.changeConnection(user, id, 1, UUID.randomUUID(), resume = false) },
+                { imports.changeConnection(user, id, 1, UUID.randomUUID(), resume = true) },
+                { imports.startPurge(user, id, UUID.randomUUID(), 1) },
+            )) {
+                tasks += CompletableFuture.supplyAsync({
+                    started.countDown()
+                    runCatching(action)
+                }, workers)
+            }
+            check(started.await(5, TimeUnit.SECONDS))
+            imports.applyBatch(user, id, key, original)
+            assertThatThrownBy { tasks.first().get(150, TimeUnit.MILLISECONDS) }.isInstanceOf(TimeoutException::class.java)
+            assertThat(tasks.none { it.isDone }).isTrue()
+        }
+        val results = tasks.map { it.get(10, TimeUnit.SECONDS) }
+        assertThat(results.count { it.isSuccess }).isEqualTo(1)
+        for (error in results.mapNotNull { it.exceptionOrNull() }) {
+            assertThat(error).isInstanceOf(HealthFailure::class.java)
+            assertThat(error.message).isIn("VERSION_CONFLICT", "NOT_FOUND")
+        }
+        assertThatThrownBy { imports.applyBatch(user, id, key, original) }.hasMessage("STALE_GENERATION")
+        val purge = results.last().getOrElse { imports.startPurge(user, id, UUID.randomUUID(), 2) }
+        val job = UUID.fromString(purge.path("purgeId").asString())
+        assertThatThrownBy { imports.purge(UUID.randomUUID(), id, job) }.hasMessage("NOT_FOUND")
+        repeat(4) { imports.finishPurges() }
+        assertThat(imports.purge(user, id, job).path("status").asString()).isEqualTo("COMPLETED")
+        assertThatThrownBy { imports.applyBatch(user, id, key, original) }.hasMessage("STALE_GENERATION")
+        assertThat(owner.queryForList("SELECT event_type FROM outbox_events WHERE connection_id=? AND payload->>'deleted'='true'",
+            String::class.java, id)).containsExactlyInAnyOrder("health.weight.changed", "health.activity.changed")
+    }
+
+    @Test
+    fun scopedManualCorrectionsAndReplayDoNotRecreateDeletedData() {
+        val user = UUID.randomUUID()
+        val other = UUID.randomUUID()
+        val time = instant.minusSeconds(1).atOffset(ZoneOffset.UTC)
+        val key = UUID.randomUUID()
+        val first = measurements.addManual(user, key, 72.toBigDecimal(), time, -720)
+        val id = UUID.fromString(first.path("measurementId").asString())
+        assertThat(measurements.page(other, null, null, null, null, 10).path("items").size()).isZero()
+        assertThatThrownBy { measurements.deleteManual(other, id, 1, UUID.randomUUID()) }.hasMessage("NOT_FOUND")
+        val update = UUID.randomUUID()
+        fun correct() = measurements.editManual(user, id, 1, update, null, null, 840)
+        assertThat(correct().path("measurementLocalDate").asString()).isEqualTo("2026-11-19")
+        assertThat(correct().path("version").asLong()).isEqualTo(2)
+        assertThatThrownBy { measurements.deleteManual(user, id, 1, UUID.randomUUID()) }.hasMessage("VERSION_CONFLICT")
+        measurements.deleteManual(user, id, 2, UUID.randomUUID())
+        assertThat(measurements.addManual(user, key, 72.toBigDecimal(), time, -720).path("measurementId"))
+            .isEqualTo(first.path("measurementId"))
+        assertThat(measurements.page(user, null, null, null, null, 20).path("items").size()).isZero()
+        assertThat(owner.queryForList("SELECT aggregate_version FROM outbox_events ORDER BY aggregate_version", Long::class.javaObjectType))
+            .containsExactly(1L, 2L, 3L)
+    }
+
+    @Test
+    fun purgeWorkerRechecksDeferralAfterWaitingForAccountLock() {
+        val user = UUID.randomUUID()
+        val id = connection(user, "HEALTH_CONNECT")
+        imports.startPurge(user, id, UUID.randomUUID(), 1)
+        val worker = db.transactions.execute {
+            db.lock(user)
+            val task = CompletableFuture.runAsync { imports.finishPurges() }
+            org.awaitility.Awaitility.await().pollInSameThread().atMost(Duration.ofSeconds(10)).until {
+                db.jdbc.queryForObject("""SELECT EXISTS (SELECT FROM pg_locks
+                    WHERE locktype='advisory' AND NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid)))""", Boolean::class.java) == true
+            }
+            db.jdbc.update("UPDATE purge_jobs SET retry_at=now()+interval '1 hour' WHERE user_id=?", user)
+            task
+        }
+        requireNotNull(worker).get(10, TimeUnit.SECONDS)
+        assertThat(owner.queryForObject("SELECT completed FROM purge_jobs WHERE user_id=?", Boolean::class.java, user)).isFalse()
+    }
+
+    @Test
+    fun purgeUsesBoundedTransactionsEvenForTerminalWeightsAndReceipts() {
+        val user = UUID.randomUUID()
+        val id = connection(user, "HEALTH_CONNECT")
+        owner.update("""INSERT INTO weight_measurements(user_id,id,source,connection_id,external_id,version,deleted)
+            SELECT ?,gen_random_uuid(),'HEALTH_CONNECT',?,n::text,1,true FROM generate_series(1,501) n""", user, id)
+        owner.update("""INSERT INTO import_batches(user_id,connection_id,generation,seq,idempotency_key,fingerprint)
+            SELECT ?,?,1,n,gen_random_uuid(),'fixture' FROM generate_series(1,501) n""", user, id)
+        imports.startPurge(user, id, UUID.randomUUID(), 1)
+        imports.finishPurges()
+        assertThat(owner.queryForObject("SELECT count(*) FROM weight_measurements", Int::class.java)).isEqualTo(1)
+        assertThat(owner.queryForObject("SELECT completed FROM purge_jobs", Boolean::class.java)).isFalse()
+        imports.finishPurges()
+        assertThat(owner.queryForObject("SELECT count(*) FROM import_batches", Int::class.java)).isEqualTo(1)
+        assertThat(owner.queryForObject("SELECT completed FROM purge_jobs", Boolean::class.java)).isFalse()
+        imports.finishPurges()
+        assertThat(owner.queryForObject("SELECT count(*) FROM import_batches", Int::class.java)).isZero()
+        assertThat(owner.queryForObject("SELECT completed FROM purge_jobs", Boolean::class.java)).isTrue()
+    }
+
+    @Test
+    fun ifMatchMustBePositiveEvenForAlreadyPurgingConnections() {
+        val user = UUID.randomUUID()
+        val id = connection(user, "HEALTH_CONNECT")
+        imports.startPurge(user, id, UUID.randomUUID(), 1)
+        assertThatThrownBy { imports.startPurge(user, id, UUID.randomUUID(), 0) }.hasMessage("INVALID_REQUEST")
+    }
+
+    @Test
+    fun upgradedWriterCanReplayACommittedLegacyDecimalButNewKeysStayExact() {
+        val user = UUID.randomUUID()
+        val id = connection(user, "HEALTH_CONNECT")
+        val legacyKey = UUID.randomUUID()
+        val packet = batch(1, 1, weight(72)).toString().replace("\"valueKg\":72", "\"valueKg\":72.000000000000001")
+        val legacy = read(packet)
+        imports.applyBatch(user, id, legacyKey, legacy)
+        owner.update("UPDATE import_batches SET fingerprint=?", measurements.fingerprint(legacy))
+        val exactMapper = mapper.rebuild().enable(tools.jackson.databind.DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).build()
+        val strict = HealthImports(HealthMeasurements(db, exactMapper, clock), clock)
+        val original = exactMapper.readTree(packet)
+        assertThat(measurements.fingerprint(legacy)).isNotEqualTo(measurements.fingerprint(original))
+        assertThat(strict.applyBatch(user, id, legacyKey, original).path("status").asString()).isEqualTo("COMMITTED")
+        owner.update("UPDATE import_batches SET created_at=now()-interval '31 days'")
+        strict.scrubImportMetadata()
+        assertThat(strict.applyBatch(user, id, legacyKey, original).path("status").asString()).isEqualTo("ALREADY_APPLIED")
+        val key = UUID.randomUUID()
+        strict.applyBatch(user, id, key, batch(1, 2, weight(72)))
+        assertThatThrownBy { strict.applyBatch(user, id, key, (original as ObjectNode).put("seq", 2)) }
+            .hasMessage("IDEMPOTENCY_CONFLICT")
+        assertThat(owner.queryForObject("SELECT count(*) FROM weight_measurements", Int::class.java)).isEqualTo(1)
     }
 
     @Test
@@ -79,7 +319,14 @@ class HealthPersistenceIntegrationTest {
         val id = connection(user, "HEALTH_CONNECT")
         val key = UUID.randomUUID()
         val first = batch(1, 1, activity(6000), weight(72))
+        assertThatThrownBy { imports.applyBatch(user, id, key, batch(1, 2, weight(73))) }
+            .isInstanceOfSatisfying(HealthFailure::class.java) {
+                assertThat(it.code).isEqualTo("SEQUENCE_GAP")
+                assertThat(it.expectedSequence).isEqualTo(1)
+            }
         val result = imports.applyBatch(user, id, key, first)
+        assertThatThrownBy { imports.applyBatch(user, id, key, batch(1, 1, activity(0), weight(72))) }
+            .hasMessage("IDEMPOTENCY_CONFLICT")
         assertThat(measurements.fingerprint(imports.applyBatch(user, id, key, first))).isEqualTo(measurements.fingerprint(result))
         assertThatThrownBy { imports.applyBatch(user, id, UUID.randomUUID(), first) }.hasMessage("IDEMPOTENCY_CONFLICT")
 
@@ -218,20 +465,22 @@ class HealthPersistenceIntegrationTest {
         assertThat(before.setPrimary(user, UUID.randomUUID(), second, 1, west).path("effectiveFrom").asString())
             .isEqualTo(unassigned)
         val between = at("2026-12-07T10:30:00Z")
+        // The new calendar is still on Dec 6. The pinned source can correct Dec 7.
+        between.applyBatch(user, first, UUID.randomUUID(), batch(1, 2, snapshot(pinned, east, 11)))
         assertThat(between.setPrimary(user, UUID.randomUUID(), third, 2, west).path("effectiveFrom").asString())
             .isEqualTo(pinned)
 
         val after = at("2026-12-08T11:30:00Z")
         after.applyBatch(user, third, UUID.randomUUID(), batch(1, 1, snapshot(unassigned, west, 30), snapshot(pinned, west, 31)))
         after.applyBatch(user, second, UUID.randomUUID(), batch(1, 1, snapshot(unassigned, west, 20)))
-        after.applyBatch(user, first, UUID.randomUUID(), batch(1, 2, snapshot(pinned, east, 11)))
+        after.applyBatch(user, first, UUID.randomUUID(), batch(1, 3, snapshot(pinned, east, 12)))
         fun publishedSteps(day: String, source: UUID) = owner.queryForList(
             """SELECT (payload->>'steps')::int FROM outbox_events WHERE user_id=? AND connection_id=?
                 AND payload->>'localDate'=? ORDER BY aggregate_version""", Int::class.javaObjectType, user, source, day,
         )
         assertThat(publishedSteps(unassigned, third)).containsExactly(30)
         assertThat(publishedSteps(unassigned, second)).isEmpty()
-        assertThat(publishedSteps(pinned, first)).containsExactly(10, 11)
+        assertThat(publishedSteps(pinned, first)).containsExactly(10, 11, 12)
         assertThat(publishedSteps(pinned, third)).isEmpty()
     }
 
@@ -270,7 +519,10 @@ class HealthPersistenceIntegrationTest {
         val other = UUID.randomUUID()
         val key = UUID.randomUUID()
         val measured = OffsetDateTime.parse("2026-11-18T11:00:00Z")
-        val weight = measurements.addManual(user, key, 70.toBigDecimal(), measured, 0)
+        val correlation = UUID.randomUUID().toString()
+        val weight = org.slf4j.MDC.putCloseable(com.cookie.platform.web.RequestIdFilter.REQUEST_ID_MDC, correlation).use {
+            measurements.addManual(user, key, 70.toBigDecimal(), measured, 0)
+        }
         assertThat(measurements.fingerprint(measurements.addManual(user, key, 70.toBigDecimal(), measured, 0))).isEqualTo(measurements.fingerprint(weight))
         val props = HealthProperties().apply { natsUrl = "nats://admin:fixture-only@${nats.host}:${nats.getMappedPort(4222)}" }
         val broker = HealthBroker(props, MockEnvironment().withProperty("spring.profiles.active", "test"))
@@ -278,6 +530,7 @@ class HealthPersistenceIntegrationTest {
             HealthPublisher(broker, db, props, SimpleMeterRegistry(), mapper).poll()
             val event = broker.connection().jetStreamManagement().getLastMessage(HealthBroker.STREAM, "cookie.events.health.weight.changed.v2")
             assertThat(mapper.readTree(event.data).path("payload").path("measurementId")).isEqualTo(weight.path("measurementId"))
+            assertThat(mapper.readTree(event.data).path("correlation_id").asString()).isEqualTo(correlation)
         } finally { broker.close() }
 
         val deletion = mapper.writeValueAsBytes(mapOf(
@@ -285,9 +538,11 @@ class HealthPersistenceIntegrationTest {
             "producer" to "identity", "aggregate_type" to "account", "aggregate_id" to user,
             "occurred_at" to instant, "payload" to mapOf("accountId" to user, "deletionRequestId" to UUID.randomUUID(), "requestedAt" to instant),
         ))
-        val consumer = HealthDeletion(db, mapper)
+        val registry = SimpleMeterRegistry()
+        val consumer = HealthDeletion(HealthDatabase(db.jdbc, db.transactions, registry), mapper)
         consumer.handle(HealthDeletion.SUBJECT, deletion)
         consumer.handle(HealthDeletion.SUBJECT, deletion)
+        assertThat(registry.get("cookie.health.inbox.duplicates").counter().count()).isEqualTo(1.0)
         assertThat(owner.queryForObject("SELECT count(*) FROM inbox_events", Int::class.java)).isEqualTo(1)
         assertThat(owner.queryForObject("SELECT count(*) FROM outbox_events WHERE user_id=?", Int::class.java, user)).isZero()
         assertThatThrownBy { measurements.addManual(user, key, 70.toBigDecimal(), measured, 0) }.hasMessage("NOT_FOUND")
@@ -397,18 +652,7 @@ class HealthPersistenceIntegrationTest {
             authorization {
               users = [
                 {user: admin, password: fixture-only},
-                {user: health, password: fixture-only, permissions: {
-                  publish: {allow: [
-                    "cookie.events.health.weight.changed.v2",
-                    "cookie.events.health.connection_summary.changed.v1",
-                    "cookie.events.health.activity.changed.v2",
-                    "cookie.events.health.goal_assessment.resolved.v1",
-                    "${'$'}JS.API.CONSUMER.INFO.COOKIE_EVENTS.health-lifecycle-v1",
-                    "${'$'}JS.API.CONSUMER.MSG.NEXT.COOKIE_EVENTS.health-lifecycle-v1",
-                    "${'$'}JS.ACK.COOKIE_EVENTS.health-lifecycle-v1.>"
-                  ]},
-                  subscribe: {allow: ["_INBOX.cookie.health.>"]}
-                }}
+                $healthBrokerUser
               ]
             }
         """.trimIndent()

@@ -127,14 +127,15 @@ object AssessmentPolicy {
             MacroProfile.KETO -> 30.toBigDecimal()
             else -> null
         }
-        val protein = range { it * proteinShare / 4.toBigDecimal() }
+        // Kotlin's BigDecimal / rounds at the dividend's scale before range() can apply HALF_UP.
+        val protein = range { (it * proteinShare).divide(4.toBigDecimal()) }
         val fat = range {
             val caloriesFromFat = if (carbohydrateCap == null) it * "0.30".toBigDecimal()
                 else it * (BigDecimal.ONE - proteinShare) - carbohydrateCap * 4.toBigDecimal()
             caloriesFromFat.divide(9.toBigDecimal(), MathContext.DECIMAL128)
         }
         val carbs = if (carbohydrateCap != null) NutritionTarget(TargetKind.UPPER_LIMIT, null, null, carbohydrateCap.setScale(2))
-            else range { it * (BigDecimal.ONE - proteinShare - "0.30".toBigDecimal()) / 4.toBigDecimal() }
+            else range { (it * (BigDecimal.ONE - proteinShare - "0.30".toBigDecimal())).divide(4.toBigDecimal()) }
         val fiber = (center * "0.014".toBigDecimal()).setScale(0, RoundingMode.HALF_UP)
         return Assessment(
             AssessmentOutcome.CALCULATED, null, energy, protein, fat, carbs,

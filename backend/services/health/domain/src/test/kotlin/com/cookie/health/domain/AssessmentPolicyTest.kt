@@ -7,6 +7,17 @@ import org.junit.jupiter.api.Assertions.assertNull
 
 class AssessmentPolicyTest {
     @Test
+    fun roundGramsOnlyOnceHalfUpAtEveryEdge() {
+        fun recommendation(center: Int, profile: MacroProfile) =
+            AssessmentPolicy.recommend(center.toBigDecimal(), 0.toBigDecimal(), profile)
+        val high = recommendation(2002, MacroProfile.HIGH_PROTEIN)
+        assertEquals("125.13".toBigDecimal(), high.proteinG?.center)
+        assertEquals("225.23".toBigDecimal(), high.carbsG?.center)
+        assertEquals("118.88".toBigDecimal(), recommendation(2002, MacroProfile.LOW_CARB).proteinG?.low)
+        assertEquals("304.63".toBigDecimal(), recommendation(2337, MacroProfile.BALANCED).carbsG?.high)
+    }
+
+    @Test
     fun eer2023AdultGolden8() {
         val expected = listOf("2520.17", "2713.37", "2902.02", "3148.62", "2166.70", "2337.27", "2475.55", "2722.63")
         val actual = AssessmentSex.entries.flatMap { sex ->

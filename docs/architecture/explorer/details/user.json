@@ -78,7 +78,7 @@
       "description": "User проверяет подписанный расчёт и версии. После 202 клиент читает состояние по Location. Каждые 30 с User берёт до 50 ожидающих попыток. Через 5 минут без результата повторяет уже опубликованную команду. До ACK повтором занимается outbox.",
       "source": {
         "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/GoalAttempts.kt",
-        "line": 131
+        "line": 132
       }
     },
     {
@@ -288,7 +288,7 @@
           "detail": "При несовпадении версии профиля или ревизии цели User возвращает 409. Попытка и зашифрованная команда фиксируются в одной транзакции. До получения результата действует прежняя цель.",
           "source": {
             "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/GoalAttempts.kt",
-            "line": 105
+            "line": 106
           }
         }
       ]
@@ -305,7 +305,7 @@
           "detail": "User сверяет идентификаторы и хеш расчёта. Неверный конверт или шифротекст отправляет в карантин без тела. При недоступности ключа повторяет обработку.",
           "source": {
             "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/GoalAttempts.kt",
-            "line": 195
+            "line": 193
           }
         },
         {
@@ -314,7 +314,7 @@
           "detail": "Профиль, цель, ответ, inbox и факты Progress фиксируются вместе. Только при первом подтверждении и отсутствии ручной цели User добавляет 1500 мл. Дубликат не создаёт ревизию.",
           "source": {
             "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/GoalAttempts.kt",
-            "line": 271
+            "line": 269
           }
         }
       ],

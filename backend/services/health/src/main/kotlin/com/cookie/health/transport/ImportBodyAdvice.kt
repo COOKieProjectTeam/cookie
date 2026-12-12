@@ -4,6 +4,7 @@ import com.cookie.health.HealthFailure
 import com.cookie.contracts.assessment.AssessmentWire
 import com.cookie.health.generated.model.HealthAssessmentInput
 import com.cookie.health.generated.model.HealthBatch
+import com.cookie.health.generated.model.HealthPrimaryInput
 import com.cookie.health.generated.model.HealthWeightInput
 import com.cookie.health.generated.model.HealthWeightPatch
 import jakarta.servlet.http.HttpServletRequest
@@ -22,7 +23,7 @@ class ImportBodyAdvice(private val mapper: ObjectMapper, private val request: Ht
     override fun supports(parameter: MethodParameter, targetType: Type,
                           converterType: Class<out HttpMessageConverter<*>>): Boolean =
         parameter.parameterType in setOf(HealthBatch::class.java, HealthAssessmentInput::class.java,
-            HealthWeightInput::class.java, HealthWeightPatch::class.java)
+            HealthWeightInput::class.java, HealthWeightPatch::class.java, HealthPrimaryInput::class.java)
 
     override fun beforeBodyRead(inputMessage: HttpInputMessage, parameter: MethodParameter, targetType: Type,
                                 converterType: Class<out HttpMessageConverter<*>>): HttpInputMessage {
@@ -32,8 +33,16 @@ class ImportBodyAdvice(private val mapper: ObjectMapper, private val request: Ht
         val model = parameter.parameterType
         if (model == HealthAssessmentInput::class.java) {
             if (parsed == null || !AssessmentWire.validInput(parsed)) throw HealthFailure("INVALID_ASSESSMENT", 400)
+        } else if (model == HealthPrimaryInput::class.java) {
+            if (parsed.has("timezone") && !parsed.path("timezone").isString) throw HealthFailure("INVALID_REQUEST", 400, "timezone")
+            val revision = parsed.path("revision")
+            if (!revision.isIntegralNumber || !revision.canConvertToLong() || revision.longValue() < 1L) {
+                throw HealthFailure("INVALID_REQUEST", 400, "revision")
+            }
         } else if (model in setOf(HealthWeightInput::class.java, HealthWeightPatch::class.java)) {
             if (parsed == null || !parsed.isObject) throw HealthFailure("INVALID_REQUEST", 400)
+            if (parsed.has("valueKg") && !parsed.path("valueKg").isNumber) throw HealthFailure("INVALID_REQUEST", 400, "valueKg")
+            if (parsed.has("measuredAt") && !parsed.path("measuredAt").isString) throw HealthFailure("INVALID_REQUEST", 400, "measuredAt")
             val offset = parsed.path("measurementOffsetMinutes")
             val required = model == HealthWeightInput::class.java || parsed.has("measuredAt") || parsed.has("measurementOffsetMinutes")
             if (required && (!offset.isIntegralNumber || !offset.canConvertToInt() || offset.intValue() !in -1080..1080)) {
