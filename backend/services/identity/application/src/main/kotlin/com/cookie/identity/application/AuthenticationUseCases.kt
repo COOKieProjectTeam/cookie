@@ -258,11 +258,12 @@ class LogoutHandler(
         }
         val observed = families.findCredentialLookup(parsed.id) ?: return
         if (!refreshTokens.verifierMatches(observed.verifierHash, parsed.verifierHash)) return
-        rateLimiter.logout(observed.familyId.toString())
         transactions.requiredUnit {
             val family = families.findByCredentialIdForUpdate(parsed.id) ?: return@requiredUnit
             val expectedVerifier = family.verifierHashFor(parsed.id) ?: return@requiredUnit
             if (!refreshTokens.verifierMatches(expectedVerifier, parsed.verifierHash)) return@requiredUnit
+            // A failed revocation must roll back its family debit. The IP ceiling remains independent.
+            rateLimiter.logout(family.id.toString())
             val now = currentTime.now()
             family.revoke(RefreshFamilyRevokeReason.LOGOUT, now)
             families.save(family)

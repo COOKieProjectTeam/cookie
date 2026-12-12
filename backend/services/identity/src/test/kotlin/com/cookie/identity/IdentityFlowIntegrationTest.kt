@@ -1292,6 +1292,70 @@ class IdentityFlowIntegrationTest {
     }
 
     @Test
+    fun `auth requests reject scalar coercion before authentication`() {
+        val response = post("/v1/auth/email/login", mapOf("email" to "login@example.ru", "password" to 12345))
+        assertThat(response.statusCode()).isEqualTo(HttpStatus.BAD_REQUEST.value())
+    }
+
+    @Test
+    fun `registration requires a textual UUID even when the JSON decoder supports binary encodings`() {
+        val response = post(
+            "/v1/auth/email/register",
+            mapOf(
+                "email" to "schema@example.ru",
+                "password" to "synthetic-password",
+                "registrationAttemptId" to Base64.getEncoder().encodeToString(ByteArray(16)),
+                "registrationProof" to registrationProof(),
+            ),
+        )
+        assertThat(response.statusCode()).isEqualTo(HttpStatus.BAD_REQUEST.value())
+    }
+
+    @Test
+    fun `refresh and logout enforce the transport token bounds`() {
+        val statuses = listOf(31, 513).flatMap { length ->
+            val request = RefreshTokenRequest("x".repeat(length))
+            listOf(
+                post("/v1/auth/refresh", request, mapOf("Idempotency-Key" to UUID.randomUUID().toString())).statusCode(),
+                post("/v1/auth/logout", request).statusCode(),
+            )
+        }
+        assertThat(statuses).containsOnly(HttpStatus.BAD_REQUEST.value())
+    }
+
+    @Test
+    fun `reuse logout and refresh racing on one family cannot leave a live successor`() {
+        val email = "three-way-${UUID.randomUUID()}@example.ru"
+        val password = "synthetic-password"
+        registerAndConfirm(email, password)
+        val login = post("/v1/auth/email/login", EmailLoginRequest(email, password))
+        val first = objectMapper.readTree(login.body()).path("refreshToken").stringValue()
+        fun rotate(token: String, key: UUID = UUID.randomUUID()) =
+            post("/v1/auth/refresh", RefreshTokenRequest(token), mapOf("Idempotency-Key" to key.toString()))
+
+        val key = UUID.randomUUID()
+        val rotated = rotate(first, key)
+        assertThat(rotated.statusCode()).isEqualTo(200)
+        val current = objectMapper.readTree(rotated.body()).path("refreshToken").stringValue()
+        val changed = first.substringBeforeLast('.') + "." + registrationProof()
+        assertThat(rotate(changed, key).statusCode()).isEqualTo(401)
+        assertThat(objectMapper.readTree(rotate(first, key).body()).path("refreshToken").stringValue()).isEqualTo(current)
+
+        val (rotation, logout, reuse) = simultaneously(
+            listOf({ rotate(current) }, { post("/v1/auth/logout", RefreshTokenRequest(first)) }, { rotate(first) }),
+        )
+        assertThat(logout.statusCode()).isEqualTo(204)
+        assertThat(reuse.statusCode()).isEqualTo(401)
+        assertThat(rotation.statusCode()).isIn(200, 401)
+        if (rotation.statusCode() == 200) {
+            assertThat(rotate(objectMapper.readTree(rotation.body()).path("refreshToken").stringValue()).statusCode())
+                .isEqualTo(401)
+        }
+        assertThat(rotate(current).statusCode()).isEqualTo(401)
+        assertThat(rotate(first, key).statusCode()).isEqualTo(401)
+    }
+
+    @Test
     fun `refresh requires a valid idempotency key header`() {
         val missing = post("/v1/auth/refresh", RefreshTokenRequest("x".repeat(32)))
         val malformed = post(
@@ -1307,6 +1371,12 @@ class IdentityFlowIntegrationTest {
 
         assertThat(missing.statusCode()).isEqualTo(HttpStatus.BAD_REQUEST.value())
         assertThat(malformed.statusCode()).isEqualTo(HttpStatus.BAD_REQUEST.value())
+        val abbreviated = post(
+            "/v1/auth/refresh",
+            RefreshTokenRequest("x".repeat(32)),
+            mapOf("Idempotency-Key" to "1-1-4000-8000-1"),
+        )
+        assertThat(abbreviated.statusCode()).isEqualTo(HttpStatus.BAD_REQUEST.value())
         assertThat(predictable.statusCode()).isEqualTo(HttpStatus.BAD_REQUEST.value())
     }
 
