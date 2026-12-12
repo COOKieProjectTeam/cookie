@@ -292,6 +292,7 @@ jobs:
           :backend:services:recipe:check
           :backend:services:recipe:integrationTest
           :backend:services:recipe:bootJar
+          :backend:clients:recipe:check
       - run: docker build -f deploy/docker/recipe.Dockerfile -t cookie-recipe:ci .
 
   nutrition:

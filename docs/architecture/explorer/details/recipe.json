@@ -528,6 +528,44 @@
         }
       ],
       "nextFlows": []
+    },
+    {
+      "id": "recipe-nutrition-resolution",
+      "title": "Снимок для Nutrition",
+      "description": "Готов поставщик. Вызов с общим пределом 5 секунд и ответом до 512 КиБ.",
+      "operationIds": [
+        "recipe:resolveRecipeForNutrition"
+      ],
+      "steps": [
+        {
+          "node": "recipe_client",
+          "label": "Готов поставщик. Вызов с общим пределом 5 секунд и ответом до 512 КиБ.",
+          "detail": "Готов поставщик. Вызов с общим пределом 5 секунд и ответом до 512 КиБ.",
+          "source": {
+            "path": "backend/clients/recipe/src/main/kotlin/com/cookie/recipe/client/RecipeSnapshotClient.kt",
+            "line": 57
+          }
+        },
+        {
+          "node": "recipe",
+          "label": "Workload Nutrition и отдельный токен пользователя. Ошибка проверки запрещает доступ.",
+          "detail": "Workload Nutrition и отдельный токен пользователя. Ошибка проверки запрещает доступ.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/internalapi/RecipeInternalController.kt",
+            "line": 40
+          }
+        },
+        {
+          "node": "recipe_db",
+          "label": "Закреплённая завершённая сессия владельца или доступный состав текущей редакции.",
+          "detail": "Закреплённая завершённая сессия владельца или доступный состав текущей редакции.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/internalapi/RecipeInternalController.kt",
+            "line": 66
+          }
+        }
+      ],
+      "nextFlows": []
     }
   ],
   "operationNotes": {
@@ -665,6 +703,10 @@
     },
     "updateCookingSessionYield": {
       "flowId": "recipe-yield-correction",
+      "factIds": []
+    },
+    "recipe:resolveRecipeForNutrition": {
+      "flowId": "recipe-nutrition-resolution",
       "factIds": []
     }
   }

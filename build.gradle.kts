@@ -749,7 +749,8 @@ abstract class ValidateInternalAccessPolicies : DefaultTask() {
                     .values.map { route.toString() to map(it) }
             }
 
-        val edges = list(read(graph.get().asFile)["calls"]).map { edge -> map(edge).let { it["caller"] to it["callee"] } }.toSet()
+        val edges = list(read(graph.get().asFile)["calls"]).map(::map)
+            .associate { (it["caller"] to it["callee"]) to it["implementation"] }
         val services = descriptors.files.associate { file -> read(file).let { it["id"] to it } }
         val ids = publicContracts.files.flatMap { file -> operations(read(file)).map { it.second["operationId"] } }.toMutableSet()
         require(operatorContracts.files.map { it.nameWithoutExtension }.toSet() ==
@@ -806,15 +807,20 @@ abstract class ValidateInternalAccessPolicies : DefaultTask() {
                 require(authentication["workload_identity"] == "required" && userContext in setOf("required", "optional", "forbidden") &&
                     authentication["user_context"] == userContext) { "Inconsistent user context for $id" }
                 val callers = list(policy["callers"]).map { map(it)["service"] as? String ?: error("Invalid caller for $id") }
-                require(callers.isNotEmpty() && callers.distinct() == callers && callers.all { (it to callee) in edges }) {
+                require(callers.isNotEmpty() && callers.distinct() == callers && callers.all { (it to callee) in edges && edges[it to callee] != "planned" }) {
                     "Internal callers for $id must be explicitly listed in sync-calls.yaml"
                 }
                 callers.forEach { grants += it to callee }
             }
         }
-        for ((caller, dependencies) in clientDependencies.get()) {
-            for (callee in dependencies) {
-                require(callee in callees && (caller to callee) in grants) { "Internal client $caller -> $callee violates access policy" }
+        for ((path, dependencies) in clientDependencies.get()) {
+            val caller = path.removePrefix(":backend:services:").substringBefore(':')
+            for (dependency in dependencies) {
+                val callee = dependency.substringAfterLast(':')
+                val selfTest = path == ":backend:services:$callee" && dependency.startsWith("testImplementation:")
+                val live = path.startsWith(":backend:services:") && (caller to callee) in grants &&
+                    edges[caller to callee] == "implemented"
+                require(callee in callees && (selfTest || live)) { "Internal client $path -> $dependency violates access policy" }
             }
         }
     }
@@ -892,10 +898,12 @@ gradle.projectsEvaluated {
         }
     validateInternalAccessPolicies.configure {
         clientDependencies.set(allprojects.associate { module ->
-            val dependencies = module.configurations.filter { it.name in setOf("api", "implementation", "runtimeOnly") }
-                .flatMap { it.dependencies.withType(org.gradle.api.artifacts.ProjectDependency::class.java) }
-                .map { it.path }.filter { it.startsWith(":backend:clients:") }.map { it.substringAfterLast(':') }.distinct()
-            module.name.replace('-', '_') to dependencies
+            val dependencies = module.configurations.flatMap { config ->
+                config.dependencies.withType(org.gradle.api.artifacts.ProjectDependency::class.java)
+                    .filter { it.path.startsWith(":backend:clients:") }
+                    .map { config.name + it.path }
+            }.distinct()
+            module.path to dependencies
         })
     }
     validateOpenApiGenerationConfig.configure {

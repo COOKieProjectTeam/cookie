@@ -1,0 +1,88 @@
+package com.cookie.recipe.internalapi
+
+import com.cookie.platform.web.security.*
+import com.cookie.recipe.*
+import com.cookie.recipe.config.RecipeProperties
+import com.cookie.recipe.domain.Composition
+import com.cookie.recipe.domain.Selection
+import com.cookie.recipe.generated.internalapi.api.RecipeInternalApi
+import com.cookie.recipe.generated.internalapi.model.RecipeResolveInput
+import com.cookie.recipe.generated.internalapi.model.RecipeSnapshot
+import com.cookie.recipe.persistence.Catalog
+import com.cookie.recipe.persistence.Cooking
+import com.cookie.recipe.persistence.RecipeDatabase
+import com.cookie.recipe.security.IdentityTokens
+import jakarta.servlet.http.HttpServletRequest
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
+import org.springframework.http.CacheControl
+import org.springframework.http.ResponseEntity
+import org.springframework.stereotype.Controller
+import java.net.URI
+import java.nio.file.Path
+import java.time.Clock
+import java.util.UUID
+
+@Controller
+@ConditionalOnProperty(name=["cookie.recipe.mode"],havingValue="api",matchIfMissing=true)
+class RecipeInternalController(
+    private val request: HttpServletRequest, private val tokens: IdentityTokens,
+    private val db: RecipeDatabase, private val catalog: Catalog, private val cooking: Cooking,
+    properties: RecipeProperties, clock: Clock,
+) : RecipeInternalApi {
+    init { require(properties.workloadIssuer.isBlank()==properties.workloadJwksPath.isBlank()) }
+    private val verifier = properties.workloadIssuer.takeIf { it.isNotBlank() }?.let {
+        WorkloadTokenVerifier(URI.create(it),"recipe",Path.of(properties.workloadJwksPath),clock)
+    }
+
+    private fun authenticate(delegated: String?): UUID {
+        val auth = request.getHeaders("Authorization").toList().singleOrNull()
+        if (auth==null || !auth.startsWith("Bearer ")) throw RecipeFailure("INVALID_WORKLOAD",401)
+        val caller = try {
+            (verifier ?: throw RecipeFailure("WORKLOAD_UNAVAILABLE",503)).verify(auth.drop(7))
+        } catch (_: InvalidWorkloadToken) {
+            throw RecipeFailure("INVALID_WORKLOAD",401)
+        } catch (_: WorkloadKeysUnavailable) {
+            throw RecipeFailure("WORKLOAD_UNAVAILABLE",503)
+        }
+        if (caller!="nutrition" || delegated.isNullOrBlank() ||
+            request.getHeaders("X-Cookie-User-Token").toList().size!=1) throw RecipeFailure("RESOLVE_DENIED",403)
+        return try { tokens.verify(delegated) } catch (e: RecipeFailure) {
+            if (e.status==401) throw RecipeFailure("RESOLVE_DENIED",403)
+            throw e
+        }
+    }
+
+    override fun resolveRecipeForNutrition(recipeResolveInput: RecipeResolveInput, xCookieUserToken: String?,
+                                            traceparent: String?): ResponseEntity<RecipeSnapshot> {
+        val user = authenticate(xCookieUserToken)
+        val mapper = catalog.mapper
+        val sessionId = recipeResolveInput.cookingSessionId
+        val choice = recipeResolveInput.selection
+        require((sessionId==null) != (choice==null))
+        val pro = sessionId==null && catalog.pro(user)
+        return db.forAccount(user) {
+            val result = mutableMapOf<String,Any>("snapshotVersion" to 1)
+            val composition = if (sessionId!=null) {
+                val session = cooking.get(user,sessionId)
+                if (session["status"]!="COMPLETED") throw RecipeFailure("SESSION_NOT_COMPLETED",409)
+                result["sourceType"]="COOKING_SESSION"
+                result["cookingSessionId"]=sessionId
+                result["cookingSessionVersion"]=session["version"]!!
+                result["title"]=session["title"]!!
+                mapper.convertValue(session["composition"],Composition::class.java).copy(
+                    basisYield=session["actualYield"] as com.cookie.recipe.domain.Output)
+            } else {
+                val selection = mapper.convertValue(choice,Selection::class.java)
+                val card = catalog.current(selection.recipeId,selection.recipeVersion)
+                result["sourceType"]="CATALOG"
+                result["title"]=card.metadata.text("title")
+                catalog.resolve(card,pro,selection,null)
+            }
+            result.putAll(mapper.document(composition)-"steps")
+            result["ingredientScale"]=mapOf("numerator" to composition.requestedServings,"denominator" to composition.baseServings)
+            val dto = mapper.convertValue(result,RecipeSnapshot::class.java)
+            if (mapper.writeValueAsBytes(dto).size>524288) throw RecipeFailure("SNAPSHOT_TOO_LARGE",413)
+            ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(dto)
+        }
+    }
+}

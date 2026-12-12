@@ -92,3 +92,12 @@ User identity не используется как service identity. Опера�
   operations с явно определённой idempotency и ограниченной retry policy.
 - Компрометация workload credential остаётся частью threat model; short lifetime,
   audience restriction, rotation и least privilege ограничивают blast radius.
+
+## 2026-12-12 · provider_ready (ADR 0020)
+
+A callee may ship a generated per-service client before the caller when a
+workload-restricted endpoint, delegated user validation and HTTP contract tests
+exist. The callee may use its own client in tests. Production dependencies
+require an implemented edge and explicit permission. Recipe resolves catalog
+selections and completed sessions for Nutrition. The diary consumer remains
+planned. The same distinction applies to Mobile BFF and Progress.

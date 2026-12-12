@@ -28,6 +28,7 @@ dependencies {
     testImplementation(project(":backend:platform:starter-testing"))
     testImplementation(project(":apps:mobile:shared"))
     testImplementation(libs.ktor.client.cio.jvm)
+    testImplementation(project(":backend:clients:recipe"))
     testImplementation(platform(libs.testcontainers.bom))
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testImplementation("org.testcontainers:testcontainers-junit-jupiter")
@@ -36,6 +37,7 @@ dependencies {
 
 val generatedPublic = layout.buildDirectory.dir("generated/openapi/public")
 val generatedOperator = layout.buildDirectory.dir("generated/openapi/operator")
+val generatedInternal = layout.buildDirectory.dir("generated/openapi/internal")
 val generatedRuntime = layout.buildDirectory.dir("generated/openapi/runtime")
 
 openApiGenerate {
@@ -102,6 +104,7 @@ sourceSets {
     main {
         kotlin.srcDir(generatedPublic.map { it.dir("src/main/kotlin") })
         kotlin.srcDir(generatedOperator.map { it.dir("src/main/kotlin") })
+        kotlin.srcDir(generatedInternal.map { it.dir("src/main/kotlin") })
         kotlin.srcDir(generatedRuntime.map { it.dir("src/main/kotlin") })
     }
 }
@@ -176,3 +179,27 @@ val editorialSchema = rootProject.layout.projectDirectory.file("contracts/recipe
 tasks.processResources { from(editorialSchema) }
 tasks.register("validateEditorialSchema") { dependsOn(":validateOperatorAccessPolicies", ":validateRecipeSchema") }
 tasks.named("check") { dependsOn("validateEditorialSchema") }
+
+tasks.register<GenerateTask>("generateInternalOpenApi") {
+    generatorName.set("kotlin-spring")
+    cleanupOutput.set(true)
+    inputSpec.set(rootProject.layout.projectDirectory.file("contracts/openapi/internal/recipe.yaml").asFile.absolutePath)
+    inputs.file(rootProject.layout.projectDirectory.file("contracts/openapi/public/recipe.yaml"))
+    outputDir.set(generatedInternal.get().asFile.absolutePath)
+    packageName.set("com.cookie.recipe.generated.internalapi")
+    apiPackage.set("com.cookie.recipe.generated.internalapi.api")
+    modelPackage.set("com.cookie.recipe.generated.internalapi.model")
+    globalProperties.set(mapOf("apis" to "", "models" to "", "supportingFiles" to "ApiUtil.kt"))
+    configOptions.set(mapOf(
+        "interfaceOnly" to "true", "skipDefaultInterface" to "true", "useTags" to "true",
+        "useSpringBoot4" to "true", "useJackson3" to "true", "useBeanValidation" to "false",
+        "requestMappingMode" to "api_interface", "dateLibrary" to "java8", "enumPropertyNaming" to "UPPERCASE",
+    ))
+}
+
+tasks.register<ValidateTask>("validateInternalOpenApi") {
+    inputSpec.set(rootProject.layout.projectDirectory.file("contracts/openapi/internal/recipe.yaml").asFile.absolutePath)
+    inputs.file(rootProject.layout.projectDirectory.file("contracts/openapi/public/recipe.yaml"))
+}
+tasks.named("compileKotlin") { dependsOn("generateInternalOpenApi") }
+tasks.named("check") { dependsOn("validateInternalOpenApi") }

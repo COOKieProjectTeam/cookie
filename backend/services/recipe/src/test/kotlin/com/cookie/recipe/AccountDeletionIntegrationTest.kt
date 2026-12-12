@@ -152,7 +152,7 @@ class AccountDeletionIntegrationTest {
         publisher.publishRecipeDrafts(UUID.randomUUID(),PublishGroup(listOf(item)))
         val catalog = com.cookie.recipe.persistence.Catalog(db,mapper,Cursors(properties,clock),
             com.cookie.recipe.application.EntitlementProvider { _,_ -> com.cookie.recipe.application.RecipeEntitlements() },clock)
-        val user = UUID.randomUUID()
+        val user = UUID.fromString("019a0000-0000-7000-8000-000000000022")
         val recipeId = checked.id("recipeId")
         db.forAccount(user) {
             val card = catalog.current(recipeId)
@@ -200,6 +200,7 @@ class AccountDeletionIntegrationTest {
         check(complete.result["actualYield"]!=corrected.result["actualYield"])
         check(mapper.node(cooking.history(user,null,null,null,10)).rows("items").size==1)
         assertThrows<RecipeFailure> { cooking.change(user,UUID.randomUUID(),session,1,"cancel",null) }
+        RecipeInternalHttp().checkServer(postgres.jdbcUrl,user,session)
         publisher.restoreRecipeDraft("published",1,UUID.randomUUID(),"\"7\"")
         val restored = review.reviewRecipeDraft("published",UUID.randomUUID(),"\"8\"").body!!
         publisher.publishRecipeDrafts(UUID.randomUUID(),PublishGroup(listOf(item.copy(editVersion=9,reviewDigest=restored["reviewDigest"] as String))))

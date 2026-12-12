@@ -1,0 +1,147 @@
+openapi: 3.0.3
+info:
+  title: COOKie Recipe internal API
+  version: 1.0.0
+servers:
+- url: /
+tags:
+- name: recipeInternal
+  description: Nutrition resolution
+paths:
+  /internal/v1/recipes/resolve:
+    post:
+      tags:
+      - recipeInternal
+      operationId: resolveRecipeForNutrition
+      summary: Resolve a pinned catalog selection or an owned completed session
+      security:
+      - workloadIdentity: []
+      x-cookie-permission: recipe.nutrition.resolve
+      x-cookie-user-context: required
+      parameters:
+      - name: X-Cookie-User-Token
+        in: header
+        schema:
+          type: string
+        description: Delegated Identity access JWT
+      - name: traceparent
+        in: header
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Full batch with exact ingredient quantities
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecipeSnapshot'
+        '401':
+          description: Invalid workload credential
+        '403':
+          description: Caller or delegated user context denied
+        '503':
+          description: Verification or projection unavailable
+        '400':
+          description: Request rejected
+        '404':
+          description: Request rejected
+        '409':
+          description: Request rejected
+        '413':
+          description: Request rejected
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecipeResolveInput'
+components:
+  securitySchemes:
+    workloadIdentity:
+      type: http
+      scheme: bearer
+      bearerFormat: workload+jwt
+  schemas:
+    RecipeResolveInput:
+      type: object
+      additionalProperties: false
+      properties:
+        selection:
+          $ref: ../public/recipe.yaml#/components/schemas/RecipeSelection
+        cookingSessionId:
+          type: string
+          format: uuid
+    RecipeScale:
+      type: object
+      additionalProperties: false
+      required:
+      - numerator
+      - denominator
+      properties:
+        numerator:
+          type: integer
+        denominator:
+          type: integer
+    RecipeSnapshot:
+      type: object
+      additionalProperties: false
+      required:
+      - snapshotVersion
+      - sourceType
+      - selection
+      - title
+      - baseServings
+      - requestedServings
+      - ingredientScale
+      - basisYield
+      - serving
+      - groups
+      - lines
+      - allergens
+      - nutritionTotal
+      properties:
+        snapshotVersion:
+          type: integer
+        sourceType:
+          type: string
+          enum:
+          - CATALOG
+          - COOKING_SESSION
+        selection:
+          $ref: ../public/recipe.yaml#/components/schemas/RecipeSelection
+        title:
+          type: string
+          maxLength: 160
+        baseServings:
+          type: integer
+        requestedServings:
+          type: integer
+        ingredientScale:
+          $ref: '#/components/schemas/RecipeScale'
+        basisYield:
+          $ref: ../public/recipe.yaml#/components/schemas/RecipeOutputAmount
+        serving:
+          $ref: ../public/recipe.yaml#/components/schemas/RecipeOutputAmount
+        groups:
+          type: array
+          maxItems: 100
+          items:
+            $ref: ../public/recipe.yaml#/components/schemas/RecipeGroup
+        lines:
+          type: array
+          maxItems: 100
+          items:
+            $ref: ../public/recipe.yaml#/components/schemas/RecipeResolvedLine
+        allergens:
+          type: array
+          maxItems: 100
+          items:
+            $ref: ../public/recipe.yaml#/components/schemas/RecipeAllergen
+        nutritionTotal:
+          $ref: ../public/recipe.yaml#/components/schemas/RecipeNutrition
+        cookingSessionId:
+          type: string
+          format: uuid
+        cookingSessionVersion:
+          type: integer
+          format: int64

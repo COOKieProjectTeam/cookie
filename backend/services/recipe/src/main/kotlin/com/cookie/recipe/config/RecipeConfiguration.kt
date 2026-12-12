@@ -21,6 +21,8 @@ class RecipeProperties {
     var issuer = "https://api.cookie.app"
     var audience = "cookie-api"
     var localPro: List<java.util.UUID> = emptyList()
+    var workloadIssuer = ""
+    var workloadJwksPath = ""
     var mode = "api"
     var cursorKey = ""
     var provisionLocalBroker = true

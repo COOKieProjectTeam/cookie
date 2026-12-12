@@ -43,7 +43,7 @@ calls:
 
   - caller: nutrition
     callee: recipe
-    implementation: planned
+    implementation: provider_ready
     purpose: resolve immutable catalog selection or owned completed cook for diary import
   - caller: nutrition
     callee: meal_planner
@@ -55,6 +55,7 @@ calls:
     implementation: planned
   - caller: nutrition
     callee: media
+    implementation: implemented
     purpose: validate ownership, purpose and readiness of dish or saved dish photos and resolve temporary URLs in batches
   - caller: shopping
     callee: recipe
