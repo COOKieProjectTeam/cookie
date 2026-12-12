@@ -23,6 +23,8 @@ import org.testcontainers.junit.jupiter.Testcontainers
 import org.testcontainers.postgresql.PostgreSQLContainer
 import tools.jackson.databind.json.JsonMapper
 import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
 import java.util.UUID
 
 @Tag("integration")
@@ -35,6 +37,7 @@ class ProgressRecoveryTest {
     private lateinit var metrics: SimpleMeterRegistry
     private lateinit var messaging: ProgressMessaging
     private lateinit var gate: ProgressEvidenceGate
+    private val calendarClock = Clock.fixed(Instant.parse("2026-11-18T12:00:00Z"), ZoneOffset.UTC)
     private val url get() = "nats://${broker.host}:${broker.getMappedPort(4222)}"
 
     @BeforeAll
@@ -54,7 +57,7 @@ class ProgressRecoveryTest {
         gate = ProgressEvidenceGate(store)
         messaging = ProgressMessaging(ProgressProperties().apply { natsUrl = url },
             MockEnvironment().apply { setActiveProfiles("test") }, store, ProgressInbox(store, mapper),
-            ProgressCalendar(store, mapper, Clock.systemUTC()), metrics, gate)
+            ProgressCalendar(store, mapper, calendarClock), metrics, gate)
         messaging.inspectRetention()
         assertTrue(gate.ready())
     }
@@ -189,11 +192,13 @@ class ProgressRecoveryTest {
 
     @Test
     fun aLatchedMonitorStopsTheRemainingCalendarBatch() {
+        // The JVM and the PostgreSQL container need not share a wall clock.
+        val due = calendarClock.instant().minusSeconds(1).sqlTime()
         repeat(2) {
-            val user = UUID.randomUUID()
-            store.ensureAccount(user)
-            store.wake(user)
+            owner.update("INSERT INTO progress_accounts(user_id,next_due_at) VALUES (?,?)", UUID.randomUUID(), due)
         }
+        assertEquals(2, owner.queryForObject("SELECT count(*) FROM progress_accounts WHERE next_due_at<=?",
+            Int::class.java, calendarClock.instant().sqlTime()))
         owner.execute("""CREATE FUNCTION block_after_calendar() RETURNS trigger LANGUAGE plpgsql AS '
             BEGIN UPDATE progress_broker_checkpoint SET reconciliation_required=true; RETURN NEW; END'""")
         owner.execute("""CREATE TRIGGER stop_calendar AFTER UPDATE OF next_due_at ON progress_accounts
