@@ -113,6 +113,21 @@ class Snapshots(val mapper: ObjectMapper) {
         if(serving != null) result.set("serving",serving)
         return result
     }
+    fun recent(item: JsonNode, time: JsonNode): ObjectNode {
+        val result = obj("lastUsedAt" to time, "previousAmount" to item.path("amount"))
+        for (field in listOf("name", "brand", "source", "baseUnit", "serving", "nutritionPer100", "nutrition")) {
+            item.get(field)?.let { result.set(field, it) }
+        }
+        return result
+    }
+
+    fun recentKey(item: JsonNode): List<String?> {
+        val source = item.path("source")
+        val type = source.path("type").asString()
+        return if (type == "OPEN_FOOD_FACTS") listOf(type, source.path("barcode").asString())
+            else listOf(type, source.get("id")?.asString(), source.get("recognitionId")?.asString(), item.path("name").asString())
+    }
+
     fun entries(input: JsonNode): List<ObjectNode> {
         if(!input.isArray || input.size() !in 1..100) invalid()
         return input.toList().map { entry(it) }

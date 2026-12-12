@@ -1761,62 +1761,95 @@ components:
 
     Amount:
       type: object
-      required: [value, unit]
+      required:
+      - value
+      - unit
       properties:
         value:
           type: number
           format: double
+          minimum: 0
+          exclusiveMinimum: true
+          maximum: 1000000
+          multipleOf: 0.000001
         unit:
           type: string
-          enum: [G, ML, PIECE]
+          enum:
+          - G
+          - ML
+          - PIECE
 
     Nutrition:
       type: object
-      required: [calories, proteinG, fatG, carbsG, fiberG]
+      description: Exact nonnegative decimal strings; calculated totals are rounded half-up to 3 places. Unknown nutrients remain null. Convert explicitly to a decimal type, never binary floating point.
+      required:
+      - calories
+      - proteinG
+      - fatG
+      - carbsG
+      - fiberG
       properties:
         calories:
-          type: number
-          format: double
+          type: string
+          pattern: '^[0-9]+(?:\.[0-9]{1,6})?$'
         proteinG:
-          type: number
+          type: string
           nullable: true
-          format: double
+          pattern: '^[0-9]+(?:\.[0-9]{1,6})?$'
         fatG:
-          type: number
+          type: string
           nullable: true
-          format: double
+          pattern: '^[0-9]+(?:\.[0-9]{1,6})?$'
         carbsG:
-          type: number
+          type: string
           nullable: true
-          format: double
+          pattern: '^[0-9]+(?:\.[0-9]{1,6})?$'
         fiberG:
-          type: number
+          type: string
           nullable: true
-          format: double
+          pattern: '^[0-9]+(?:\.[0-9]{1,6})?$'
 
     NutritionInput:
       type: object
-      required: [calories]
+      description: Exact JSON decimals, at most 6 fractional places after removing trailing zeros. Exponent notation is accepted within the same bounds.
+      required:
+      - calories
       properties:
         calories:
           type: number
           minimum: 0
+          maximum: 1000000
+          multipleOf: 0.000001
         proteinG:
           type: number
           nullable: true
           minimum: 0
+          maximum: 1000000
+          multipleOf: 0.000001
         fatG:
           type: number
           nullable: true
           minimum: 0
+          maximum: 1000000
+          multipleOf: 0.000001
+        totalCarbohydrateG:
+          type: number
+          minimum: 0
+          maximum: 1000000
+          multipleOf: 0.000001
+          description: Raw label total including fibre. Mutually exclusive with carbsG.
         carbsG:
           type: number
           nullable: true
           minimum: 0
+          maximum: 1000000
+          multipleOf: 0.000001
         fiberG:
           type: number
           nullable: true
           minimum: 0
+          maximum: 1000000
+          multipleOf: 0.000001
 
     MealType:
       type: string
@@ -1890,7 +1923,9 @@ components:
     # ------------------------------------------------------------ profile
     Serving:
       type: object
-      required: [name, baseAmount]
+      required:
+      - name
+      - baseAmount
       properties:
         name:
           type: string
@@ -1898,6 +1933,10 @@ components:
         baseAmount:
           type: number
           format: double
+          minimum: 0
+          exclusiveMinimum: true
+          maximum: 1000000
+          multipleOf: 0.000001
 
     CustomFoodInput:
       type: object
@@ -1978,60 +2017,46 @@ components:
 
     # ------------------------------------------------------------ diary
     FoodRef:
-      description: >-
-        Неизменяемая ссылка на происхождение данных. Используется для аналитики и
-        повторного выбора, но не для получения или проверки КБЖУ во время записи
-        в дневник: переданный клиентом снапшот остаётся редактируемым.
-      oneOf:
-        - type: object
-          required: [type, id]
-          properties:
-            type:
-              type: string
-              enum: [CUSTOM]
-            id:
-              type: string
-              format: uuid
-        - type: object
-          required: [type, barcode]
-          properties:
-            type:
-              type: string
-              enum: [OPEN_FOOD_FACTS]
-            barcode:
-              type: string
-              minLength: 1
-              maxLength: 32
-        - type: object
-          required: [type]
-          properties:
-            type:
-              type: string
-              enum: [MANUAL]
-        - type: object
-          required: [type]
-          properties:
-            type:
-              type: string
-              enum: [AI]
-            recognitionId:
-              type: string
-              nullable: true
-              format: uuid
-      discriminator:
-        propertyName: type
+      type: object
+      required:
+      - type
+      description: Provenance only. CUSTOM requires id; OPEN_FOOD_FACTS requires barcode.
+        Never resolved during writes.
+      properties:
+        type:
+          type: string
+          enum:
+          - CUSTOM
+          - OPEN_FOOD_FACTS
+          - MANUAL
+          - AI
+        id:
+          type: string
+          format: uuid
+        barcode:
+          type: string
+          minLength: 1
+          maxLength: 32
+        recognitionId:
+          type: string
+          format: uuid
 
     FoodEntryInput:
       type: object
-      description: >-
-        Полный редактируемый снапшот продукта. Его можно получить из Food Catalog,
-        ручного ввода или AI, затем скорректировать до отправки. Nutrition валидирует
-        значения, сохраняет снапшот и вычисляет nutrition для указанного amount без
-        синхронного вызова Food Catalog. Для unit=PIECE нужно передать serving.
-      required: [source, name, baseUnit, amount, nutritionPer100]
+      description: Полный редактируемый снапшот продукта. Его можно получить из Food
+        Catalog, ручного ввода или AI, затем скорректировать до отправки. Nutrition
+        валидирует значения, сохраняет снапшот и вычисляет nutrition для указанного
+        amount без синхронного вызова Food Catalog. Для unit=PIECE нужно передать
+        serving.
+      required:
+      - source
+      - name
+      - baseUnit
+      - amount
+      - nutritionPer100
       properties:
         source:
-          $ref: "#/components/schemas/FoodRef"
+          $ref: '#/components/schemas/FoodRef'
         name:
           type: string
           minLength: 1
@@ -2042,13 +2067,15 @@ components:
           maxLength: 200
         baseUnit:
           type: string
-          enum: [G, ML]
+          enum:
+          - G
+          - ML
         serving:
-          $ref: "#/components/schemas/Serving"
+          $ref: '#/components/schemas/Serving'
         amount:
-          $ref: "#/components/schemas/Amount"
+          $ref: '#/components/schemas/Amount'
         nutritionPer100:
-          $ref: "#/components/schemas/NutritionInput"
+          $ref: '#/components/schemas/NutritionInput'
 
     FoodEntry:
       type: object
@@ -2265,14 +2292,23 @@ components:
           $ref: "#/components/schemas/Nutrition"
 
     RecentFoodsResponse:
+      description: Latest live portion per product. OFF identity uses its barcode regardless of the edited name.
       type: object
-      required: [items]
+      required:
+      - items
       properties:
         items:
           type: array
           items:
             type: object
-            required: [name, lastUsedAt, previousAmount, source]
+            required:
+            - name
+            - lastUsedAt
+            - previousAmount
+            - source
+            - baseUnit
+            - nutritionPer100
+            - nutrition
             properties:
               name:
                 type: string
@@ -2280,9 +2316,22 @@ components:
                 type: string
                 format: date-time
               previousAmount:
-                $ref: "#/components/schemas/Amount"
+                $ref: '#/components/schemas/Amount'
               source:
-                $ref: "#/components/schemas/FoodRef"
+                $ref: '#/components/schemas/FoodRef'
+              brand:
+                type: string
+                nullable: true
+                maxLength: 200
+              baseUnit:
+                type: string
+                enum: [G, ML]
+              serving:
+                $ref: '#/components/schemas/Serving'
+              nutritionPer100:
+                $ref: '#/components/schemas/Nutrition'
+              nutrition:
+                $ref: '#/components/schemas/Nutrition'
 
     DiaryRecipeSource:
       oneOf:

@@ -94,8 +94,8 @@
           "label": "Сохранить выбор",
           "detail": "Клиент передаёт собственный снимок в Nutrition.",
           "source": {
-            "path": "docs/architecture/food-catalog.md",
-            "line": 29
+            "path": "apps/mobile/shared/src/commonMain/kotlin/com/cookie/mobile/food/FoodSnapshotMapper.kt",
+            "line": 38
           }
         }
       ]
