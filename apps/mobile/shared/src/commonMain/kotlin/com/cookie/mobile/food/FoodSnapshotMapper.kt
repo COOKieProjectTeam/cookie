@@ -65,10 +65,23 @@ fun CatalogProduct.reselect(previous: RecentFoodsResponseItemsInner): FoodEntryI
     val quantity = previous.previousAmount.value.toString()
     if (previous.previousAmount.unit.value == baseUnit.value) return toFoodEntry(quantity)
     val measure = measures.singleOrNull { it.name == previous.serving?.name } ?: return toFoodEntry("100")
+    val mass = measure.baseAmount.micros()
+    if (mass == 0L || quantity.micros() > 1_000_000_000_000_000_000L / mass) return toFoodEntry("100")
     return toFoodEntry(quantity, measure)
 }
 
+class CatalogRequestFailure(val status: Int, val retryAfter: String?, val error: CatalogError?) :
+    Exception(error?.code ?: "Catalog HTTP $status")
+
 suspend fun FoodApi.refreshSelection(previous: RecentFoodsResponseItemsInner): FoodEntryInput {
     require(previous.source.type == FoodRef.Type.OPEN_FOOD_FACTS)
-    return getFoodByBarcode(requireNotNull(previous.source.barcode)).body().reselect(previous)
+    val response = getFoodByBarcode(requireNotNull(previous.source.barcode))
+    if (!response.success) {
+        val error = try {
+            response.typedBody<CatalogError>(io.ktor.util.reflect.typeInfo<CatalogError>())
+        } catch (e: kotlin.coroutines.cancellation.CancellationException) { throw e }
+        catch (_: Exception) { null }
+        throw CatalogRequestFailure(response.status, response.response.headers["Retry-After"], error)
+    }
+    return response.body().reselect(previous)
 }
