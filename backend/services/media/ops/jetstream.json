@@ -5,6 +5,7 @@
   "deliver_policy": "all",
   "ack_wait_seconds": 60,
   "max_ack_pending": 100,
+  "max_deliver": -1,
   "filter_subjects": ["cookie.events.account.deletion.requested.v1", "cookie.events.nutrition.media.attached.v1"],
   "runtime_permissions": {
     "publish": [

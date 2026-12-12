@@ -16,7 +16,13 @@ internal class RuntimeController(
 
     override fun getReadiness(): ResponseEntity<ProbeStatus> {
         val ready = auth.ready() && messaging.ready() && runCatching {
-            jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM media_objects)", Boolean::class.java) != null
+            // Validate runtime access to the upgraded schema even on an empty installation.
+            jdbc.queryForObject("""
+                SELECT singleton FROM ready_scan WHERE singleton
+                  AND has_table_privilege('media_objects','SELECT')
+                  AND has_column_privilege('inbox_events','event_type','INSERT')
+                  AND has_column_privilege('ready_scan','continuation_token','UPDATE')
+            """, Boolean::class.java) == true
         }.getOrDefault(false)
         return if (ready) getLiveness() else ResponseEntity.status(503).body(ProbeStatus(ProbeStatus.Status.not_ready))
     }

@@ -13,6 +13,7 @@ import java.sql.ResultSet
 import java.time.Clock
 import java.time.Duration
 import java.time.OffsetDateTime
+import java.time.ZoneOffset
 import java.util.UUID
 
 internal class MediaFailure(
@@ -112,10 +113,17 @@ internal class MediaService(
     // Signing is purely local. Keep it under the owner lock so deletion serializes with issuance.
     private fun permission(photo: Photo): MediaUpload {
         // Never restart the expiry window on an idempotent retry.
-        val seconds = Duration.between(clock.instant(), photo.putUntil.toInstant()).seconds.coerceAtMost(limits.signedSeconds)
-        if (seconds < 1) conflict()
-        val signed = storage.signPut(incoming(photo.id), photo.type, photo.size, Duration.ofSeconds(seconds))
-        return MediaUpload(photo.id, signed.url, "PUT", signed.headers, photo.putUntil)
+        val deadline = photo.putUntil.toInstant()
+        // A pause between computing the duration and signing must never extend the original PUT.
+        repeat(2) {
+            val seconds = (deadline.epochSecond - clock.instant().epochSecond).coerceAtMost(limits.signedSeconds)
+            if (seconds < 1) conflict()
+            val signed = storage.signPut(incoming(photo.id), photo.type, photo.size, Duration.ofSeconds(seconds))
+            if (signed.expiresAt <= deadline) {
+                return MediaUpload(photo.id, signed.url, "PUT", signed.headers, signed.expiresAt.atOffset(ZoneOffset.UTC))
+            }
+        }
+        throw MediaFailure(503, "TEMPORARILY_UNAVAILABLE")
     }
 
     fun complete(account: UUID, id: UUID): MediaObject {
@@ -164,9 +172,9 @@ internal class MediaService(
                 if (rows.size != ids.size) missing()
                 // Only Nutrition's committed outbox fact makes the retention permanent.
                 jdbc.update("""
-                    UPDATE media_objects SET expire_at=greatest(expire_at,clock_timestamp()+?*interval '1 hour')
+                    UPDATE media_objects SET expire_at=greatest(expire_at,clock_timestamp()+interval '24 hours')
                     WHERE owner_id=? AND id IN ($slots) AND expire_at IS NOT NULL
-                """, limits.orphanHours, account, *ids.toTypedArray())
+                """, account, *ids.toTypedArray())
             }
             ResolveMediaResponse(rows.map {
                 val photo = describe(it)
@@ -175,17 +183,24 @@ internal class MediaService(
         }
     }
 
-    private fun find(account: UUID, id: UUID): Photo = jdbc.query("""
-        $SELECT WHERE m.owner_id=? AND m.id=? AND status<>'DELETED'
-          AND (expire_at IS NULL OR expire_at>clock_timestamp())
-    """, { rs, _ -> Photo(rs) }, account, id).singleOrNull() ?: missing()
+    private fun find(account: UUID, id: UUID): Photo {
+        // The expiry sweep skips locked rows and does not take the account lock. Read the
+        // variant in a fresh snapshot in case we waited for a concurrent publication.
+        if (jdbc.query("SELECT id FROM media_objects WHERE owner_id=? AND id=? AND status<>'DELETED' FOR UPDATE",
+                { _, _ -> true }, account, id).isEmpty()) missing()
+        return jdbc.query("""
+            $SELECT WHERE m.owner_id=? AND m.id=? AND (expire_at IS NULL OR expire_at>clock_timestamp())
+        """, { rs, _ -> Photo(rs) }, account, id).singleOrNull() ?: missing()
+    }
 
     private fun describe(photo: Photo): MediaObject {
         val generation = photo.generation
         val ttl = Duration.ofSeconds(limits.signedSeconds)
-        fun url(name: String) = generation?.let { storage.signGet(variant(photo.id, it, name), ttl) }
+        val full = generation?.let { storage.signGet(variant(photo.id, it, "full"), ttl) }
+        val thumbnail = generation?.let { storage.signGet(variant(photo.id, it, "thumbnail"), ttl) }
+        val expiry = if (full != null && thumbnail != null) minOf(full.expiresAt, thumbnail.expiresAt) else null
         return MediaObject(photo.id, photo.purpose, photo.type, photo.size, photo.status,
-            url("full"), url("thumbnail"), generation?.let { OffsetDateTime.now(clock).plus(ttl) })
+            full?.url, thumbnail?.url, expiry?.atOffset(ZoneOffset.UTC))
     }
 
     private fun checkPurpose(purpose: String) {

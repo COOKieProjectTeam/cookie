@@ -19,6 +19,7 @@ import software.amazon.awssdk.services.s3.model.S3Exception
 import software.amazon.awssdk.services.s3.presigner.S3Presigner
 import java.net.URI
 import java.time.Duration
+import java.time.temporal.ChronoUnit
 
 @Configuration(proxyBeanMethods = false)
 class S3StorageConfiguration {
@@ -84,16 +85,17 @@ class S3ObjectStorage(
         val expected = mapOf("Content-Type" to type, "Content-Length" to size.toString(), "If-None-Match" to "*")
         val headers = signed.signedHeaders().mapKeys { it.key.lowercase() } - "host"
         check(headers == expected.mapKeys { it.key.lowercase() }.mapValues { listOf(it.value) })
-        return SignedPut(signed.url().toExternalForm(), expected)
+        // SigV4 serializes the signing time to whole seconds.
+        return SignedPut(signed.url().toExternalForm(), expected, signed.expiration().truncatedTo(ChronoUnit.SECONDS))
     }
 
-    override fun signGet(key: String, ttl: Duration): String {
+    override fun signGet(key: String, ttl: Duration): SignedGet {
         require(ready.matches(key))
         val signed = presigner.presignGetObject {
             it.getObjectRequest { request -> request.bucket(bucket).key(key) }.signatureDuration(ttl)
         }
         check(signed.isBrowserExecutable)
-        return signed.url().toExternalForm()
+        return SignedGet(signed.url().toExternalForm(), signed.expiration().truncatedTo(ChronoUnit.SECONDS))
     }
 
     override fun verify(key: String, type: String, size: Long): Boolean {
@@ -139,8 +141,15 @@ class S3ObjectStorage(
     }
 
     override fun listReady(token: String?, before: java.time.Instant): ReadyPage {
-        val page = client.listObjectsV2 {
-            it.bucket(bucket).prefix("ready/").maxKeys(100).continuationToken(token)
+        val page = try {
+            client.listObjectsV2 {
+                it.bucket(bucket).prefix("ready/").maxKeys(100).continuationToken(token)
+            }
+        } catch (failure: S3Exception) {
+            if (token != null && failure.statusCode() == 400 &&
+                failure.awsErrorDetails()?.errorCode() in setOf("InvalidArgument", "InvalidContinuationToken")
+            ) throw InvalidListCursor()
+            throw failure
         }
         val candidates = page.contents().mapNotNull { item ->
             item.key()?.takeIf { key -> ready.matches(key) && item.lastModified()?.isBefore(before) == true }

@@ -52,6 +52,13 @@ Table account_tombstones {
 Table inbox_events {
   event_id uuid [pk]
   received_at timestamptz [not null]
+  consumer_name text [not null, default: 'media-v1']
+  event_type text [note: 'NULL for receipts written by V001 clients']
+}
+
+Table ready_scan {
+  singleton boolean [pk, note: 'Always true']
+  continuation_token text [note: 'Opaque ListObjectsV2 cursor, NULL starts a new scan']
 }
 
 Table message_quarantine {
