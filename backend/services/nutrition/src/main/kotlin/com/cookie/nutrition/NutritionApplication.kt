@@ -32,7 +32,7 @@ fun main(args: Array<String>) {
 }
 
 @ConfigurationProperties("cookie.nutrition")
-data class NutritionProperties(
+class NutritionProperties(
     val issuer: String = "https://api.cookie.app", val audience: String = "cookie-api",
     val jwksPath: String = "", val natsUrl: String = "",
     val natsCredentialsPath: String = "", val natsTruststorePath: String = "", val natsTruststorePassword: String = "",

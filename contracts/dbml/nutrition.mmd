@@ -57,3 +57,55 @@ erDiagram
     varchar reason
     timestamptz rejected_at
   }
+
+  progress_source_accounts {
+    uuid user_id PK
+    bigint latest_seq
+    bigint captured_seq
+    timestamptz observed_at
+    timestamptz admission_boundary
+    timestamptz fenced_through
+    boolean evidence_fault
+  }
+  progress_commit_markers {
+    uuid marker_id PK
+    uuid user_id FK
+    bigint source_seq
+    timestamptz boundary
+    bigint expected_seq
+  }
+  progress_source_facts {
+    uuid user_id PK, FK
+    bigint source_seq PK
+    uuid event_id UK
+    jsonb envelope
+  }
+  progress_source_commits {
+    uuid user_id PK, FK
+    bigint first_seq PK
+    bigint last_seq
+    timestamptz committed_at
+    pg_lsn end_lsn UK
+  }
+  progress_source_faults {
+    uuid user_id PK, FK
+    pg_lsn end_lsn PK, UK
+    timestamptz committed_at
+    uuid[] marker_ids
+  }
+  progress_source_cuts {
+    uuid user_id PK, FK
+    timestamptz boundary PK
+    bigint before_seq
+    bigint through_seq
+    pg_lsn end_lsn
+  }
+  progress_wal_cursor {
+    boolean singleton PK
+    pg_lsn end_lsn
+  }
+  progress_source_accounts ||--o{ progress_commit_markers : "delete cascades"
+  progress_source_accounts ||--o{ progress_source_facts : "delete cascades"
+  progress_source_accounts ||--o{ progress_source_commits : "delete cascades"
+  progress_source_accounts ||--o{ progress_source_faults : "delete cascades"
+  progress_source_accounts ||--o{ progress_source_cuts : "delete cascades"

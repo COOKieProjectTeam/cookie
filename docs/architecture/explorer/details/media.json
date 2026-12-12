@@ -525,7 +525,7 @@
           "detail": "Nutrition проверяет запись заново при изменении вложений. Ссылки добавляются в ответ после транзакции. Чтение дневника доступно и при сбое Media.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/DiaryMedia.kt",
-            "line": 56
+            "line": 57
           }
         }
       ]
@@ -591,7 +591,7 @@
           "detail": "Запись и событие nutrition.media.attached входят в одну транзакцию Nutrition. В событии содержатся ID владельца, назначение и список ID фотографий.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-            "line": 28
+            "line": 29
           }
         },
         {

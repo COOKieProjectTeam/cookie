@@ -7,8 +7,10 @@ Recipe import remains planned.
 
 ## Behavioral invariants (implementation acceptance criteria)
 
-1. Only a verified Identity ES256 access token selects an account; another user's
-   object ID always returns 404. A deletion tombstone prevents recreation.
+1. One Bearer credential selects the account. The shared Identity verifier checks
+   ES256, issuer, audience, session claims, signing key and a maximum 24-hour
+   lifetime against the current mounted public JWKS. A foreign object returns
+   404. A deletion tombstone prevents recreation.
 2. A write and all resulting outbox events commit in one PostgreSQL transaction.
    Per-account transaction locks serialize read/modify/write, deduplication and
    deletion; no broker/network request occurs under that lock.
@@ -20,9 +22,16 @@ Recipe import remains planned.
    PIECE uses a positive serving base amount, G/ML must match the base unit.
    Raw JSON and JSONB reads use exact decimals; trailing zeros do not consume
    the six-place input limit. Totals round half-up to three places. Public
-   nutrient values are decimal strings; unknown macros stay null. Source is immutable provenance, not authority.
-6. Local dates match timestamps in an explicit IANA timezone. Moving a record
-   emits fresh snapshots for both old and new days. Empty water days publish
+   nutrient values are decimal strings. Round each entry before summing.
+   Unknown macros stay null, including earlier carbohydrate values without
+   known fibre semantics, from the item through the day. Source records immutable
+   provenance. Recent foods use name and source, comparing UUIDs by value.
+   A transaction-scoped cursor scans live meals and retains at most the requested
+   1–100 results by exact instant, then meal UUID and array position.
+6. Local dates match timestamps in an explicit IANA timezone. Validate the literal
+   zone ID against the same set used by Progress. The zone stays fixed per record.
+   Moving a record emits fresh snapshots for both old and new days.
+   Empty water days publish
    totalMl=0, an explicit null lastConsumedAt and two empty arrays.
    Versions survive empty days. The v1 snapshot adds the sorted distinct first and
    last instants per occupied UTC hour in hourlyConsumptionTimes (at most 120
@@ -38,9 +47,11 @@ Recipe import remains planned.
    reject older aggregate versions. Independent events continue after failure,
    including errors in release/quarantine/TERM/NAK recovery. Lease expiry or
    broker redelivery retries the failed item; interruption stops traversal.
-9. Account deletion commits inbox deduplication, minimal append-only tombstone
-   and removal of all owned diary data before broker ACK. It does not invent an
-   Identity deletion-completion protocol.
+9. Only Identity deletion events for the account aggregate whose ID matches
+   payload.accountId may erase data. Account deletion commits inbox deduplication,
+   a minimal append-only tombstone and removal of all owned diary data before
+   broker ACK. Both timestamps require seconds, and occurred_at must be UTC.
+   Nutrition does not emit a deletion-completion event.
 10. HTTP request IDs are passed explicitly into persisted event correlation_id.
     Retries do not replace the original correlation or create additional events.
 11. Attaching images requires Media to confirm the caller, delegated owner, purpose
@@ -50,6 +61,18 @@ Recipe import remains planned.
     replay and account checks repeated before writing. A committed attachment
     publishes a single nutrition.media.attached v1 via the same outbox. Failed
     batches, transaction rollbacks and idempotent replays emit no confirmation.
+    Invalid signed URLs fail attachment checks and are omitted on reads.
+
+Previously accepted zero-offset spellings such as UTC+00:00 are normalized
+to their Java zone ID when reading stored records. Exact retries look up the
+original request hash first. Existing journal facts stay immutable. If a
+noncanonical fact already blocked a projection, reconcile that history
+separately before relying on its certified prefix.
+
+Text fields reject NUL and unpaired surrogates before JSONB storage. Length
+limits count Unicode code points. On food edits, an explicit null brand or
+`clearBrand: true` clears the brand. Use the flag with the generated KMP client,
+which omits default nulls. A non-null brand conflicts with that flag.
 
 ## Media attachments
 
@@ -118,17 +141,26 @@ public keys. Nutrition never accepts token-controlled key URLs or private keys.
 The application defaults to Flyway disabled. Apply the versioned migrations as
 schema owner, create a separate `nutrition_runtime` login, then apply
 `ops/runtime-grants.sql` atomically as owner. It requires a non-owner login
-without elevated role flags, memberships or PUBLIC/runtime default grants, and
-checks effective table/column privileges (including PUBLIC grants). Unsafe
+without elevated role flags, memberships or PUBLIC/runtime default grants.
+It rejects PUBLIC table and column grants and checks for permissive policies
+that could bypass the Progress journal deletion and insertion guards. Unsafe
 preexisting grants fail provisioning; inspect and correct them before retrying.
-Runtime cannot change schema, Flyway history,
-or update/delete account tombstones. The `dev` profile permits automatic
-migration and local stream/consumer provisioning; it is not a production profile.
+Runtime cannot change schema, Flyway history, or update/delete account
+tombstones. UPDATE privileges cover mutable columns only. Owner, creation
+key and hash, event content and subject cannot be updated by the runtime role.
+Reapply the grants as owner in one transaction on existing V002 databases.
+No table migration is needed. Deploy the server before clients send clearBrand.
+To roll back, first stop sending the flag. The previous server works with the
+narrower grants and the same schema. Keep the grants and the journal intact.
+The `dev` profile permits automatic migration and local stream/consumer
+provisioning. Use it only for local development.
 
 Provision stream `COOKIE_EVENTS` with `cookie.events.>` and durable consumer
-`nutrition-account-deletion-v1`, filter
-`cookie.events.account.deletion.requested.v1`, explicit ACK, 30-second ACK wait,
-and max 20 unacknowledged messages. Production runtime must only publish
+`nutrition-account-deletion-v1` with three exact filters,
+`cookie.events.account.deletion.requested.v1`,
+`cookie.events.progress.nutrition_cut.requested.v1` and
+`cookie.events.progress.nutrition_replay.requested.v1`.
+Use explicit ACK, 30-second ACK wait and max 20 unacknowledged messages. Production runtime must only publish
 the exact subjects `cookie.events.nutrition.media.attached.v1`,
 `cookie.events.nutrition.meal.created.v1`,
 `cookie.events.nutrition.meal.updated.v1`, `cookie.events.nutrition.meal.deleted.v1`,
@@ -148,6 +180,14 @@ outbox; monitor pending rows/age and `cookie.nutrition.outbox.failure`,
 `cookie.nutrition.outbox.published`, `cookie.nutrition.consumer.failure`,
 `cookie.nutrition.consumer.retry`, `cookie.nutrition.consumer.rejected`,
 `cookie.nutrition.outbox.recovery.failure` and `cookie.nutrition.consumer.recovery.failure`.
+The publisher obtains one JetStream handle per nonempty batch. Every 10 seconds
+it samples `cookie.nutrition.outbox.pending`, `cookie.nutrition.outbox.oldest.age.seconds`
+and `cookie.nutrition.outbox.media.oldest.age.seconds`. Alert before the 24-hour
+photo window expires, allowing time to recover. Monitor `outbox.metrics.failure`
+for stale samples. `outbox.publish` has bounded event type and outcome labels.
+Consumer counters record processed, duplicate and redelivered messages.
+`consumer.pending` samples the broker's pending count at the last delivery.
+All abbreviated meter names share the `cookie.nutrition.` prefix.
 Prometheus/Grafana deployment remains the platform's separate telemetry decision.
 
 API details and limits are in `contracts/openapi/public/nutrition.yaml`.
@@ -197,8 +237,7 @@ for that process. Keep replication and capture credentials out of the HTTP
 process. The worker persists evidence and the PostgreSQL position before
 acknowledging WAL. The normal Nutrition publisher delivers the evidence.
 
-Extend the operator-managed Nutrition durable filter to the exact deletion,
-Nutrition cut and replay subjects in `service.yaml`. Publish grants come from
+Use the three operator-managed filters above. Publish grants come from
 the descriptor, including the three Nutrition evidence/replay subjects.
 Keep the slot and database position together in recovery. Creating a slot
 after writes or replacing an invalidated slot cannot prove completeness.

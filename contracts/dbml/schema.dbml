@@ -368,11 +368,11 @@ Table meals {
   client_generated_id uuid [not null]
   request_hash varchar(64) [not null]
   local_date date [not null]
-  version bigint [not null]
-  document jsonb [note: 'NULL is a retained idempotency tombstone; live owned snapshot otherwise']
+  version bigint [not null, check: `version > 0`]
+  document jsonb [check: `document IS NULL OR jsonb_typeof(document) = 'object'`, note: 'NULL is a retained idempotency tombstone; live owned snapshot otherwise']
   indexes {
     (user_id, client_generated_id) [unique]
-    (user_id, local_date)
+    (user_id, local_date) [name: 'meals_user_date', note: 'Partial index WHERE document IS NOT NULL']
   }
 }
 
@@ -382,25 +382,28 @@ Table water_entries {
   client_generated_id uuid [not null]
   request_hash varchar(64) [not null]
   local_date date [not null]
-  version bigint [not null]
-  document jsonb [note: 'NULL is a retained idempotency tombstone; live owned snapshot otherwise']
+  version bigint [not null, check: `version > 0`]
+  document jsonb [check: `document IS NULL OR jsonb_typeof(document) = 'object'`, note: 'NULL is a retained idempotency tombstone; live owned snapshot otherwise']
   indexes {
     (user_id, client_generated_id) [unique]
-    (user_id, local_date)
+    (user_id, local_date) [name: 'water_user_date', note: 'Partial index WHERE document IS NOT NULL']
   }
 }
 
 Table saved_dishes {
   id uuid [pk]
   user_id uuid [not null]
-  version bigint [not null]
-  document jsonb [not null, note: 'Owned template with complete editable item snapshots']
+  version bigint [not null, check: `version > 0`]
+  document jsonb [not null, check: `jsonb_typeof(document)='object'`, note: 'Owned template with complete editable item snapshots']
+  indexes {
+    (user_id, id) [name: 'saved_user_id']
+  }
 }
 Table nutrition_day_versions {
   user_id uuid [not null]
   local_date date [not null]
-  kind varchar(16) [not null, note: 'day | water']
-  version bigint [not null]
+  kind varchar(16) [not null, check: `kind IN ('day','water')`]
+  version bigint [not null, check: `version > 0`]
   indexes { (user_id, local_date, kind) [pk] }
 }
 Table nutrition_account_tombstones {
@@ -410,25 +413,108 @@ Table nutrition_account_tombstones {
 }
 Table nutrition_inbox_events {
   event_id uuid [pk]
-  received_at timestamptz [not null]
+  received_at timestamptz [not null, default: `clock_timestamp()`]
 }
 Table nutrition_outbox_events {
   event_id uuid [pk]
   user_id uuid [not null]
   envelope jsonb [not null]
   subject varchar(200) [not null]
-  occurred_at timestamptz [not null]
-  available_at timestamptz [not null]
+  occurred_at timestamptz [not null, default: `clock_timestamp()`]
+  available_at timestamptz [not null, default: `clock_timestamp()`]
   claim_id uuid
   claimed_until timestamptz
   published_at timestamptz
-  attempts integer [not null]
+  attempts integer [not null, default: 0]
+  checks {
+    `(claim_id IS NULL) = (claimed_until IS NULL)`
+    `published_at IS NULL OR claim_id IS NULL`
+  }
+  indexes {
+    (available_at, occurred_at) [name: 'outbox_pending', note: 'Partial index WHERE published_at IS NULL']
+    published_at [name: 'outbox_published', note: 'Partial index WHERE published_at IS NOT NULL']
+  }
 }
 Table nutrition_rejected_events {
   stream_sequence bigint [pk]
   reason varchar(64) [not null]
-  rejected_at timestamptz [not null]
+  rejected_at timestamptz [not null, default: `clock_timestamp()`]
 }
+
+// Nutrition owns its Progress journal and capture position (V002).
+Table nutrition_progress_source_accounts {
+  user_id uuid [pk]
+  latest_seq bigint [not null, default: 0, check: `latest_seq >= 0`]
+  captured_seq bigint [not null, default: 0, check: `captured_seq BETWEEN 0 AND latest_seq`]
+  observed_at timestamptz
+  admission_boundary timestamptz
+  fenced_through timestamptz
+  evidence_fault boolean [not null, default: false]
+}
+
+Table nutrition_progress_commit_markers {
+  marker_id uuid [pk]
+  user_id uuid [not null]
+  source_seq bigint [check: `source_seq > 0`]
+  boundary timestamptz
+  expected_seq bigint [check: `expected_seq >= 0`]
+  checks {
+    `(source_seq IS NOT NULL) <> (boundary IS NOT NULL)`
+    `(boundary IS NULL) = (expected_seq IS NULL)`
+  }
+  indexes {
+    (user_id, source_seq) [unique]
+    (user_id, boundary) [unique]
+  }
+}
+
+Table nutrition_progress_source_facts {
+  user_id uuid [not null]
+  source_seq bigint [not null, check: `source_seq > 0`]
+  event_id uuid [not null, unique]
+  envelope jsonb [not null, check: `jsonb_typeof(envelope) = 'object'`]
+  indexes { (user_id, source_seq) [pk] }
+}
+
+Table nutrition_progress_source_commits {
+  user_id uuid [not null]
+  first_seq bigint [not null, check: `first_seq > 0`]
+  last_seq bigint [not null, check: `last_seq >= first_seq`]
+  committed_at timestamptz [not null]
+  end_lsn pg_lsn [not null, unique]
+  indexes {
+    (user_id, first_seq) [pk]
+    (user_id, committed_at, last_seq) [name: 'progress_source_commits_at', note: 'committed_at DESC, last_seq DESC']
+  }
+}
+
+Table nutrition_progress_source_faults {
+  user_id uuid [not null]
+  end_lsn pg_lsn [not null, unique]
+  committed_at timestamptz [not null]
+  marker_ids uuid[] [not null]
+  indexes { (user_id, end_lsn) [pk] }
+}
+
+Table nutrition_progress_source_cuts {
+  user_id uuid [not null]
+  boundary timestamptz [not null]
+  before_seq bigint [not null, check: `before_seq >= 0`]
+  through_seq bigint [not null, check: `through_seq >= before_seq`]
+  end_lsn pg_lsn [not null]
+  indexes { (user_id, boundary) [pk] }
+}
+
+Table nutrition_progress_wal_cursor {
+  singleton boolean [pk, default: true, check: `singleton`]
+  end_lsn pg_lsn [not null, note: 'V002 initializes the single cursor at 0/0']
+}
+
+Ref: nutrition_progress_commit_markers.user_id > nutrition_progress_source_accounts.user_id [delete: cascade]
+Ref: nutrition_progress_source_facts.user_id > nutrition_progress_source_accounts.user_id [delete: cascade]
+Ref: nutrition_progress_source_commits.user_id > nutrition_progress_source_accounts.user_id [delete: cascade]
+Ref: nutrition_progress_source_faults.user_id > nutrition_progress_source_accounts.user_id [delete: cascade]
+Ref: nutrition_progress_source_cuts.user_id > nutrition_progress_source_accounts.user_id [delete: cascade]
 
 //////////////////////////////////////////////////////////////////////////
 // RECIPE SERVICE
