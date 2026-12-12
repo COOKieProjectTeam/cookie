@@ -18,11 +18,24 @@ GRANT USAGE ON SCHEMA public TO nutrition_runtime;
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM nutrition_runtime;
 GRANT SELECT, INSERT, UPDATE, DELETE ON meals, saved_dishes, water_entries, day_versions, outbox_events TO nutrition_runtime;
 GRANT SELECT, INSERT ON account_tombstones, inbox_events, rejected_events TO nutrition_runtime;
+GRANT SELECT, INSERT, DELETE ON meal_dish_confirmations TO nutrition_runtime;
 GRANT SELECT, DELETE ON progress_source_accounts TO nutrition_runtime;
 GRANT INSERT(user_id,latest_seq) ON progress_source_accounts TO nutrition_runtime;
 GRANT UPDATE(latest_seq,admission_boundary) ON progress_source_accounts TO nutrition_runtime;
 GRANT SELECT, INSERT ON progress_source_facts, progress_commit_markers TO nutrition_runtime;
 GRANT SELECT ON progress_source_commits, progress_source_cuts TO nutrition_runtime;
+ALTER TABLE meal_dish_confirmations ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS dish_guard ON meal_dish_confirmations;
+DROP POLICY IF EXISTS dish_read ON meal_dish_confirmations;
+DROP POLICY IF EXISTS dish_insert ON meal_dish_confirmations;
+DROP POLICY IF EXISTS dish_erase ON meal_dish_confirmations;
+CREATE POLICY dish_read ON meal_dish_confirmations FOR SELECT TO nutrition_runtime USING (true);
+CREATE POLICY dish_insert ON meal_dish_confirmations FOR INSERT TO nutrition_runtime
+ WITH CHECK (NOT EXISTS (SELECT 1 FROM account_tombstones t WHERE t.user_id=meal_dish_confirmations.user_id));
+CREATE POLICY dish_guard ON meal_dish_confirmations AS RESTRICTIVE FOR DELETE TO nutrition_runtime
+ USING (EXISTS (SELECT 1 FROM account_tombstones t WHERE t.user_id=meal_dish_confirmations.user_id));
+CREATE POLICY dish_erase ON meal_dish_confirmations FOR DELETE TO nutrition_runtime
+ USING (EXISTS (SELECT 1 FROM account_tombstones t WHERE t.user_id=meal_dish_confirmations.user_id));
 ALTER TABLE progress_source_accounts ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS progress_runtime_read ON progress_source_accounts;
 DROP POLICY IF EXISTS progress_runtime_insert ON progress_source_accounts;
@@ -47,6 +60,7 @@ BEGIN
           THEN has_any_column_privilege('nutrition_runtime',relation.oid,permission) ELSE false END)
        AND NOT (relation.relname IN ('meals','saved_dishes','water_entries','day_versions','outbox_events') AND permission IN ('SELECT','INSERT','UPDATE','DELETE'))
        AND NOT (relation.relname IN ('account_tombstones','inbox_events','rejected_events') AND permission IN ('SELECT','INSERT')) THEN
+       IF relation.relname = 'meal_dish_confirmations' AND permission IN ('SELECT','INSERT','DELETE') THEN CONTINUE; END IF;
        IF relation.relname = 'progress_source_accounts' AND permission IN ('SELECT','INSERT','UPDATE','DELETE') THEN
          IF permission IN ('SELECT','DELETE') OR (
             NOT has_table_privilege('nutrition_runtime',relation.oid,permission)

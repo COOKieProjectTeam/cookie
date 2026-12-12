@@ -48,7 +48,7 @@
       "description": "Все операции входят в transaction, проверяют tombstone; чужой объект даёт404, локально удалённый аккаунт403. ID клиента не выбирает владельца.",
       "source": {
         "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-        "line": 22
+        "line": 23
       }
     },
     {
@@ -108,7 +108,7 @@
       "description": "Новый meal содержит минимум1 dish; последующее удаление детей может оставить пустой meal. Saved-dish содержит1…100 items.",
       "source": {
         "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-        "line": 172
+        "line": 174
       }
     },
     {
@@ -128,7 +128,7 @@
       "description": "Первое создание201, exact replay200 с текущей записью. Изменённый body либо удалённый client key →409. Saved-dish CRUD не имеет такой creation idempotency.",
       "source": {
         "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-        "line": 155
+        "line": 157
       }
     },
     {
@@ -148,7 +148,7 @@
       "description": "Replay проверяется до чтения изменяемого шаблона. Изменение/удаление saved-dish не меняет уже записанный meal. CRUD шаблонов не публикует diary events.",
       "source": {
         "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-        "line": 88
+        "line": 90
       }
     },
     {
@@ -158,7 +158,7 @@
       "description": "Превышение daily cap откатывает весь write/outbox. Пустой день публикует totalMl=0 и lastConsumedAt=null; water day version сохраняется.",
       "source": {
         "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-        "line": 241
+        "line": 275
       }
     },
     {
@@ -168,7 +168,7 @@
       "description": "Progress получает число приёмов, признак наличия еды, итоги по нутриентам и зоны приёмов с едой. Notification получает события изменения приёмов и воды.",
       "source": {
         "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-        "line": 241
+        "line": 275
       }
     },
     {
@@ -288,7 +288,17 @@
       "description": "Внутри одного приёма порядок обратный. Списки изолированы по владельцу.",
       "source": {
         "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-        "line": 52
+        "line": 54
+      }
+    },
+    {
+      "id": "nutrition-confirmation",
+      "label": "Подтверждение группы",
+      "value": "Один ключ на владельца и приём",
+      "description": "Совпадающий запрос не изменяет версии, outbox или журнал Progress.",
+      "source": {
+        "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
+        "line": 187
       }
     }
   ],
@@ -327,7 +337,7 @@
           "detail": "Пятисекундная transaction: advisory lock, проверка account tombstone и SQL ownership. Чужая запись404, tombstone403.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-            "line": 22
+            "line": 23
           }
         },
         {
@@ -336,7 +346,7 @@
           "detail": "День агрегирует сохранённые meals; recent foods сканирует собственные meals, сортирует по eatenAt, dedup source+name и ограничивает limit1…100.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-            "line": 48
+            "line": 49
           }
         },
         {
@@ -384,7 +394,7 @@
           "detail": "Пятисекундная transaction: advisory lock, проверка account tombstone и SQL ownership. Чужая запись404, tombstone403.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-            "line": 22
+            "line": 23
           }
         },
         {
@@ -393,7 +403,7 @@
           "detail": "IANA date/time, bounded exact decimals и account-scoped clientGeneratedId/hash. Exact create replay200, первый201; изменённый request или stale version409.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-            "line": 166
+            "line": 168
           }
         },
         {
@@ -402,7 +412,7 @@
           "detail": "Mutation публикует meal event и day snapshot, при переносе — оба дня. Delete хранит key/hash/version tombstone и публикует более новую meal.deleted version.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-            "line": 217
+            "line": 251
           }
         },
         {
@@ -433,12 +443,21 @@
       "description": "Дети живут внутри meal JSONB; изменения увеличивают версии и пересчитывают totals.",
       "steps": [
         {
+          "node": "mobile_client",
+          "label": "Зафиксировать выбор",
+          "detail": "Повторить ту же команду с исходным UUIDv4.",
+          "source": {
+            "path": "apps/mobile/shared/src/commonMain/kotlin/com/cookie/mobile/food/DishConfirmation.kt",
+            "line": 15
+          }
+        },
+        {
           "node": "nutrition_client",
           "label": "POST / PATCH / DELETE dishes/items",
           "detail": "Локальный HTTP к Nutrition с PORT=8083; в текущем production gateway маршрута Nutrition нет.",
           "source": {
             "path": "contracts/openapi/public/nutrition.yaml",
-            "line": 317
+            "line": 326
           }
         },
         {
@@ -456,7 +475,7 @@
           "detail": "Пятисекундная transaction: advisory lock, проверка account tombstone и SQL ownership. Чужая запись404, tombstone403.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-            "line": 22
+            "line": 23
           }
         },
         {
@@ -465,7 +484,7 @@
           "detail": "Поиск childId выполняется с user_id. Меняются собственный snapshot, child/parent versions и meal totals; immutable source остаётся provenance.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-            "line": 182
+            "line": 184
           }
         },
         {
@@ -474,7 +493,7 @@
           "detail": "Приём и снимок дня записываются вместе. Удаление последней строки еды сохраняет приём и сбрасывает hasFoodEntries.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-            "line": 241
+            "line": 275
           }
         },
         {
@@ -484,6 +503,15 @@
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/DiaryController.kt",
             "line": 19
+          }
+        },
+        {
+          "node": "nutrition_db",
+          "label": "Одно подтверждение",
+          "detail": "Сохранить группу, подтверждение, события и факт атомарно.",
+          "source": {
+            "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
+            "line": 212
           }
         }
       ],
@@ -509,7 +537,7 @@
           "detail": "Локальный HTTP к Nutrition с PORT=8083; в текущем production gateway маршрута Nutrition нет.",
           "source": {
             "path": "contracts/openapi/public/nutrition.yaml",
-            "line": 480
+            "line": 489
           }
         },
         {
@@ -527,7 +555,7 @@
           "detail": "Пятисекундная transaction: advisory lock, проверка account tombstone и SQL ownership. Чужая запись404, tombstone403.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-            "line": 22
+            "line": 23
           }
         },
         {
@@ -536,7 +564,7 @@
           "detail": "Список: UUID cursor, limit1…100. PATCH/DELETE проверяют version. Удаление физическое; ранее consumed meals не меняются.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-            "line": 69
+            "line": 71
           }
         },
         {
@@ -564,7 +592,7 @@
           "detail": "Локальный HTTP к Nutrition с PORT=8083; в текущем production gateway маршрута Nutrition нет.",
           "source": {
             "path": "contracts/openapi/public/nutrition.yaml",
-            "line": 675
+            "line": 684
           }
         },
         {
@@ -582,7 +610,7 @@
           "detail": "Пятисекундная transaction: advisory lock, проверка account tombstone и SQL ownership. Чужая запись404, tombstone403.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-            "line": 22
+            "line": 23
           }
         },
         {
@@ -591,7 +619,7 @@
           "detail": "Hash включает savedDishId и input. Existing exact retry200; иначе клонируются snapshots с новыми child IDs.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-            "line": 88
+            "line": 90
           }
         },
         {
@@ -600,7 +628,7 @@
           "detail": "Первый consumption201. Meal/day outbox записываются атомарно с meal.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-            "line": 166
+            "line": 168
           }
         },
         {
@@ -633,7 +661,7 @@
           "detail": "Локальный HTTP к Nutrition с PORT=8083; в текущем production gateway маршрута Nutrition нет.",
           "source": {
             "path": "contracts/openapi/public/nutrition.yaml",
-            "line": 757
+            "line": 766
           }
         },
         {
@@ -651,7 +679,7 @@
           "detail": "Пятисекундная transaction: advisory lock, проверка account tombstone и SQL ownership. Чужая запись404, tombstone403.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-            "line": 22
+            "line": 23
           }
         },
         {
@@ -660,7 +688,7 @@
           "detail": "Версии и idempotency account-scoped. В каждой затронутой дате totalMl≤Int.MAX_VALUE; overflow откатывает всю mutation. Empty day сохраняет version и публикует0/null.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-            "line": 241
+            "line": 275
           }
         },
         {
@@ -902,7 +930,7 @@
     "addDishToMeal": {
       "flowId": "nutrition-children",
       "notes": [
-        "Nutrition реализован автономно; локальный PORT=8083, production ingress/Compose пока не подключены."
+        "Обязательный clientGeneratedId. 201 создаёт одну группу. 200 возвращает текущую группу. 409 при иной команде либо удалении."
       ]
     },
     "updateDish": {

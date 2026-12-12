@@ -15,7 +15,8 @@ import java.time.LocalDate
 import java.util.UUID
 
 @Service
-class NutritionService(val jdbc: JdbcTemplate, val tx: TransactionTemplate, val mapper: ObjectMapper) {
+class NutritionService(val jdbc: JdbcTemplate, val tx: TransactionTemplate, val mapper: ObjectMapper,
+    private val metrics: io.micrometer.core.instrument.MeterRegistry? = null) {
     val snapshots = Snapshots(mapper)
     internal val progress = ProgressSourceJournal(jdbc, tx, ::lock, NutritionProgressEvents(jdbc, mapper)::evidence)
     data class Result(val status: Int, val body: JsonNode? = null)
@@ -45,7 +46,8 @@ class NutritionService(val jdbc: JdbcTemplate, val tx: TransactionTemplate, val 
                     event(user,"nutrition.meal.deleted","meal",old.id.toString(),old.version+1,snapshots.obj("mealId" to old.id,"userId" to user),correlationId)
                     dayEvent(user,old.day!!,correlationId); Result(204)
                 }
-                "addDishToMeal","updateDish","deleteDish","addFoodEntry","updateFoodEntry","deleteFoodEntry" ->
+                "addDishToMeal" -> confirmDish(user,id("mealId"),p,correlationId)
+                "updateDish","deleteDish","addFoodEntry","updateFoodEntry","deleteFoodEntry" ->
                     mutateChild(user,operation,args,p,correlationId)
                 "getRecentFoods" -> {
                     val limit=limit(args)
@@ -181,6 +183,38 @@ class NutritionService(val jdbc: JdbcTemplate, val tx: TransactionTemplate, val 
         val totals=dayEvent(user,snapshots.date(value),correlationId)
         return Result(201,snapshots.obj("meal" to value,"dayTotals" to totals))
     }
+    // Called only inside execute's account-locked transaction, before the 50-dish check.
+    private fun confirmDish(user: UUID, meal: UUID, input: JsonNode, correlationId: UUID?): Result {
+        snapshots.fields(input, setOf("clientGeneratedId", "name", "items"), setOf("clientGeneratedId", "items"))
+        val key = snapshots.uuid(input, "clientGeneratedId")
+        val dish = (input.deepCopy() as ObjectNode).also { it.remove("clientGeneratedId") }
+        val digest = hash(snapshots.obj("operation" to "addDishToMeal", "mealId" to meal, "body" to dish))
+        fun conflicting(): Nothing {
+            metrics?.counter("cookie.nutrition.dish.conflict")?.increment()
+            conflict()
+        }
+        val prior = jdbc.query("""
+            SELECT c.request_hash, c.dish_id, m.document::text
+            FROM meal_dish_confirmations c JOIN meals m ON (m.user_id,m.id)=(c.user_id,c.meal_id)
+            WHERE c.user_id=? AND c.meal_id=? AND c.client_generated_id=?
+        """, { rs, _ ->
+            if (rs.getString(1) != digest) conflicting()
+            val document = rs.getString(3) ?: conflicting()
+            mapper.readTree(document).path("dishes").firstOrNull { it.path("id").asString() == rs.getString(2) }
+                ?: conflicting()
+        }, user, meal, key).singleOrNull()
+        if (prior != null) {
+            metrics?.counter("cookie.nutrition.dish.replay")?.increment()
+            return Result(200, prior)
+        }
+
+        val result = mutateChild(user, "addDishToMeal", mapOf("mealId" to meal), dish, correlationId)
+        jdbc.update("""INSERT INTO meal_dish_confirmations
+            (user_id,meal_id,client_generated_id,request_hash,dish_id) VALUES (?,?,?,?,?)""",
+            user, meal, key, digest, snapshots.uuid(requireNotNull(result.body),"id"))
+        return result
+    }
+
     private fun mutateChild(user: UUID,op: String,args: Map<String,Any?>,p: JsonNode,correlationId: UUID?): Result {
         val childId=args["dishId"]?.toString() ?: args["itemId"]?.toString()
         val mealId=if(op=="addDishToMeal") UUID.fromString(args["mealId"].toString()) else {
