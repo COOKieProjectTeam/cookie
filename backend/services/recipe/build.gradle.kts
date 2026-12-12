@@ -124,12 +124,14 @@ tasks.named("check") {
 
 tasks.named<Test>("test") {
     useJUnitPlatform {
-        excludeTags("integration")
+        excludeTags("integration","process-e2e")
     }
 }
 
 val integrationTest = tasks.register<Test>("integrationTest") {
+    inputs.files("ops/jetstream.json","ops/nats-permissions.json").withPathSensitivity(PathSensitivity.RELATIVE)
     description = "Runs Recipe HTTP and JDBC integration tests against required containers."
+    inputs.files(fileTree("examples"),fileTree("ops")).withPathSensitivity(PathSensitivity.RELATIVE)
     group = "verification"
     testClassesDirs = sourceSets["test"].output.classesDirs
     classpath = sourceSets["test"].runtimeClasspath
@@ -156,6 +158,20 @@ tasks.register<GenerateTask>("generateOperatorOpenApi") {
     cleanupOutput.set(true)
     inputSpec.set(rootProject.layout.projectDirectory.file("contracts/openapi/operator/recipe.yaml").asFile.absolutePath)
     inputs.file(rootProject.layout.projectDirectory.file("contracts/openapi/public/recipe.yaml"))
+    // Flexible JSONB documents are assembled at the adapter boundary. The wire schemas still
+    // define the fields CLI consumers can rely on, including per-item validation results.
+    schemaMappings.set(listOf(
+        "OperatorPage",
+        "OperatorIngredient",
+        "OperatorDraft",
+        "OperatorImport",
+        "OperatorResolution",
+        "OperatorReview",
+        "OperatorPreview",
+        "OperatorPublications",
+        "OperatorArchive",
+        "OperatorVersion"
+    ).associateWith { "com.cookie.recipe.Document" })
     outputDir.set(generatedOperator.get().asFile.absolutePath)
     packageName.set("com.cookie.recipe.generated.operatorapi")
     apiPackage.set("com.cookie.recipe.generated.operatorapi.api")
@@ -203,3 +219,20 @@ tasks.register<ValidateTask>("validateInternalOpenApi") {
 }
 tasks.named("compileKotlin") { dependsOn("generateInternalOpenApi") }
 tasks.named("check") { dependsOn("validateInternalOpenApi") }
+
+tasks.register<Test>("processE2e") {
+    group = "verification"
+    description = "Runs the Recipe editorial and account lifecycle with real Recipe, Identity and Notification JVM processes."
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    useJUnitPlatform { includeTags("process-e2e") }
+    shouldRunAfter(integrationTest)
+    systemProperty("cookie.test.root", rootProject.layout.projectDirectory.asFile.absolutePath)
+    for (service in listOf("identity", "recipe", "notification")) {
+        dependsOn(":backend:services:$service:bootJar")
+        val jar = rootProject.layout.projectDirectory.file("backend/services/$service/build/libs/$service.jar")
+        systemProperty("cookie.test.$service-jar", jar.asFile.absolutePath)
+        inputs.file(jar).withPathSensitivity(PathSensitivity.RELATIVE)
+    }
+    inputs.files(fileTree("examples"),fileTree("ops"),fileTree("src/test") { include("*.py") }).withPathSensitivity(PathSensitivity.RELATIVE)
+}

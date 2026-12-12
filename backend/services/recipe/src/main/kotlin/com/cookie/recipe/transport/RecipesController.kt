@@ -42,22 +42,27 @@ class RecipesController(
         cuisine: String?, type: String?, maxTotalMinutes: Int?, minCalories: String?, maxCalories: String?,
         mealPrep: Boolean?, sort: String?, limit: Int?, cursor: String?, favorite: Boolean?): ResponseEntity<RecipeSummaryPage> {
         val user = account()
-        val pro = catalog.pro(user)
         val filters = Filters(normalize(q.orEmpty()),ingredientIds.orEmpty().sortedBy { it.toString() },mealType,
             diet.orEmpty().map { it.value }.sorted(),cuisine,type,maxTotalMinutes,minCalories?.toBigDecimal(),
             maxCalories?.toBigDecimal(),mealPrep,sort ?: "RELEVANCE",limit ?: 20,favorite)
-        return db.forAccount(user) { ok<RecipeSummaryPage>(catalog.list(user,pro,filters,cursor)) }
+        return db.forAccount(user) {
+            db.lockCatalog()
+            ok<RecipeSummaryPage>(catalog.list(user,filters,cursor))
+        }
     }
 
     override fun getRecipe(recipeId: UUID, variantId: UUID?, recipeVersion: Long?, repeatFromSessionId: UUID?): ResponseEntity<RecipeDetails> {
         val user = account()
         require(variantId==null || recipeVersion!=null)
-        val pro = catalog.pro(user)
+        val rights = catalog.rights(user)
         if (repeatFromSessionId!=null) {
             require(variantId==null && recipeVersion==null)
-            return db.forAccount(user) { ok<RecipeDetails>(cooking.repeat(user,recipeId,repeatFromSessionId,pro)) }
+            return db.forAccount(user) {
+                db.lockCatalog()
+                ok<RecipeDetails>(cooking.repeat(user,recipeId,repeatFromSessionId,rights()))
+            }
         }
-        return db.forAccount(user) { ok<RecipeDetails>(catalog.details(user,catalog.current(recipeId,recipeVersion),pro,variantId)) }
+        return db.forAccount(user) { ok<RecipeDetails>(catalog.details(user,catalog.current(recipeId,recipeVersion),rights(),variantId)) }
     }
 
     override fun setRecipePreference(recipeId: UUID, idempotencyKey: UUID, recipePreferenceInput: RecipePreferenceInput) =
@@ -65,11 +70,11 @@ class RecipesController(
 
     override fun previewRecipe(recipeId: UUID, recipePreviewInput: RecipePreviewInput): ResponseEntity<RecipePreview> {
         val user = account()
-        val pro = catalog.pro(user)
+        val rights = catalog.rights(user)
         val selection = catalog.mapper.convertValue(recipePreviewInput.selection,Selection::class.java)
         return db.forAccount(user) {
             val card = catalog.current(recipeId,selection.recipeVersion)
-            ok<RecipePreview>(catalog.resolve(card,pro,selection,recipePreviewInput.servings))
+            ok<RecipePreview>(catalog.resolve(card,rights(),selection,recipePreviewInput.servings))
         }
     }
 
@@ -80,23 +85,26 @@ class RecipesController(
 
     override fun startCookingSession(recipeId: UUID, idempotencyKey: UUID, recipeStartInput: RecipeStartInput): ResponseEntity<RecipeCookingSession> {
         val user = account()
-        if (recipeStartInput.plannedCookId!=null) throw RecipeFailure("PLANNED_COOK_NOT_SUPPORTED")
         return created(cooking.start(user,idempotencyKey,recipeId,
             catalog.mapper.convertValue(recipeStartInput.selection,Selection::class.java),recipeStartInput.servings,null))
     }
 
     override fun createCompletedCookingSession(recipeId: UUID, idempotencyKey: UUID, recipeQuickInput: RecipeQuickInput) =
         created(cooking.start(account(),idempotencyKey,recipeId,catalog.mapper.convertValue(recipeQuickInput.selection,Selection::class.java),
-            recipeQuickInput.servings,recipeQuickInput.actualYield.output()))
+            recipeQuickInput.servings,recipeQuickInput.actualYield?.output(),completed=true))
 
     override fun getCookingSession(sessionId: UUID): ResponseEntity<RecipeCookingSession> {
         val user = account()
         return db.forAccount(user) { ok<RecipeCookingSession>(cooking.get(user,sessionId)) }
     }
 
-    override fun completeCookingSession(sessionId: UUID, idempotencyKey: UUID, recipeYieldInput: RecipeYieldInput) =
-        ok<RecipeCookingSession>(cooking.change(account(),idempotencyKey,sessionId,recipeYieldInput.version,"complete",
-            recipeYieldInput.actualYield.output()).result)
+    override fun completeCookingSession(sessionId: UUID, idempotencyKey: UUID, recipeCompleteInput: RecipeCompleteInput) =
+        ok<RecipeCookingSession>(cooking.change(account(),idempotencyKey,sessionId,recipeCompleteInput.version,"complete",
+            recipeCompleteInput.actualYield?.output()).result)
+
+    override fun updateCookingSessionStep(sessionId: UUID, idempotencyKey: UUID, recipeStepInput: RecipeStepInput) =
+        ok<RecipeCookingSession>(cooking.change(account(),idempotencyKey,sessionId,recipeStepInput.version,"step",
+            null,recipeStepInput.currentStepIndex).result)
 
     override fun cancelCookingSession(sessionId: UUID, idempotencyKey: UUID, recipeCancelInput: RecipeCancelInput) =
         ok<RecipeCookingSession>(cooking.change(account(),idempotencyKey,sessionId,recipeCancelInput.version,"cancel",null).result)
@@ -125,9 +133,10 @@ class RecipesController(
         val user = account()
         return db.forAccount(user) {
             val size = limit ?: 20
-            val scope = "$user:ingredients:${normalize(q)}:$size"
+            val term = normalize(q)
+            val scope = "$user:ingredients:$term:$size"
             val revision = db.revision()
-            val found = search.search(q, cursors.after(cursor, scope, revision)?.let(UUID::fromString), size)
+            val found = search.search(term, cursors.after(cursor, scope, revision)?.let(UUID::fromString), size)
             val items = found.take(size).map { RecipeIngredientRef(it.id, it.name, it.state, it.baseUnit) }
             val next = if (found.size > size) cursors.issue(scope, revision, items.last().ingredientId.toString()) else null
             ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(RecipeIngredientPage(items, next))

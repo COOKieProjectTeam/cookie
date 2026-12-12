@@ -134,3 +134,18 @@ modify GitHub branch-protection settings.
 
 [Recipe](../backend/services/recipe/README.md) consumes account deletion through recipe-lifecycle-v1.
 Run make recipe-test for local checks. See [ADR 0021](../docs/adr/0021-recipe-service.md).
+
+The recipe check runs Gradle tests including the generated internal client and isolated JVM processes,
+CLI publication and Identity deletion. It also checks the three DBML models and Docker build.
+An operator or internal contract change selects the service contract checks without adding public
+operations to the KMP bundle. The aggregate CI required job checks the expected flag and recipe result.
+No release image is configured.
+
+
+### Media test storage
+
+The Media job builds MinIO from Go module revision 07c3a429bfed (2025-09-07T16:13:09Z).
+It provides the temporary binary through the existing COOKIE_TEST_MINIO_BINARY option
+so a registry pull cannot stall Spring context startup. Media still uses real MinIO,
+PostgreSQL and JetStream. Docker is required for the other containers and the image build.
+The binary lives in the runner's temporary directory and is excluded from the build context.

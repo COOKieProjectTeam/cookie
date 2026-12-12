@@ -120,6 +120,8 @@ ci: {
   "test_inputs": [
     "backend/platform/starter-testing/**",
     "backend/clients/recipe/**",
+    "backend/services/identity/**",
+    "backend/services/notification/**",
     "contracts/openapi/public/*.yaml",
     "apps/mobile/shared/build.gradle.kts",
     "apps/mobile/shared/src/commonMain/**",
@@ -133,6 +135,9 @@ ci: {
     "contracts/dbml/shopping.*",
     "contracts/dbml/schema.dbml",
     "contracts/tests/shopping-import.sql",
+    "deploy/docker/compose.yaml",
+    ".dockerignore",
+    "Makefile",
     "deploy/docker/recipe.*"
   ],
   "descriptor_outputs": ["service_contracts"]

@@ -3,7 +3,6 @@ package com.cookie.recipe.persistence
 import com.cookie.recipe.*
 import com.cookie.recipe.application.EntitlementProvider
 import com.cookie.recipe.domain.*
-import com.cookie.recipe.operator.Publication
 import com.cookie.recipe.security.Cursors
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.stereotype.Component
@@ -24,7 +23,7 @@ private data class Candidate(
 ) {
     val id = row.id("recipe_id")
     val variant = row.id("variant_id")
-    fun key() = listOf(matched.size,extras.size,metric.toPlainString(),match,id,variant).joinToString(",")
+    fun key() = listOf(metric.toPlainString(),-matched.size,-extras.size,match,id,variant).joinToString(",")
 }
 
 @Component
@@ -34,9 +33,10 @@ class Catalog(
     private val entitlements: EntitlementProvider, private val clock: Clock,
 ) {
     private val jdbc get() = db.jdbc
-    fun pro(user: UUID): Boolean {
-        val at = clock.instant()
-        return entitlements.resolve(user,at).pro(at)
+    // Resolve externally before the transaction. Check expiry after waiting for local locks.
+    fun rights(user: UUID): () -> Boolean {
+        val grant = entitlements.resolve(user,clock.instant())
+        return { grant.pro(clock.instant()) }
     }
 
     fun current(id: UUID, version: Long? = null): Publication {
@@ -66,7 +66,20 @@ class Catalog(
         return result
     }
 
-    fun details(user: UUID, card: Publication, pro: Boolean, variantId: UUID?): Document {
+    private fun purchase(composition: Composition): Document {
+        val lines = composition.purchases(emptySet())
+        val groups = lines.mapTo(mutableSetOf()) { it.groupId }
+        return mapOf(
+            "selection" to composition.selection, "requestedServings" to composition.requestedServings,
+            "groups" to composition.groups.filter { it.groupId in groups },
+            "lines" to lines.map { line ->
+                mapOf("lineId" to line.lineId, "groupId" to line.groupId, "ingredientId" to line.ingredientId,
+                    "name" to line.name, "state" to line.state, "input" to line.input)
+            },
+        )
+    }
+
+    fun details(user: UUID, card: Publication, pro: Boolean, variantId: UUID?, repeat: Composition? = null): Document {
         val policy = access(card,pro)
         val selected = card.variants.singleOrNull { if (variantId==null) it.variant.default else it.variant.variantId==variantId }
             ?: throw RecipeFailure("NOT_FOUND",404)
@@ -74,9 +87,20 @@ class Catalog(
         val row = jdbc.queryForObject("""SELECT to_jsonb(i)::text FROM recipe_variant_index i
             WHERE recipe_id=? AND version_number=? AND variant_id=?""",String::class.java,card.recipeId,card.version,selected.variant.variantId)!!
         return buildMap {
-            put("summary",summary(user,Candidate(mapper.readTree(row),emptyList(),emptyList(),BigDecimal.ZERO,0),pro))
+            val candidate = Candidate(mapper.readTree(row),emptyList(),emptyList(),BigDecimal.ZERO,0)
+            val summary = summary(user,candidate)
+            if (repeat==null) put("summary",summary)
+            else {
+                // Repeat uses the immutable batch. A serving still needs independent per-line rounding.
+                require(repeat.selection.variantId==selected.variant.variantId)
+                val serving = resolve(card,pro,repeat.selection,1)
+                put("summary",summary + mapOf("selection" to serving.selection, "allergens" to serving.allergens,
+                    "nutritionPerServing" to serving.nutritionTotal))
+            }
+            put("purchase",purchase(repeat ?: selected.original))
             if (policy != RecipeAccessPolicy.SUMMARY) {
-                put("composition",selected.original)
+                put("yieldPrompt",selected.variant.yieldPrompt)
+                put("composition",repeat ?: selected.original)
                 for (field in listOf("equipment","storage","reheating")) card.metadata.get(field)?.let { put(field,it) }
             }
             if (policy==RecipeAccessPolicy.FULL) put("variants",card.variants.map { it.variant })
@@ -86,10 +110,9 @@ class Catalog(
     fun preference(user: UUID, id: UUID) = jdbc.queryForList("SELECT preference FROM recipe_preferences WHERE account_id=? AND recipe_id=?",
         String::class.java,user,id).singleOrNull() ?: "NONE"
 
-    private fun summary(user: UUID, candidate: Candidate, pro: Boolean): Document {
+    private fun summary(user: UUID, candidate: Candidate): Document {
         val r = candidate.row
         val version = r.path("version_number").asLong()
-        val policy = RecipeAccessPolicy.forCard(r.text("recipe_type"),r.path("is_demo").asBoolean(),pro)
         val fields = listOf("calories","protein_g","fat_g","carbs_g","fiber_g")
         return mapOf(
             "recipeId" to candidate.id,"recipeVersion" to version,"title" to r.text("title"),"type" to r.text("recipe_type"),
@@ -99,55 +122,70 @@ class Catalog(
             "nutritionPerServing" to nutrientNames.zip(fields.map { r.text(it).toBigDecimal().setScale(3).toPlainString() }).toMap(),
             "allergens" to r.path("allergens"),"selection" to Selection(candidate.id,version,candidate.variant),
             "matchedIngredientIds" to candidate.matched,"availableExtraIngredientIds" to candidate.extras,
-            "capabilities" to policy.capabilities(), "preference" to preference(user,candidate.id),
+            "isDemo" to r.path("is_demo").asBoolean(), "preference" to (r.get("preference")?.asString() ?: preference(user,candidate.id)),
         )
     }
 
-    fun list(user: UUID, pro: Boolean, f: Filters, cursor: String?): Document {
+    fun list(user: UUID, f: Filters, cursor: String?): Document {
         val metrics = mapOf("CALORIES" to "calories","PROTEIN" to "protein_g","FAT" to "fat_g","CARBS" to "carbs_g")
         require(f.sort in listOf("RELEVANCE","TOTAL_TIME_ASC") || metrics.keys.any { f.sort==it+"_ASC" || f.sort==it+"_DESC" })
         require(f.term.length<=160 && f.limit in 1..100 && f.ingredients.distinct()==f.ingredients && f.ingredients.size<=20)
         require(f.type==null || f.type in setOf("STANDARD","BUILDER"))
         require((f.minutes ?: 0)>=0 && (f.min ?: BigDecimal.ZERO)>=BigDecimal.ZERO && (f.max==null || f.max>=(f.min ?: BigDecimal.ZERO)))
-        val scope = "$user:catalog:"+mapper.digest(f)
+        val scope = "$user:catalog-v2:"+mapper.digest(f)
         val revision = db.revision() + if (f.favorite==null) "" else ":" + jdbc.queryForObject(
             "SELECT coalesce((SELECT preference_revision FROM recipe_account_state WHERE account_id=?),0)",Long::class.java,user)
-        val after = cursors.after(cursor,scope,revision)
-        val rows = jdbc.queryForList("""SELECT to_jsonb(i)::text FROM recipe_variant_index i JOIN recipes r
-            ON i.recipe_id=r.id AND i.version_number=r.current_version
-            WHERE r.status='PUBLISHED' AND i.catalog_visible AND (i.recipe_type='STANDARD' OR i.is_default)
-            AND (?::boolean IS NULL OR ?=EXISTS(SELECT FROM recipe_preferences p WHERE p.account_id=?
-                AND p.recipe_id=i.recipe_id AND preference='FAVORITE'))""",String::class.java,f.favorite,f.favorite,user)
-        val candidates = rows.mapNotNull { json ->
-            val r = mapper.readTree(requireNotNull(json))
-            val title = r.text("normalized_title")
-            val calories = r.text("calories").toBigDecimal()
-            if (!f.term.split(' ').all(title::contains) ||
-                f.meal!=null && r.rows("meal_types").none { it.asString()==f.meal } ||
-                !r.rows("diet_tags").map { it.asString() }.containsAll(f.diets) ||
-                f.cuisine!=null && r.text("cuisine")!=f.cuisine || f.type!=null && r.text("recipe_type")!=f.type ||
-                f.minutes!=null && r.path("total_seconds").asLong()>f.minutes*60L ||
-                f.min!=null && calories<f.min || f.max!=null && calories>f.max ||
-                f.mealPrep!=null && r.path("meal_prep").asBoolean()!=f.mealPrep) return@mapNotNull null
-            val matched = f.ingredients.filter { id -> r.rows("default_ingredient_ids").any { it.asString()==id.toString() } }
-            val extras = if (r.text("recipe_type")!="BUILDER") emptyList() else (f.ingredients-matched.toSet())
-                .filter { id -> r.rows("available_ingredient_ids").any { it.asString()==id.toString() } }
-            if (f.ingredients.isNotEmpty() && matched.isEmpty() && extras.isEmpty()) return@mapNotNull null
-            val metric = when (f.sort) {
-                "RELEVANCE" -> BigDecimal.ZERO
-                "TOTAL_TIME_ASC" -> r.text("total_seconds").toBigDecimal()
-                else -> r.text(metrics.getValue(f.sort.substringBefore('_'))).toBigDecimal() *
-                    (if (f.sort.endsWith("_DESC")) -1 else 1).toBigDecimal()
-            }
-            Candidate(r,matched,extras,metric,when { title==f.term -> 0; title.startsWith(f.term) -> 1; else -> 2 })
-        }.sortedWith(compareByDescending<Candidate> { it.matched.size }.thenByDescending { it.extras.size }
-            .thenBy { it.metric }.thenBy { it.match }.thenBy { it.id.toString() }.thenBy { it.variant.toString() })
-            .distinctBy { it.id }
-        val start = if (after==null) 0 else candidates.indexOfFirst { it.key()==after }.also { require(it>=0) }+1
-        val page = candidates.drop(start).take(f.limit)
+        val after = cursors.after(cursor,scope,revision)?.split(',')
+        val metric = when (f.sort) {
+            "RELEVANCE" -> if (f.term.isEmpty() && f.ingredients.isEmpty()) "-extract(epoch FROM i.published_at)" else "0::numeric"
+            "TOTAL_TIME_ASC" -> "i.total_seconds"
+            else -> (if (f.sort.endsWith("_DESC")) "-" else "") + "i." + metrics.getValue(f.sort.substringBefore('_'))
+        }
+        // Only fixed column names and operators enter the SQL. All request values are bound.
+        // Count actual and available matches separately, without changing the author selection.
+        val rows = jdbc.queryForList("""
+            WITH wanted AS (SELECT jsonb_array_elements_text(?::jsonb) AS id),
+            scored AS (
+                SELECT i.*, coalesce(p.preference,'NONE') AS preference,
+                    ARRAY(SELECT id FROM wanted WHERE jsonb_exists(i.default_ingredient_ids,id) ORDER BY id) AS matched,
+                    ARRAY(SELECT id FROM wanted WHERE i.recipe_type='BUILDER'
+                        AND NOT jsonb_exists(i.default_ingredient_ids,id)
+                        AND jsonb_exists(i.available_ingredient_ids,id) ORDER BY id) AS extras,
+                    $metric AS metric,
+                    CASE WHEN i.normalized_title=? THEN 0 WHEN starts_with(i.normalized_title,?) THEN 1 ELSE 2 END AS relevance
+                FROM recipe_variant_index i JOIN recipes r ON i.recipe_id=r.id AND i.version_number=r.current_version
+                LEFT JOIN recipe_preferences p ON p.account_id=? AND p.recipe_id=i.recipe_id
+                WHERE r.status='PUBLISHED' AND i.catalog_visible AND (i.recipe_type='STANDARD' OR i.is_default)
+                    AND (?::boolean IS NULL OR ?=(coalesce(p.preference,'NONE')='FAVORITE'))
+                    AND NOT EXISTS(SELECT FROM unnest(string_to_array(?,' ')) token WHERE strpos(i.normalized_title || ' ' || i.normalized_label,token)=0)
+                    AND (?::text IS NULL OR jsonb_exists(i.meal_types,?)) AND i.diet_tags @> ?::jsonb
+                    AND (?::text IS NULL OR i.cuisine=?) AND (?::text IS NULL OR i.recipe_type=?)
+                    AND (?::bigint IS NULL OR i.total_seconds<=?)
+                    AND (?::numeric IS NULL OR i.calories>=?) AND (?::numeric IS NULL OR i.calories<=?)
+                    AND (?::boolean IS NULL OR i.meal_prep=?)
+            ), best AS (
+                SELECT DISTINCT ON (recipe_id) scored.*, -cardinality(matched) AS actual_rank,
+                    -cardinality(extras) AS extra_rank
+                FROM scored
+                WHERE NOT EXISTS(SELECT FROM wanted) OR cardinality(matched)+cardinality(extras)>0
+                ORDER BY recipe_id,metric,actual_rank,extra_rank,relevance,is_default DESC,variant_id
+            )
+            SELECT to_jsonb(best)::text FROM best
+            WHERE ?::uuid IS NULL OR (metric,actual_rank,extra_rank,relevance,recipe_id,variant_id)
+                > (?::numeric,?::int,?::int,?::int,?::uuid,?::uuid)
+            ORDER BY metric,actual_rank,extra_rank,relevance,recipe_id,variant_id LIMIT ?
+            """,String::class.java,mapper.writeValueAsString(f.ingredients),f.term,f.term,user,f.favorite,f.favorite,
+            f.term,f.meal,f.meal,mapper.writeValueAsString(f.diets),f.cuisine,f.cuisine,f.type,f.type,
+            f.minutes,f.minutes?.times(60L),f.min,f.min,f.max,f.max,f.mealPrep,f.mealPrep,
+            after?.get(4),after?.get(0),after?.get(1),after?.get(2),after?.get(3),after?.get(4),after?.get(5),f.limit+1)
+        val page = rows.take(f.limit).map { raw ->
+            val row = mapper.readTree(requireNotNull(raw))
+            fun ids(field: String) = row.rows(field).map { UUID.fromString(it.asString()) }
+            Candidate(row,ids("matched"),ids("extras"),row.text("metric").toBigDecimal(),row.path("relevance").asInt())
+        }
         return buildMap {
-            put("items",page.map { summary(user,it,pro) })
-            if (start+page.size<candidates.size) put("nextCursor",cursors.issue(scope,revision,page.last().key()))
+            put("items",page.map { summary(user,it) })
+            if (rows.size>f.limit) put("nextCursor",cursors.issue(scope,revision,page.last().key()))
         }
     }
 }

@@ -293,6 +293,9 @@ jobs:
           :backend:services:recipe:integrationTest
           :backend:services:recipe:bootJar
           :backend:clients:recipe:check
+          :backend:services:recipe:processE2e
+      - run: make recipe-dbml-test
+      - run: docker compose -f deploy/docker/compose.yaml -f deploy/docker/recipe.compose.yaml config --quiet
       - run: docker build -f deploy/docker/recipe.Dockerfile -t cookie-recipe:ci .
 
   nutrition:
@@ -359,6 +362,8 @@ jobs:
           cache-provider: basic
       - name: Validate service descriptors
         run: ./gradlew validateServiceDescriptors
+      - name: Test bundle and access policy regressions
+        run: python3 .github/scripts/test-openapi-build.py
 
   planned_openapi:
     name: Planned OpenAPI

@@ -58,4 +58,4 @@ Operational endpoints отделены от домена:
 
 ## 2026-12-12 · Recipe
 
-[ADR 0021](../adr/0021-recipe-service.md) adds an isolated generated operator transport outside the public bundle. Direct TLS client certificates and passwords are mandatory.
+[ADR 0021](0021-recipe-service.md#operator-transport) defines the isolated operator transport and its authentication requirements.

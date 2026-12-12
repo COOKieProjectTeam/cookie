@@ -17,26 +17,30 @@ class Cooking(
     private val jdbc get() = db.jdbc
     private val mapper get() = catalog.mapper
 
-    fun start(user: UUID, key: UUID, recipe: UUID, selection: Selection, count: Int, actual: Output?): Receipt {
-        val pro = catalog.pro(user)
+    fun start(user: UUID, key: UUID, recipe: UUID, selection: Selection, count: Int, actual: Output?, completed: Boolean = false): Receipt {
+        val rights = catalog.rights(user)
         if (count !in 1..9999) throw RecipeFailure("INVALID_SERVINGS")
-        return commands.execute(user,key,"start/$recipe",listOf(selection,count,actual)) {
+        require(completed || actual==null)
+        val operation = if (completed) "quick" else "start"
+        return commands.execute(user,key,"$operation/$recipe",listOf(selection,count,actual)) {
             val existing = jdbc.queryForList("""SELECT id FROM cooking_sessions WHERE account_id=? AND recipe_id=?
                 AND status='IN_PROGRESS'""",UUID::class.java,user,recipe).singleOrNull()
             if (existing!=null) throw RecipeFailure("ACTIVE_SESSION_EXISTS",409,
                 mapOf("sessionId" to existing.toString(),"actions" to "RESUME,CANCEL"))
             val card = catalog.current(recipe,selection.recipeVersion)
-            val composition = catalog.resolve(card,pro,selection,count)
+            val composition = catalog.resolve(card,rights(),selection,count)
             val id = UUID.randomUUID()
             val expected = composition.basisYield
             require(actual==null || actual.unit==expected.unit)
-            val snapshot = mapOf("title" to card.metadata.text("title"),"composition" to composition)
+            val variant = card.variants.single { it.variant.variantId==selection.variantId }.variant
+            val snapshot = mapOf("algorithm" to card.algorithm,"yieldPrompt" to variant.yieldPrompt,
+                "title" to card.metadata.text("title"),"composition" to composition)
             jdbc.update("""INSERT INTO cooking_sessions(id,account_id,recipe_id,recipe_version,variant_id,selection,base_servings,
                 requested_servings,snapshot,expected_yield,yield_unit,serving_size,status,actual_yield,completed_at)
                 VALUES(?,?,?,?,?,?::jsonb,?,?,?::jsonb,?,?,?,?,?,CASE WHEN ? THEN now() END)""",
                 id,user,recipe,card.version,selection.variantId,mapper.writeValueAsString(composition.selection),
                 composition.baseServings,count,mapper.writeValueAsString(snapshot),expected.value.toBigDecimal(),
-                expected.unit,composition.serving.amount(),if (actual==null) "IN_PROGRESS" else "COMPLETED",actual?.amount(),actual!=null)
+                expected.unit,composition.serving.amount(),if (completed) "COMPLETED" else "IN_PROGRESS",actual?.actualAmount(),completed)
             changed(user,id,1,actual)
             get(user,id)
         }
@@ -44,20 +48,26 @@ class Cooking(
 
     private fun changed(user: UUID, id: UUID, version: Long, actual: Output?) {
         if (actual!=null) jdbc.update("""INSERT INTO cooking_yield_revisions(session_id,account_id,version,actual_yield)
-            VALUES(?,?,?,?)""",id,user,version,actual.amount())
+            VALUES(?,?,?,?)""",id,user,version,actual.actualAmount())
         jdbc.update("UPDATE recipe_account_state SET history_revision=history_revision+1 WHERE account_id=?",user)
     }
 
-    fun get(user: UUID, id: UUID, lock: Boolean = false): Document {
-        val row = jdbc.queryForList("""SELECT id,status,version,snapshot::text,started_at,completed_at,actual_yield,yield_unit
-            FROM cooking_sessions WHERE account_id=? AND id=?""" + if (lock) " FOR UPDATE" else "",user,id)
-            .singleOrNull() ?: throw RecipeFailure("NOT_FOUND",404)
+    private val columns = "id,status,version,snapshot::text,started_at,completed_at,actual_yield,yield_unit,current_step_index"
+
+    private fun row(user: UUID, id: UUID, lock: Boolean) =
+        jdbc.queryForList("""SELECT $columns FROM cooking_sessions WHERE account_id=? AND id=?""" +
+            if (lock) " FOR UPDATE" else "",user,id).singleOrNull() ?: throw RecipeFailure("NOT_FOUND",404)
+
+    fun get(user: UUID, id: UUID, lock: Boolean = false): Document = session(row(user,id,lock))
+
+    private fun session(row: Map<String,Any?>): Document {
         return buildMap {
-            put("sessionId",id)
+            put("sessionId",row.getValue("id")!!)
             put("version",row.getValue("version")!!)
             put("status",row.getValue("status")!!)
             if (row["status"]!="CANCELLED") {
-                putAll(mapper.document(mapper.readTree(row["snapshot"] as String)))
+                putAll(mapper.document(mapper.readTree(row["snapshot"] as String)) - "algorithm")
+                put("currentStepIndex",row.getValue("current_step_index")!!)
                 put("startedAt",(row["started_at"] as java.sql.Timestamp).toInstant().toString())
                 row["completed_at"]?.let { put("completedAt",(it as java.sql.Timestamp).toInstant().toString()) }
                 row["actual_yield"]?.let { put("actualYield",Output((it as java.math.BigDecimal).toPlainString(),row["yield_unit"] as String)) }
@@ -65,20 +75,26 @@ class Cooking(
         }
     }
 
-    fun change(user: UUID, key: UUID, id: UUID, version: Long, operation: String, actual: Output?): Receipt =
-        commands.execute(user,key,"$operation/$id",listOf(version,actual)) {
+    fun change(user: UUID, key: UUID, id: UUID, version: Long, operation: String, actual: Output?, stepIndex: Int? = null): Receipt =
+        commands.execute(user,key,"$operation/$id",listOf(version,actual,stepIndex)) {
             val session = get(user,id,true)
             if (session["version"]!=version) throw RecipeFailure("VERSION_CONFLICT",409)
             val correction = operation=="yield"
             if (session["status"] != (if (correction) "COMPLETED" else "IN_PROGRESS"))
                 throw RecipeFailure("SESSION_STATE_CONFLICT",409)
-            if (operation=="cancel") {
+            if (operation=="step") {
+                val steps = mapper.node(session).path("composition").rows("steps")
+                require(stepIndex!=null && stepIndex in steps.indices)
+                jdbc.update("""UPDATE cooking_sessions SET current_step_index=?,version=version+1
+                    WHERE account_id=? AND id=?""",stepIndex,user,id)
+            } else if (operation=="cancel") {
                 jdbc.update("""UPDATE cooking_sessions SET status='CANCELLED',version=version+1,cancelled_at=now()
                     WHERE account_id=? AND id=?""",user,id)
             } else {
-                require(actual!=null && actual.unit==mapper.node(session).path("composition").path("basisYield").text("unit"))
+                require(operation=="complete" || (correction && actual!=null))
+                require(actual==null || actual.unit==mapper.node(session).path("composition").path("basisYield").text("unit"))
                 jdbc.update("""UPDATE cooking_sessions SET status='COMPLETED',version=version+1,actual_yield=?,
-                    completed_at=coalesce(completed_at,now()) WHERE account_id=? AND id=?""",actual.amount(),user,id)
+                    completed_at=coalesce(completed_at,now()) WHERE account_id=? AND id=?""",actual?.actualAmount(),user,id)
             }
             changed(user,id,version+1,actual)
             get(user,id)
@@ -92,31 +108,32 @@ class Cooking(
         val after = cursors.after(cursor,scope,revision)
         val time = after?.substringBefore(',')?.let(OffsetDateTime::parse)
         val last = after?.substringAfter(',')?.let(UUID::fromString)
-        val page = jdbc.query("""SELECT id,started_at FROM cooking_sessions WHERE account_id=? AND status IN ('IN_PROGRESS','COMPLETED')
+        val page = jdbc.queryForList("""SELECT $columns FROM cooking_sessions WHERE account_id=? AND status IN ('IN_PROGRESS','COMPLETED')
             AND (?::uuid IS NULL OR recipe_id=?) AND (?::text IS NULL OR status=?)
             AND (?::uuid IS NULL OR (started_at,id)<(?,?)) ORDER BY started_at DESC,id DESC LIMIT ?""",
-            { row,_ -> row.getObject(1,UUID::class.java) to row.getObject(2,OffsetDateTime::class.java) },
             user,recipe,recipe,status,status,last,time,last,limit+1)
         return buildMap {
-            put("items",page.take(limit).map { get(user,it.first) })
+            put("items",page.take(limit).map(::session))
             if (page.size>limit) {
-                val (id,started) = page[limit-1]
+                val lastRow = page[limit-1]
+                val id = lastRow.getValue("id")
+                val started = (lastRow["started_at"] as java.sql.Timestamp).toInstant()
                 put("nextCursor",cursors.issue(scope,revision,started.toString()+","+id))
             }
         }
     }
 
     fun repeat(user: UUID, recipe: UUID, id: UUID, pro: Boolean): Document {
-        val session = get(user,id)
-        if (session["status"]!="COMPLETED") throw RecipeFailure("NOT_FOUND",404)
-        val old = mapper.convertValue(session["composition"],Composition::class.java)
+        val row = row(user,id,false)
+        if (row["status"]!="COMPLETED") throw RecipeFailure("NOT_FOUND",404)
+        val snapshot = mapper.readTree(row["snapshot"] as String)
+        val old = mapper.treeToValue(snapshot.path("composition"),Composition::class.java)
         if (old.selection.recipeId!=recipe) throw RecipeFailure("NOT_FOUND",404)
         val current = catalog.current(recipe)
-        if (current.version!=old.selection.recipeVersion)
+        if (current.version!=old.selection.recipeVersion || current.algorithm!=snapshot.path("algorithm").asInt())
             return catalog.details(user,current,pro,null)+("selectionReset" to true)
         return try {
-            val allowed = catalog.resolve(current,pro,old.selection,old.requestedServings)
-            catalog.details(user,current,pro,old.selection.variantId) + mapOf("selectionReset" to false,"composition" to allowed)
+            catalog.details(user,current,pro,old.selection.variantId,old) + ("selectionReset" to false)
         } catch (e: RecipeFailure) {
             if (e.status!=403) throw e
             catalog.details(user,current,pro,null)+mapOf("selectionReset" to true,"restriction" to e.code)

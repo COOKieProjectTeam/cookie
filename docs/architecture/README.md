@@ -86,7 +86,7 @@ topology, with local implementation distinguished from production wiring. A sepa
 PostgreSQL/outbox, JetStream and the Notification JAR consumer through persisted
 projections. This ingestion E2E does not establish scheduler/provider delivery.
 
-## Recipe Service
+## [Recipe Service](recipe-service.md)
 
 [Recipe](../../backend/services/recipe/README.md) consumes account deletion through recipe-lifecycle-v1.
 Run make recipe-test for local checks. See [ADR 0021](../../docs/adr/0021-recipe-service.md).

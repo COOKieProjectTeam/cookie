@@ -97,7 +97,6 @@
                 },
                 "mode": "OPTIONAL",
                 "position": 3,
-                "defaultEnabled": true,
                 "quantityControl": {
                   "stepPerServing": "5",
                   "minPerServing": "5",
@@ -236,7 +235,6 @@
                 },
                 "mode": "OPTIONAL",
                 "position": 3,
-                "defaultEnabled": true,
                 "quantityControl": {
                   "stepPerServing": "5",
                   "minPerServing": "5",
@@ -375,7 +373,6 @@
                 },
                 "mode": "OPTIONAL",
                 "position": 3,
-                "defaultEnabled": true,
                 "quantityControl": {
                   "stepPerServing": "5",
                   "minPerServing": "5",
@@ -514,7 +511,6 @@
                 },
                 "mode": "OPTIONAL",
                 "position": 3,
-                "defaultEnabled": true,
                 "quantityControl": {
                   "stepPerServing": "5",
                   "minPerServing": "5",
@@ -653,7 +649,6 @@
                 },
                 "mode": "OPTIONAL",
                 "position": 3,
-                "defaultEnabled": true,
                 "quantityControl": {
                   "stepPerServing": "5",
                   "minPerServing": "5",

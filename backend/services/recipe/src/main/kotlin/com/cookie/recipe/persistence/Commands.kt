@@ -20,7 +20,17 @@ class Commands(private val db: RecipeDatabase, private val mapper: ObjectMapper,
                 WHERE account_id=? AND idempotency_key=?""",user,key).singleOrNull()
             if (row!=null) {
                 if (row["request_hash"]!=hash) throw RecipeFailure("IDEMPOTENCY_CONFLICT",409)
-                return@forAccount Receipt(mapper.document(mapper.readTree(row["result"] as String)),true)
+                db.metrics.counter("cookie.recipe.commands.replay").increment()
+                val previous = mapper.document(mapper.readTree(row["result"] as String))
+                // A cancelled session no longer grants access to the composition in its start receipt.
+                if (previous["status"]=="IN_PROGRESS") {
+                    val session = UUID.fromString(previous.getValue("sessionId").toString())
+                    val terminal = jdbc.queryForList("""SELECT version FROM cooking_sessions
+                        WHERE account_id=? AND id=? AND status='CANCELLED'""",Long::class.java,user,session).singleOrNull()
+                    if (terminal!=null) return@forAccount Receipt(mapOf("sessionId" to session,
+                        "version" to terminal,"status" to "CANCELLED"),true)
+                }
+                return@forAccount Receipt(previous,true)
             }
             jdbc.update("INSERT INTO recipe_account_state(account_id) VALUES(?) ON CONFLICT DO NOTHING",user)
             val result = action()

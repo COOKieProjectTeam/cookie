@@ -1,7 +1,6 @@
 """Disposable development CA. Refuse to replace an existing key set."""
 from pathlib import Path
 import os
-import secrets
 import shutil
 import subprocess
 
@@ -16,6 +15,7 @@ def run(*args):
 
 
 run('req', '-new', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1',
+    '-addext', 'basicConstraints=critical,CA:TRUE', '-addext', 'keyUsage=critical,keyCertSign,cRLSign',
     '-nodes', '-days', '7', '-subj', '/CN=Recipe development CA', '-keyout', 'ca.key', '-out', 'ca.pem')
 for name in ['editor-a', 'editor-b', 'server']:
     run('req', '-new', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes',

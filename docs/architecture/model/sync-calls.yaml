@@ -22,6 +22,7 @@ calls:
   - caller: mobile_bff
     callee: progress
     implementation: provider_ready
+    provider_operations: [getProgressTodayInternal]
     purpose: daily progress for /today
   - caller: mobile_bff
     callee: recipe
@@ -36,6 +37,7 @@ calls:
     purpose: look up an import by account and request key, submit pinned cooks with full servings, and poll job status
   - caller: meal_planner
     callee: recipe
+    implementation: planned
     purpose: resolve versioned author variants and filter candidates for plan generation
   - caller: meal_planner
     callee: user
@@ -44,6 +46,7 @@ calls:
   - caller: nutrition
     callee: recipe
     implementation: provider_ready
+    provider_operations: [resolveRecipeForNutrition]
     purpose: resolve immutable catalog selection or owned completed cook for diary import
   - caller: nutrition
     callee: meal_planner
@@ -59,6 +62,7 @@ calls:
     purpose: validate ownership, purpose and readiness of dish or saved dish photos and resolve temporary URLs in batches
   - caller: shopping
     callee: recipe
+    implementation: planned
     purpose: resolve pinned selection into scaled purchase ingredients
   - caller: recipe
     callee: media

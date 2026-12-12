@@ -21,6 +21,7 @@ paths:
       parameters:
       - name: X-Cookie-User-Token
         in: header
+        required: true
         schema:
           type: string
         description: Delegated Identity access JWT
@@ -35,20 +36,24 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/RecipeSnapshot'
-        '401':
-          description: Invalid workload credential
-        '403':
-          description: Caller or delegated user context denied
-        '503':
-          description: Verification or projection unavailable
         '400':
-          description: Request rejected
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/RecipeUnauthorized'
+        '403':
+          $ref: '#/components/responses/Denied'
         '404':
-          description: Request rejected
+          $ref: '#/components/responses/Missing'
+        '405':
+          $ref: '#/components/responses/RecipeMethodNotAllowed'
         '409':
-          description: Request rejected
+          $ref: '#/components/responses/Conflict'
         '413':
-          description: Request rejected
+          $ref: '#/components/responses/PayloadTooLarge'
+        '500':
+          $ref: '#/components/responses/ServerError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
       requestBody:
         required: true
         content:
@@ -61,8 +66,109 @@ components:
       type: http
       scheme: bearer
       bearerFormat: workload+jwt
+  responses:
+    RecipeUnauthorized:
+      description: INVALID_WORKLOAD. Missing or invalid workload credentials.
+      headers:
+        X-Request-Id:
+          required: true
+          schema: {type: string, format: uuid}
+        WWW-Authenticate:
+          required: true
+          schema: {type: string, example: 'Bearer'}
+      content:
+        application/json:
+          schema:
+            $ref: '../public/recipe.yaml#/components/schemas/RecipeError'
+    RecipeMethodNotAllowed:
+      description: HTTP_ERROR. Method not allowed for this resource.
+      headers:
+        X-Request-Id:
+          required: true
+          schema: {type: string, format: uuid}
+        Allow:
+          required: true
+          description: Methods supported by the target resource.
+          schema: {type: string}
+      content:
+        application/json:
+          schema:
+            $ref: '../public/recipe.yaml#/components/schemas/RecipeError'
+    InvalidRequest:
+      description: INVALID_REQUEST, INVALID_SELECTION or INVALID_SERVINGS.
+      headers:
+        X-Request-Id:
+          required: true
+          schema: {type: string, format: uuid}
+      content:
+        application/json:
+          schema:
+            $ref: '../public/recipe.yaml#/components/schemas/RecipeError'
+    Denied:
+      description: RESOLVE_DENIED, RECIPE_LOCKED or CUSTOMIZATION_LOCKED.
+      headers:
+        X-Request-Id:
+          required: true
+          schema: {type: string, format: uuid}
+      content:
+        application/json:
+          schema:
+            $ref: '../public/recipe.yaml#/components/schemas/RecipeError'
+    Missing:
+      description: NOT_FOUND. The session, recipe or account is unavailable to this user.
+      headers:
+        X-Request-Id:
+          required: true
+          schema: {type: string, format: uuid}
+      content:
+        application/json:
+          schema:
+            $ref: '../public/recipe.yaml#/components/schemas/RecipeError'
+    Conflict:
+      description: RECIPE_VERSION_CONFLICT includes details.currentVersion. SESSION_NOT_COMPLETED requires a completed session.
+      headers:
+        X-Request-Id:
+          required: true
+          schema: {type: string, format: uuid}
+      content:
+        application/json:
+          schema:
+            $ref: '../public/recipe.yaml#/components/schemas/RecipeError'
+    PayloadTooLarge:
+      description: PAYLOAD_TOO_LARGE. Request body exceeds 256 KiB.
+      headers:
+        X-Request-Id:
+          required: true
+          schema: {type: string, format: uuid}
+      content:
+        application/json:
+          schema:
+            $ref: '../public/recipe.yaml#/components/schemas/RecipeError'
+    ServerError:
+      description: SNAPSHOT_TOO_LARGE when the serialized result exceeds 512 KiB, or INTERNAL_ERROR. Do not automatically retry.
+      headers:
+        X-Request-Id:
+          required: true
+          schema: {type: string, format: uuid}
+      content:
+        application/json:
+          schema:
+            $ref: '../public/recipe.yaml#/components/schemas/RecipeError'
+    Unavailable:
+      description: WORKLOAD_UNAVAILABLE, AUTHENTICATION_UNAVAILABLE or UNAVAILABLE.
+      headers:
+        X-Request-Id:
+          required: true
+          schema: {type: string, format: uuid}
+      content:
+        application/json:
+          schema:
+            $ref: '../public/recipe.yaml#/components/schemas/RecipeError'
   schemas:
     RecipeResolveInput:
+      description: Exactly one source, either selection or cookingSessionId.
+      minProperties: 1
+      maxProperties: 1
       type: object
       additionalProperties: false
       properties:

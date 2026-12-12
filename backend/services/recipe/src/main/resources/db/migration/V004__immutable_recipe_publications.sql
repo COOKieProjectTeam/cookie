@@ -15,12 +15,13 @@ CREATE TABLE recipe_variant_index (
  calories numeric(20,3) NOT NULL, protein_g numeric(20,3) NOT NULL, fat_g numeric(20,3) NOT NULL,
  carbs_g numeric(20,3) NOT NULL, fiber_g numeric(20,3) NOT NULL, allergens jsonb NOT NULL,
  default_ingredient_ids jsonb NOT NULL, available_ingredient_ids jsonb NOT NULL,
+ normalized_label text NOT NULL, published_at timestamptz NOT NULL,
  PRIMARY KEY(recipe_id,version_number,variant_id),
  FOREIGN KEY(recipe_id,version_number) REFERENCES recipe_versions
 );
 CREATE UNIQUE INDEX one_default_per_version ON recipe_variant_index(recipe_id,version_number) WHERE is_default;
 CREATE FUNCTION project_version() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
- SET search_path = pg_catalog, public AS $$
+ SET search_path = pg_catalog, public, pg_temp AS $$
 DECLARE
  meta jsonb := NEW.document->'metadata';
  item jsonb;
@@ -28,11 +29,11 @@ DECLARE
 BEGIN
  IF (NEW.document->>'recipeId')::uuid IS DISTINCT FROM NEW.recipe_id
     OR (NEW.document->>'version')::bigint IS DISTINCT FROM NEW.version_number
-    OR NEW.version_number<>(SELECT coalesce(current_version,0)+1 FROM recipes WHERE id=NEW.recipe_id)
+    OR NEW.version_number<>(SELECT coalesce(current_version,0)+1 FROM public.recipes WHERE id=NEW.recipe_id)
  THEN RAISE EXCEPTION 'Invalid publication sequence'; END IF;
  FOR item IN SELECT jsonb_array_elements(NEW.document->'variants') LOOP
   nutrients:=item#>'{perServing,nutritionTotal}';
-  INSERT INTO recipe_variant_index VALUES (
+  INSERT INTO public.recipe_variant_index VALUES (
     NEW.recipe_id,NEW.version_number,(item#>>'{variant,variantId}')::uuid,(item#>>'{variant,default}')::boolean,
     meta->>'type',meta->>'title',NEW.document->>'normalizedTitle',meta->>'description',meta->>'cuisine',meta->>'difficulty',
     (meta->>'activeSeconds')::int,(meta->>'totalSeconds')::int,(meta->>'mealPrep')::boolean,
@@ -40,9 +41,9 @@ BEGIN
     (nutrients->>'calories')::numeric,(nutrients->>'proteinG')::numeric,(nutrients->>'fatG')::numeric,
     (nutrients->>'carbsG')::numeric,(nutrients->>'fiberG')::numeric,item#>'{original,allergens}',
     jsonb_path_query_array(item,'$.original.lines[*].ingredientId'),
-    jsonb_path_query_array(item,'$.variant.lines[*].ingredientId'));
+    item->'availableIngredientIds',item->>'normalizedLabel',NEW.published_at);
  END LOOP;
- IF NOT EXISTS(SELECT FROM recipe_variant_index WHERE recipe_id=NEW.recipe_id AND version_number=NEW.version_number
+ IF NOT EXISTS(SELECT FROM public.recipe_variant_index WHERE recipe_id=NEW.recipe_id AND version_number=NEW.version_number
     AND variant_id=NEW.default_variant_id AND is_default)
  THEN RAISE EXCEPTION 'Default variant missing'; END IF;
  RETURN NEW;

@@ -157,3 +157,10 @@ limited by all stream limits (age, bytes and count), not guaranteed for seven da
 
 [Recipe](../../backend/services/recipe/README.md) consumes account deletion through recipe-lifecycle-v1.
 Run make recipe-test for local checks. See [ADR 0021](../../docs/adr/0021-recipe-service.md).
+
+
+Recipe records a verified stream prefix separately from the durable's ACK floor. A fresh drained
+observation establishes continuity. Unknown gaps block personal writes until owner reconciliation.
+Production stream metadata comes from a read-only [operations report](../../backend/services/recipe/ops/recovery.md).
+The application broker identity cannot inspect or change streams. Different quarantine digests on
+a reused sequence are distinct records. Identical redeliveries deduplicate.

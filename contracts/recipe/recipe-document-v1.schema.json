@@ -68,6 +68,14 @@
           "items": {
             "$ref": "#/$defs/Step"
           }
+        },
+        "yieldPrompt": {
+          "type": "string",
+          "enum": [
+            "NONE",
+            "COUNT"
+          ],
+          "description": "Defaults to NONE. COUNT is only valid for PIECE output."
         }
       }
     },
@@ -189,9 +197,6 @@
         "choiceKey": {
           "type": "string",
           "pattern": "^[a-z][a-z0-9_-]{0,63}$"
-        },
-        "defaultEnabled": {
-          "type": "boolean"
         },
         "quantityControl": {
           "$ref": "#/$defs/QuantityControl"
@@ -403,7 +408,19 @@
       "maxItems": 100,
       "items": {
         "type": "string",
-        "maxLength": 160
+        "maxLength": 160,
+        "enum": [
+          "BALANCED",
+          "HIGH_PROTEIN",
+          "VEGETARIAN",
+          "VEGAN",
+          "PESCATARIAN",
+          "LOW_CARB",
+          "KETO",
+          "MEDITERRANEAN",
+          "GLUTEN_FREE",
+          "LACTOSE_FREE"
+        ]
       }
     },
     "equipment": {

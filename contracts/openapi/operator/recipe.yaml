@@ -39,12 +39,13 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                additionalProperties: true
+                $ref: '#/components/schemas/OperatorPage'
         '400':
           $ref: '#/components/responses/RecipeFailure'
         '401':
-          $ref: '#/components/responses/RecipeFailure'
+          $ref: '#/components/responses/RecipeUnauthorized'
+        '405':
+          $ref: '#/components/responses/RecipeMethodNotAllowed'
         '403':
           $ref: '#/components/responses/RecipeFailure'
         '404':
@@ -53,12 +54,14 @@ paths:
           $ref: '#/components/responses/RecipeFailure'
         '413':
           $ref: '#/components/responses/RecipeFailure'
+        '500':
+          $ref: '#/components/responses/RecipeFailure'
         '503':
           $ref: '#/components/responses/RecipeFailure'
         '412':
           $ref: '#/components/responses/RecipeFailure'
         '429':
-          $ref: '#/components/responses/RecipeFailure'
+          $ref: '#/components/responses/RecipeThrottled'
   /ingredients/{ingredientKey}:
     get:
       operationId: getRecipeIngredientForOperator
@@ -81,12 +84,18 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                additionalProperties: true
+                $ref: '#/components/schemas/OperatorIngredient'
+          headers:
+            ETag:
+              description: Current edit or resource version
+              schema:
+                type: string
         '400':
           $ref: '#/components/responses/RecipeFailure'
         '401':
-          $ref: '#/components/responses/RecipeFailure'
+          $ref: '#/components/responses/RecipeUnauthorized'
+        '405':
+          $ref: '#/components/responses/RecipeMethodNotAllowed'
         '403':
           $ref: '#/components/responses/RecipeFailure'
         '404':
@@ -95,12 +104,14 @@ paths:
           $ref: '#/components/responses/RecipeFailure'
         '413':
           $ref: '#/components/responses/RecipeFailure'
+        '500':
+          $ref: '#/components/responses/RecipeFailure'
         '503':
           $ref: '#/components/responses/RecipeFailure'
         '412':
           $ref: '#/components/responses/RecipeFailure'
         '429':
-          $ref: '#/components/responses/RecipeFailure'
+          $ref: '#/components/responses/RecipeThrottled'
     put:
       operationId: putRecipeIngredient
       tags:
@@ -146,19 +157,29 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                additionalProperties: true
+                $ref: '#/components/schemas/OperatorIngredient'
+          headers:
+            ETag:
+              description: Current edit or resource version
+              schema:
+                type: string
         '201':
           description: Created
           content:
             application/json:
               schema:
-                type: object
-                additionalProperties: true
+                $ref: '#/components/schemas/OperatorIngredient'
+          headers:
+            ETag:
+              description: Current edit or resource version
+              schema:
+                type: string
         '400':
           $ref: '#/components/responses/RecipeFailure'
         '401':
-          $ref: '#/components/responses/RecipeFailure'
+          $ref: '#/components/responses/RecipeUnauthorized'
+        '405':
+          $ref: '#/components/responses/RecipeMethodNotAllowed'
         '403':
           $ref: '#/components/responses/RecipeFailure'
         '404':
@@ -167,12 +188,14 @@ paths:
           $ref: '#/components/responses/RecipeFailure'
         '413':
           $ref: '#/components/responses/RecipeFailure'
+        '500':
+          $ref: '#/components/responses/RecipeFailure'
         '503':
           $ref: '#/components/responses/RecipeFailure'
         '412':
           $ref: '#/components/responses/RecipeFailure'
         '429':
-          $ref: '#/components/responses/RecipeFailure'
+          $ref: '#/components/responses/RecipeThrottled'
   /ingredients/{ingredientKey}/profiles:
     post:
       operationId: addRecipeIngredientProfile
@@ -213,19 +236,29 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                additionalProperties: true
+                $ref: '#/components/schemas/OperatorIngredient'
+          headers:
+            ETag:
+              description: Current edit or resource version
+              schema:
+                type: string
         '201':
           description: Created
           content:
             application/json:
               schema:
-                type: object
-                additionalProperties: true
+                $ref: '#/components/schemas/OperatorIngredient'
+          headers:
+            ETag:
+              description: Current edit or resource version
+              schema:
+                type: string
         '400':
           $ref: '#/components/responses/RecipeFailure'
         '401':
-          $ref: '#/components/responses/RecipeFailure'
+          $ref: '#/components/responses/RecipeUnauthorized'
+        '405':
+          $ref: '#/components/responses/RecipeMethodNotAllowed'
         '403':
           $ref: '#/components/responses/RecipeFailure'
         '404':
@@ -234,12 +267,14 @@ paths:
           $ref: '#/components/responses/RecipeFailure'
         '413':
           $ref: '#/components/responses/RecipeFailure'
+        '500':
+          $ref: '#/components/responses/RecipeFailure'
         '503':
           $ref: '#/components/responses/RecipeFailure'
         '412':
           $ref: '#/components/responses/RecipeFailure'
         '429':
-          $ref: '#/components/responses/RecipeFailure'
+          $ref: '#/components/responses/RecipeThrottled'
   /audit:
     get:
       operationId: getRecipeEditorialAudit
@@ -274,12 +309,13 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                additionalProperties: true
+                $ref: '#/components/schemas/OperatorPage'
         '400':
           $ref: '#/components/responses/RecipeFailure'
         '401':
-          $ref: '#/components/responses/RecipeFailure'
+          $ref: '#/components/responses/RecipeUnauthorized'
+        '405':
+          $ref: '#/components/responses/RecipeMethodNotAllowed'
         '403':
           $ref: '#/components/responses/RecipeFailure'
         '404':
@@ -288,12 +324,14 @@ paths:
           $ref: '#/components/responses/RecipeFailure'
         '413':
           $ref: '#/components/responses/RecipeFailure'
+        '500':
+          $ref: '#/components/responses/RecipeFailure'
         '503':
           $ref: '#/components/responses/RecipeFailure'
         '412':
           $ref: '#/components/responses/RecipeFailure'
         '429':
-          $ref: '#/components/responses/RecipeFailure'
+          $ref: '#/components/responses/RecipeThrottled'
   /imports:
     post:
       operationId: importRecipeBatch
@@ -322,19 +360,29 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                additionalProperties: true
+                $ref: '#/components/schemas/OperatorImport'
+          headers:
+            ETag:
+              description: Current edit or resource version
+              schema:
+                type: string
         '201':
           description: Created
           content:
             application/json:
               schema:
-                type: object
-                additionalProperties: true
+                $ref: '#/components/schemas/OperatorImport'
+          headers:
+            ETag:
+              description: Current edit or resource version
+              schema:
+                type: string
         '400':
           $ref: '#/components/responses/RecipeFailure'
         '401':
-          $ref: '#/components/responses/RecipeFailure'
+          $ref: '#/components/responses/RecipeUnauthorized'
+        '405':
+          $ref: '#/components/responses/RecipeMethodNotAllowed'
         '403':
           $ref: '#/components/responses/RecipeFailure'
         '404':
@@ -343,12 +391,14 @@ paths:
           $ref: '#/components/responses/RecipeFailure'
         '413':
           $ref: '#/components/responses/RecipeFailure'
+        '500':
+          $ref: '#/components/responses/RecipeFailure'
         '503':
           $ref: '#/components/responses/RecipeFailure'
         '412':
           $ref: '#/components/responses/RecipeFailure'
         '429':
-          $ref: '#/components/responses/RecipeFailure'
+          $ref: '#/components/responses/RecipeThrottled'
   /imports/{batchId}:
     get:
       operationId: getRecipeImport
@@ -371,12 +421,18 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                additionalProperties: true
+                $ref: '#/components/schemas/OperatorImport'
+          headers:
+            ETag:
+              description: Current edit or resource version
+              schema:
+                type: string
         '400':
           $ref: '#/components/responses/RecipeFailure'
         '401':
-          $ref: '#/components/responses/RecipeFailure'
+          $ref: '#/components/responses/RecipeUnauthorized'
+        '405':
+          $ref: '#/components/responses/RecipeMethodNotAllowed'
         '403':
           $ref: '#/components/responses/RecipeFailure'
         '404':
@@ -385,12 +441,14 @@ paths:
           $ref: '#/components/responses/RecipeFailure'
         '413':
           $ref: '#/components/responses/RecipeFailure'
+        '500':
+          $ref: '#/components/responses/RecipeFailure'
         '503':
           $ref: '#/components/responses/RecipeFailure'
         '412':
           $ref: '#/components/responses/RecipeFailure'
         '429':
-          $ref: '#/components/responses/RecipeFailure'
+          $ref: '#/components/responses/RecipeThrottled'
   /imports/{batchId}/requirements/{requirementId}:
     put:
       operationId: resolveRecipeImportRequirement
@@ -437,12 +495,18 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                additionalProperties: true
+                $ref: '#/components/schemas/OperatorResolution'
+          headers:
+            ETag:
+              description: Current edit or resource version
+              schema:
+                type: string
         '400':
           $ref: '#/components/responses/RecipeFailure'
         '401':
-          $ref: '#/components/responses/RecipeFailure'
+          $ref: '#/components/responses/RecipeUnauthorized'
+        '405':
+          $ref: '#/components/responses/RecipeMethodNotAllowed'
         '403':
           $ref: '#/components/responses/RecipeFailure'
         '404':
@@ -451,12 +515,14 @@ paths:
           $ref: '#/components/responses/RecipeFailure'
         '413':
           $ref: '#/components/responses/RecipeFailure'
+        '500':
+          $ref: '#/components/responses/RecipeFailure'
         '503':
           $ref: '#/components/responses/RecipeFailure'
         '412':
           $ref: '#/components/responses/RecipeFailure'
         '429':
-          $ref: '#/components/responses/RecipeFailure'
+          $ref: '#/components/responses/RecipeThrottled'
   /imports/{batchId}/revalidate:
     post:
       operationId: revalidateRecipeImport
@@ -491,12 +557,18 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                additionalProperties: true
+                $ref: '#/components/schemas/OperatorImport'
+          headers:
+            ETag:
+              description: Current edit or resource version
+              schema:
+                type: string
         '400':
           $ref: '#/components/responses/RecipeFailure'
         '401':
-          $ref: '#/components/responses/RecipeFailure'
+          $ref: '#/components/responses/RecipeUnauthorized'
+        '405':
+          $ref: '#/components/responses/RecipeMethodNotAllowed'
         '403':
           $ref: '#/components/responses/RecipeFailure'
         '404':
@@ -505,12 +577,14 @@ paths:
           $ref: '#/components/responses/RecipeFailure'
         '413':
           $ref: '#/components/responses/RecipeFailure'
+        '500':
+          $ref: '#/components/responses/RecipeFailure'
         '503':
           $ref: '#/components/responses/RecipeFailure'
         '412':
           $ref: '#/components/responses/RecipeFailure'
         '429':
-          $ref: '#/components/responses/RecipeFailure'
+          $ref: '#/components/responses/RecipeThrottled'
   /recipes:
     get:
       operationId: listRecipesForOperator
@@ -545,12 +619,13 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                additionalProperties: true
+                $ref: '#/components/schemas/OperatorPage'
         '400':
           $ref: '#/components/responses/RecipeFailure'
         '401':
-          $ref: '#/components/responses/RecipeFailure'
+          $ref: '#/components/responses/RecipeUnauthorized'
+        '405':
+          $ref: '#/components/responses/RecipeMethodNotAllowed'
         '403':
           $ref: '#/components/responses/RecipeFailure'
         '404':
@@ -559,12 +634,14 @@ paths:
           $ref: '#/components/responses/RecipeFailure'
         '413':
           $ref: '#/components/responses/RecipeFailure'
+        '500':
+          $ref: '#/components/responses/RecipeFailure'
         '503':
           $ref: '#/components/responses/RecipeFailure'
         '412':
           $ref: '#/components/responses/RecipeFailure'
         '429':
-          $ref: '#/components/responses/RecipeFailure'
+          $ref: '#/components/responses/RecipeThrottled'
   /recipes/{editorialKey}/draft:
     get:
       operationId: getRecipeDraft
@@ -587,12 +664,18 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                additionalProperties: true
+                $ref: '#/components/schemas/OperatorDraft'
+          headers:
+            ETag:
+              description: Current edit or resource version
+              schema:
+                type: string
         '400':
           $ref: '#/components/responses/RecipeFailure'
         '401':
-          $ref: '#/components/responses/RecipeFailure'
+          $ref: '#/components/responses/RecipeUnauthorized'
+        '405':
+          $ref: '#/components/responses/RecipeMethodNotAllowed'
         '403':
           $ref: '#/components/responses/RecipeFailure'
         '404':
@@ -601,12 +684,14 @@ paths:
           $ref: '#/components/responses/RecipeFailure'
         '413':
           $ref: '#/components/responses/RecipeFailure'
+        '500':
+          $ref: '#/components/responses/RecipeFailure'
         '503':
           $ref: '#/components/responses/RecipeFailure'
         '412':
           $ref: '#/components/responses/RecipeFailure'
         '429':
-          $ref: '#/components/responses/RecipeFailure'
+          $ref: '#/components/responses/RecipeThrottled'
     put:
       operationId: putRecipeDraft
       tags:
@@ -652,19 +737,29 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                additionalProperties: true
+                $ref: '#/components/schemas/OperatorDraft'
+          headers:
+            ETag:
+              description: Current edit or resource version
+              schema:
+                type: string
         '201':
           description: Created
           content:
             application/json:
               schema:
-                type: object
-                additionalProperties: true
+                $ref: '#/components/schemas/OperatorDraft'
+          headers:
+            ETag:
+              description: Current edit or resource version
+              schema:
+                type: string
         '400':
           $ref: '#/components/responses/RecipeFailure'
         '401':
-          $ref: '#/components/responses/RecipeFailure'
+          $ref: '#/components/responses/RecipeUnauthorized'
+        '405':
+          $ref: '#/components/responses/RecipeMethodNotAllowed'
         '403':
           $ref: '#/components/responses/RecipeFailure'
         '404':
@@ -673,12 +768,14 @@ paths:
           $ref: '#/components/responses/RecipeFailure'
         '413':
           $ref: '#/components/responses/RecipeFailure'
+        '500':
+          $ref: '#/components/responses/RecipeFailure'
         '503':
           $ref: '#/components/responses/RecipeFailure'
         '412':
           $ref: '#/components/responses/RecipeFailure'
         '429':
-          $ref: '#/components/responses/RecipeFailure'
+          $ref: '#/components/responses/RecipeThrottled'
   /recipes/{editorialKey}/draft/bindings/{variantKey}/{lineKey}:
     put:
       operationId: overrideRecipeDraftIngredient
@@ -731,12 +828,18 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                additionalProperties: true
+                $ref: '#/components/schemas/OperatorDraft'
+          headers:
+            ETag:
+              description: Current edit or resource version
+              schema:
+                type: string
         '400':
           $ref: '#/components/responses/RecipeFailure'
         '401':
-          $ref: '#/components/responses/RecipeFailure'
+          $ref: '#/components/responses/RecipeUnauthorized'
+        '405':
+          $ref: '#/components/responses/RecipeMethodNotAllowed'
         '403':
           $ref: '#/components/responses/RecipeFailure'
         '404':
@@ -745,12 +848,14 @@ paths:
           $ref: '#/components/responses/RecipeFailure'
         '413':
           $ref: '#/components/responses/RecipeFailure'
+        '500':
+          $ref: '#/components/responses/RecipeFailure'
         '503':
           $ref: '#/components/responses/RecipeFailure'
         '412':
           $ref: '#/components/responses/RecipeFailure'
         '429':
-          $ref: '#/components/responses/RecipeFailure'
+          $ref: '#/components/responses/RecipeThrottled'
   /recipes/{editorialKey}/draft/review:
     post:
       operationId: reviewRecipeDraft
@@ -785,12 +890,18 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                additionalProperties: true
+                $ref: '#/components/schemas/OperatorReview'
+          headers:
+            ETag:
+              description: Current edit or resource version
+              schema:
+                type: string
         '400':
           $ref: '#/components/responses/RecipeFailure'
         '401':
-          $ref: '#/components/responses/RecipeFailure'
+          $ref: '#/components/responses/RecipeUnauthorized'
+        '405':
+          $ref: '#/components/responses/RecipeMethodNotAllowed'
         '403':
           $ref: '#/components/responses/RecipeFailure'
         '404':
@@ -799,12 +910,14 @@ paths:
           $ref: '#/components/responses/RecipeFailure'
         '413':
           $ref: '#/components/responses/RecipeFailure'
+        '500':
+          $ref: '#/components/responses/RecipeFailure'
         '503':
           $ref: '#/components/responses/RecipeFailure'
         '412':
           $ref: '#/components/responses/RecipeFailure'
         '429':
-          $ref: '#/components/responses/RecipeFailure'
+          $ref: '#/components/responses/RecipeThrottled'
   /recipes/{editorialKey}/draft/preview:
     post:
       operationId: previewRecipeDraft
@@ -833,12 +946,13 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                additionalProperties: true
+                $ref: '#/components/schemas/OperatorPreview'
         '400':
           $ref: '#/components/responses/RecipeFailure'
         '401':
-          $ref: '#/components/responses/RecipeFailure'
+          $ref: '#/components/responses/RecipeUnauthorized'
+        '405':
+          $ref: '#/components/responses/RecipeMethodNotAllowed'
         '403':
           $ref: '#/components/responses/RecipeFailure'
         '404':
@@ -847,12 +961,14 @@ paths:
           $ref: '#/components/responses/RecipeFailure'
         '413':
           $ref: '#/components/responses/RecipeFailure'
+        '500':
+          $ref: '#/components/responses/RecipeFailure'
         '503':
           $ref: '#/components/responses/RecipeFailure'
         '412':
           $ref: '#/components/responses/RecipeFailure'
         '429':
-          $ref: '#/components/responses/RecipeFailure'
+          $ref: '#/components/responses/RecipeThrottled'
   /publications:
     post:
       operationId: publishRecipeDrafts
@@ -881,19 +997,19 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                additionalProperties: true
+                $ref: '#/components/schemas/OperatorPublications'
         '201':
           description: Created
           content:
             application/json:
               schema:
-                type: object
-                additionalProperties: true
+                $ref: '#/components/schemas/OperatorPublications'
         '400':
           $ref: '#/components/responses/RecipeFailure'
         '401':
-          $ref: '#/components/responses/RecipeFailure'
+          $ref: '#/components/responses/RecipeUnauthorized'
+        '405':
+          $ref: '#/components/responses/RecipeMethodNotAllowed'
         '403':
           $ref: '#/components/responses/RecipeFailure'
         '404':
@@ -902,12 +1018,14 @@ paths:
           $ref: '#/components/responses/RecipeFailure'
         '413':
           $ref: '#/components/responses/RecipeFailure'
+        '500':
+          $ref: '#/components/responses/RecipeFailure'
         '503':
           $ref: '#/components/responses/RecipeFailure'
         '412':
           $ref: '#/components/responses/RecipeFailure'
         '429':
-          $ref: '#/components/responses/RecipeFailure'
+          $ref: '#/components/responses/RecipeThrottled'
   /recipes/{editorialKey}/versions:
     get:
       operationId: listRecipeVersions
@@ -936,12 +1054,13 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                additionalProperties: true
+                $ref: '#/components/schemas/OperatorPage'
         '400':
           $ref: '#/components/responses/RecipeFailure'
         '401':
-          $ref: '#/components/responses/RecipeFailure'
+          $ref: '#/components/responses/RecipeUnauthorized'
+        '405':
+          $ref: '#/components/responses/RecipeMethodNotAllowed'
         '403':
           $ref: '#/components/responses/RecipeFailure'
         '404':
@@ -950,12 +1069,14 @@ paths:
           $ref: '#/components/responses/RecipeFailure'
         '413':
           $ref: '#/components/responses/RecipeFailure'
+        '500':
+          $ref: '#/components/responses/RecipeFailure'
         '503':
           $ref: '#/components/responses/RecipeFailure'
         '412':
           $ref: '#/components/responses/RecipeFailure'
         '429':
-          $ref: '#/components/responses/RecipeFailure'
+          $ref: '#/components/responses/RecipeThrottled'
   /recipes/{editorialKey}/versions/{version}:
     get:
       operationId: getRecipeVersion
@@ -984,12 +1105,13 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                additionalProperties: true
+                $ref: '#/components/schemas/OperatorVersion'
         '400':
           $ref: '#/components/responses/RecipeFailure'
         '401':
-          $ref: '#/components/responses/RecipeFailure'
+          $ref: '#/components/responses/RecipeUnauthorized'
+        '405':
+          $ref: '#/components/responses/RecipeMethodNotAllowed'
         '403':
           $ref: '#/components/responses/RecipeFailure'
         '404':
@@ -998,12 +1120,14 @@ paths:
           $ref: '#/components/responses/RecipeFailure'
         '413':
           $ref: '#/components/responses/RecipeFailure'
+        '500':
+          $ref: '#/components/responses/RecipeFailure'
         '503':
           $ref: '#/components/responses/RecipeFailure'
         '412':
           $ref: '#/components/responses/RecipeFailure'
         '429':
-          $ref: '#/components/responses/RecipeFailure'
+          $ref: '#/components/responses/RecipeThrottled'
   /recipes/{editorialKey}/archive:
     post:
       operationId: archiveRecipe
@@ -1038,12 +1162,18 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                additionalProperties: true
+                $ref: '#/components/schemas/OperatorArchive'
+          headers:
+            ETag:
+              description: Current edit or resource version
+              schema:
+                type: string
         '400':
           $ref: '#/components/responses/RecipeFailure'
         '401':
-          $ref: '#/components/responses/RecipeFailure'
+          $ref: '#/components/responses/RecipeUnauthorized'
+        '405':
+          $ref: '#/components/responses/RecipeMethodNotAllowed'
         '403':
           $ref: '#/components/responses/RecipeFailure'
         '404':
@@ -1052,12 +1182,14 @@ paths:
           $ref: '#/components/responses/RecipeFailure'
         '413':
           $ref: '#/components/responses/RecipeFailure'
+        '500':
+          $ref: '#/components/responses/RecipeFailure'
         '503':
           $ref: '#/components/responses/RecipeFailure'
         '412':
           $ref: '#/components/responses/RecipeFailure'
         '429':
-          $ref: '#/components/responses/RecipeFailure'
+          $ref: '#/components/responses/RecipeThrottled'
   /recipes/{editorialKey}/versions/{version}/restore:
     post:
       operationId: restoreRecipeDraft
@@ -1098,19 +1230,29 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                additionalProperties: true
+                $ref: '#/components/schemas/OperatorDraft'
+          headers:
+            ETag:
+              description: Current edit or resource version
+              schema:
+                type: string
         '201':
           description: Created
           content:
             application/json:
               schema:
-                type: object
-                additionalProperties: true
+                $ref: '#/components/schemas/OperatorDraft'
+          headers:
+            ETag:
+              description: Current edit or resource version
+              schema:
+                type: string
         '400':
           $ref: '#/components/responses/RecipeFailure'
         '401':
-          $ref: '#/components/responses/RecipeFailure'
+          $ref: '#/components/responses/RecipeUnauthorized'
+        '405':
+          $ref: '#/components/responses/RecipeMethodNotAllowed'
         '403':
           $ref: '#/components/responses/RecipeFailure'
         '404':
@@ -1119,12 +1261,14 @@ paths:
           $ref: '#/components/responses/RecipeFailure'
         '413':
           $ref: '#/components/responses/RecipeFailure'
+        '500':
+          $ref: '#/components/responses/RecipeFailure'
         '503':
           $ref: '#/components/responses/RecipeFailure'
         '412':
           $ref: '#/components/responses/RecipeFailure'
         '429':
-          $ref: '#/components/responses/RecipeFailure'
+          $ref: '#/components/responses/RecipeThrottled'
 components:
   securitySchemes:
     operatorPassword:
@@ -1132,30 +1276,56 @@ components:
       scheme: basic
   responses:
     RecipeFailure:
-      description: Recipe request failed
+      description: Recipe request failed. Codes and details are machine-readable. HTTP 413 indicates an oversized request body or document.
+      headers:
+        X-Request-Id:
+          required: true
+          schema: {type: string, format: uuid}
       content:
         application/json:
           schema:
-            $ref: '#/components/schemas/RecipeError'
+            $ref: '../public/recipe.yaml#/components/schemas/RecipeError'
+    RecipeUnauthorized:
+      description: INVALID_OPERATOR. Missing or invalid operator credentials.
+      headers:
+        X-Request-Id:
+          required: true
+          schema: {type: string, format: uuid}
+        WWW-Authenticate:
+          required: true
+          schema: {type: string, example: 'Basic realm="Recipe operator", charset="UTF-8"'}
+      content:
+        application/json:
+          schema:
+            $ref: '../public/recipe.yaml#/components/schemas/RecipeError'
+    RecipeMethodNotAllowed:
+      description: Method not allowed for this resource.
+      headers:
+        X-Request-Id:
+          required: true
+          schema: {type: string, format: uuid}
+        Allow:
+          required: true
+          description: Methods supported by the target resource.
+          schema: {type: string}
+      content:
+        application/json:
+          schema:
+            $ref: '../public/recipe.yaml#/components/schemas/RecipeError'
+    RecipeThrottled:
+      description: TOO_MANY_ATTEMPTS. No automatic replay.
+      headers:
+        X-Request-Id:
+          required: true
+          schema: {type: string, format: uuid}
+        Retry-After:
+          description: Whole seconds until a timed lockout expires, rounded up. Absent when all password verification slots are busy.
+          schema: {type: integer, format: int64, minimum: 1}
+      content:
+        application/json:
+          schema:
+            $ref: '../public/recipe.yaml#/components/schemas/RecipeError'
   schemas:
-    RecipeError:
-      type: object
-      required:
-      - code
-      - message
-      - requestId
-      properties:
-        code:
-          type: string
-        message:
-          type: string
-        requestId:
-          type: string
-          format: uuid
-        details:
-          type: object
-          additionalProperties:
-            type: string
     IngredientDocument:
       type: object
       additionalProperties: false
@@ -1324,6 +1494,17 @@ components:
           items:
             type: string
             maxLength: 160
+            enum:
+            - BALANCED
+            - HIGH_PROTEIN
+            - VEGETARIAN
+            - VEGAN
+            - PESCATARIAN
+            - LOW_CARB
+            - KETO
+            - MEDITERRANEAN
+            - GLUTEN_FREE
+            - LACTOSE_FREE
         equipment:
           type: array
           maxItems: 100
@@ -1411,6 +1592,12 @@ components:
           maxItems: 100
           items:
             $ref: '#/components/schemas/Step'
+        yieldPrompt:
+          type: string
+          enum:
+          - NONE
+          - COUNT
+          description: Defaults to NONE. COUNT is only valid for PIECE output.
     Output:
       type: object
       additionalProperties: false
@@ -1489,8 +1676,6 @@ components:
         choiceKey:
           type: string
           pattern: ^[a-z][a-z0-9_-]{0,63}$
-        defaultEnabled:
-          type: boolean
         quantityControl:
           $ref: '#/components/schemas/QuantityControl'
         position:
@@ -1632,6 +1817,8 @@ components:
           $ref: '#/components/schemas/IngredientDocument'
         newProfile:
           $ref: '#/components/schemas/Profile'
+      description: Choose ingredientKey or newIngredient, never both. Optional profileKey selects a profile of that ingredient.
+        Only ingredientKey permits newProfile instead of profileKey. Omitting both profile fields selects the primary profile.
     RecipeSelection:
       type: object
       additionalProperties: false
@@ -1737,3 +1924,417 @@ components:
         reviewDigest:
           type: string
           pattern: ^[0-9a-f]{64}$
+    OperatorPage:
+      type: object
+      additionalProperties: true
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items:
+            type: object
+            additionalProperties: true
+        nextCursor:
+          type: string
+          maxLength: 160
+    OperatorIngredient:
+      type: object
+      additionalProperties: true
+      required:
+      - ingredientId
+      - version
+      - editorialKey
+      - name
+      - baseUnit
+      - profiles
+      properties:
+        ingredientId:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          format: int64
+        editorialKey:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+        name:
+          type: string
+          maxLength: 160
+        baseUnit:
+          type: string
+          enum:
+          - G
+          - ML
+        profiles:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/Profile'
+    OperatorDraft:
+      type: object
+      additionalProperties: true
+      required:
+      - recipeId
+      - editVersion
+      - validationState
+      - document
+      - bindings
+      - errors
+      properties:
+        recipeId:
+          type: string
+          format: uuid
+        editVersion:
+          type: integer
+          format: int64
+        validationState:
+          type: string
+          enum:
+          - INCOMPLETE
+          - NEEDS_MAPPING
+          - READY_FOR_REVIEW
+          - REVIEWED
+        document:
+          $ref: '#/components/schemas/RecipeDocument'
+        bindings:
+          type: array
+          maxItems: 4000
+          items:
+            type: object
+            additionalProperties: true
+        reviewDigest:
+          type: string
+        errors:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+        batchId:
+          type: string
+          format: uuid
+    OperatorImport:
+      type: object
+      additionalProperties: true
+      required:
+      - batchId
+      - version
+      - items
+      - requirements
+      properties:
+        batchId:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          format: int64
+        items:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/ImportItemResult'
+        requirements:
+          type: array
+          maxItems: 400000
+          items:
+            $ref: '#/components/schemas/MappingResult'
+    OperatorReview:
+      type: object
+      additionalProperties: true
+      required:
+      - recipeId
+      - editorialKey
+      - editVersion
+      - reviewDigest
+      - variants
+      - title
+      - type
+      - recipeVersion
+      - isDemo
+      - catalogVisible
+      properties:
+        recipeId:
+          type: string
+          format: uuid
+        editorialKey:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+        editVersion:
+          type: integer
+          format: int64
+        reviewDigest:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+        variants:
+          type: array
+          maxItems: 20
+          items:
+            type: object
+            additionalProperties: true
+        title:
+          type: string
+          maxLength: 160
+        type:
+          type: string
+          enum:
+          - STANDARD
+          - BUILDER
+        recipeVersion:
+          type: integer
+          format: int64
+        isDemo:
+          type: boolean
+        catalogVisible:
+          type: boolean
+    OperatorPreview:
+      type: object
+      additionalProperties: true
+      required:
+      - selection
+      - baseServings
+      - requestedServings
+      - lines
+      - nutritionTotal
+      - groups
+      - steps
+      - allergens
+      - basisYield
+      - serving
+      properties:
+        selection:
+          $ref: '#/components/schemas/RecipeSelection'
+        baseServings:
+          type: integer
+        requestedServings:
+          type: integer
+        lines:
+          type: array
+          maxItems: 100
+          items:
+            type: object
+            additionalProperties: true
+        nutritionTotal:
+          type: object
+          additionalProperties: true
+        groups:
+          type: array
+          maxItems: 200
+          items:
+            type: object
+            additionalProperties: true
+        steps:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+        allergens:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+        basisYield:
+          type: object
+          additionalProperties: true
+        serving:
+          type: object
+          additionalProperties: true
+    OperatorPublications:
+      type: object
+      additionalProperties: true
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/PublicationResult'
+    OperatorArchive:
+      type: object
+      additionalProperties: true
+      required:
+      - recipeId
+      - editVersion
+      - status
+      properties:
+        recipeId:
+          type: string
+          format: uuid
+        editVersion:
+          type: integer
+          format: int64
+        status:
+          type: string
+          enum:
+          - ARCHIVED
+    OperatorVersion:
+      type: object
+      additionalProperties: true
+      required:
+      - recipeId
+      - version
+      - metadata
+      - variants
+      - algorithm
+      properties:
+        recipeId:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          format: int64
+        metadata:
+          $ref: '#/components/schemas/RecipeDocument'
+        variants:
+          type: array
+          maxItems: 20
+          items:
+            type: object
+            additionalProperties: true
+        algorithm:
+          type: integer
+    PublicationResult:
+      type: object
+      additionalProperties: false
+      required:
+      - recipeId
+      - recipeVersion
+      - editVersion
+      properties:
+        recipeId:
+          type: string
+          format: uuid
+        recipeVersion:
+          type: integer
+          format: int64
+        editVersion:
+          type: integer
+          format: int64
+    ImportItemResult:
+      type: object
+      additionalProperties: true
+      required:
+      - position
+      - editorial_key
+      - status
+      - errors
+      - current
+      properties:
+        position:
+          type: integer
+        editorial_key:
+          type: string
+          maxLength: 160
+        status:
+          type: string
+          enum:
+          - SAVED
+          - UNCHANGED
+          - ERROR
+        recipe_id:
+          type: string
+          format: uuid
+        source_batch_id:
+          type: string
+          format: uuid
+        draft_version:
+          type: integer
+          format: int64
+        edit_version:
+          type: integer
+          format: int64
+        validation_state:
+          type: string
+          maxLength: 160
+        errors:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+        current:
+          type: boolean
+          description: Only a current SAVED item has a reviewable edit_version.
+        stale_bindings:
+          type: array
+          maxItems: 4000
+          items:
+            type: object
+            additionalProperties: false
+            required:
+            - variant_key
+            - line_key
+            - binding_mode
+            properties:
+              variant_key:
+                type: string
+                pattern: ^[a-z][a-z0-9_-]{0,63}$
+              line_key:
+                type: string
+                pattern: ^[a-z][a-z0-9_-]{0,63}$
+              binding_mode:
+                type: string
+                maxLength: 160
+    MappingResult:
+      type: object
+      additionalProperties: true
+      required:
+      - id
+      - version
+      - status
+      - requirement
+      - candidates
+      properties:
+        id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          format: int64
+        status:
+          type: string
+          enum:
+          - MISSING
+          - SINGLE_MATCH
+          - MULTIPLE_PROFILES
+          - AMBIGUOUS
+          - INCOMPATIBLE_UNIT
+          - CONFIRMED
+          - STALE_MAPPING
+        requirement:
+          $ref: '#/components/schemas/IngredientRequirement'
+        candidates:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        selected_profile_id:
+          type: string
+          format: uuid
+    OperatorResolution:
+      type: object
+      additionalProperties: false
+      required:
+      - batchId
+      - requirementId
+      - version
+      - status
+      - selected_profile_id
+      properties:
+        batchId:
+          type: string
+          format: uuid
+        requirementId:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          format: int64
+        status:
+          type: string
+          enum:
+          - CONFIRMED
+        selected_profile_id:
+          type: string
+          format: uuid
+      description: ETag is the requirement version, including on replay. GET the batch for its current report.

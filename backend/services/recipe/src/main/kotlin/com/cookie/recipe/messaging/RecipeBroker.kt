@@ -13,7 +13,7 @@ import org.springframework.stereotype.Component
 @Component
 @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name = ["cookie.recipe.mode"], havingValue = "api", matchIfMissing = true)
 class RecipeBroker(properties: RecipeProperties, environment: Environment) {
-    private val local = environment.activeProfiles.isNotEmpty() && environment.activeProfiles.all { it in setOf("dev","test") }
+    internal val local = environment.activeProfiles.isNotEmpty() && environment.activeProfiles.all { it in setOf("dev","test") }
     private val settings = NatsConnectionSettings(properties.natsUrl, local, properties.natsCredentialsPath,
         properties.natsTruststorePath, properties.natsTruststorePassword)
 
@@ -23,13 +23,14 @@ class RecipeBroker(properties: RecipeProperties, environment: Environment) {
     }
 
     private val lifecycle = NatsConnectionLifecycle(
-        options = { settings.options("cookie-recipe", "_INBOX.cookie.recipe") },
+        options = ::connectionOptions,
         initialize = { connection ->
             if (local && properties.provisionLocalBroker) DevelopmentJetStreamTopology.ensure(connection, STREAM, RecipeDeletion.CONSUMER,
                 listOf(RecipeDeletion.SUBJECT))
         },
     )
 
+    internal fun connectionOptions() = settings.options("cookie-recipe", "_INBOX.cookie.recipe")
     fun connection(): Connection = lifecycle.connection()
     @PreDestroy fun close() = lifecycle.close()
     companion object { const val STREAM = "COOKIE_EVENTS" }

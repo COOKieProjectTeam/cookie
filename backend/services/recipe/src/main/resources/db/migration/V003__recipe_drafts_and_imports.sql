@@ -13,7 +13,12 @@ CREATE TABLE import_batches (
  id uuid PRIMARY KEY, operator_id uuid REFERENCES operator_principals, version bigint NOT NULL DEFAULT 1,
  format_version integer NOT NULL CHECK(format_version=1), created_at timestamptz NOT NULL DEFAULT now()
 );
+-- Single drafts with explicit verified bindings have no import history.
+ALTER TABLE recipe_drafts ADD COLUMN source_batch_id uuid REFERENCES import_batches;
 CREATE TABLE import_items (
+ source_batch_id uuid REFERENCES import_batches,
+ CHECK ((status = 'ERROR') = (recipe_id IS NULL)),
+ CHECK (status = 'UNCHANGED' OR (recipe_id IS NULL) = (source_batch_id IS NULL)),
  batch_id uuid REFERENCES import_batches, position integer, editorial_key text, recipe_id uuid REFERENCES recipes,
  draft_version bigint, status text NOT NULL, errors jsonb NOT NULL DEFAULT '[]',PRIMARY KEY(batch_id,position)
 );
@@ -29,10 +34,9 @@ CREATE TABLE draft_ingredient_bindings (
  confirmed boolean NOT NULL DEFAULT false, frozen jsonb, PRIMARY KEY(recipe_id,variant_key,line_key),
  FOREIGN KEY(ingredient_id,profile_id) REFERENCES ingredient_profiles(ingredient_id,id)
 );
-CREATE INDEX draft_state ON recipe_drafts(validation_state,updated_at);
-CREATE INDEX import_status ON import_items(batch_id,status);
-CREATE INDEX requirement_status ON import_requirements(batch_id,status);
+-- Batch rows are read by their primary / unique key prefixes, irrespective of status.
 CREATE INDEX binding_requirements ON draft_ingredient_bindings(requirement_id);
 CREATE INDEX binding_profile ON draft_ingredient_bindings(ingredient_id,profile_id);
-GRANT SELECT,INSERT,UPDATE ON recipes,import_batches,import_items,import_requirements TO recipe_operator;
+GRANT SELECT,INSERT,UPDATE ON recipes,import_batches,import_requirements TO recipe_operator;
+GRANT SELECT,INSERT ON import_items TO recipe_operator;
 GRANT SELECT,INSERT,UPDATE,DELETE ON recipe_drafts,draft_ingredient_bindings TO recipe_operator;

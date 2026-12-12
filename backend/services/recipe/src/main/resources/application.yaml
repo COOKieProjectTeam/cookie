@@ -41,5 +41,6 @@ cookie:
     nats-credentials-path: ${COOKIE_NATS_CREDENTIALS_PATH:}
     nats-truststore-path: ${COOKIE_NATS_TRUSTSTORE_PATH:}
     nats-truststore-password: ${COOKIE_NATS_TRUSTSTORE_PASSWORD:}
+    retention-report: ${COOKIE_RECIPE_RETENTION_REPORT:}
     messaging-enabled: ${COOKIE_RECIPE_MESSAGING_ENABLED:true}
     cursor-key: ${COOKIE_RECIPE_CURSOR_KEY:}

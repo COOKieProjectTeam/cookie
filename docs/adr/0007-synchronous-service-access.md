@@ -93,11 +93,14 @@ User identity не используется как service identity. Опера�
 - Компрометация workload credential остаётся частью threat model; short lifetime,
   audience restriction, rotation и least privilege ограничивают blast radius.
 
-## 2026-12-12 · provider_ready (ADR 0020)
+## 2026-12-12 · provider_ready
 
-A callee may ship a generated per-service client before the caller when a
-workload-restricted endpoint, delegated user validation and HTTP contract tests
-exist. The callee may use its own client in tests. Production dependencies
-require an implemented edge and explicit permission. Recipe resolves catalog
-selections and completed sessions for Nutrition. The diary consumer remains
-planned. The same distinction applies to Mobile BFF and Progress.
+A provider may ship a callee-owned contract and JVM client before the caller connects. Require
+a working endpoint, workload allowlist, delegated user checks and HTTP tests with that client.
+The provider may depend on its own client through testImplementation only. Runtime use requires
+an implemented call and an explicit caller permission.
+
+2026-12-13 clarification. Declare each call as planned, provider_ready or implemented. For
+provider_ready, `provider_operations` must list exactly the allowed internal operation IDs for this
+caller and callee. Unknown and absent statuses fail the build. See the Recipe and Progress cases in
+[the call inventory](../architecture/model/sync-calls.yaml).

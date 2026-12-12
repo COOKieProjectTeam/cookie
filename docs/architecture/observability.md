@@ -65,3 +65,16 @@ snapshots data disk и проверенный restore. Локальный contai
 
 [Recipe](../../backend/services/recipe/README.md) consumes account deletion through recipe-lifecycle-v1.
 Run make recipe-test for local checks. See [ADR 0021](../../docs/adr/0021-recipe-service.md).
+
+
+Recipe samples JetStream durable information every 30 seconds. The gauges cookie.recipe.consumer.pending,
+cookie.recipe.consumer.ack.pending and cookie.recipe.consumer.redeliveries use -1 for unavailable data.
+Counters under cookie.recipe.inbox distinguish processed deliveries, duplicates, failed deliveries,
+quarantined envelopes and failed recovery. Request IDs are passed through X-Request-Id and MDC.
+The consumer last-success age uses seconds since the latest processed message and -1 before first success.
+A quiet stream can have a high age. Correlate with pending counts. HTTP request counters and timers use
+controller method names and status. Transaction duration includes lock waits and commit. A transaction
+failure includes rejected commands that roll back. Recipe also counts authentication failures, JWKS fetch
+attempts, import items and unresolved initial mappings, publication errors, command replays and conflicts.
+Request logs omit URLs, arguments, message bodies, identities and exception details.
+Inspect readiness separately from the durable backlog. [Recovery steps](../../backend/services/recipe/ops/recovery.md).

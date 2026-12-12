@@ -13,6 +13,39 @@ class SelectionCalculatorTest {
         Output("1","SERVING"),listOf(group,extra),emptyList(),lines.toList(),emptyList(),listOf(Step("Cook",emptyList())))
     private fun Variant.selection() = Selection(UUID.randomUUID(),1,variantId)
 
+    @Test fun extrasRespectFreeSlotsRatherThanGroupMinimum() {
+        val fruit = UUID.randomUUID()
+        val banana = line("60","100").copy(mode="CHOICE",choiceId=fruit)
+        val apple = banana.copy(lineId=UUID.randomUUID(),ingredientId=UUID.randomUUID())
+        fun extras(max: Int, rules: List<Rule>) : List<UUID> {
+            val choice = Choice(fruit,"Fruit",1,max,listOf(banana.lineId))
+            val v = variant(line("100","80"),banana,apple).copy(choices=listOf(choice),rules=rules)
+            val resolver = RecipeResolver(v)
+            return resolver.availableExtras(resolver.validate(v.selection()))
+        }
+        check(extras(2,emptyList()) == listOf(apple.ingredientId))
+        check(extras(1,emptyList()).isEmpty())
+        check(extras(2,listOf(Rule("EXCLUDES",banana.lineId,apple.lineId))).isEmpty())
+    }
+
+    @Test fun independentOptionalsHaveLinearValidationCost() {
+        val base = line("100","73")
+        fun checkSize(size: Int) {
+            val additions = List(size) { line("1","1").copy(mode="OPTIONAL") }
+            val v = variant(base,*additions.toTypedArray()).copy(steps=listOf(Step("Cook",listOf(base.lineId))))
+            check(RecipeResolver(v).validate(v.selection()).lines.size==size+1)
+        }
+        listOf(15,16,99).forEach(::checkSize)
+        assertThrows<IllegalArgumentException> { checkSize(100) }
+        val c = UUID.randomUUID()
+        val ok = line("5","1").copy(mode="CHOICE",choiceId=c)
+        val impossible = line("10","1").copy(mode="CHOICE",choiceId=c)
+        val v = variant(base,ok,impossible).copy(
+            choices=listOf(Choice(c,"Fruit",1,1,listOf(ok.lineId))),
+            rules=listOf(Rule("EXCLUDES",base.lineId,impossible.lineId)))
+        assertThrows<IllegalArgumentException> { RecipeResolver(v).validate(v.selection()) }
+    }
+
     @Test fun exactScaleAndPreparedAmount() {
         val pepper = line("180","0").copy(groupId=extra.groupId,mode="OPTIONAL",control=Control("5","60","5"))
         val rice = line("300","350").copy(prepared="700")
@@ -27,6 +60,33 @@ class SelectionCalculatorTest {
         assertThrows<IllegalArgumentException> { resolver.resolve(input.copy(excludedLineIds=listOf(pepper.lineId))) }
     }
 
+    @Test fun normalizesWholeAmountsAndPreservesFractions() {
+        check(ExactAmount.of("300".toBigDecimal(),6,"G") == ExactAmount("50",1,"G"))
+        for (d in 1..100) for (value in listOf("0.000001","13.50000","100","9000")) {
+            val n = value.toBigDecimal()
+            val ratio = ExactAmount.of(n,d,"G")
+            check((ratio.numerator.toBigDecimal()*d.toBigDecimal()).compareTo(n*ratio.denominator.toBigDecimal())==0)
+        }
+    }
+
+    @Test fun actualPieceBasisAndCorrection() {
+        val dish = variant(line("600","360")).copy(output=Output("27","PIECE"),serving=Output("1","PIECE"))
+        val kcal = RecipeResolver(dish).validate(dish.selection()).nutritionTotal.getValue("calories").toBigDecimal()
+        fun portion(consumed: Int, yield: Int) = (kcal * consumed.toBigDecimal() / yield.toBigDecimal()).intValueExact()
+        check(portion(3,27)==240 && portion(3,24)==270 && portion(2,24)==180)
+        assertThrows<IllegalArgumentException> { Output("1.5","PIECE").amount() }
+        assertThrows<IllegalArgumentException> { dish.copy(output=Output("26","PIECE"),serving=Output("3","PIECE")).base() }
+    }
+
+    @Test fun wholeServingLimitAppliesToCountAndSourceOnly() {
+        val dish = variant(line("150","90")).copy(output=Output("1","SERVING"))
+        val chosen = RecipeResolver(dish).resolve(dish.selection(),9999)
+        check(chosen.lines.single().input == ExactAmount("1499850",1,"G"))
+        val pieces = dish.copy(output=Output("1001","PIECE"),serving=Output("1001","PIECE"))
+        check(RecipeResolver(pieces).resolve(pieces.selection(),9999).basisYield.actualAmount().intValueExact()==10008999)
+        assertThrows<IllegalArgumentException> { RecipeResolver(dish).resolve(dish.selection(),10000) }
+    }
+
     @Test fun roundingIsPerLine() {
         val a = line("1","0.05")
         val dish = variant(a,a.copy(lineId=UUID.randomUUID()))
@@ -36,6 +96,86 @@ class SelectionCalculatorTest {
         val maximum = variant(*Array(100) { line("1000000","1000000") })
         check(RecipeResolver(maximum).validate(maximum.selection()).nutritionTotal["calories"]=="1000000000000.000")
         assertThrows<IllegalArgumentException> { RecipeResolver(maximum.copy(lines=maximum.lines+line("1","1"))).validate(maximum.selection()) }
+    }
+
+    @Test fun permutationsScalingAndRepeatedIngredients() {
+        val random = kotlin.random.Random(20261212)
+        repeat(300) {
+            val b = random.nextInt(1,10000)
+            val n = random.nextInt(1,10000)
+            val base = line(java.math.BigDecimal.valueOf(random.nextLong(1,1_000_000_000L),6).toPlainString(),"97.5")
+            val topping = base.copy(groupId=extra.groupId,lineId=UUID.randomUUID(),mode="OPTIONAL")
+            val options = List(3) { line("1","0").copy(mode="OPTIONAL") }
+            val choices = List(2) { Choice(UUID.randomUUID(),"extras",0,3,emptyList()) }
+            val candidates = choices.flatMap { choice ->
+                List(3) { line((b*5).toString(),"2").copy(mode="CHOICE",choiceId=choice.choiceId,
+                    control=Control("1","10","1"),allergens=listOf("GLUTEN")) }
+            }
+            val variant = variant(base,topping,*(options+candidates).toTypedArray()).copy(
+                choices=choices,output=Output(b.toString(),"SERVING"))
+            val resolver = RecipeResolver(variant)
+            val chosen = choices.map { group ->
+                ChoiceSelection(group.choiceId,candidates.filter { it.choiceId==group.choiceId }
+                    .shuffled(random).take(random.nextInt(1,4)).map { it.lineId })
+            }
+            val steps = chosen.flatMap { it.lineIds }.map { QuantityStep(it,random.nextInt(-4,6)) }
+            val input = variant.selection().copy(excludedLineIds=options.map { it.lineId },
+                choiceSelections=chosen,quantitySteps=steps)
+            val actual = resolver.resolve(input,n)
+            val permuted = input.copy(excludedLineIds=input.excludedLineIds.shuffled(random),
+                choiceSelections=chosen.shuffled(random).map { it.copy(lineIds=it.lineIds.shuffled(random)) },
+                quantitySteps=steps.shuffled(random))
+            check(actual==resolver.resolve(permuted,n))
+            check(actual==resolver.resolve(actual.selection,n))
+            check(actual.lines.count { it.ingredientId==base.ingredientId }==2)
+            check(actual.allergens==listOf("GLUTEN"))
+            check(actual.lines.size==steps.size+2)
+            for (row in actual.lines) {
+                val k = steps.singleOrNull { it.lineId==row.lineId }?.steps
+                val q = if (k==null) base.amount.toBigDecimal() else (b*(5+k)).toBigDecimal()
+                val amount = row.input
+                check((amount.numerator.toBigDecimal()*b.toBigDecimal()).compareTo(
+                    q*n.toBigDecimal()*amount.denominator.toBigDecimal())==0)
+            }
+            val back = resolver.resolve(actual.selection,b).lines.first().input
+            check(back.numerator.toBigDecimal().compareTo(base.amount.toBigDecimal()*back.denominator.toBigDecimal())==0)
+            assertThrows<IllegalArgumentException> { resolver.resolve(input.copy(quantitySteps=steps+steps.first())) }
+        }
+    }
+
+    @Test fun fillingAlreadyAtHomeOnlyAffectsShopping() {
+        val sauce = Group(UUID.randomUUID(),"Соус")
+        val dish = variant(line("120","260"),line("160","120").copy(groupId=extra.groupId),
+            line("40","20").copy(groupId=extra.groupId),line("50","73").copy(groupId=sauce.groupId))
+            .copy(groups=listOf(group,extra,sauce))
+        val batch = RecipeResolver(dish).validate(dish.selection())
+        val total = batch.nutritionTotal
+        check(batch.purchases(setOf(extra.groupId)).map { it.input.display() }==listOf("120","50"))
+        check(batch.lines.size==4 && batch.nutritionTotal==total && total["calories"]=="548.500")
+    }
+
+    @Test fun authoredVariantsAndIndependentLayers() {
+        val mango = variant(line("500","60")).copy(label="Манговая пастила",
+            output=Output("10","PIECE"),serving=Output("2","PIECE"))
+        val berry = mango.copy(variantId=UUID.randomUUID(),label="Ягодная пастила",default=false,
+            output=Output("14","PIECE"),lines=listOf(line("400","50")))
+        val original = mango.selection()
+        val a = RecipeResolver(mango).validate(original)
+        val b = RecipeResolver(berry).validate(original.copy(variantId=berry.variantId))
+        check(a.selection.recipeId==b.selection.recipeId && a.basisYield!=b.basisYield)
+        check(a.nutritionTotal["calories"]=="300.000" && b.nutritionTotal["calories"]=="200.000")
+        val banana = line("50","89").copy(name="Банан")
+        val top = banana.copy(lineId=UUID.randomUUID(),mode="OPTIONAL",groupId=extra.groupId,amount="30")
+        val dish = variant(banana,top).copy(steps=listOf(Step("Основа",listOf(banana.lineId)),Step("Сверху",listOf(top.lineId))))
+        val withoutTop = RecipeResolver(dish).resolve(dish.selection().copy(excludedLineIds=listOf(top.lineId)))
+        check(withoutTop.lines.single().lineId==banana.lineId && withoutTop.steps==listOf("Основа"))
+        val chicken = variant(line("160","100").copy(name="Курица")).copy(steps=listOf(Step("Запечь",emptyList())))
+        val beef = chicken.copy(variantId=UUID.randomUUID(),default=false,
+            lines=listOf(line("180","200").copy(name="Говядина")),steps=listOf(Step("Тушить",emptyList())))
+        val chosen = chicken.selection()
+        val swapped = RecipeResolver(beef).resolve(chosen.copy(variantId=beef.variantId))
+        check(swapped.steps==listOf("Тушить") && swapped.lines.single().input.display()=="180")
+        assertThrows<IllegalArgumentException> { RecipeResolver(chicken).resolve(swapped.selection) }
     }
 
     @Test fun equivalentChoicesAndDependentSteps() {
@@ -50,5 +190,6 @@ class SelectionCalculatorTest {
         check(resolver.resolve(original.copy(choiceSelections=listOf(ChoiceSelection(id,listOf(milk.lineId)))))==selected)
         val changed = resolver.resolve(original.copy(choiceSelections=listOf(ChoiceSelection(id,listOf(oat.lineId)))))
         check(changed.steps==listOf("Oats") && changed.allergens==listOf("GLUTEN"))
+        check(resolver.availableExtras(selected).isEmpty())
     }
 }

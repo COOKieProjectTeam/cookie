@@ -1,11 +1,5 @@
+-- Historical publications do not participate in discovery. Use the existing
+-- variant PK for the join to each current revision. Selected metrics and
+-- calculated match scores share a sort, and title tokens use substring search.
+-- See docs/reviews/recipe-service.md for the 300-card EXPLAIN / write sample.
 CREATE INDEX recipes_current ON recipes(status,current_version);
-CREATE INDEX recipe_titles ON recipe_variant_index(normalized_title,recipe_id,variant_id);
-CREATE INDEX recipe_time ON recipe_variant_index(total_seconds,recipe_type,cuisine);
-CREATE INDEX recipe_by_calories ON recipe_variant_index(calories);
-CREATE INDEX recipe_by_protein_g ON recipe_variant_index(protein_g);
-CREATE INDEX recipe_by_fat_g ON recipe_variant_index(fat_g);
-CREATE INDEX recipe_by_carbs_g ON recipe_variant_index(carbs_g);
-CREATE INDEX recipe_by_meal_types ON recipe_variant_index USING gin(meal_types);
-CREATE INDEX recipe_by_diet_tags ON recipe_variant_index USING gin(diet_tags);
-CREATE INDEX recipe_by_default_ingredient_ids ON recipe_variant_index USING gin(default_ingredient_ids);
-CREATE INDEX recipe_by_available_ingredient_ids ON recipe_variant_index USING gin(available_ingredient_ids);

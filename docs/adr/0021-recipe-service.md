@@ -14,11 +14,43 @@ session keeps the composition after entitlement expiry. New uses recheck rights.
 No Recipe event producer, cross-service SQL, deployed ingress or diary writes.
 See [invariants](../../backend/services/recipe/README.md).
 
-## 2026-12-12 · provider_ready (ADR 0020)
+## Operator transport
 
-A callee may ship a generated per-service client before the caller when a
-workload-restricted endpoint, delegated user validation and HTTP contract tests
-exist. The callee may use its own client in tests. Production dependencies
-require an implemented edge and explicit permission. Recipe resolves catalog
-selections and completed sessions for Nutrition. The diary consumer remains
-planned. The same distinction applies to Mobile BFF and Progress.
+The operator contract generates a separate server interface. It is excluded from the public bundle,
+KMP and internal JVM clients. Each request requires a client certificate validated by the isolated
+HTTPS listener and a personal password over Basic. Bind the verified public key to the enabled
+principal. Check the Argon2id password before opening the editorial transaction. Recheck identity,
+key and credential epoch under the shared principal lock. Offline revocation takes the exclusive
+lock. Forwarded certificate headers and end-user JWTs carry no operator authority.
+
+## 2026-12-12 · provider_ready
+
+[ADR 0007](0007-synchronous-service-access.md) governs early client delivery. The generated client
+and real HTTP tests let Nutrition verify exact quantities, yield and delegated user identity before
+the diary adapter exists. Only resolveRecipeForNutrition is available to that workload.
+
+## 2026-12-13 · Purchase and cooking
+
+Authenticated users can inspect exact author purchase inputs on every tier. The server checks
+protected execution per operation. The public contract removes the capability flags. A session pins
+its filtered steps, allows progress updates and keeps measured yield nullable. Explicit measurements
+supersede expected yield only for future calculations. [Access and retention](../architecture/recipe-service.md#catalog-access)
+describe the user and operator boundaries.
+
+## 2026-12-12 · Recipe errors and client messages
+
+Before the first release, all three Recipe APIs adopt one `RecipeError`. The public
+schema owns `code`, UUID `requestId` and optional nonempty `details`. The response
+header carries the same identifier. This replaces the required `message` field.
+Regenerate clients together with the service. This decision applies to Recipe
+and follows the localization approach of [ADR 0019](0019-media-errors.md).
+
+Clients select text and permitted actions by HTTP status, code and validated details.
+A malformed response cannot authorize an action. A conflicting recipe version calls
+for reading the current revision. An active session offers its own resume or cancel
+actions. Neither conflict automatically repeats a command.
+
+HTTP 413 describes oversized input. A stored composition which cannot be represented
+within the 512 KiB snapshot budget is a server failure, `500 SNAPSHOT_TOO_LARGE`.
+The caller cannot repair it by submitting a smaller session ID. An operator lock with
+a known expiry returns a retry delay. A busy password verifier has no known expiry.

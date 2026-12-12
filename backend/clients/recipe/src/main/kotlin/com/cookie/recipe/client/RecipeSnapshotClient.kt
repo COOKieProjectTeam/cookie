@@ -2,7 +2,10 @@ package com.cookie.recipe.client
 
 import com.cookie.recipe.client.generated.api.RecipeInternalApi
 import com.cookie.recipe.client.generated.infrastructure.Serializer
+import com.cookie.recipe.client.generated.model.RecipeError
 import com.cookie.recipe.client.generated.model.RecipeSnapshot
+import com.fasterxml.jackson.databind.DeserializationFeature
+import java.util.UUID
 import com.cookie.recipe.client.generated.model.RecipeResolveInput
 import org.springframework.http.HttpHeaders
 import org.springframework.http.client.ClientHttpResponse
@@ -15,6 +18,36 @@ import org.springframework.web.client.RestClient
 import java.net.URI
 import java.net.http.HttpClient
 import java.time.Duration
+
+/** No raw upstream body or parser exception crosses the client boundary. */
+class RecipeRemoteException internal constructor(
+    val status: Int,
+    val code: String?,
+    val requestId: UUID?,
+    val details: Map<String, String>,
+) : RuntimeException("Recipe HTTP $status") {
+    val currentVersion: Long? = if (status == 409 && code == "RECIPE_VERSION_CONFLICT") {
+        details["currentVersion"]?.toLongOrNull()?.takeIf { it > 0 }
+    } else null
+}
+
+private fun remoteFailure(response: ClientHttpResponse, bytes: ByteArray): RecipeRemoteException {
+    val ids = response.headers["X-Request-Id"]
+    val header = ids?.singleOrNull()?.let { value ->
+        runCatching { UUID.fromString(value) }.getOrNull()?.takeIf { it.toString().equals(value, ignoreCase = true) }
+    }
+    val error = try {
+        Serializer.jacksonObjectMapper.readerFor(RecipeError::class.java)
+            .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+            .readValue<RecipeError?>(bytes)
+    } catch (_: java.io.IOException) {
+        null
+    }
+    val valid = error?.takeIf { ids == null || it.requestId == header }
+    return RecipeRemoteException(
+        response.statusCode.value(), valid?.code, header ?: valid?.requestId, valid?.details.orEmpty(),
+    )
+}
 
 /** The caller supplies independently issued workload and delegated user tokens for each invocation. */
 class RecipeSnapshotClient(origin: URI, allowLocalHttp: Boolean = false) {
@@ -32,13 +65,17 @@ class RecipeSnapshotClient(origin: URI, allowLocalHttp: Boolean = false) {
         .requestInterceptor { request, body, execution ->
             val response = execution.execute(request, body)
             try {
-                require(response.headers.contentLength <= MAX_BYTES)
+                require(response.statusCode.value()==200 || response.statusCode.isError) { "Unexpected Recipe response status" }
+                require(response.headers.contentLength <= MAX_BYTES) { "Recipe response exceeds 512 KiB" }
                 val bytes = response.body.readNBytes(MAX_BYTES + 1)
                 require(bytes.size <= MAX_BYTES) { "Recipe response exceeds 512 KiB" }
+                if (response.statusCode.isError) throw remoteFailure(response, bytes)
                 object : ClientHttpResponse by response {
                     override fun getBody() = ByteArrayInputStream(bytes)
                 }
             } catch (e: Exception) {
+                // JdkClientHttpResponse.close drains unread bytes. Cancel the body first.
+                runCatching { response.body.close() }
                 response.close()
                 throw e
             }
@@ -50,7 +87,7 @@ class RecipeSnapshotClient(origin: URI, allowLocalHttp: Boolean = false) {
     fun resolve(input: RecipeResolveInput, workloadToken: String, delegatedToken: String, traceparent: String? = null): RecipeSnapshot {
         val call = FutureTask {
             val client = http.mutate().defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer $workloadToken").build()
-            RecipeInternalApi(client).resolveRecipeForNutrition(input, delegatedToken, traceparent)
+            RecipeInternalApi(client).resolveRecipeForNutrition(delegatedToken, input, traceparent)
         }
         Thread.startVirtualThread(call)
         return try {

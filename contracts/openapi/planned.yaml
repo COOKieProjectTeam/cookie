@@ -1500,7 +1500,7 @@ components:
           format: double
         unit:
           type: string
-          enum: [SERVING, PIECE]
+          enum: [G, ML, PIECE]
 
     Nutrition:
       type: object
@@ -2092,7 +2092,7 @@ components:
         selection: {$ref: './public/recipe.yaml#/components/schemas/RecipeSelection'}
         cookingSessionId: {type: string, format: uuid}
         planItemId: {type: string, format: uuid}
-        basisYield: {$ref: '#/components/schemas/OutputAmount'}
+        basisYield: {$ref: './public/recipe.yaml#/components/schemas/RecipeOutputAmount'}
         consumedAmount: {$ref: '#/components/schemas/OutputAmount'}
         eatenAt: {type: string, format: date-time}
         localDate: {type: string, format: date}

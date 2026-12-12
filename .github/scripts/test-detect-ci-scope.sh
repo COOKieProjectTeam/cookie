@@ -391,6 +391,7 @@ classify backend/services/recipe/domain/src/main/kotlin/Ingredient.kt
 expect_flag recipe true
 expect_flag public_client false
 classify contracts/openapi/public/recipe.yaml
+expect_flag planned_openapi true
 expect_flag recipe true
 expect_flag public_client true
 classify backend/services/progress/src/main/kotlin/Example.kt

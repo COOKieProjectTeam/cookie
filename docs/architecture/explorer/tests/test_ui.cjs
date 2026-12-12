@@ -718,3 +718,25 @@ test("Media paths connect upload, processing, retrieval and deletion to the impl
     assert.ok(!flow("media-live").steps.some(step => step.node === node));
   }
 });
+
+test("Recipe separates mobile, operator and delegated snapshot access", () => {
+  const ui = harness();
+  const recipe = ui.data.operations.filter(op => op.service === "recipe");
+  assert.equal(recipe.filter(op => op.visibility === "public").length, 13);
+  assert.ok(recipe.some(op => op.originalOperationId === "updateCookingSessionStep" && op.visibility === "public"));
+  assert.equal(recipe.filter(op => op.visibility === "operator").length, 20);
+  assert.equal(ui.data.calls.find(edge => edge.caller === "nutrition" && edge.callee === "recipe").status, "provider_ready");
+  assert.ok(!ui.data.calls.some(edge => [edge.caller, edge.callee].sort().join("/") === "food_catalog/recipe"));
+  const internal = recipe.find(op => op.originalOperationId === "resolveRecipeForNutrition");
+  ui.navigate("#api?service=recipe&item=" + encodeURIComponent(internal.id));
+  assert.match(visibleText(ui.markup()), /X-Cookie-User-Token/);
+  const publish = recipe.find(op => op.originalOperationId === "publishRecipeDrafts");
+  ui.navigate("#api?service=recipe&item=" + encodeURIComponent(publish.id));
+  assert.match(visibleText(ui.markup()), /mTLS \+ Basic/);
+  ui.navigate("#api?service=recipe&item=listRecipes");
+  assert.match(visibleText(ui.markup()), /Локальный HTTP :8088/);
+  const flows = ui.data.details.find(d => d.serviceId === "recipe").flows;
+  assert.equal(flows.length, 20);
+  assert.ok(flows.find(flow => flow.id === "recipe-cooking-step").operationIds.includes("updateCookingSessionStep"));
+  for (const flow of flows) assert.ok(flow.nextFlows.length > 0);
+});

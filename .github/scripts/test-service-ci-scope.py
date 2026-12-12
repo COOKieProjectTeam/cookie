@@ -37,6 +37,16 @@ class ServiceScopeTest(unittest.TestCase):
     def selected(self, path):
         return scope.select(scope.load_services(self.root), [path])
 
+    def test_recipe_contracts_and_runtime_inputs(self):
+        services = scope.load_services(scope.ROOT)
+        for path in ["contracts/openapi/operator/recipe.yaml", "contracts/openapi/internal/recipe.yaml",
+                     "backend/clients/recipe/build.gradle.kts", "contracts/recipe/recipe-document-v1.schema.json",
+                     "deploy/docker/compose.yaml", "contracts/tests/shopping-import.sql"]:
+            with self.subTest(path=path):
+                selected = scope.select(services, [path])
+                self.assertIn("recipe", selected)
+                self.assertNotIn("recipe_image", selected)
+
     def test_new_descriptor_selects_shared_runtime_dependency_without_selector_edits(self):
         self.assertEqual({"example", "example_image"}, self.selected("backend/platform/starter-web/src/main/kotlin/New.kt"))
 

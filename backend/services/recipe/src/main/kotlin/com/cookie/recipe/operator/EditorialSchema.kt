@@ -30,7 +30,7 @@ class EditorialSchema(private val mapper: ObjectMapper) {
             "integer" -> require(node.isIntegralNumber && node.canConvertToInt())
             "boolean" -> require(node.isBoolean)
             "string" -> {
-                require(node.isString && node.asString().isNotBlank())
+                require(node.isString && node.asString().isNotBlank() && '\u0000' !in node.asString())
                 if (spec.has("maxLength")) require(node.asString().length <= spec.path("maxLength").asInt())
                 if (spec.has("pattern")) require(node.asString().matches(Regex(spec.text("pattern"))))
             }

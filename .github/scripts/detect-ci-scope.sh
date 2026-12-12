@@ -309,6 +309,7 @@ while IFS= read -r -d '' path; do
 
   case "$path" in
     contracts/openapi/public/*)
+      if [[ "$path" == contracts/openapi/public/recipe.yaml ]]; then planned_openapi=true; fi
       service_contracts=true
       public_client=true
       ;;

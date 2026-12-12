@@ -40,7 +40,8 @@ fun provision(args: Array<String>) {
         pin(CertificateFactory.getInstance("X.509").generateCertificate(it) as X509Certificate)
     }
     val hash = if (revoke) null else {
-        val password = normalized(String(requireNotNull(System.console()).readPassword("Operator password: ")))
+        val password = normalized(if ("--password-stdin" in args) requireNotNull(readlnOrNull())
+            else String(requireNotNull(System.console()).readPassword("Operator password: ")))
         require(password.codePointCount(0, password.length) in 15..128)
         encoder.encode(password)
     }
@@ -50,20 +51,25 @@ fun provision(args: Array<String>) {
     TransactionTemplate(DataSourceTransactionManager(source)).apply {
         isolationLevel = org.springframework.transaction.TransactionDefinition.ISOLATION_READ_COMMITTED
     }.executeWithoutResult {
-        jdbc.execute("SELECT pg_advisory_xact_lock(91,2)")
-        jdbc.query("SELECT pg_advisory_xact_lock(hashtextextended(?,1))", { _ -> }, login)
-        val id = jdbc.queryForList("SELECT id FROM operator_principals WHERE login=?", UUID::class.java, login).singleOrNull()
-        if (id == null) {
-            require(!revoke && jdbc.queryForObject("SELECT count(*) FROM operator_principals", Int::class.java)!! < 2)
-            jdbc.update("INSERT INTO operator_principals(id,login,certificate_spki_sha256,password_hash,enabled) VALUES(?,?,?,?,true)",
-                UUID.randomUUID(), login, fingerprint, hash)
-        } else jdbc.update("""UPDATE operator_principals SET enabled=?,credential_epoch=credential_epoch+1,
-            certificate_spki_sha256=coalesce(?,certificate_spki_sha256),password_hash=coalesce(?,password_hash),
-            updated_at=now() WHERE id=?""", !revoke, fingerprint, hash, id)
-        jdbc.update("""INSERT INTO editorial_audit(id,actor_type,action,entity_type,entity_id,request_id,change_digest)
-            SELECT ?,'PROVISIONER',?,'principal',id,?,? FROM operator_principals WHERE login=?""", UUID.randomUUID(),
-            if (revoke) "REVOKE" else "PROVISION", UUID.randomUUID(), sha(login.toByteArray()), login)
+        changeOperator(jdbc,login,revoke,fingerprint,hash)
     }
+}
+
+internal fun changeOperator(jdbc: JdbcTemplate, login: String, revoke: Boolean, fingerprint: String?, hash: String?) {
+    check(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive())
+    jdbc.execute("SELECT pg_advisory_xact_lock(91,2)")
+    jdbc.query("SELECT pg_advisory_xact_lock(hashtextextended(?,1))", { _ -> }, login)
+    val id = jdbc.queryForList("SELECT id FROM operator_principals WHERE login=?", UUID::class.java, login).singleOrNull()
+    if (id == null) {
+        require(!revoke && jdbc.queryForObject("SELECT count(*) FROM operator_principals", Int::class.java)!! < 2)
+        jdbc.update("INSERT INTO operator_principals(id,login,certificate_spki_sha256,password_hash,enabled) VALUES(?,?,?,?,true)",
+            UUID.randomUUID(), login, fingerprint, hash)
+    } else jdbc.update("""UPDATE operator_principals SET enabled=?,credential_epoch=credential_epoch+1,
+        certificate_spki_sha256=coalesce(?,certificate_spki_sha256),password_hash=coalesce(?,password_hash),
+        updated_at=now() WHERE id=?""", !revoke, fingerprint, hash, id)
+    jdbc.update("""INSERT INTO editorial_audit(id,actor_type,action,entity_type,entity_id,request_id,change_digest)
+        SELECT ?,'PROVISIONER',?,'principal',id,?,? FROM operator_principals WHERE login=?""", UUID.randomUUID(),
+        if (revoke) "REVOKE" else "PROVISION", UUID.randomUUID(), sha(login.toByteArray()), login)
 }
 
 data class Principal(val id: UUID, val login: String, val epoch: Long, val fingerprint: String)
@@ -86,22 +92,27 @@ class Authentication(private val db: RecipeDatabase, environment: Environment) {
         if (!header.startsWith("Basic ") || header.length > 1024) deny()
         val pair = runCatching { String(Base64.getDecoder().decode(header.drop(6)), Charsets.UTF_8) }.getOrElse { deny() }
         val login = pair.substringBefore(':')
-        val row = db.jdbc.queryForList("""SELECT p.id,p.password_hash,p.credential_epoch,a.blocked_until>now() blocked
+        val row = db.jdbc.queryForList("""SELECT p.id,p.password_hash,p.credential_epoch,
+            CASE WHEN a.blocked_until > now()
+                THEN ceil(extract(epoch FROM a.blocked_until - now()))::bigint END retry_after
             FROM operator_principals p LEFT JOIN operator_auth_attempts a ON p.id=a.operator_id
             WHERE login=? AND certificate_spki_sha256=? AND enabled""", login, fingerprint).singleOrNull() ?: deny()
         val id = row["id"] as UUID
-        if (row["blocked"] == true || !permits.tryAcquire()) throw RecipeFailure("TOO_MANY_ATTEMPTS", 429)
+        (row["retry_after"] as? Number)?.let {
+            throw RecipeFailure("TOO_MANY_ATTEMPTS", 429, retryAfterSeconds = it.toLong())
+        }
+        if (!permits.tryAcquire()) throw RecipeFailure("TOO_MANY_ATTEMPTS", 429)
         val valid = try { encoder.matches(normalized(pair.substringAfter(':', "")), row["password_hash"] as String) }
             finally { permits.release() }
         if (!valid) {
-            db.transactions.executeWithoutResult { db.jdbc.update("""INSERT INTO operator_auth_attempts AS a(operator_id,failures) VALUES(?,1)
+            db.transact { db.jdbc.update("""INSERT INTO operator_auth_attempts AS a(operator_id,failures) VALUES(?,1)
                 ON CONFLICT(operator_id) DO UPDATE SET
                 failures=CASE WHEN a.window_start<now()-interval '5 min' THEN 1 ELSE a.failures+1 END,
                 window_start=CASE WHEN a.window_start<now()-interval '5 min' THEN now() ELSE a.window_start END,
                 blocked_until=CASE WHEN a.failures>=4 AND a.window_start>=now()-interval '5 min' THEN now()+interval '5 min' END""", id) }
             deny()
         }
-        db.transactions.executeWithoutResult { db.jdbc.update("DELETE FROM operator_auth_attempts WHERE operator_id=?", id) }
+        db.transact { db.jdbc.update("DELETE FROM operator_auth_attempts WHERE operator_id=?", id) }
         return Principal(id, login, row["credential_epoch"] as Long, fingerprint)
     }
 
