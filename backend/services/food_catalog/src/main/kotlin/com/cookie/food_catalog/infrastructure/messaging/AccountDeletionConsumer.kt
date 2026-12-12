@@ -46,8 +46,11 @@ class AccountDeletionConsumer(
     )
     private val lag = metrics.gauge("cookie.catalog.deletion.pending", AtomicLong(-1))
     @Volatile private var lastVerified = 0L
-    private var created: Instant? = properties.durableCreatedAt.takeIf(String::isNotEmpty)?.let(Instant::parse)
-    private var floor = 0L
+    private val checkpoint = DeletionCheckpoint(
+        properties.durableCreatedAt.takeIf(String::isNotEmpty)?.let(Instant::parse),
+        if (local) null else Instant.parse(properties.durableVerifiedAt),
+        if (local) 0L else properties.durableAckFloor,
+    )
     private fun verified(): Connection {
         val connection = broker.connection()
         val info = connection.jetStreamManagement().getConsumerInfo(STREAM, DURABLE)
@@ -55,11 +58,10 @@ class AccountDeletionConsumer(
         check(c.ackPolicy == AckPolicy.Explicit && c.deliverPolicy == DeliverPolicy.All &&
             c.filterSubjects.orEmpty().toSet() == setOf(SUBJECT) && c.ackWait == Duration.ofSeconds(60) &&
             c.maxAckPending == 100L && c.maxDeliver == -1L && c.deliverSubject == null)
-        val start = info.creationTime.toInstant()
-        check(created == null || created == start)
-        created = start
-        check(info.ackFloor.streamSequence >= floor)
-        floor = info.ackFloor.streamSequence
+        if (!checkpoint.observe(Instant.now(), info.creationTime.toInstant(), info.ackFloor.streamSequence)) {
+            lastVerified = 0L
+            error("Deletion position requires reconciliation")
+        }
         lag.set(info.numPending + info.numAckPending)
         if (lag.get() == 0L) lastVerified = System.nanoTime()
         return connection
@@ -112,4 +114,26 @@ class AccountDeletionConsumer(
     )
     @Scheduled(fixedDelay = 200) fun poll() = runner.poll()
     @PreDestroy fun close() = broker.close()
+}
+
+/** The operator attests continuity against the last known ACK and broker retention before launch.
+ * A prolonged outage or rollback needs a new, independently checked position. */
+internal class DeletionCheckpoint(
+    private var created: Instant?,
+    private var verifiedAt: Instant?,
+    private var floor: Long,
+) {
+    private var blocked = false
+    fun observe(now: Instant, creationTime: Instant, ack: Long): Boolean {
+        val prior = verifiedAt
+        if (blocked || (created != null && created != creationTime) || ack < floor ||
+            (prior != null && (now < prior || now >= prior.plusSeconds(300)))) {
+            blocked = true
+            return false
+        }
+        created = creationTime
+        verifiedAt = now
+        floor = ack
+        return true
+    }
 }

@@ -15,7 +15,7 @@ interface Budget {
 
 class Lookup(private val source: ProductSource, private val cache: CardCache, private val budget: Budget) {
     fun card(code: String): Food {
-        val key = "off:v1:card:" + Barcode.key(code)
+        val key = "off:v2:card:" + Barcode.key(code)
         return budget.load("product", key, { cache.read(key) }) {
             val food = source.fetch(code)
             if (Barcode.key(food.code) != Barcode.key(code)) unavailable()

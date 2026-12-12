@@ -26,7 +26,10 @@ def main():
         mode.add_argument("--" + name, action="store_true")
     parser.add_argument("--queries", type=Path, default=Path(__file__).with_name("queries.tsv"))
     parser.add_argument("--report-dir", type=Path, default=Path(".cache/food-catalog-quality"))
+    parser.add_argument("--resume", action="store_true", help="Retry the first unauthorized row with a new token")
     args = parser.parse_args()
+    if args.resume and not args.live:
+        parser.error("--resume requires --live")
     raw = args.queries.read_bytes().replace(b"\r\n", b"\n")
     sha = hashlib.sha256(raw).hexdigest()
     if sha != "799d2eab5d00d70d282011ed86bdd7a014b80127ca3b97e16bd640985c47c64d":
@@ -53,10 +56,27 @@ def main():
             or not os.getenv("COOKIE_OFF_CONTACT") or not os.getenv("COOKIE_CATALOG_TOKEN")):
         parser.error("Confirmed profile, budget, contact and token required")
     report.parent.mkdir(exist_ok=True, parents=True)
-    if report.exists():
-        parser.error("Use a new report directory")
-    run = dict(sha=subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip(),
-               corpus=sha, algorithm="rank1:ru:RU:100:20", utc=datetime.datetime.now(datetime.UTC).isoformat(), rows=[])
+    identity = dict(sha=subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip(),
+                    corpus=sha, algorithm="rank2:ru:RU:100:20")
+    if args.resume:
+        if not report.is_file():
+            parser.error("No previous run")
+        run = json.loads(report.read_bytes())
+        if any(run.get(key) != value for key, value in identity.items()):
+            parser.error("Revision, corpus or algorithm changed")
+        done = run["rows"]
+        if (not 1 <= len(done) <= len(rows) or done[-1]["status"] != 401
+                or any(item["status"] != 200 for item in done[:-1])
+                or any((item["index"], item["group"]) != (index, group)
+                       for item, (index, group, _) in zip(done, rows))):
+            parser.error("Expected an ordered prefix ending at the first 401")
+        run["interruptions"].append(done.pop())
+        rows = rows[len(done):]
+        time.sleep(10.1)
+    else:
+        if report.exists():
+            parser.error("Use a new report directory")
+        run = dict(**identity, utc=datetime.datetime.now(datetime.UTC).isoformat(), rows=[], interruptions=[])
     client = urllib.request.build_opener(NoRedirect(), urllib.request.ProxyHandler({}))
     for index, group, q in rows:
         start = time.monotonic()
@@ -69,12 +89,15 @@ def main():
                 row.update(status=response.status, partial=body["partial"], returned=len(body["items"]),
                            top=[(p["name"],p.get("brand"),p["source"]["barcode"]) for p in body["items"][:5]])
         except urllib.error.HTTPError as error:
+            error.close()
             row.update(status=error.code)
         except (OSError, ValueError):
             row.update(status=0)
         row["ms"] = round(1000*(time.monotonic()-start))
         run["rows"].append(row)
-        report.write_text(json.dumps(run, ensure_ascii=False, indent=2),encoding="utf-8")
+        pending = report.with_suffix(".tmp")
+        pending.write_text(json.dumps(run, ensure_ascii=False, indent=2),encoding="utf-8")
+        pending.replace(report)
         if row["status"] != 200:
             break
         time.sleep(10.1)

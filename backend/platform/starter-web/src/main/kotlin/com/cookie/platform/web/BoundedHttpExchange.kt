@@ -13,14 +13,26 @@ import java.util.concurrent.TimeUnit
 
 /** Bounds both body size and the complete exchange, including a stalled response body. */
 class BoundedHttpExchange(private val client: HttpClient) {
-    fun send(request: HttpRequest, timeout: Duration, maximumBytes: Int = 65_536): HttpResponse<ByteArray> {
-        val pending = client.sendAsync(request, HttpResponse.BodyHandler { LimitedBody(maximumBytes) })
+    fun send(request: HttpRequest, timeout: Duration, maximumBytes: Int = 65_536): HttpResponse<ByteArray> =
+        send(request, timeout, maximumBytes) { null }
+
+    /** Reject authoritative error statuses before subscribing to a possibly truncated or stalled body. */
+    fun send(request: HttpRequest, timeout: Duration, maximumBytes: Int,
+             reject: (HttpResponse.ResponseInfo) -> RuntimeException?): HttpResponse<ByteArray> {
+        val rejected = java.util.concurrent.atomic.AtomicReference<RuntimeException?>()
+        val pending = client.sendAsync(request, HttpResponse.BodyHandler { info ->
+            reject(info)?.let {
+                rejected.set(it)
+                throw it
+            }
+            LimitedBody(maximumBytes)
+        })
         return try {
             pending.get(timeout.toMillis(), TimeUnit.MILLISECONDS)
         } catch (exception: Exception) {
             pending.cancel(true)
             if (exception is InterruptedException) Thread.currentThread().interrupt()
-            throw exception
+            throw rejected.get() ?: exception
         }
     }
 

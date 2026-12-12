@@ -11,6 +11,8 @@ import org.springframework.boot.context.properties.ConfigurationPropertiesScan
 class FoodCatalogApplication
 
 fun main(args: Array<String>) {
+    // JDK 25 may silently resend GET on EOF. Only the budget may authorize a second exchange.
+    System.setProperty("jdk.httpclient.redirects.retrylimit", "1")
     val mode=args.singleOrNull { it.startsWith("--cookie.catalog.mode=") }?.substringAfter('=')
         ?: System.getenv("COOKIE_CATALOG_MODE") ?: "runtime"
     when(mode) {

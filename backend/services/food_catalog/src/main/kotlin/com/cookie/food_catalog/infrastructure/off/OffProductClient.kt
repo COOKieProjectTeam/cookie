@@ -16,33 +16,52 @@ import java.time.format.DateTimeFormatter
 import kotlin.math.max
 
 internal const val PRODUCT_URL = "https://world.openfoodfacts.org/api/v3.6/product/"
-internal const val FIELDS = "code,product_name,product_name_ru,brands,brands_tags,countries_tags,categories_tags," +
-    "serving_size,serving_quantity,serving_quantity_unit,quantity,product_quantity,product_quantity_unit,image_front_small_url"
+internal const val COMMON_FIELDS = "code,product_name,product_name_ru,brands,serving_size,serving_quantity," +
+    "serving_quantity_unit,quantity,product_quantity,product_quantity_unit"
+private const val PRODUCT_FIELDS = "$COMMON_FIELDS,brands_tags,countries_tags,categories_tags,nutrition"
 
 @Component
-class OffHttp(private val config: FoodCatalogProperties, private val mapper: ObjectMapper, private val metrics: MeterRegistry) {
+class OffHttp(private val config: FoodCatalogProperties, private val mapper: ObjectMapper, private val metrics: MeterRegistry,
+    environment: org.springframework.core.env.Environment) {
+    // Loopback fixture is available only in the isolated process test profile.
+    private val testPort = if (environment.activeProfiles.toList() == listOf("test"))
+        environment.getProperty("cookie.catalog.test-port",Int::class.java) else null
     private val http = BoundedHttpExchange(HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(1))
         .followRedirects(HttpClient.Redirect.NEVER).build())
 
     fun send(builder: HttpRequest.Builder, search: Boolean = false): JsonNode {
-        if (config.contact.isBlank()) unavailable()
+        if (testPort != null) {
+            require(testPort in 1..65535)
+            val target = builder.build().uri()
+            builder.uri(URI.create("http://127.0.0.1:$testPort" + target.rawPath +
+                (target.rawQuery?.let { "?$it" } ?: "")))
+        } else if (config.contact.isBlank()) unavailable()
         val source = if (search) "search" else "product"
         val timeout = com.cookie.food_catalog.Deadline.limit(Duration.ofSeconds(if (search) 5 else 4))
         val request = builder.timeout(timeout).header("User-Agent", "COOKie/1.0 (" + config.contact + ")")
             .header("Accept", "application/json").build()
         val start = System.nanoTime()
         val response = try {
-            http.send(request, timeout, if (search) 2097152 else 262144)
+            http.send(request, timeout, if (search) 2097152 else 262144) { info ->
+                val status = info.statusCode()
+                metrics.counter("cookie.catalog.off.responses", "source", source, "status", status.toString()).increment()
+                val retry = info.headers().firstValue("Retry-After").orElse(null)?.let { retrySeconds(it, Instant.now()) }
+                when (status) {
+                    429 -> CatalogFailure("RATE_LIMITED", 429, retry ?: 60)
+                    503 -> CatalogFailure("SOURCE_UNAVAILABLE", 503, max(retry ?: 0, 30))
+                    else -> null
+                }
+            }
+        } catch (_: java.util.concurrent.ExecutionException) {
+            unavailable()
+        } catch (_: java.util.concurrent.TimeoutException) {
+            unavailable()
         } finally {
             metrics.timer("cookie.catalog.off.latency","source",source).record(Duration.ofNanos(System.nanoTime() - start))
         }
         val status = response.statusCode()
-        metrics.counter("cookie.catalog.off.responses", "source", source, "status", status.toString()).increment()
-        val retry = response.headers().firstValue("Retry-After").orElse(null)?.let { retrySeconds(it, Instant.now()) }
-        if (status == 429) throw CatalogFailure("RATE_LIMITED", 429, retry ?: 60)
-        if (status == 503) throw CatalogFailure("SOURCE_UNAVAILABLE", 503, max(retry ?: 0, 30))
         if (status != 200 && (search || status != 404)) unavailable()
-        val root = mapper.readTree(response.body())
+        val root = try { mapper.readTree(response.body()) } catch (_: tools.jackson.core.JacksonException) { unavailable() }
         if (!root.isObject) unavailable()
         if (status == 404) {
             if (root.path("result").path("id").asString() == "product_not_found" ||
@@ -63,7 +82,7 @@ internal fun retrySeconds(header: String, now: Instant): Long? =
 class OffProductClient(private val http: OffHttp) : ProductSource {
     override fun fetch(code: String): Food {
         Barcode.key(code)
-        val uri = URI.create(PRODUCT_URL + code + ".json?fields=" + FIELDS + ",nutrition")
+        val uri = URI.create(PRODUCT_URL + code + ".json?fields=" + PRODUCT_FIELDS)
         return product(http.send(HttpRequest.newBuilder(uri).GET()), code)
     }
 }
@@ -78,14 +97,21 @@ internal fun product(root: JsonNode, code: String): Food {
         Barcode.key(p.path("code").asString()) != Barcode.key(code)) unavailable()
     val nutrition = p.path("nutrition")
     val portion = p.portion(false)
-    fun parse(set: JsonNode): Pair<Base, Nutrients>? {
+    data class Basis(val base: Base, val nutrients: Nutrients, val serving: Portion?)
+    fun parse(set: JsonNode): Basis? {
         if (set.path("preparation").asString() != "as_sold") return null
         val per = set.textValue("per")
         val unit = set.textValue("per_unit")?.lowercase()
+        var serving = portion
+        if (per == "serving" && set.hasNonNull("per_quantity")) {
+            val quantity = set.path("per_quantity").number()?.takeIf { it.inRange() && it.signum() > 0 } ?: return null
+            val basis = unit?.base() ?: return null
+            serving = p.portion(false, Portion("Порция", quantity, basis)) ?: return null
+        }
         val (base, amount) = when (per) {
             "100g" -> Base.G to 100.toBigDecimal()
             "100ml" -> Base.ML to 100.toBigDecimal()
-            "serving" -> portion?.let { it.unit to it.amount } ?: return null
+            "serving" -> serving?.let { it.unit to it.amount } ?: return null
             else -> {
                 val value = set.path("per").number() ?: return null
                 (unit?.base() ?: return null) to value
@@ -93,10 +119,16 @@ internal fun product(root: JsonNode, code: String): Food {
         }
         if (unit != null && unit.base() != base) return null
         val values = set.path("nutrients").takeIf { it.isObject } ?: set.path("nutriments")
-        if (!values.isObject) unavailable()
-        return base to (normalize(values, "", amount) ?: return null)
+        if (!values.isObject) {
+            // OFF omits the empty nutrients object for a set that only lists unknowns.
+            val unspecified = set.path("unspecified_nutrients")
+            if (!set.has("nutrients") && !set.has("nutriments") && unspecified.isArray &&
+                !unspecified.isEmpty && unspecified.all { it.isString && it.asString().isNotBlank() }) return null
+            unavailable()
+        }
+        return Basis(base, normalize(values, "", amount) ?: return null, serving)
     }
     val chosen = parse(nutrition.path("aggregated_set"))
         ?: nutrition.path("input_sets").mapNotNull(::parse).distinct().singleOrNull()
-    return chosen?.let { p.food(it.first, it.second) } ?: throw CatalogFailure("FOOD_NOT_USABLE", 422)
+    return chosen?.let { p.food(it.base, it.nutrients, it.serving) } ?: throw CatalogFailure("FOOD_NOT_USABLE", 422)
 }

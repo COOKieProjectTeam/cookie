@@ -132,6 +132,10 @@ tasks.named("check") {
     )
 }
 
+kotlin.sourceSets.named("test") {
+    kotlin.srcDir(rootProject.file("backend/tools/process-fixtures/src"))
+}
+
 tasks.named<Test>("test") {
     useJUnitPlatform {
         excludeTags("integration", "process-e2e")

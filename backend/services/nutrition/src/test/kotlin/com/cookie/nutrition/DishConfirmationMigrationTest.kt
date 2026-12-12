@@ -30,8 +30,31 @@ class DishConfirmationMigrationTest {
             assertThat(runtime.update("DELETE FROM meal_dish_confirmations")).isZero()
             assertThatThrownBy { runtime.update("UPDATE meal_dish_confirmations SET request_hash=repeat('a',64)") }
                 .isInstanceOf(org.springframework.dao.DataAccessException::class.java)
-            runtime.execute("INSERT INTO account_tombstones SELECT user_id,gen_random_uuid(),now() FROM meals")
-            assertThat(runtime.update("DELETE FROM meal_dish_confirmations")).isOne()
+            // Simulate the last V002 cleanup. The FK must prevent an orphaned confirmation.
+            val tx = org.springframework.transaction.support.TransactionTemplate(
+                org.springframework.jdbc.datasource.DataSourceTransactionManager(runtime.dataSource!!))
+            val user = runtime.queryForObject("SELECT user_id FROM meals",java.util.UUID::class.java)!!
+            val request = java.util.UUID.randomUUID()
+            assertThatThrownBy {
+                tx.executeWithoutResult {
+                    runtime.update("INSERT INTO account_tombstones VALUES (?,?,now())",user,request)
+                    runtime.update("DELETE FROM meals WHERE user_id=?",user)
+                }
+            }.isInstanceOf(org.springframework.dao.DataIntegrityViolationException::class.java)
+            val mapper = tools.jackson.databind.json.JsonMapper.builder().findAndAddModules().build()
+            val rollback = NutritionService(runtime,tx,mapper,confirmationsEnabled = false)
+            assertThatThrownBy { rollback.execute(user,"addDishToMeal",mapOf("mealId" to java.util.UUID.randomUUID())) }
+                .hasMessage("TEMPORARILY_UNAVAILABLE")
+            val deletion = AccountDeletion(rollback,mapper)
+            val body = """{"event_id":"${java.util.UUID.randomUUID()}","event_type":"account.deletion.requested",
+                "event_version":1,"producer":"identity","aggregate_type":"account","aggregate_id":"$user",
+                "occurred_at":"2026-12-01T10:00:00Z","payload":{"accountId":"$user","deletionRequestId":"$request",
+                "requestedAt":"2026-12-01T10:00:00Z"}}""".toByteArray()
+            repeat(2) { deletion.handle("cookie.events.account.deletion.requested.v1",body) }
+            for (table in listOf("meal_dish_confirmations","meals"))
+                assertThat(runtime.queryForObject("SELECT count(*) FROM $table",Int::class.java)).isZero()
+            assertThat(runtime.queryForObject("SELECT deletion_request_id FROM account_tombstones",java.util.UUID::class.java))
+                .isEqualTo(request)
         }
     }
 }

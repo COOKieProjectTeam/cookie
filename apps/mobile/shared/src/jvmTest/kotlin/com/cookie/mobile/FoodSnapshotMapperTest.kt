@@ -42,4 +42,36 @@ class FoodSnapshotMapperTest {
         assertEquals(Amount(100.0,Amount.Unit.G),yogurt.copy(measures=emptyList()).reselect(previous).amount)
         assertEquals(Amount(100.0,Amount.Unit.ML),yogurt.copy(baseUnit=CatalogProduct.BaseUnit.ML).reselect(previous).amount)
     }
+
+    @Test fun aSelectedMeasureDefaultsToOne() {
+        assertEquals(FoodIllustration.GENERIC,foodIllustration("FUTURE_CATEGORY"))
+        assertEquals(FoodIllustration.GENERIC,foodIllustration(null))
+        assertEquals(FoodIllustration.YOGURT,foodIllustration("YOGURT"))
+        val pack = CatalogMeasure(CatalogMeasure.Kind.PACKAGE,"Упаковка","600")
+        assertEquals(Amount(100.0,Amount.Unit.G), yogurt.toFoodEntry().amount)
+        assertEquals(Amount(1.0,Amount.Unit.PIECE), yogurt.toFoodEntry(measure = cup).amount)
+        assertEquals(Amount(0.5,Amount.Unit.PIECE), yogurt.toFoodEntry("0.5", cup).amount)
+        assertEquals(1.0,yogurt.copy(measures = listOf(pack)).toFoodEntry(measure = pack).amount.value)
+    }
+
+    @Test fun equivalentCodeKeepsActualOffSpelling() {
+        val previous = foodCommandJson.decodeFromString<RecentFoodsResponseItemsInner>("""{
+            "name":"Йогурт","source":{"type":"OPEN_FOOD_FACTS","barcode":"034000470693"},
+            "lastUsedAt":"2026-10-21T12:00:00Z","baseUnit":"G","previousAmount":{"value":150,"unit":"G"},
+            "nutritionPer100":{"calories":"64","proteinG":null,"fatG":null,"carbsG":null,"fiberG":null},
+            "nutrition":{"calories":"96","proteinG":null,"fatG":null,"carbsG":null,"fiberG":null}}""")
+        fun card(code: String) = yogurt.copy(source = yogurt.source.copy(barcode = code))
+        val selected = card("0034000470693").reselect(previous)
+        assertEquals("0034000470693",selected.source.barcode)
+        assertEquals(150.0,selected.amount.value)
+        assertEquals("034000470693",card("034000470693").reselect(previous.copy(source=selected.source)).source.barcode)
+        assertFails { card("0034000470694").reselect(previous) }
+    }
+
+
+    @Test fun snapshotCategoryPreservesValidFutureKeysAndFallsBackForInvalidOnes() {
+        assertEquals("FUTURE_CATEGORY",yogurt.copy(category="FUTURE_CATEGORY").toFoodEntry().category)
+        assertEquals("GENERIC",yogurt.copy(category="new-category").toFoodEntry().category)
+    }
+
 }

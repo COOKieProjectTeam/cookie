@@ -265,7 +265,9 @@ paths:
       summary: Добавить блюдо в приём пищи
       description: >
         Breaking change. One clientGeneratedId per confirmation within the owner's meal.
-        Retries return the current dish. A changed request or removed result returns 409.
+        Retries return the current dish. A changed request or removed result returns
+        HTTP 409 with code VERSION_OR_IDEMPOTENCY_CONFLICT. The legacy message
+        field remains required. Clients select local text by status and code.
       requestBody:
         required: true
         content:
@@ -2082,6 +2084,11 @@ components:
           type: string
           nullable: true
           maxLength: 200
+        category:
+          description: Local illustration key. Missing or unknown values use GENERIC.
+          type: string
+          pattern: '^[A-Z][A-Z0-9_]*$'
+          maxLength: 48
         baseUnit:
           type: string
           enum:
@@ -2118,6 +2125,11 @@ components:
         brand:
           type: string
           nullable: true
+        category:
+          description: Local illustration key. Missing or unknown values use GENERIC.
+          type: string
+          pattern: '^[A-Z][A-Z0-9_]*$'
+          maxLength: 48
         baseUnit:
           type: string
           enum: [G, ML]
@@ -2333,7 +2345,7 @@ components:
           $ref: "#/components/schemas/Nutrition"
 
     RecentFoodsResponse:
-      description: Latest live portion per product. OFF identity uses its barcode regardless of the edited name.
+      description: Latest live portion per product. OFF identity uses the normalized barcode regardless of the edited name. The latest stored spelling is returned.
       type: object
       required:
       - items
@@ -2364,6 +2376,11 @@ components:
                 type: string
                 nullable: true
                 maxLength: 200
+              category:
+                description: Local illustration key. Missing or unknown values use GENERIC.
+                type: string
+                pattern: '^[A-Z][A-Z0-9_]*$'
+                maxLength: 48
               baseUnit:
                 type: string
                 enum: [G, ML]

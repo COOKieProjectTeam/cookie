@@ -62,7 +62,14 @@ class DishConfirmationClientTest {
             assertEquals(4, bodies.size)
             assertEquals(bodies[2], bodies[3])
             assertEquals(photo, Json.parseToJsonElement(bodies[2]).jsonObject.getValue("mediaIds").jsonArray.single().jsonPrimitive.content)
-            assertFails { confirmFoods(listOf(food), 0, mediaIds = listOf(photo, photo)) }
+            val compact = photo.replace("-", "")
+            assertEquals(listOf(photo), confirmFoods(listOf(food), 0, mediaIds = listOf(compact)).mediaIds)
+            assertFails { confirmFoods(listOf(food), 0, mediaIds = listOf(photo, compact)) }
+            val meal = confirmMeal(
+                listOf(DishInput(items = listOf(food), mediaIds = listOf(compact))),
+                kotlinx.datetime.LocalDate.parse("2026-12-12"), kotlin.time.Instant.parse("2026-12-12T10:00:00Z"), "UTC",
+            )
+            assertEquals(listOf(photo), meal.dishes.single().mediaIds)
             Unit
         } finally {
             engine.close()

@@ -3,6 +3,9 @@ package com.cookie.food_catalog.configuration
 import com.cookie.food_catalog.security.IdentityTokens
 import com.cookie.platform.web.BoundedHttpExchange
 import com.cookie.platform.web.BoundedRequestBodyFilter
+import com.cookie.platform.web.RequestIdFilter
+import com.cookie.food_catalog.api.catalogError
+import org.springframework.boot.web.servlet.FilterRegistrationBean
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -25,6 +28,8 @@ class FoodCatalogProperties {
     var egress = ""
     var hmac = ""
     var durableCreatedAt = ""
+    var durableVerifiedAt = ""
+    var durableAckFloor = -1L
     var journal = ""
     var exclusiveIp = false
     var provisionLocalBroker = false
@@ -38,7 +43,13 @@ class FoodCatalogProperties {
 @Configuration
 @EnableScheduling
 class FoodCatalogConfiguration {
-    @Bean fun bodyLimit() = BoundedRequestBodyFilter(256 * 1024)
+    @Bean fun requestIds() = FilterRegistrationBean(RequestIdFilter()).apply { order = 0 }
+    @Bean fun bodyLimit(mapper: tools.jackson.databind.ObjectMapper) = FilterRegistrationBean(
+        BoundedRequestBodyFilter(256 * 1024) { request, response ->
+            response.setHeader("Cache-Control", "no-store")
+            mapper.writeValue(response.outputStream, catalogError(request, "PAYLOAD_TOO_LARGE"))
+        },
+    ).apply { order = 1 }
     @Bean fun clock(): Clock = Clock.systemUTC()
     @Bean fun transactions(manager: PlatformTransactionManager) = TransactionTemplate(manager).apply { timeout = 8 }
 
@@ -51,7 +62,9 @@ class FoodCatalogConfiguration {
         require(properties.contact.all { it.code in 33..126 } && properties.contact.length <= 200)
         if (!local) {
             require(!properties.provisionLocalBroker && properties.contact.isNotBlank())
-            java.time.Instant.parse(properties.durableCreatedAt)
+            require(properties.durableAckFloor >= 0)
+            require(!java.time.Instant.parse(properties.durableVerifiedAt)
+                .isBefore(java.time.Instant.parse(properties.durableCreatedAt)))
             val db = environment.getRequiredProperty("spring.datasource.url")
             val jdbc = URI.create(db.removePrefix("jdbc:"))
             require(db.startsWith("jdbc:postgresql://") && jdbc.host != null && jdbc.userInfo == null &&

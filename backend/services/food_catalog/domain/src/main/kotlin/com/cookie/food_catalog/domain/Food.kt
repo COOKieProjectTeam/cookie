@@ -44,6 +44,6 @@ data class Nutrients(
 fun BigDecimal.inRange() = signum() >= 0 && this <= BigDecimal(1_000_000) && stripTrailingZeros().scale() <= 6
 data class Food(
     val code: String, val name: String, val brand: String?, val base: Base, val nutrients: Nutrients,
-    val serving: Portion?, val pack: Portion?, val category: String, val image: String?,
+    val serving: Portion?, val pack: Portion?, val category: String,
     val russian: Boolean = false, val brands: List<String> = emptyList(),
 )

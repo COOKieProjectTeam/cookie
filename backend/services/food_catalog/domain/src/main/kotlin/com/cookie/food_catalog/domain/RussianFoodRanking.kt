@@ -9,6 +9,9 @@ private fun words(raw: String) = token.findAll(Normalizer.normalize(raw, Normali
     .map { it.value }.toList()
 
 class SearchQuery(raw: String) {
+    init {
+        if (raw.codePointCount(0, raw.length) !in 1..120) throw CatalogFailure("INVALID_INPUT",400)
+    }
     val tokens = words(raw)
     val text = tokens.joinToString(" ")
     init {
@@ -42,25 +45,28 @@ class SearchQuery(raw: String) {
     }
 
     fun rank(candidates: List<Food>): List<Food> {
-        val targetBrands = candidates.flatMap { it.brands }.map(::words)
-            .filter { it.isNotEmpty() && it.all(tokens::contains) }.flatten().toSet()
-        return candidates.take(100).mapIndexed { index, food -> score(food, index, targetBrands) }
+        return candidates.take(100).mapIndexed { index, food -> score(food, index) }
             .sortedWith(compareByDescending<Score> { it.points }.thenByDescending { it.matched }
                 .thenByDescending { it.exact }.thenBy { it.distance }.thenByDescending { it.food.russian }
-                .thenByDescending { it.complete }.thenBy { it.position }.thenBy { it.food.code })
+                .thenByDescending { it.complete }.thenBy { it.position })
             .map { it.food }.distinctBy { Barcode.key(it.code) }
     }
 
     private data class Score(val food: Food, val points: Int, val matched: Int, val exact: Int,
         val distance: Int, val complete: Int, val position: Int)
 
-    private fun score(food: Food, index: Int, brands: Set<String>): Score {
+    private fun score(food: Food, index: Int): Score {
         val name = words(food.name)
         val brand = (food.brands + listOfNotNull(food.brand)).flatMap(::words)
         val all = (name + brand).distinct()
         val deltas = tokens.map { term -> all.minOfOrNull { distance(term,it) } ?: 99 }
         val matched = deltas.count { it < 99 }
-        val product = tokens.filter { it !in brands && it.first().isLetter() }
+        // Interpret brand tokens only for this candidate. Always keep a product word.
+        val letters = tokens.filter { it.first().isLetter() }
+        val brands = letters.intersect(brand.toSet()).takeIf { matchedBrand ->
+            letters.any { it !in matchedBrand } && !letters.all(name::contains)
+        }.orEmpty()
+        val product = letters.filterNot(brands::contains)
         val inName = product.count { term -> name.any { distance(term,it) < 99 } }
         val numeric = tokens.filter { it.first().isDigit() }
         val quantities = name.filter { it.first().isDigit() }
@@ -72,10 +78,9 @@ class SearchQuery(raw: String) {
         val modifiers = product.drop(1) + numeric
         val confirmed = modifiers.count { m -> name.any { distance(m,it) < 99 } }
         val score = 40 * matched / tokens.size + 25 * inName / product.size.coerceAtLeast(1) +
-            15 * brands.count { it in brand } / brands.size.coerceAtLeast(1) +
+            (if (brands.isNotEmpty() || letters.isNotEmpty() && letters.all(name::contains)) 15 else 0) +
             15 * confirmed / modifiers.size.coerceAtLeast(1) + (if (food.russian) 3 else 0) + complete / 2 -
-            (if (conflicting || accessory || (product.isNotEmpty() && inName == 0) ||
-                (brands.isNotEmpty() && brands.none { it in brand })) 100 else 0)
+            (if (conflicting || accessory || (product.isNotEmpty() && inName == 0)) 100 else 0)
         return Score(food,score,matched,deltas.count { it == 0 },deltas.sum(),complete,index)
     }
 }

@@ -139,7 +139,7 @@ services:
         data: NAT group sliding reservations, leases and cooldown, persistent initialization marker
         ttl: per-operation
       - keyspace: off_barcode
-        data: Open Food Facts barcode response cache
+        data: normalized Open Food Facts product, data attribution and local illustration category, no photo URLs
         ttl: 1h
 
   - id: nutrition

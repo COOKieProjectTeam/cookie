@@ -62,6 +62,117 @@ class NutritionIntegrationTest {
     @Autowired lateinit var consumer: DeletionConsumer
     @LocalServerPort var port: Int=0
     @org.junit.jupiter.api.BeforeEach fun isolateOutbox() { service.jdbc.update("DELETE FROM outbox_events") }
+    @Test fun recentUuidCaseAndLegacyCarbs() {
+        val user = user()
+        val template = meal()
+        (template.at("/dishes/0/items/0/nutritionPer100") as ObjectNode).put("carbsG", 12)
+        val item = template.path("dishes")[0].path("items")[0].toString()
+        val id = "01900000-0000-7000-8000-abcdefabcdef"
+        fun custom(value: String) = item.replace("\"MANUAL\"", "\"CUSTOM\",\"id\":\"$value\"")
+        val body = json(template.toString().replace(item, custom(id) + "," + custom(id.uppercase())))
+        val meal = call(user,"createMeal",body).body!!.path("meal")
+        val mealId = UUID.fromString(meal.path("id").asString())
+        service.jdbc.update("UPDATE meals SET document = document #- '{dishes,0,items,1,canonicalCarbs}' WHERE id=?", mealId)
+        val items = json(http(user,"GET","/v1/diary/recent-foods").body()).path("items")
+        assertThat(items.size()).isOne()
+        assertThat(items[0].path("source").path("id").asString()).isEqualTo(id)
+        assertThat(items[0].path("nutritionPer100").path("carbsG").isNull).isTrue()
+        assertThat(items[0].path("nutrition").path("carbsG").isNull).isTrue()
+
+        val dish = json(http(user, "GET", "/v1/diary/days/2026-10-21").body()).at("/meals/0/dishes/0")
+        assertThat(dish.at("/items/0/nutrition/carbsG").asString().toBigDecimal()).isEqualByComparingTo("18")
+        assertThat(dish.at("/items/1/nutrition/carbsG").isNull).isTrue()
+        assertThat(dish.at("/nutrition/carbsG").isNull).isTrue()
+    }
+
+    @Test fun recentDayAndCreateReplayAgreeOnCarbohydrates() {
+        val u = user()
+        val input = meal()
+        (input.at("/dishes/0/items/0/nutritionPer100") as ObjectNode).put("carbsG", 12)
+        val created = http(u, "POST", "/v1/diary/meals", input)
+        assertThat(created.statusCode()).isEqualTo(201)
+        val id = UUID.fromString(json(created.body()).at("/meal/id").asString())
+        val initialEvents = events(u).size
+        fun verify(legacy: Boolean) {
+            val recent = json(http(u, "GET", "/v1/diary/recent-foods").body()).at("/items/0")
+            val day = json(http(u, "GET", "/v1/diary/days/2026-10-21").body())
+            val repeat = http(u, "POST", "/v1/diary/meals", input)
+            assertThat(repeat.statusCode()).isEqualTo(200)
+            val replay = json(repeat.body())
+            val meals = listOf(day.at("/meals/0"), replay.path("meal"))
+            val items = listOf(recent) + meals.map { it.at("/dishes/0/items/0") }
+            val values = items.map { it.at("/nutritionPer100/carbsG") }
+            val totals = items.map { it.path("nutrition") } + meals.map { it.at("/dishes/0/nutrition") } +
+                meals.map { it.path("nutrition") } + listOf(day.path("total"), replay.path("dayTotals"))
+            if (legacy) {
+                assertThat(values).describedAs("recent, day, replay").allMatch { it.isNull }
+                assertThat(totals.all { it.path("carbsG").isNull }).isTrue()
+            } else {
+                values.forEach { assertThat(it.asString().toBigDecimal()).isEqualByComparingTo("12") }
+                totals.forEach { assertThat(it.path("carbsG").asString().toBigDecimal()).isEqualByComparingTo("18") }
+            }
+            totals.forEach { assertThat(it.path("calories").asString().toBigDecimal()).isEqualByComparingTo("150") }
+            meals.forEach { assertThat(it.path("id").asString()).isEqualTo(id.toString()) }
+            assertThat(events(u).size).isEqualTo(initialEvents)
+        }
+        verify(legacy = false)
+        assertThat(service.jdbc.update(
+            "UPDATE meals SET document = document #- '{dishes,0,items,0,canonicalCarbs}' WHERE id=?", id
+        )).isOne()
+        verify(legacy = true)
+    }
+
+    @Test fun savedDishReadsAlsoRespectTheCarbohydrateMarker() {
+        val u = user()
+        val dish = meal().at("/dishes/0")
+        (dish.at("/items/0/nutritionPer100") as ObjectNode).put("carbsG", 12)
+        val path = "/v1/saved-dishes"
+        val id = UUID.fromString(json(http(u, "POST", path, dish).body()).path("id").asString())
+        assertThat(service.jdbc.update(
+            "UPDATE saved_dishes SET document = document #- '{items,0,canonicalCarbs}' WHERE id=?", id
+        )).isOne()
+        val single = json(http(u, "GET", "$path/$id").body())
+        val listed = json(http(u, "GET", "$path?limit=1").body()).at("/items/0")
+        for (result in listOf(single, listed)) {
+            assertThat(result.at("/items/0/nutritionPer100/carbsG").isNull).isTrue()
+            assertThat(result.at("/items/0/nutrition/carbsG").isNull).isTrue()
+        }
+    }
+
+    @Test fun sameInstantUsesMealIdAndLimitsDistinctProducts() {
+        val u = user()
+        val byId = mutableMapOf<String,String>()
+        for (code in listOf("1","2","3")) {
+            val template = meal()
+            val item = template.path("dishes")[0].path("items")[0].toString()
+            val off = item.replace("\"MANUAL\"", "\"OPEN_FOOD_FACTS\",\"barcode\":\"$code\"")
+            val body = json(template.toString().replace(item, "$off,$off"))
+            val id = call(u,"createMeal",body).body!!.path("meal").path("id").asString()
+            byId[id] = code
+        }
+        val expected = byId.toSortedMap().values.take(2)
+        repeat(2) {
+            val items = call(u,"getRecentFoods",null,"limit" to 2).body!!.path("items")
+            assertThat(items.toList().map { it.path("source").path("barcode").asString() }).isEqualTo(expected)
+        }
+    }
+
+    @Test fun equivalentOffRecent() {
+        for ((first, last) in listOf("034000470693" to "0034000470693","0034000470693" to "034000470693")) {
+            val u = user()
+            val original = meal()
+            val item = original.path("dishes")[0].path("items")[0].toString()
+            fun off(code: String) = item.replace("\"MANUAL\"", "\"OPEN_FOOD_FACTS\",\"barcode\":\"$code\"")
+            val input = json(original.toString().replace(item,
+                off("0034000470694") + "," + off(first) + "," + off(last).replace("150", "100")))
+            assertThat(http(u, "POST", "/v1/diary/meals", input).statusCode()).isEqualTo(201)
+            val items = json(http(u, "GET", "/v1/diary/recent-foods").body()).path("items")
+            assertThat(items.size()).isEqualTo(2)
+            assertThat(items[0].path("previousAmount").path("value").asInt()).isEqualTo(100)
+            assertThat(items[0].path("source").path("barcode").asString()).isEqualTo(last)
+        }
+    }
+
     @Test fun lastOffPortion() {
         val u = user()
         val food = meal().path("dishes")[0].path("items")[0].toString()
@@ -393,7 +504,12 @@ class NutritionIntegrationTest {
         call(lost, "createMeal", meal())
         owner.execute("CREATE ROLE nutrition_progress_capture LOGIN PASSWORD 'capture-test'")
         owner.execute("CREATE ROLE nutrition_progress_replication LOGIN REPLICATION PASSWORD 'replication-test'")
-        owner.execute(Path.of("ops/progress-capture.sql").toFile().readLines().filterNot { it.startsWith("\\") }.joinToString("\n"))
+        val provision = Path.of("ops/progress-capture.sql").toFile().readLines().filterNot { it.startsWith("\\") }.joinToString("\n")
+        // The lost account wrote its marker before capture. Provisioning must not conceal the gap.
+        assertThatThrownBy { owner.execute(provision) }.hasStackTraceContaining("Invalid or lost Nutrition slot")
+        // Deliberately simulate the historical gap as the test owner for the cut/replay checks below.
+        owner.execute("SELECT pg_create_logical_replication_slot('nutrition_progress','pgoutput')")
+        owner.execute(provision)
         val capture = JdbcTemplate(DriverManagerDataSource(postgres.jdbcUrl, "nutrition_progress_capture", "capture-test"))
         val u = user()
         val empty = user()

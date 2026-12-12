@@ -35,13 +35,25 @@ private fun String.transport(positive: Boolean = false): Double {
     return number
 }
 
-fun CatalogProduct.toFoodEntry(quantity: String = displayQuantity.value, measure: CatalogMeasure? = null): FoodEntryInput {
+enum class FoodIllustration { YOGURT, MILK, DAIRY, FRUIT, DRINK, GENERIC }
+
+fun foodIllustration(category: String?) =
+    FoodIllustration.entries.firstOrNull { it.name == category } ?: FoodIllustration.GENERIC
+
+private fun barcodeKey(raw: String): String {
+    require(raw.matches(Regex("[0-9]{1,32}")))
+    val digits = raw.trimStart('0')
+    return digits.padStart(if (digits.length <= 8) 8 else 13, '0')
+}
+
+fun CatalogProduct.toFoodEntry(quantity: String? = null, measure: CatalogMeasure? = null): FoodEntryInput {
+    val selected = quantity ?: if (measure == null) displayQuantity.value else "1"
     require(name.isNotBlank() && name.length <= 200 && brand?.let { it.isBlank() || it.length > 200 } != true)
     require(source.barcode.matches(Regex("[0-9]{1,32}")))
     val serving = measure?.let {
         require(it in measures && it.name.isNotBlank() && it.name.length <= 200)
         val mass = it.baseAmount.transport(true)
-        require(quantity.micros() <= 1_000_000_000_000_000_000L / it.baseAmount.micros())
+        require(selected.micros() <= 1_000_000_000_000_000_000L / it.baseAmount.micros())
         Serving(it.name, mass)
     }
     val unit = if (serving == null) Amount.Unit.valueOf(baseUnit.value) else Amount.Unit.PIECE
@@ -51,8 +63,10 @@ fun CatalogProduct.toFoodEntry(quantity: String = displayQuantity.value, measure
     if (total != null) require((n.fiberG?.micros() ?: 0) <= total.micros())
     return FoodEntryInput(
         source = FoodRef(FoodRef.Type.OPEN_FOOD_FACTS, barcode = source.barcode),
-        name = name, brand = brand, baseUnit = FoodEntryInput.BaseUnit.valueOf(baseUnit.value),
-        amount = Amount(quantity.transport(true), unit), serving = serving,
+        name = name, brand = brand, category = category.takeIf {
+            it.matches(Regex("[A-Z][A-Z0-9_]{0,47}"))
+        } ?: "GENERIC", baseUnit = FoodEntryInput.BaseUnit.valueOf(baseUnit.value),
+        amount = Amount(selected.transport(true), unit), serving = serving,
         nutritionPer100 = NutritionInput(n.calories.transport(), n.proteinG?.transport(), n.fatG?.transport(),
             total?.transport(), n.carbsG?.transport(), n.fiberG?.transport()),
     )
@@ -60,7 +74,7 @@ fun CatalogProduct.toFoodEntry(quantity: String = displayQuantity.value, measure
 
 /** A missing or ambiguous measure resets to the new product's 100 g/ml presentation. */
 fun CatalogProduct.reselect(previous: RecentFoodsResponseItemsInner): FoodEntryInput {
-    require(previous.source.type == FoodRef.Type.OPEN_FOOD_FACTS && source.barcode == previous.source.barcode)
+    require(previous.source.type == FoodRef.Type.OPEN_FOOD_FACTS && barcodeKey(source.barcode) == barcodeKey(requireNotNull(previous.source.barcode)))
     if (previous.baseUnit.value != baseUnit.value) return toFoodEntry("100")
     val quantity = previous.previousAmount.value.toString()
     if (previous.previousAmount.unit.value == baseUnit.value) return toFoodEntry(quantity)
@@ -70,18 +84,7 @@ fun CatalogProduct.reselect(previous: RecentFoodsResponseItemsInner): FoodEntryI
     return toFoodEntry(quantity, measure)
 }
 
-class CatalogRequestFailure(val status: Int, val retryAfter: String?, val error: CatalogError?) :
-    Exception(error?.code ?: "Catalog HTTP $status")
-
 suspend fun FoodApi.refreshSelection(previous: RecentFoodsResponseItemsInner): FoodEntryInput {
     require(previous.source.type == FoodRef.Type.OPEN_FOOD_FACTS)
-    val response = getFoodByBarcode(requireNotNull(previous.source.barcode))
-    if (!response.success) {
-        val error = try {
-            response.typedBody<CatalogError>(io.ktor.util.reflect.typeInfo<CatalogError>())
-        } catch (e: kotlin.coroutines.cancellation.CancellationException) { throw e }
-        catch (_: Exception) { null }
-        throw CatalogRequestFailure(response.status, response.response.headers["Retry-After"], error)
-    }
-    return response.body().reselect(previous)
+    return card(requireNotNull(previous.source.barcode)).reselect(previous)
 }

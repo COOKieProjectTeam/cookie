@@ -14,7 +14,7 @@ import java.net.http.HttpRequest
 class OffSearchClient(private val http: OffHttp, private val mapper: ObjectMapper,
     private val metrics: MeterRegistry) : SearchSource {
     override fun fetch(query: SearchQuery): Results {
-        val fields = (FIELDS + ",nutrition_data_per,nutriments").split(",")
+        val fields = "$COMMON_FIELDS,categories,countries,nutrition_data_per,nutriments".split(",")
         val data = mapper.writeValueAsBytes(mapOf("q" to query.expression(), "fields" to fields,
             "langs" to listOf("ru"), "page_size" to 100))
         val root = http.send(HttpRequest.newBuilder(URI.create("https://search.openfoodfacts.org/search"))

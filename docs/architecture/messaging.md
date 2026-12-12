@@ -20,10 +20,10 @@ Every event contains at least:
 ```yaml
 event_id: uuid
 event_type: nutrition.day.changed
-event_version: 1
+event_version: 3
 occurred_at: RFC-3339 UTC timestamp
 producer: nutrition
-aggregate_type: day
+aggregate_type: nutrition_day
 aggregate_id: string
 aggregate_version: integer-or-null
 correlation_id: uuid-or-null
@@ -118,7 +118,7 @@ deliver that event more than once. Consumer inboxes deduplicate by event ID.
 
 User, Food Catalog, Nutrition, Recipe, Shopping, Health, Progress, Notification,
 Media and Meal Planner are target consumers because they own user-linked data.
-Notification, Nutrition, User, Health and Progress implement local deletion.
+Notification, Nutrition, User, Health, Progress and Food Catalog implement local deletion.
 Media blocks new access and schedules object erasure.
 Identity remains producer-only. [ADR 0020](../adr/0020-deletion-reconciliation.md)
 defines bounded republication from pending requests after lost broker history.

@@ -41,6 +41,8 @@ paths:
           $ref: '#/components/responses/Catalog422'
         '429':
           $ref: '#/components/responses/Catalog429'
+        '500':
+          $ref: '#/components/responses/Catalog500'
         '503':
           $ref: '#/components/responses/Catalog503'
   /foods/search:
@@ -82,6 +84,8 @@ paths:
           $ref: '#/components/responses/Catalog410'
         '429':
           $ref: '#/components/responses/Catalog429'
+        '500':
+          $ref: '#/components/responses/Catalog500'
         '503':
           $ref: '#/components/responses/Catalog503'
 components:
@@ -101,6 +105,10 @@ components:
             $ref: '#/components/schemas/CatalogError'
     Catalog401:
       description: INVALID_ACCESS_TOKEN
+      headers:
+        WWW-Authenticate:
+          required: true
+          schema: {type: string, example: Bearer}
       content:
         application/json:
           schema:
@@ -133,8 +141,20 @@ components:
         Retry-After:
           schema:
             type: integer
+            format: int64
+            minimum: 1
+    Catalog500:
+      description: INTERNAL_ERROR
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/CatalogError'
     Catalog503:
       description: SOURCE_UNAVAILABLE or AUTHENTICATION_UNAVAILABLE
+      headers:
+        Retry-After:
+          description: Minimum delay in seconds when provided by the source.
+          schema: {type: integer, format: int64, minimum: 1}
       content:
         application/json:
           schema:
@@ -156,7 +176,7 @@ components:
       - displayQuantity
       - displayNutrition
       - measures
-      - fallbackCategory
+      - category
       - attribution
       properties:
         source:
@@ -184,10 +204,11 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/CatalogMeasure'
-        image:
-          $ref: '#/components/schemas/CatalogImage'
-        fallbackCategory:
+        category:
           type: string
+          pattern: '^[A-Z][A-Z0-9_]*$'
+          maxLength: 48
+          description: Local illustration key. YOGURT, MILK, DAIRY, FRUIT, DRINK or GENERIC. Treat unknown values as GENERIC.
         attribution:
           $ref: '#/components/schemas/CatalogAttribution'
     CatalogSource:
@@ -288,23 +309,6 @@ components:
           enum:
           - G
           - ML
-    CatalogImage:
-      type: object
-      required:
-      - url
-      - license
-      - licenseUrl
-      properties:
-        url:
-          type: string
-          format: uri
-        license:
-          type: string
-        licenseUrl:
-          type: string
-          format: uri
-        author:
-          type: string
     CatalogAttribution:
       type: object
       required:
@@ -332,11 +336,15 @@ components:
           format: uri
     CatalogError:
       type: object
-      required:
-      - code
+      required: [code, requestId]
       properties:
         code:
           type: string
+          description: Stable machine code. Clients choose local text by status and code.
+        requestId:
+          type: string
+          format: uuid
+          description: Same identifier as X-Request-Id.
     CatalogSearchPage:
       type: object
       required:

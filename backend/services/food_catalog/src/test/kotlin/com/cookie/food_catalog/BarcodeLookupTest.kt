@@ -45,4 +45,71 @@ class BarcodeLookupTest {
         assertThat(lookup.card("034000470693")).isEqualTo(lookup.card("0034000470693"))
         assertThat(calls).isOne()
     }
+
+    @Test fun servingBasisComesFromTheSelectedInputSet() {
+        val data = """{"status":"success","result":{"id":"product_found"},"errors":[],"product":{
+            "code":"1","product_name":"Йогурт","nutrition":{"aggregated_set":{"preparation":"prepared"},
+            "input_sets":[{"preparation":"as_sold","per":"serving","per_quantity":50,"per_unit":"g",
+            "nutrients":{"energy-kcal":{"value":100}}}]}}}"""
+        fun read(value: String) = product(mapper.readTree(value),"1")
+        assertThat(read(data).nutrients.kcal).isEqualByComparingTo("200")
+        assertThat(read(data).serving?.amount).isEqualByComparingTo("50")
+        for (invalid in listOf(data.replace("50","0"),data.replace("50","-1"),
+            data.replace("\"nutrition\"", "\"serving_size\":\"50 ml\",\"nutrition\""),
+            data.replace("\"nutrition\"", "\"serving_size\":\"40 g\",\"nutrition\""))) {
+            assertThatThrownBy { read(invalid) }.hasMessage("FOOD_NOT_USABLE")
+        }
+    }
+
+
+    @Test fun conflictingProductServingCannotHideBehindTheInputSet() {
+        for (size in listOf("50 ml", "40 g")) {
+            val card = """{"status":"success","result":{"id":"product_found"},"errors":[],"product":{
+                "code":"1","product_name":"Йогурт","serving_quantity":50,"serving_quantity_unit":"g",
+                "serving_size":"$size","nutrition":{"input_sets":[{"preparation":"as_sold","per":"serving",
+                "per_quantity":50,"per_unit":"g","nutrients":{"energy-kcal":{"value":100}}}]}}}"""
+            assertThatThrownBy { product(mapper.readTree(card),"1") }.hasMessage("FOOD_NOT_USABLE")
+        }
+    }
+
+
+    @Test fun unspecifiedInputDoesNotMaskAnotherSetOrBreakTheEnvelopeCheck() {
+        val empty = """{"source":"packaging","preparation":"as_sold","per":"100g","per_quantity":100,
+            "per_unit":"g","unspecified_nutrients":["fiber"]}"""
+        val valid = """{"preparation":"as_sold","per":"100g","nutrients":{"energy-kcal":{"value":64}}}"""
+        fun read(sets: String) = product(mapper.readTree("""{"status":"success","result":{"id":"product_found"},
+            "errors":[],"product":{"code":"1","product_name":"Йогурт","nutrition":{
+            "aggregated_set":{"preparation":"prepared"},"input_sets":[$sets]}}}"""), "1")
+        for (sets in listOf("$empty,$valid", "$valid,$empty")) {
+            assertThat(read(sets).nutrients.kcal).isEqualByComparingTo("64")
+        }
+        assertThatThrownBy { read(empty) }.hasMessage("FOOD_NOT_USABLE")
+        for (broken in listOf(empty.replace("unspecified_nutrients", "nutrients"),
+            empty.replace("unspecified_nutrients", "unknown"), empty.replace("""["fiber"]""", "true"))) {
+            assertThatThrownBy { read(broken) }.hasMessage("SOURCE_UNAVAILABLE")
+        }
+    }
+
+    @Test fun computedEnergyCannotOverrideOrReplaceDeclaredEnergy() {
+        fun read(energy: String) = product(mapper.readTree("""{"status":"success","result":{"id":"product_found"},
+            "errors":[],"product":{"code":"1","product_name":"Йогурт","nutrition":{"input_sets":[{
+            "preparation":"as_sold","per":"serving","per_quantity":50,"per_unit":"g","nutrients":{
+            "proteins":{"value":5},"fat":{"value":4},"carbohydrates":{"value":11},$energy}}]}}}"""), "1").nutrients
+        val kcal = """"energy-kcal":{"value":100,"unit":"kcal"}"""
+        val kj = """"energy-kj":{"value":418.4,"unit":"kJ"}"""
+        val computedKj = """"energy-kj":{"value_computed":420,"unit":"kJ"}"""
+        val computedKcal = """"energy-kcal":{"value_computed":99,"unit":"kcal"}"""
+        for (pair in listOf("$kcal,$computedKj", "$kj,$computedKcal")) {
+            val n = read(pair)
+            assertThat(n.kcal).isEqualByComparingTo("200")
+            assertThat(n.protein).isEqualByComparingTo("10")
+            assertThat(n.fat).isEqualByComparingTo("8")
+            assertThat(n.carbs).isEqualByComparingTo("22")
+        }
+        assertThatThrownBy { read("$computedKj,$computedKcal") }.hasMessage("FOOD_NOT_USABLE")
+        assertThatThrownBy { read(kcal + "," + computedKj.replace("420","-1")) }.hasMessage("FOOD_NOT_USABLE")
+        val wrongUnit = """"energy-kcal":{"value_computed":99,"unit":"g"}"""
+        assertThatThrownBy { read("$kj,$wrongUnit") }.hasMessage("FOOD_NOT_USABLE")
+    }
+
 }

@@ -9,7 +9,7 @@ import java.time.Instant
 
 class RussianFoodRankingTest {
     private fun item(id: String, name: String, brand: String = "Пример") = Food(id,name,brand,Base.G,
-        Nutrients(10.toBigDecimal(),null,null,null,null,null),null,null,"GENERIC",null,true,listOf(brand))
+        Nutrients(10.toBigDecimal(),null,null,null,null,null),null,null,"GENERIC",true,listOf(brand))
 
     @Test fun wordsBrandTypoAndPercentage() {
         val query = SearchQuery("Пример 2,50 % йогрут зелёный")
@@ -46,4 +46,35 @@ class RussianFoodRankingTest {
         assertThatThrownBy { read("{}",1) }.hasMessage("SOURCE_UNAVAILABLE")
         assertThat(retrySeconds("Sun, 06 Nov 1994 08:49:37 GMT", Instant.parse("1994-11-06T08:48:37Z"))).isEqualTo(60)
     }
+
+    @Test fun brandCannotConsumeTheProductName() {
+        val milk = item("1", "Молоко")
+        val cookies = item("2", "Печенье", "Молоко")
+        assertThat(SearchQuery("молоко").rank(listOf(cookies, milk))).containsExactly(milk, cookies)
+    }
+
+    @Test fun rawLengthPrecedesTokenization() {
+        val max = "молоко" + "!".repeat(114)
+        assertThat(SearchQuery(max).text).isEqualTo("молоко")
+        assertThatThrownBy { SearchQuery("$max!") }.hasMessage("INVALID_INPUT")
+    }
+
+    @Test fun searchIndexAndProductTagsAgreeRegardlessOfOrder() {
+        val mapper = JsonMapper.builder().build()
+        val search = """{"count":1,"timed_out":false,"hits":[{"code":"1","product_name":"Йогурт",
+            "categories":["en:dairies","en:yogurts"],"countries":["en:russia"],"brands":["xx:Пример"],
+            "nutrition_data_per":"100g","nutriments":{"energy-kcal_100g":64}}]}"""
+        val card = """{"status":"success","result":{"id":"product_found"},"errors":[],"product":{
+            "code":"1","product_name":"Йогурт","categories_tags":["en:yogurts","en:dairies"],
+            "countries_tags":[{"id":"en:russia"}],"brands":"Пример",
+            "nutrition":{"aggregated_set":{"preparation":"as_sold","per":"100g",
+            "nutrients":{"energy-kcal":{"value":64}}}}}}"""
+        val hit = parseSearch(mapper.readTree(search),SearchQuery("йогурт")).foods.single()
+        assertThat(hit.brand).isEqualTo("Пример")
+        assertThat(hit.russian).isTrue()
+        assertThat(hit.category).isEqualTo("YOGURT")
+        assertThat(product(mapper.readTree(card),"1")).isEqualTo(hit)
+        assertThat(product(mapper.readTree(card.replace("yogurts","milks")),"1").category).isEqualTo("MILK")
+    }
+
 }

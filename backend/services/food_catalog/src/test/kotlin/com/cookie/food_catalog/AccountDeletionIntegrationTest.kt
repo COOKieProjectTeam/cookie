@@ -1,6 +1,8 @@
 package com.cookie.food_catalog
 
 import com.cookie.food_catalog.infrastructure.messaging.AccountDeletionConsumer
+import com.cookie.food_catalog.application.Lookup
+import com.cookie.food_catalog.infrastructure.off.product
 import com.cookie.food_catalog.infrastructure.off.OffRequestBudget
 import com.cookie.food_catalog.infrastructure.redis.OffCache
 import com.cookie.food_catalog.domain.*
@@ -63,6 +65,9 @@ class AccountDeletionIntegrationTest {
     @Autowired lateinit var budget: OffRequestBudget
     @Autowired lateinit var deletion: AccountDeletionConsumer
     @LocalServerPort var port: Int = 0
+    @org.junit.jupiter.api.BeforeEach fun provisionBudget() {
+        redis.opsForValue().set("off:{test}:initialized","v1")
+    }
     private fun user()=UUID.fromString("01900000-0000-7000-8000-${UUID.randomUUID().toString().takeLast(12)}")
     private fun get(path: String, bearer: String) = HttpClient.newHttpClient().send(
         HttpRequest.newBuilder(URI("http://127.0.0.1:$port$path")).header("Authorization","Bearer $bearer")
@@ -71,12 +76,32 @@ class AccountDeletionIntegrationTest {
         repeat(100) { if (condition()) return; Thread.sleep(100) }
         error("condition timed out")
     }
+    @Autowired lateinit var meters: io.micrometer.core.instrument.MeterRegistry
+
+    @Test
+    @org.junit.jupiter.api.extension.ExtendWith(org.springframework.boot.test.system.OutputCaptureExtension::class)
+    fun noSensitiveLabelsOrLogs(output: org.springframework.boot.test.system.CapturedOutput) {
+        val marker = "PrivacyCheckMarker"
+        val barcode = "0033123755948"
+        val subject = user()
+        val bearer = token(subject)
+        await { get("/readyz","invalid").statusCode() == 200 }
+        val invalid = get("/v1/foods/search?q=$marker&cursor=invalid",bearer)
+        assertThat(invalid.statusCode()).isEqualTo(400)
+        assertThat(invalid.headers().firstValue("Cache-Control").orElse("")).contains("no-store")
+        val denied = get("/v1/foods/barcodes/$barcode","invalid")
+        assertThat(denied.statusCode()).isEqualTo(401)
+        val telemetry = meters.meters.joinToString { it.id.toString() } + output.all
+        assertThat(telemetry + invalid.body() + denied.body())
+            .doesNotContain(marker,barcode,subject.toString(),bearer)
+    }
+
     @Test fun deletionIsLocalAndCannotBeReverted() {
         val a = user()
         val path = "/v1/foods/barcodes/1"
-        val key = "off:v1:card:00000001"
+        val key = "off:v2:card:00000001"
         cache.save(key, Food("1","Молоко",null,Base.ML,Nutrients(50.toBigDecimal(),null,null,null,null,null),
-            null,null,"DAIRY",null))
+            null,null,"DAIRY"))
         assertThat(redis.getExpire(key)).isBetween(3500L,3600L)
         await { get("/readyz","invalid").statusCode() == 200 }
         assertThat(get(path,"invalid").statusCode()).isEqualTo(401)
@@ -107,7 +132,7 @@ class AccountDeletionIntegrationTest {
             count++
             com.cookie.food_catalog.application.Results((1..43).map {
                 Food(it.toString(),"Test $it",null,Base.G,Nutrients(1.toBigDecimal(),null,null,null,null,null),
-                    null,null,"GENERIC",null)
+                    null,null,"GENERIC")
             },false)
         },snapshots,budget)
         val q = "Секретный маркер"
@@ -120,7 +145,7 @@ class AccountDeletionIntegrationTest {
         assertThat(third.next).isNull()
         assertThatThrownBy { search.page(q,cursor+"A") }.hasMessage("INVALID_CURSOR")
         assertThatThrownBy { search.page("другой",cursor) }.hasMessage("INVALID_CURSOR")
-        val keys = redis.keys("off:v1:search:*")
+        val keys = redis.keys("off:v2:search:*")
         assertThat(keys).hasSize(2)
         keys.forEach {
             assertThat(redis.getExpire(it)).isBetween(580L,600L)
@@ -137,11 +162,69 @@ class AccountDeletionIntegrationTest {
             assertThatThrownBy { jdbc.execute(sql) }.isInstanceOf(org.springframework.dao.DataAccessException::class.java)
     }
 
+    @Test fun anUnspecifiedProductDoesNotPauseOtherBarcodes() {
+        val calls = mutableListOf<String>()
+        val lookup = Lookup({ code ->
+            calls.add(code)
+            val fields = if (code == "751") """"unspecified_nutrients":["fiber"]"""
+                else """"nutrients":{"energy-kcal":{"value":64}}"""
+            product(mapper.readTree("""{"status":"success","result":{"id":"product_found"},"errors":[],
+                "product":{"code":"$code","product_name":"Йогурт","nutrition":{"input_sets":[
+                {"preparation":"as_sold","per":"100g",$fields}]}}}"""), code)
+        }, cache, budget)
+        val rejected = catchThrowable { lookup.card("751") }
+        val next = runCatching { lookup.card("752") }
+        assertThat(calls).describedAs("rejected=%s, next=%s", rejected, next.exceptionOrNull())
+            .containsExactly("751", "752")
+        assertThat(rejected).isInstanceOfSatisfying(CatalogFailure::class.java) {
+            assertThat(it.status).isEqualTo(422)
+            assertThat(it.code).isEqualTo("FOOD_NOT_USABLE")
+        }
+        assertThat(next.getOrThrow().code).isEqualTo("752")
+        assertThat(lookup.card("752").code).isEqualTo("752")
+        assertThat(calls).containsExactly("751", "752")
+    }
+
+    @Test fun upstreamFailureChargesEveryAttemptAndPausesPeers() {
+        val key = "off:{test}:initialized"
+        redis.opsForValue().set(key, "v1")
+        var requests = 0
+        val error = catchThrowable {
+            budget.load<Int>("product", "retry", { null }) {
+                requests++
+                if (requests == 1) unavailable()
+                requests
+            }
+        }
+        // A high jitter may leave no deadline for a second request.
+        if (error != null) assertThat(error).hasMessage("SOURCE_UNAVAILABLE")
+        val calls = mapper.readTree(redis.opsForValue().get(key)!!).path("product").path("calls").toList()
+        assertThat(requests).isBetween(1,2)
+        assertThat(calls.map { it.path("owner").asString() }.distinct()).hasSize(requests)
+        assertThatThrownBy {
+            budget.load<Int>("search","timeout",{ null }) { throw CatalogFailure("SOURCE_UNAVAILABLE",503,30) }
+        }.hasMessage("SOURCE_UNAVAILABLE")
+        assertThatThrownBy {
+            budget.load<Int>("search","different",{ null }) { error("must stay closed") }
+        }.hasMessage("SOURCE_UNAVAILABLE")
+    }
+
+    @Test fun anUncommittedRetryAfterCannotDisappearWithTheWindow() {
+        val key = "off:{test}:initialized"
+        // Process died after the upstream response, before completing this reservation.
+        redis.opsForValue().set(key, """{"version":1,"search":{"calls":[
+          {"time":1,"owner":"lost","flight":"prior","lease":9001}],"pause":0,"failures":0}}""")
+        var requests = 0
+        assertThatThrownBy { budget.load<Int>("search","new-key",{ null }) { ++requests } }
+            .hasMessage("SOURCE_UNAVAILABLE")
+        assertThat(requests).isZero()
+    }
+
     @Test fun budgetFailsClosedAndChargesBeforeSending() {
         val key = "off:{test}:initialized"
         redis.delete(key)
         var calls = 0
-        fun fetch() = budget.load("product", "example", { null as Int? }) { ++calls }
+        fun fetch() = budget.load<Int>("product", "example", { null }) { ++calls }
         assertThatThrownBy { fetch() }.hasMessage("SOURCE_UNAVAILABLE")
         redis.opsForValue().set(key, "v1")
         repeat(12) { fetch() }
@@ -150,6 +233,80 @@ class AccountDeletionIntegrationTest {
         assertThatThrownBy { fetch() }.hasMessage("RATE_LIMITED")
         assertThat(calls).isEqualTo(12)
     }
+    @Test fun redisRetryAfterIncludesTheMinuteWindow() {
+        val key = "off:{test}:initialized"
+        for (used in listOf(0,5)) {
+            redis.opsForValue().set(key,"v1")
+            repeat(used) { budget.load<Int>("search","success$it",{ null }) { it } }
+            var calls = 0
+            repeat(2) {
+                val failure = catchThrowable {
+                    budget.load<Int>("search","limited$it",{ null }) {
+                        calls++
+                        throw CatalogFailure("RATE_LIMITED",429,1)
+                    }
+                } as CatalogFailure
+                if (used == 0) assertThat(failure.retry).isBetween(2L,4L)
+                else assertThat(failure.retry).isBetween(59L,60L)
+            }
+            assertThat(calls).isOne()
+        }
+    }
+
+    @Test fun readinessTracksRedisAndLivenessStaysIndependent() {
+        val key = "off:{test}:initialized"
+        redis.opsForValue().set(key,"v1")
+        fun status(path: String) = get(path,"invalid").statusCode()
+        await { status("/readyz") == 200 }
+        val docker = redisServer.dockerClient
+        docker.pauseContainerCmd(redisServer.containerId).exec()
+        try {
+            await { status("/readyz") == 503 }
+            assertThat(status("/healthz")).isEqualTo(200)
+        } finally { docker.unpauseContainerCmd(redisServer.containerId).exec() }
+        await { status("/readyz") == 200 }
+        assertThat(redis.opsForValue().get(key)).isEqualTo("v1")
+        redis.delete(key)
+        try { await { status("/readyz") == 503 } }
+        finally { redis.opsForValue().set(key,"v1") }
+    }
+
+    @Test fun mvcAndFilterShareAnErrorEnvelope() {
+        fun post(size: Int) = HttpClient.newHttpClient().send(
+            HttpRequest.newBuilder(URI("http://127.0.0.1:$port/v1/foods/search"))
+                .POST(HttpRequest.BodyPublishers.ofByteArray(ByteArray(size))).build(),HttpResponse.BodyHandlers.ofString())
+        fun verify(response: HttpResponse<String>, status: Int, code: String) {
+            assertThat(response.statusCode()).isEqualTo(status)
+            val body = mapper.readTree(response.body())
+            assertThat(body.path("code").asString()).isEqualTo(code)
+            assertThat(body.has("message")).isFalse()
+            assertThat(UUID.fromString(body.path("requestId").asString()).toString())
+                .isEqualTo(response.headers().firstValue("X-Request-Id").orElseThrow())
+            assertThat(response.headers().firstValue("Cache-Control").orElseThrow()).contains("no-store")
+        }
+        await { get("/readyz","invalid").statusCode() == 200 }
+        val unauthorized = get("/v1/foods/barcodes/1","bad")
+        assertThat(unauthorized.headers().firstValue("WWW-Authenticate").orElse("")).isEqualTo("Bearer")
+        verify(unauthorized,401,"INVALID_ACCESS_TOKEN")
+        val method = post(0)
+        verify(method,405,"HTTP_ERROR")
+        assertThat(method.headers().firstValue("Allow").orElse("")).contains("GET")
+        verify(post(262145),413,"PAYLOAD_TOO_LARGE")
+        verify(get("/v1/foods/search?q=milk" + "!".repeat(117),token(user())),400,"INVALID_INPUT")
+    }
+
+    @Test fun redisWindowCoversSubmissionAfterReservation() {
+        val key = "off:{test}:initialized"
+        redis.opsForValue().set(key,"v1")
+        fun recorded() = mapper.readTree(redis.opsForValue().get(key)!!).path("search").path("calls")[0].path("time").longValue()
+        val reserved = budget.load<Long>("search","delayed",{ null }) {
+            val timestamp = recorded()
+            Thread.sleep(120)
+            timestamp
+        }
+        assertThat(recorded()).isGreaterThanOrEqualTo(reserved + 50L)
+    }
+
     private fun token(u: UUID): String = SignedJWT(JWSHeader.Builder(JWSAlgorithm.ES256).keyID(key.keyID).type(JOSEObjectType("at+jwt")).build(),JWTClaimsSet.Builder().issuer("https://api.cookie.app").audience("cookie-api").subject(u.toString()).jwtID(user().toString()).claim("sid",user().toString()).issueTime(Date.from(Instant.now().minusSeconds(1))).expirationTime(Date.from(Instant.now().plusSeconds(600))).build()).apply { sign(ECDSASigner(key)) }.serialize()
     companion object {
         val key=ECKeyGenerator(Curve.P_256).keyID("test").keyUse(KeyUse.SIGNATURE).algorithm(JWSAlgorithm.ES256).generate()

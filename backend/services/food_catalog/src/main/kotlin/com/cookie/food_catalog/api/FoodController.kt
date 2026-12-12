@@ -18,13 +18,14 @@ import java.util.concurrent.TimeUnit
 
 @RestController
 class FoodController(
-    searchSource: SearchSource, store: SnapshotStore,
+    searchSource: SearchSource, store: SnapshotStore, private val metrics: io.micrometer.core.instrument.MeterRegistry,
     private val request: HttpServletRequest, private val access: Access, private val tokens: IdentityTokens,
     private val consumer: AccountDeletionConsumer, source: ProductSource, cache: CardCache, budget: Budget,
 ) : FoodApi {
     private val search = Search(searchSource,store,budget)
     override fun searchFoods(q: String, cursor: String?) = guarded {
         val page = search.page(q,cursor)
+        if (page.partial) metrics.counter("cookie.catalog.search.partial").increment()
         CatalogSearchPage(page.items.map { it.publicProduct() },page.partial,page.next)
     }
     private val lookup = Lookup(source, cache, budget)
@@ -48,19 +49,29 @@ class FoodController(
     }
 }
 
+internal fun catalogError(request: HttpServletRequest, code: String) = CatalogError(code,
+    java.util.UUID.fromString(request.getAttribute(com.cookie.platform.web.RequestIdFilter.REQUEST_ID_ATTRIBUTE) as String))
+
 @RestControllerAdvice
 class Failures {
     @ExceptionHandler(Exception::class)
-    fun error(e: Exception): ResponseEntity<CatalogError> {
+    fun error(e: Exception, request: HttpServletRequest): ResponseEntity<CatalogError> {
         val failure = when (e) {
             is CatalogFailure -> e
             is HandlerMethodValidationException, is MissingServletRequestParameterException,
             is jakarta.validation.ConstraintViolationException -> CatalogFailure("INVALID_INPUT", 400)
-            else -> CatalogFailure("SOURCE_UNAVAILABLE", 503)
+            is org.springframework.dao.DataAccessException, is org.springframework.transaction.TransactionException,
+            is java.util.concurrent.TimeoutException, is InterruptedException -> CatalogFailure("SOURCE_UNAVAILABLE", 503)
+            is org.springframework.web.ErrorResponse -> if (e.statusCode.is4xxClientError)
+                CatalogFailure("HTTP_ERROR", e.statusCode.value()) else CatalogFailure("INTERNAL_ERROR", 500)
+            else -> CatalogFailure("INTERNAL_ERROR", 500)
         }
-        val response = ResponseEntity.status(failure.status).cacheControl(CacheControl.noStore())
+        val response = ResponseEntity.status(failure.status)
+        if (e is org.springframework.web.ErrorResponse && e.statusCode.is4xxClientError) response.headers(e.headers)
+        response.cacheControl(CacheControl.noStore()).contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+        if (failure.status == 401) response.header("WWW-Authenticate", "Bearer")
         failure.retry?.let { response.header("Retry-After", it.toString()) }
-        return response.body(CatalogError(failure.code))
+        return response.body(catalogError(request, failure.code))
     }
 }
 
@@ -79,5 +90,5 @@ internal fun Food.publicProduct(): CatalogProduct {
         measures, category, CatalogAttribution("Open Food Facts", java.net.URI.create("https://world.openfoodfacts.org/product/$code"),
             "ODbL-1.0", java.net.URI.create("https://opendatacommons.org/licenses/odbl/1-0/"),
             "DbCL-1.0", java.net.URI.create("https://opendatacommons.org/licenses/dbcl/1-0/")),
-        brand, image?.let { CatalogImage(java.net.URI.create(it), "CC BY-SA 3.0", java.net.URI.create("https://creativecommons.org/licenses/by-sa/3.0/")) })
+        brand)
 }
