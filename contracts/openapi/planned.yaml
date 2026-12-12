@@ -20,8 +20,6 @@ tags:
     description: Food catalog and product lookup.
   - name: diary
     description: Meals, food entries, saved dishes, and water.
-  - name: recipes
-    description: Recipe discovery, editorial variants, and cooking.
   - name: shopping
     description: Shopping cart and ingredient list.
   - name: health
@@ -806,130 +804,6 @@ paths:
           $ref: "#/components/responses/NotFound"
 
   # ---------------------------------------------------------------- recipes
-  /recipes/{recipeId}/cooking-sessions:
-    parameters:
-      - name: recipeId
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-    post:
-      tags: [recipes]
-      operationId: startCookingSession
-      summary: Начать готовку по рецепту
-      description: selection.recipeId должен совпадать с recipeId в пути. plannedCookId указывает на готовку своего аккаунта с тем же составом.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [selection, servings]
-              properties:
-                selection: {$ref: './public/recipe.yaml#/components/schemas/RecipeSelection'}
-                servings: {$ref: '#/components/schemas/CartServings'}
-                plannedCookId: {type: string, format: uuid}
-      responses:
-        "201":
-          description: Сессия готовки создана
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/CookingSession"
-        "400":
-          $ref: "#/components/responses/BadRequest"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "404":
-          $ref: "#/components/responses/NotFound"
-
-  /cooking-sessions/{sessionId}/complete:
-    parameters:
-      - name: sessionId
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-    post:
-      tags: [recipes]
-      operationId: completeCookingSession
-      summary: Завершить сессию готовки
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [actualYield]
-              properties:
-                actualYield: {$ref: '#/components/schemas/OutputAmount'}
-      responses:
-        "200":
-          description: Сессия завершена
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/CookingSession"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "404":
-          $ref: "#/components/responses/NotFound"
-
-  /cooking-sessions/{sessionId}/cancel:
-    parameters:
-      - name: sessionId
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-    post:
-      tags: [recipes]
-      operationId: cancelCookingSession
-      summary: Отменить незавершённую сессию готовки
-      responses:
-        "200":
-          description: Сессия отменена
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/CookingSession"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "409":
-          $ref: "#/components/responses/Conflict"
-
-  /cooking-history:
-    get:
-      tags: [recipes]
-      operationId: getCookingHistory
-      summary: История сессий готовки
-      parameters:
-        - $ref: "#/components/parameters/Cursor"
-        - $ref: "#/components/parameters/Limit"
-      responses:
-        "200":
-          description: Страница истории
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  items:
-                    type: array
-                    items:
-                      $ref: "#/components/schemas/CookingSession"
-                  nextCursor:
-                    type: string
-                    nullable: true
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-
-  # ---------------------------------------------------------------- shopping
   /cart:
     get:
       tags: [shopping]
@@ -2369,21 +2243,6 @@ components:
         value: {type: number, minimum: 0, exclusiveMinimum: true}
         unit: {type: string, enum: [SERVING, PIECE]}
 
-    CookingSession:
-      type: object
-      required: [id, status, selection, servings, startedAt]
-      description: actualYield and completedAt are required for a completed cook.
-      properties:
-        id: {type: string, format: uuid}
-        status: {type: string, enum: [IN_PROGRESS, COMPLETED, CANCELLED]}
-        selection: {$ref: './public/recipe.yaml#/components/schemas/RecipeSelection'}
-        servings: {$ref: '#/components/schemas/CartServings'}
-        plannedCookId: {type: string, format: uuid}
-        actualYield: {$ref: '#/components/schemas/OutputAmount'}
-        startedAt: {type: string, format: date-time}
-        completedAt: {type: string, format: date-time}
-
-    # ------------------------------------------------------------ shopping
     CartServings:
       type: integer
       minimum: 1

@@ -194,6 +194,12 @@ paths:
         schema:
           type: integer
           format: int64
+      - name: repeatFromSessionId
+        in: query
+        required: false
+        schema:
+          type: string
+          format: uuid
       responses:
         '200':
           description: Successful result
@@ -289,6 +295,340 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/RecipePreferenceState'
+        '400':
+          $ref: '#/components/responses/RecipeFailure'
+        '401':
+          $ref: '#/components/responses/RecipeFailure'
+        '403':
+          $ref: '#/components/responses/RecipeFailure'
+        '404':
+          $ref: '#/components/responses/RecipeFailure'
+        '409':
+          $ref: '#/components/responses/RecipeFailure'
+        '413':
+          $ref: '#/components/responses/RecipeFailure'
+        '503':
+          $ref: '#/components/responses/RecipeFailure'
+  /recipes/{recipeId}/cooking-sessions:
+    post:
+      operationId: startCookingSession
+      tags:
+      - recipes
+      security:
+      - accessToken: []
+      parameters:
+      - name: recipeId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecipeStartInput'
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecipeCookingSession'
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecipeCookingSession'
+        '400':
+          $ref: '#/components/responses/RecipeFailure'
+        '401':
+          $ref: '#/components/responses/RecipeFailure'
+        '403':
+          $ref: '#/components/responses/RecipeFailure'
+        '404':
+          $ref: '#/components/responses/RecipeFailure'
+        '409':
+          $ref: '#/components/responses/RecipeFailure'
+        '413':
+          $ref: '#/components/responses/RecipeFailure'
+        '503':
+          $ref: '#/components/responses/RecipeFailure'
+  /recipes/{recipeId}/completed-cooking-sessions:
+    post:
+      operationId: createCompletedCookingSession
+      tags:
+      - recipes
+      security:
+      - accessToken: []
+      parameters:
+      - name: recipeId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecipeQuickInput'
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecipeCookingSession'
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecipeCookingSession'
+        '400':
+          $ref: '#/components/responses/RecipeFailure'
+        '401':
+          $ref: '#/components/responses/RecipeFailure'
+        '403':
+          $ref: '#/components/responses/RecipeFailure'
+        '404':
+          $ref: '#/components/responses/RecipeFailure'
+        '409':
+          $ref: '#/components/responses/RecipeFailure'
+        '413':
+          $ref: '#/components/responses/RecipeFailure'
+        '503':
+          $ref: '#/components/responses/RecipeFailure'
+  /cooking-sessions/{sessionId}:
+    get:
+      operationId: getCookingSession
+      tags:
+      - recipes
+      security:
+      - accessToken: []
+      parameters:
+      - name: sessionId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecipeCookingSession'
+        '400':
+          $ref: '#/components/responses/RecipeFailure'
+        '401':
+          $ref: '#/components/responses/RecipeFailure'
+        '403':
+          $ref: '#/components/responses/RecipeFailure'
+        '404':
+          $ref: '#/components/responses/RecipeFailure'
+        '409':
+          $ref: '#/components/responses/RecipeFailure'
+        '413':
+          $ref: '#/components/responses/RecipeFailure'
+        '503':
+          $ref: '#/components/responses/RecipeFailure'
+  /cooking-sessions/{sessionId}/complete:
+    post:
+      operationId: completeCookingSession
+      tags:
+      - recipes
+      security:
+      - accessToken: []
+      parameters:
+      - name: sessionId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecipeYieldInput'
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecipeCookingSession'
+        '400':
+          $ref: '#/components/responses/RecipeFailure'
+        '401':
+          $ref: '#/components/responses/RecipeFailure'
+        '403':
+          $ref: '#/components/responses/RecipeFailure'
+        '404':
+          $ref: '#/components/responses/RecipeFailure'
+        '409':
+          $ref: '#/components/responses/RecipeFailure'
+        '413':
+          $ref: '#/components/responses/RecipeFailure'
+        '503':
+          $ref: '#/components/responses/RecipeFailure'
+  /cooking-sessions/{sessionId}/cancel:
+    post:
+      operationId: cancelCookingSession
+      tags:
+      - recipes
+      security:
+      - accessToken: []
+      parameters:
+      - name: sessionId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecipeCancelInput'
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecipeCookingSession'
+        '400':
+          $ref: '#/components/responses/RecipeFailure'
+        '401':
+          $ref: '#/components/responses/RecipeFailure'
+        '403':
+          $ref: '#/components/responses/RecipeFailure'
+        '404':
+          $ref: '#/components/responses/RecipeFailure'
+        '409':
+          $ref: '#/components/responses/RecipeFailure'
+        '413':
+          $ref: '#/components/responses/RecipeFailure'
+        '503':
+          $ref: '#/components/responses/RecipeFailure'
+  /cooking-sessions/{sessionId}/yield:
+    patch:
+      operationId: updateCookingSessionYield
+      tags:
+      - recipes
+      security:
+      - accessToken: []
+      parameters:
+      - name: sessionId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecipeYieldInput'
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecipeCookingSession'
+        '400':
+          $ref: '#/components/responses/RecipeFailure'
+        '401':
+          $ref: '#/components/responses/RecipeFailure'
+        '403':
+          $ref: '#/components/responses/RecipeFailure'
+        '404':
+          $ref: '#/components/responses/RecipeFailure'
+        '409':
+          $ref: '#/components/responses/RecipeFailure'
+        '413':
+          $ref: '#/components/responses/RecipeFailure'
+        '503':
+          $ref: '#/components/responses/RecipeFailure'
+  /cooking-history:
+    get:
+      operationId: getCookingHistory
+      tags:
+      - recipes
+      security:
+      - accessToken: []
+      parameters:
+      - name: recipeId
+        in: query
+        required: false
+        schema:
+          type: string
+          format: uuid
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 160
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 160
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecipeHistoryPage'
         '400':
           $ref: '#/components/responses/RecipeFailure'
         '401':
@@ -800,6 +1140,11 @@ components:
         reheating:
           type: string
           maxLength: 160
+        selectionReset:
+          type: boolean
+        restriction:
+          type: string
+          maxLength: 160
     RecipeQuantityControl:
       type: object
       additionalProperties: false
@@ -1012,3 +1357,103 @@ components:
           format: uuid
         preference:
           $ref: '#/components/schemas/RecipePreference'
+    RecipeCookingSession:
+      type: object
+      additionalProperties: false
+      required:
+      - sessionId
+      - version
+      - status
+      properties:
+        sessionId:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          format: int64
+        status:
+          type: string
+          enum:
+          - IN_PROGRESS
+          - COMPLETED
+          - CANCELLED
+        title:
+          type: string
+          maxLength: 160
+        startedAt:
+          type: string
+          format: date-time
+        composition:
+          $ref: '#/components/schemas/RecipePreview'
+        actualYield:
+          $ref: '#/components/schemas/RecipeOutputAmount'
+        completedAt:
+          type: string
+          format: date-time
+    RecipeStartInput:
+      type: object
+      additionalProperties: false
+      required:
+      - selection
+      - servings
+      properties:
+        selection:
+          $ref: '#/components/schemas/RecipeSelection'
+        servings:
+          type: integer
+          minimum: 1
+          maximum: 9999
+        plannedCookId:
+          type: string
+          format: uuid
+    RecipeQuickInput:
+      type: object
+      additionalProperties: false
+      required:
+      - selection
+      - servings
+      - actualYield
+      properties:
+        selection:
+          $ref: '#/components/schemas/RecipeSelection'
+        servings:
+          type: integer
+          minimum: 1
+          maximum: 9999
+        actualYield:
+          $ref: '#/components/schemas/RecipeOutputAmount'
+    RecipeYieldInput:
+      type: object
+      additionalProperties: false
+      required:
+      - version
+      - actualYield
+      properties:
+        version:
+          type: integer
+          format: int64
+        actualYield:
+          $ref: '#/components/schemas/RecipeOutputAmount'
+    RecipeCancelInput:
+      type: object
+      additionalProperties: false
+      required:
+      - version
+      properties:
+        version:
+          type: integer
+          format: int64
+    RecipeHistoryPage:
+      type: object
+      additionalProperties: false
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/RecipeCookingSession'
+        nextCursor:
+          type: string
+          maxLength: 160

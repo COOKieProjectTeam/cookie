@@ -674,6 +674,34 @@ Table recipe_recipe_commands {
   created_at timestamptz
 }
 
+Table recipe_cooking_sessions {
+  id uuid
+  account_id uuid
+  recipe_id uuid
+  recipe_version bigint
+  variant_id uuid
+  selection jsonb
+  base_servings integer
+  requested_servings integer
+  snapshot jsonb
+  expected_yield numeric
+  yield_unit text
+  serving_size numeric
+  planned_cook_id uuid
+  status text
+  version bigint
+  started_at timestamptz
+  completed_at timestamptz
+  cancelled_at timestamptz
+}
+
+Table recipe_cooking_yield_revisions {
+  session_id uuid
+  account_id uuid
+  version bigint
+  changed_at timestamptz
+}
+
 //////////////////////////////////////////////////////////////////////////
 // SHOPPING SERVICE
 //////////////////////////////////////////////////////////////////////////

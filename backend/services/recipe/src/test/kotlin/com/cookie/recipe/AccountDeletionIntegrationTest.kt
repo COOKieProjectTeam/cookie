@@ -176,12 +176,37 @@ class AccountDeletionIntegrationTest {
         check(catalog.preference(user,recipeId)=="DO_NOT_RECOMMEND")
         check(catalog.preference(UUID.randomUUID(),recipeId)=="NONE")
         assertThrows<RecipeFailure> { commands.preference(user,recipeId,commandId,"NONE") }
+        val paid = com.cookie.recipe.persistence.Catalog(db,mapper,Cursors(properties,clock),
+            com.cookie.recipe.application.EntitlementProvider { _,_ -> com.cookie.recipe.application.RecipeEntitlements(java.time.Instant.MAX) },clock)
+        val cooking = com.cookie.recipe.persistence.Cooking(db,paid,commands,Cursors(properties,clock))
+        val selected = db.forAccount(user) { catalog.current(recipeId).variants.first().original.selection }
+        val barrier = java.util.concurrent.CyclicBarrier(2)
+        val attempts = List(2) {
+            java.util.concurrent.CompletableFuture.supplyAsync {
+                val key = UUID.randomUUID()
+                barrier.await(10,java.util.concurrent.TimeUnit.SECONDS)
+                key to runCatching { cooking.start(user,key,recipeId,selected,6,null) }
+            }
+        }.map { it.get(20,java.util.concurrent.TimeUnit.SECONDS) }
+        val winner = attempts.single { it.second.isSuccess }
+        check(attempts.single { it.second.isFailure }.second.exceptionOrNull()?.message=="ACTIVE_SESSION_EXISTS")
+        val session = mapper.node(winner.second.getOrThrow().result).id("sessionId")
+        check(cooking.start(user,winner.first,recipeId,selected,6,null).replay)
+        assertThrows<RecipeFailure> { cooking.get(UUID.randomUUID(),session) }
         publisher.archiveRecipe("published",UUID.randomUUID(),"\"6\"")
+        val complete = cooking.change(user,UUID.randomUUID(),session,1,"complete",com.cookie.recipe.domain.Output("6","SERVING"))
+        val corrected = cooking.change(user,UUID.randomUUID(),session,2,"yield",com.cookie.recipe.domain.Output("5","SERVING"))
+        check(complete.result["composition"]==corrected.result["composition"])
+        check(complete.result["actualYield"]!=corrected.result["actualYield"])
+        check(mapper.node(cooking.history(user,null,null,null,10)).rows("items").size==1)
+        assertThrows<RecipeFailure> { cooking.change(user,UUID.randomUUID(),session,1,"cancel",null) }
         publisher.restoreRecipeDraft("published",1,UUID.randomUUID(),"\"7\"")
         val restored = review.reviewRecipeDraft("published",UUID.randomUUID(),"\"8\"").body!!
         publisher.publishRecipeDrafts(UUID.randomUUID(),PublishGroup(listOf(item.copy(editVersion=9,reviewDigest=restored["reviewDigest"] as String))))
         check(catalog.preference(user,recipeId)=="DO_NOT_RECOMMEND")
+        check(db.forAccount(user) { cooking.repeat(user,recipeId,session,true)["selectionReset"]==true })
         RecipeDeletion(db,mapper).handle(RecipeDeletion.SUBJECT,event(user))
+        assertThrows<RecipeFailure> { cooking.get(user,session) }
         check(catalog.preference(user,recipeId)=="NONE")
         assertThrows<RecipeFailure> { commands.preference(user,recipeId,commandId,"FAVORITE") }
         check(first == publisher.getRecipeVersion("published",1).body)

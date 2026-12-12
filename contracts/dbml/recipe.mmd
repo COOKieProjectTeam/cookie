@@ -213,3 +213,29 @@ erDiagram
         jsonb result
         timestamptz created_at
     }
+    cooking_sessions {
+        uuid id
+        uuid account_id
+        uuid recipe_id
+        bigint recipe_version
+        uuid variant_id
+        jsonb selection
+        integer base_servings
+        integer requested_servings
+        jsonb snapshot
+        numeric expected_yield
+        text yield_unit
+        numeric serving_size
+        uuid planned_cook_id
+        text status
+        bigint version
+        timestamptz started_at
+        timestamptz completed_at
+        timestamptz cancelled_at
+    }
+    cooking_yield_revisions {
+        uuid session_id
+        uuid account_id
+        bigint version
+        timestamptz changed_at
+    }

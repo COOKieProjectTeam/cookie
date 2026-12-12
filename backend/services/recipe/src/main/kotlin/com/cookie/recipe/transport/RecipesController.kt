@@ -24,6 +24,7 @@ class RecipesController(
     private val db: RecipeDatabase,
     private val tokens: IdentityTokens,
     private val commands: com.cookie.recipe.persistence.Commands,
+    private val cooking: com.cookie.recipe.persistence.Cooking,
     private val catalog: Catalog,
     private val request: HttpServletRequest,
     private val cursors: Cursors,
@@ -48,10 +49,14 @@ class RecipesController(
         return db.forAccount(user) { ok<RecipeSummaryPage>(catalog.list(user,pro,filters,cursor)) }
     }
 
-    override fun getRecipe(recipeId: UUID, variantId: UUID?, recipeVersion: Long?): ResponseEntity<RecipeDetails> {
+    override fun getRecipe(recipeId: UUID, variantId: UUID?, recipeVersion: Long?, repeatFromSessionId: UUID?): ResponseEntity<RecipeDetails> {
         val user = account()
         require(variantId==null || recipeVersion!=null)
         val pro = catalog.pro(user)
+        if (repeatFromSessionId!=null) {
+            require(variantId==null && recipeVersion==null)
+            return db.forAccount(user) { ok<RecipeDetails>(cooking.repeat(user,recipeId,repeatFromSessionId,pro)) }
+        }
         return db.forAccount(user) { ok<RecipeDetails>(catalog.details(user,catalog.current(recipeId,recipeVersion),pro,variantId)) }
     }
 
@@ -66,6 +71,43 @@ class RecipesController(
             val card = catalog.current(recipeId,selection.recipeVersion)
             ok<RecipePreview>(catalog.resolve(card,pro,selection,recipePreviewInput.servings))
         }
+    }
+
+    private fun RecipeOutputAmount.output() = com.cookie.recipe.domain.Output(value,unit.value)
+    private fun created(receipt: com.cookie.recipe.persistence.Receipt) =
+        ResponseEntity.status(if (receipt.replay) 200 else 201).cacheControl(CacheControl.noStore())
+            .body(catalog.mapper.convertValue(receipt.result,RecipeCookingSession::class.java))
+
+    override fun startCookingSession(recipeId: UUID, idempotencyKey: UUID, recipeStartInput: RecipeStartInput): ResponseEntity<RecipeCookingSession> {
+        val user = account()
+        if (recipeStartInput.plannedCookId!=null) throw RecipeFailure("PLANNED_COOK_NOT_SUPPORTED")
+        return created(cooking.start(user,idempotencyKey,recipeId,
+            catalog.mapper.convertValue(recipeStartInput.selection,Selection::class.java),recipeStartInput.servings,null))
+    }
+
+    override fun createCompletedCookingSession(recipeId: UUID, idempotencyKey: UUID, recipeQuickInput: RecipeQuickInput) =
+        created(cooking.start(account(),idempotencyKey,recipeId,catalog.mapper.convertValue(recipeQuickInput.selection,Selection::class.java),
+            recipeQuickInput.servings,recipeQuickInput.actualYield.output()))
+
+    override fun getCookingSession(sessionId: UUID): ResponseEntity<RecipeCookingSession> {
+        val user = account()
+        return db.forAccount(user) { ok<RecipeCookingSession>(cooking.get(user,sessionId)) }
+    }
+
+    override fun completeCookingSession(sessionId: UUID, idempotencyKey: UUID, recipeYieldInput: RecipeYieldInput) =
+        ok<RecipeCookingSession>(cooking.change(account(),idempotencyKey,sessionId,recipeYieldInput.version,"complete",
+            recipeYieldInput.actualYield.output()).result)
+
+    override fun cancelCookingSession(sessionId: UUID, idempotencyKey: UUID, recipeCancelInput: RecipeCancelInput) =
+        ok<RecipeCookingSession>(cooking.change(account(),idempotencyKey,sessionId,recipeCancelInput.version,"cancel",null).result)
+
+    override fun updateCookingSessionYield(sessionId: UUID, idempotencyKey: UUID, recipeYieldInput: RecipeYieldInput) =
+        ok<RecipeCookingSession>(cooking.change(account(),idempotencyKey,sessionId,recipeYieldInput.version,"yield",
+            recipeYieldInput.actualYield.output()).result)
+
+    override fun getCookingHistory(recipeId: UUID?, status: String?, cursor: String?, limit: Int?): ResponseEntity<RecipeHistoryPage> {
+        val user = account()
+        return db.forAccount(user) { ok<RecipeHistoryPage>(cooking.history(user,recipeId,status,cursor,limit ?: 20)) }
     }
 
     private val search = SearchIngredients { term, after, limit ->

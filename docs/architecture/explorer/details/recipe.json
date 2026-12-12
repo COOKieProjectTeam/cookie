@@ -381,6 +381,153 @@
         }
       ],
       "nextFlows": []
+    },
+    {
+      "id": "recipe-cooking-start",
+      "title": "Начало или быстрая готовка",
+      "description": "Блокировка аккаунта и проверка tombstone предшествуют доступу к ресурсу.",
+      "operationIds": [
+        "startCookingSession",
+        "createCompletedCookingSession"
+      ],
+      "steps": [
+        {
+          "node": "recipe",
+          "label": "Блокировка аккаунта и проверка tombstone предшествуют доступу к ресурсу.",
+          "detail": "Блокировка аккаунта и проверка tombstone предшествуют доступу к ресурсу.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/RecipeDatabase.kt",
+            "line": 23
+          }
+        },
+        {
+          "node": "recipe_db",
+          "label": "Начало или быстрая готовка. Проверка принадлежности и версии внутри транзакции.",
+          "detail": "Начало или быстрая готовка. Проверка принадлежности и версии внутри транзакции.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Cooking.kt",
+            "line": 24
+          }
+        }
+      ],
+      "nextFlows": []
+    },
+    {
+      "id": "recipe-cooking-complete",
+      "title": "Завершение закреплённой сессии",
+      "description": "Блокировка аккаунта и проверка tombstone предшествуют доступу к ресурсу.",
+      "operationIds": [
+        "completeCookingSession"
+      ],
+      "steps": [
+        {
+          "node": "recipe",
+          "label": "Блокировка аккаунта и проверка tombstone предшествуют доступу к ресурсу.",
+          "detail": "Блокировка аккаунта и проверка tombstone предшествуют доступу к ресурсу.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/RecipeDatabase.kt",
+            "line": 23
+          }
+        },
+        {
+          "node": "recipe_db",
+          "label": "Завершение закреплённой сессии. Проверка принадлежности и версии внутри транзакции.",
+          "detail": "Завершение закреплённой сессии. Проверка принадлежности и версии внутри транзакции.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Cooking.kt",
+            "line": 72
+          }
+        }
+      ],
+      "nextFlows": []
+    },
+    {
+      "id": "recipe-cooking-cancel",
+      "title": "Отмена активной сессии",
+      "description": "Блокировка аккаунта и проверка tombstone предшествуют доступу к ресурсу.",
+      "operationIds": [
+        "cancelCookingSession"
+      ],
+      "steps": [
+        {
+          "node": "recipe",
+          "label": "Блокировка аккаунта и проверка tombstone предшествуют доступу к ресурсу.",
+          "detail": "Блокировка аккаунта и проверка tombstone предшествуют доступу к ресурсу.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/RecipeDatabase.kt",
+            "line": 23
+          }
+        },
+        {
+          "node": "recipe_db",
+          "label": "Отмена активной сессии. Проверка принадлежности и версии внутри транзакции.",
+          "detail": "Отмена активной сессии. Проверка принадлежности и версии внутри транзакции.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Cooking.kt",
+            "line": 75
+          }
+        }
+      ],
+      "nextFlows": []
+    },
+    {
+      "id": "recipe-cooking-history",
+      "title": "История владельца",
+      "description": "Блокировка аккаунта и проверка tombstone предшествуют доступу к ресурсу.",
+      "operationIds": [
+        "getCookingHistory",
+        "getCookingSession"
+      ],
+      "steps": [
+        {
+          "node": "recipe",
+          "label": "Блокировка аккаунта и проверка tombstone предшествуют доступу к ресурсу.",
+          "detail": "Блокировка аккаунта и проверка tombstone предшествуют доступу к ресурсу.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/RecipeDatabase.kt",
+            "line": 23
+          }
+        },
+        {
+          "node": "recipe_db",
+          "label": "История владельца. Проверка принадлежности и версии внутри транзакции.",
+          "detail": "История владельца. Проверка принадлежности и версии внутри транзакции.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Cooking.kt",
+            "line": 87
+          }
+        }
+      ],
+      "nextFlows": []
+    },
+    {
+      "id": "recipe-yield-correction",
+      "title": "Исправление выхода без изменения состава",
+      "description": "Блокировка аккаунта и проверка tombstone предшествуют доступу к ресурсу.",
+      "operationIds": [
+        "updateCookingSessionYield"
+      ],
+      "steps": [
+        {
+          "node": "recipe",
+          "label": "Блокировка аккаунта и проверка tombstone предшествуют доступу к ресурсу.",
+          "detail": "Блокировка аккаунта и проверка tombstone предшествуют доступу к ресурсу.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/RecipeDatabase.kt",
+            "line": 23
+          }
+        },
+        {
+          "node": "recipe_db",
+          "label": "Исправление выхода без изменения состава. Проверка принадлежности и версии внутри транзакции.",
+          "detail": "Исправление выхода без изменения состава. Проверка принадлежности и версии внутри транзакции.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Cooking.kt",
+            "line": 46
+          }
+        }
+      ],
+      "nextFlows": []
     }
   ],
   "operationNotes": {
@@ -490,6 +637,34 @@
     },
     "setRecipePreference": {
       "flowId": "recipe-preferences",
+      "factIds": []
+    },
+    "startCookingSession": {
+      "flowId": "recipe-cooking-start",
+      "factIds": []
+    },
+    "createCompletedCookingSession": {
+      "flowId": "recipe-cooking-start",
+      "factIds": []
+    },
+    "completeCookingSession": {
+      "flowId": "recipe-cooking-complete",
+      "factIds": []
+    },
+    "cancelCookingSession": {
+      "flowId": "recipe-cooking-cancel",
+      "factIds": []
+    },
+    "getCookingHistory": {
+      "flowId": "recipe-cooking-history",
+      "factIds": []
+    },
+    "getCookingSession": {
+      "flowId": "recipe-cooking-history",
+      "factIds": []
+    },
+    "updateCookingSessionYield": {
+      "flowId": "recipe-yield-correction",
       "factIds": []
     }
   }

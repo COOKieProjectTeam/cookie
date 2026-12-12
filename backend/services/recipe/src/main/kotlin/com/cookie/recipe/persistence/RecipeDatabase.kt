@@ -30,5 +30,5 @@ class RecipeDatabase(val jdbc: JdbcTemplate, val transactions: TransactionTempla
     }
 
     fun ready(): Boolean =
-        jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM account_tombstones,ingredients,ingredient_aliases,inbox_events WHERE false)", Boolean::class.java) == false
+        jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM account_tombstones,ingredients,ingredient_aliases,inbox_events,recipe_versions,cooking_sessions WHERE false)", Boolean::class.java) == false
 }
