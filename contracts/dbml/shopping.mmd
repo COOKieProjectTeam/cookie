@@ -14,9 +14,9 @@ erDiagram
     uuid recipe_id
     integer recipe_version
     uuid variant_id
-    jsonb excluded_line_ids
+    jsonb selection
     uuid planned_cook_id
-    jsonb available_prep_line_ids
+    jsonb available_group_ids
     varchar recipe_title_snapshot
     numeric servings
     timestamptz created_at
@@ -44,7 +44,8 @@ erDiagram
     uuid recipe_id
     integer recipe_version
     uuid variant_id
-    jsonb excluded_line_ids
+    jsonb selection
+    jsonb purchase_snapshot
     numeric servings
   }
 
@@ -52,8 +53,9 @@ erDiagram
     uuid cart_recipe_item_id
     uuid ingredient_id
     varchar ingredient_name_snapshot
-    jsonb source_line_path
-    decimal base_amount_for_item
+    uuid group_id
+    uuid line_id
+    jsonb exact_scaled_amount
     varchar base_unit
   }
 

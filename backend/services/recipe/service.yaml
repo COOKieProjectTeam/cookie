@@ -55,6 +55,16 @@ access:
     authentication:
       client_certificate: required
       password: required
+  - id: recipe-operator-review
+    contract: operator
+    operations:
+    - reviewRecipeDraft
+    - previewRecipeDraft
+    permission: recipe.operator.review
+    exposure: operator
+    authentication:
+      client_certificate: required
+      password: required
 messaging:
   publishes: []
   consumes:
@@ -81,6 +91,11 @@ ci: {
     "docs/architecture/model/events.yaml",
     "docs/architecture/model/sync-calls.yaml",
     "contracts/recipe/**",
+    "contracts/dbml/recipe.*",
+    "contracts/dbml/meal-planner.*",
+    "contracts/dbml/shopping.*",
+    "contracts/dbml/schema.dbml",
+    "contracts/tests/shopping-import.sql",
     "deploy/docker/recipe.*"
   ],
   "descriptor_outputs": ["service_contracts"]

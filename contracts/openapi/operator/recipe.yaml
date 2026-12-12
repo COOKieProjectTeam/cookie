@@ -751,6 +751,108 @@ paths:
           $ref: '#/components/responses/RecipeFailure'
         '429':
           $ref: '#/components/responses/RecipeFailure'
+  /recipes/{editorialKey}/draft/review:
+    post:
+      operationId: reviewRecipeDraft
+      tags:
+      - review
+      security:
+      - operatorPassword: []
+      x-cookie-permission: recipe.operator.review
+      x-cookie-client-certificate: required
+      parameters:
+      - name: editorialKey
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: If-Match
+        in: header
+        required: true
+        schema:
+          type: string
+          maxLength: 160
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '400':
+          $ref: '#/components/responses/RecipeFailure'
+        '401':
+          $ref: '#/components/responses/RecipeFailure'
+        '403':
+          $ref: '#/components/responses/RecipeFailure'
+        '404':
+          $ref: '#/components/responses/RecipeFailure'
+        '409':
+          $ref: '#/components/responses/RecipeFailure'
+        '413':
+          $ref: '#/components/responses/RecipeFailure'
+        '503':
+          $ref: '#/components/responses/RecipeFailure'
+        '412':
+          $ref: '#/components/responses/RecipeFailure'
+        '429':
+          $ref: '#/components/responses/RecipeFailure'
+  /recipes/{editorialKey}/draft/preview:
+    post:
+      operationId: previewRecipeDraft
+      tags:
+      - review
+      security:
+      - operatorPassword: []
+      x-cookie-permission: recipe.operator.review
+      x-cookie-client-certificate: required
+      parameters:
+      - name: editorialKey
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DraftPreview'
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '400':
+          $ref: '#/components/responses/RecipeFailure'
+        '401':
+          $ref: '#/components/responses/RecipeFailure'
+        '403':
+          $ref: '#/components/responses/RecipeFailure'
+        '404':
+          $ref: '#/components/responses/RecipeFailure'
+        '409':
+          $ref: '#/components/responses/RecipeFailure'
+        '413':
+          $ref: '#/components/responses/RecipeFailure'
+        '503':
+          $ref: '#/components/responses/RecipeFailure'
+        '412':
+          $ref: '#/components/responses/RecipeFailure'
+        '429':
+          $ref: '#/components/responses/RecipeFailure'
 components:
   securitySchemes:
     operatorPassword:
@@ -1258,3 +1360,80 @@ components:
           $ref: '#/components/schemas/IngredientDocument'
         newProfile:
           $ref: '#/components/schemas/Profile'
+    RecipeSelection:
+      type: object
+      additionalProperties: false
+      required:
+      - recipeId
+      - recipeVersion
+      - variantId
+      - excludedLineIds
+      - choiceSelections
+      - quantitySteps
+      properties:
+        recipeId:
+          type: string
+          format: uuid
+        recipeVersion:
+          type: integer
+          format: int64
+        variantId:
+          type: string
+          format: uuid
+        excludedLineIds:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+            format: uuid
+        choiceSelections:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/RecipeChoiceSelection'
+        quantitySteps:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/RecipeQuantityStep'
+    RecipeChoiceSelection:
+      type: object
+      additionalProperties: false
+      required:
+      - choiceId
+      - lineIds
+      properties:
+        choiceId:
+          type: string
+          format: uuid
+        lineIds:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+            format: uuid
+    RecipeQuantityStep:
+      type: object
+      additionalProperties: false
+      required:
+      - lineId
+      - steps
+      properties:
+        lineId:
+          type: string
+          format: uuid
+        steps:
+          type: integer
+    DraftPreview:
+      type: object
+      additionalProperties: false
+      required:
+      - selection
+      - servings
+      properties:
+        selection:
+          $ref: '#/components/schemas/RecipeSelection'
+        servings:
+          type: integer
+          minimum: 1
+          maximum: 9999

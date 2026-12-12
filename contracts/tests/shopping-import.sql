@@ -9,11 +9,11 @@ VALUES
      gen_random_uuid(), DATE '2026-01-01', DATE '2026-01-02', 'PENDING', now());
 
 INSERT INTO cart_import_job_cooks
-    (job_id, planned_cook_id, recipe_id, recipe_version, variant_id, excluded_line_ids, servings)
+    (job_id, planned_cook_id, recipe_id, recipe_version, variant_id, selection, purchase_snapshot, servings)
 VALUES
     ('00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000002',
      '00000000-0000-0000-0000-000000000003', 2, '00000000-0000-0000-0000-000000000004',
-     '["00000000-0000-0000-0000-000000000005"]', 1.50);
+     '{  "recipeId": "00000000-0000-0000-0000-000000000003",  "recipeVersion": 2,  "variantId": "00000000-0000-0000-0000-000000000004",  "excludedLineIds": [    "00000000-0000-0000-0000-000000000005"  ],  "choiceSelections": [],  "quantitySteps": []}', '{"lines":[{"numerator":"120","denominator":1}]}', 4);
 COMMIT;
 
 -- A fresh worker connection must be able to read the full accepted input.
@@ -29,15 +29,15 @@ BEGIN
        AND cook.recipe_id = '00000000-0000-0000-0000-000000000003'
        AND cook.recipe_version = 2
        AND cook.variant_id = '00000000-0000-0000-0000-000000000004'
-       AND cook.excluded_line_ids = '["00000000-0000-0000-0000-000000000005"]'::jsonb
-       AND cook.servings = 1.50, 'incomplete import input after reconnect';
+       AND cook.selection = '{  "recipeId": "00000000-0000-0000-0000-000000000003",  "recipeVersion": 2,  "variantId": "00000000-0000-0000-0000-000000000004",  "excludedLineIds": [    "00000000-0000-0000-0000-000000000005"  ],  "choiceSelections": [],  "quantitySteps": []}'::jsonb
+       AND cook.servings = 4 AND jsonb_array_length(cook.purchase_snapshot->'lines')=1, 'incomplete import input after reconnect';
 END $$;
 
 -- Both the materialized cart and the queued cook must enforce the same domain.
 CREATE FUNCTION pg_temp.queue_cook(job uuid, amount numeric) RETURNS void LANGUAGE sql AS $$
     INSERT INTO cart_import_job_cooks
-        (job_id, planned_cook_id, recipe_id, recipe_version, variant_id, excluded_line_ids, servings)
-    VALUES (job, gen_random_uuid(), gen_random_uuid(), 1, gen_random_uuid(), '[]', amount);
+        (job_id, planned_cook_id, recipe_id, recipe_version, variant_id, selection, purchase_snapshot, servings)
+    VALUES (job, gen_random_uuid(), gen_random_uuid(), 1, gen_random_uuid(), '{}', '{}', amount);
 $$;
 
 DO $$
@@ -49,16 +49,16 @@ DECLARE
 BEGIN
     INSERT INTO carts (id, user_id, created_at, updated_at) VALUES (cart, gen_random_uuid(), now(), now());
     INSERT INTO cart_recipe_items
-        (id, cart_id, recipe_id, recipe_version, variant_id, excluded_line_ids, available_prep_line_ids,
+        (id, cart_id, recipe_id, recipe_version, variant_id, selection, available_group_ids,
          recipe_title_snapshot, servings, created_at, updated_at)
     VALUES (item, cart, gen_random_uuid(), 1, gen_random_uuid(), '[]', '[]', 'fixture', 1, now(), now());
 
-    FOREACH amount IN ARRAY ARRAY[0.10, 1.01, 9999.99] LOOP
+    FOREACH amount IN ARRAY ARRAY[1, 4, 9999] LOOP
         UPDATE cart_recipe_items SET servings = amount WHERE id = item;
         PERFORM pg_temp.queue_cook(job, amount);
     END LOOP;
 
-    FOREACH amount IN ARRAY ARRAY[0.001, 0.09, 1.001, 9999.991, 10000] LOOP
+    FOREACH amount IN ARRAY ARRAY[0.001, 0.09, 1.50, 1.001, 9999.991, 10000] LOOP
         BEGIN
             UPDATE cart_recipe_items SET servings = amount WHERE id = item;
             RAISE EXCEPTION 'cart accepted % servings', amount;

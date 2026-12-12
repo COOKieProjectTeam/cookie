@@ -988,10 +988,10 @@ paths:
           application/json:
             schema:
               type: object
-              required: [selection, ingredientScale]
+              required: [selection, servings]
               properties:
                 selection: {$ref: '#/components/schemas/RecipeSelection'}
-                ingredientScale: {type: number, minimum: 0, exclusiveMinimum: true}
+                servings: {$ref: '#/components/schemas/CartServings'}
                 plannedCookId: {type: string, format: uuid}
       responses:
         "201":
@@ -1162,7 +1162,7 @@ paths:
               minProperties: 1
               additionalProperties: false
               properties:
-                availablePrepLineIds: {type: array, uniqueItems: true, items: {type: string, format: uuid}}
+                availableGroupIds: {type: array, uniqueItems: true, items: {type: string, format: uuid}}
                 servings: {$ref: '#/components/schemas/CartServings'}
       responses:
         "200":
@@ -1789,7 +1789,7 @@ components:
           format: double
         unit:
           type: string
-          enum: [G, ML, PIECE]
+          enum: [SERVING, PIECE]
 
     Nutrition:
       type: object
@@ -2602,19 +2602,64 @@ components:
     RecipeSelection:
       type: object
       additionalProperties: false
-      required: [recipeId, recipeVersion, variantId, excludedLineIds]
+      required:
+      - recipeId
+      - recipeVersion
+      - variantId
+      - excludedLineIds
+      - choiceSelections
+      - quantitySteps
       properties:
-        recipeId: {type: string, format: uuid}
-        recipeVersion: {type: integer, minimum: 1}
-        variantId: {type: string, format: uuid}
-        excludedLineIds: {type: array, uniqueItems: true, items: {type: string, format: uuid}}
+        recipeId: &id001
+          type: string
+          format: uuid
+        recipeVersion:
+          type: integer
+          format: int64
+        variantId: *id001
+        excludedLineIds:
+          type: array
+          maxItems: 100
+          items: *id001
+        choiceSelections:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/RecipeChoiceSelection'
+        quantitySteps:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/RecipeQuantityStep'
+    RecipeChoiceSelection:
+      type: object
+      additionalProperties: false
+      required:
+      - choiceId
+      - lineIds
+      properties:
+        choiceId: *id001
+        lineIds:
+          type: array
+          maxItems: 100
+          items: *id001
+    RecipeQuantityStep:
+      type: object
+      additionalProperties: false
+      required:
+      - lineId
+      - steps
+      properties:
+        lineId: *id001
+        steps:
+          type: integer
 
     OutputAmount:
       type: object
       required: [value, unit]
       properties:
         value: {type: number, minimum: 0, exclusiveMinimum: true}
-        unit: {type: string, enum: [G, ML, PIECE]}
+        unit: {type: string, enum: [SERVING, PIECE]}
 
     AuthorVariant:
       type: object
@@ -2715,13 +2760,13 @@ components:
 
     CookingSession:
       type: object
-      required: [id, status, selection, ingredientScale, startedAt]
+      required: [id, status, selection, servings, startedAt]
       description: actualYield and completedAt are required for a completed cook.
       properties:
         id: {type: string, format: uuid}
         status: {type: string, enum: [IN_PROGRESS, COMPLETED, CANCELLED]}
         selection: {$ref: '#/components/schemas/RecipeSelection'}
-        ingredientScale: {type: number, minimum: 0, exclusiveMinimum: true}
+        servings: {$ref: '#/components/schemas/CartServings'}
         plannedCookId: {type: string, format: uuid}
         actualYield: {$ref: '#/components/schemas/OutputAmount'}
         startedAt: {type: string, format: date-time}
@@ -2729,19 +2774,18 @@ components:
 
     # ------------------------------------------------------------ shopping
     CartServings:
-      type: number
-      minimum: 0.10
-      maximum: 9999.99
-      multipleOf: 0.01
-      description: Количество стандартных порций выбранного варианта. При добавлении, импорте и изменении Shopping проверяет точное десятичное значение до записи.
+      type: integer
+      minimum: 1
+      maximum: 9999
+      description: Whole standard servings for shopping and cooking.
 
     CartRecipe:
       type: object
-      required: [id, selection, title, servings, availablePrepLineIds]
+      required: [id, selection, title, servings, availableGroupIds]
       properties:
         id: {type: string, format: uuid}
         selection: {$ref: '#/components/schemas/RecipeSelection'}
-        availablePrepLineIds: {type: array, uniqueItems: true, items: {type: string, format: uuid}}
+        availableGroupIds: {type: array, uniqueItems: true, items: {type: string, format: uuid}}
         plannedCookId: {type: string, format: uuid}
         title: {type: string}
         servings: {$ref: '#/components/schemas/CartServings'}
@@ -3019,12 +3063,12 @@ components:
 
     PlannedCook:
       type: object
-      required: [id, cookDate, selection, ingredientScale, plannedYield]
+      required: [id, cookDate, selection, servings, plannedYield]
       properties:
         id: {type: string, format: uuid}
         cookDate: {type: string, format: date}
         selection: {$ref: '#/components/schemas/RecipeSelection'}
-        ingredientScale: {type: number, minimum: 0, exclusiveMinimum: true}
+        servings: {$ref: '#/components/schemas/CartServings'}
         plannedYield: {$ref: '#/components/schemas/OutputAmount'}
 
     MealPlanItem:

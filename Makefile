@@ -88,3 +88,6 @@ recipe-dev-credentials:
 	$(PYTHON) backend/services/recipe/ops/dev-credentials.py
 recipe-operator-up:
 	$(RECIPE_COMPOSE) up -d --build recipe-operator
+
+recipe-dbml-test:
+	$(PYTHON) backend/services/recipe/ops/dbml-test.py

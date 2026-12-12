@@ -211,6 +211,45 @@
         }
       ],
       "nextFlows": []
+    },
+    {
+      "id": "recipe-review",
+      "title": "Проверка состава",
+      "description": "Проверка текущих версий ингредиентов и всех пяти нутриентов.",
+      "operationIds": [
+        "recipe:reviewRecipeDraft",
+        "recipe:previewRecipeDraft"
+      ],
+      "steps": [
+        {
+          "node": "recipe_operator",
+          "label": "Проверка текущих версий ингредиентов и всех пяти нутриентов.",
+          "detail": "Проверка текущих версий ингредиентов и всех пяти нутриентов.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/operator/Review.kt",
+            "line": 21
+          }
+        },
+        {
+          "node": "recipe",
+          "label": "Точные количества, шаги и округление нутриентов каждой строки.",
+          "detail": "Точные количества, шаги и округление нутриентов каждой строки.",
+          "source": {
+            "path": "backend/services/recipe/domain/src/main/kotlin/com/cookie/recipe/domain/RecipeResolver.kt",
+            "line": 123
+          }
+        },
+        {
+          "node": "recipe_db",
+          "label": "Подтверждённый SHA-256 связывает расчёт с черновиком.",
+          "detail": "Подтверждённый SHA-256 связывает расчёт с черновиком.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/operator/Review.kt",
+            "line": 91
+          }
+        }
+      ],
+      "nextFlows": []
     }
   ],
   "operationNotes": {
@@ -276,6 +315,14 @@
     },
     "recipe:overrideRecipeDraftIngredient": {
       "flowId": "recipe-ingredient-mapping",
+      "factIds": []
+    },
+    "recipe:reviewRecipeDraft": {
+      "flowId": "recipe-review",
+      "factIds": []
+    },
+    "recipe:previewRecipeDraft": {
+      "flowId": "recipe-review",
       "factIds": []
     }
   }
