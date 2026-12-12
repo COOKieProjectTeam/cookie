@@ -21,8 +21,12 @@ class Snapshots(val mapper: ObjectMapper) {
     fun obj(vararg pairs: Pair<String, Any?>): ObjectNode = mapper.valueToTree(linkedMapOf(*pairs))
     fun text(n: JsonNode, field: String, max: Int = 200): String {
         val v = n.path(field)
-        if (!v.isString || v.stringValue().isBlank() || v.stringValue().length > max) invalid()
-        return v.stringValue()
+        if (!v.isString) invalid()
+        val value = v.stringValue()
+        // JSONB cannot represent NUL or unpaired UTF-16 surrogates.
+        if (value.isBlank() || value.codePointCount(0, value.length) > max ||
+            value.codePoints().anyMatch { it == 0 || it in 0xD800..0xDFFF }) invalid()
+        return value
     }
     fun uuid(n: JsonNode, field: String): UUID = uuid(text(n, field, 36))
     private fun uuid(raw: String): UUID = try {
@@ -50,8 +54,11 @@ class Snapshots(val mapper: ObjectMapper) {
         LocalDate.parse(value).also { if (it.year !in 1..9999) invalid() }
     } catch (_: java.time.DateTimeException) { invalid() }
     fun validateTime(n: JsonNode, timeField: String) {
-        val zone = try { ZoneId.of(text(n, "timezone", 100)) } catch (_: java.time.DateTimeException) { invalid() }
-        if (zone.id !in ZoneId.getAvailableZoneIds()) invalid()
+        // Progress checks the literal carried in zoneProvenance. ZoneId.of alone
+        // silently normalizes non-IANA aliases such as UTC+00:00.
+        val name = text(n, "timezone", 100)
+        if (name !in zoneIds) invalid()
+        val zone = ZoneId.of(name)
         if (timestamp(n, timeField).atZoneSameInstant(zone).toLocalDate() != date(n)) invalid()
     }
     fun entry(input: JsonNode, id: String = UUID.randomUUID().toString(), version: Long = 1): ObjectNode {
@@ -146,12 +153,15 @@ class Snapshots(val mapper: ObjectMapper) {
         return obj("id" to UUID.randomUUID().toString(),"mealId" to mealId,"name" to input.get("name")?.let { text(input,"name") },
             "mediaIds" to dishPhotos(input),"photos" to emptyList<String>(),"items" to items,"nutrition" to total(items),"version" to 1L)
     }
-    fun savedPatch(patch: JsonNode): JsonNode {
-        if (!patch.has("clearMedia")) return patch
-        if (!patch.path("clearMedia").isBoolean || !patch.path("clearMedia").booleanValue() || patch.hasNonNull("mediaId")) invalid()
+    fun savedPatch(patch: JsonNode) = clearField(patch, "clearMedia", "mediaId")
+    fun foodPatch(patch: JsonNode) = clearField(patch, "clearBrand", "brand")
+
+    private fun clearField(patch: JsonNode, flag: String, field: String): JsonNode {
+        if (!patch.has(flag)) return patch
+        if (!patch.path(flag).isBoolean || !patch.path(flag).booleanValue() || patch.hasNonNull(field)) invalid()
         return (patch.deepCopy() as ObjectNode).also {
-            it.remove("clearMedia")
-            it.putNull("mediaId")
+            it.remove(flag)
+            it.putNull(field)
         }
     }
     fun merge(target: ObjectNode, patch: JsonNode, allowed: Set<String>): ObjectNode {
@@ -166,6 +176,34 @@ class Snapshots(val mapper: ObjectMapper) {
         result.put("version",Math.addExact(version(target),1))
         return result
     }
+    /** Decode an owned JSONB document without relabelling pre-canonical carbohydrate values. */
+    fun document(json: String): ObjectNode {
+        val root = mapper.readTree(json) as ObjectNode
+        root.get("timezone")?.stringValue()?.let { zone ->
+            // Earlier releases validated the normalized ID but stored the original spelling.
+            if (zone !in zoneIds) root.put("timezone", ZoneId.of(zone).id)
+        }
+        fun normalize(node: ObjectNode): Boolean {
+            val children = node.get("dishes") ?: node.get("items")
+            if (children == null) {
+                if (!node.has("nutritionPer100") || node.path("canonicalCarbs").asBoolean(false)) return false
+                (node.path("nutritionPer100") as ObjectNode).putNull("carbsG")
+            } else {
+                var legacy = false
+                for (child in children) if (normalize(child as ObjectNode)) legacy = true
+                if (!legacy) return false
+            }
+            (node.get("nutrition") as? ObjectNode)?.putNull("carbsG")
+            return true
+        }
+        normalize(root)
+        return root
+    }
+
+    private companion object {
+        val zoneIds: Set<String> = ZoneId.getAvailableZoneIds()
+    }
+
     fun entryInput(entry: JsonNode): ObjectNode = (entry.deepCopy() as ObjectNode).also {
         if (!it.path("canonicalCarbs").asBoolean(false)) {
             (it.get("nutritionPer100") as? ObjectNode)?.putNull("carbsG")

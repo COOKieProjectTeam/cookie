@@ -5,6 +5,10 @@ info:
   description: Diary, saved snapshots and hydration with optional Media attachments.
     Invalid attachments return 400 INVALID_MEDIA. Unavailable Media returns 503 on
     attachment and degrades to missing links on read. Recipe import remains planned.
+    Invalid input returns 400 INVALID_INPUT. Text must be nonblank Unicode without NUL
+    and is limited to 200 characters unless a smaller limit is specified.
+    Timezones must be literal IANA zone IDs and are fixed for the lifetime of a record.
+    Stale versions and changed or deleted creation keys return 409 VERSION_OR_IDEMPOTENCY_CONFLICT.
 servers:
 - url: https://api.cookie.app/v1
   description: Production
@@ -634,7 +638,7 @@ paths:
       tags:
       - diary
       operationId: deleteSavedDish
-      summary: Удалить сохранённое блюдо (soft delete)
+      summary: Удалить шаблон без изменения уже созданных приёмов пищи
       parameters:
       - $ref: '#/components/parameters/IfMatchVersion'
       responses:
@@ -1162,7 +1166,8 @@ components:
         Catalog, ручного ввода или AI, затем скорректировать до отправки. Nutrition
         валидирует значения, сохраняет снапшот и вычисляет nutrition для указанного
         amount без синхронного вызова Food Catalog. Для unit=PIECE нужно передать
-        serving.
+        serving. Базовое количество в G или ML (для PIECE произведение value и
+        serving.baseAmount) не должно превышать 1000000.
       required:
       - source
       - name
@@ -1223,6 +1228,9 @@ components:
           $ref: '#/components/schemas/Amount'
         nutritionPer100:
           $ref: '#/components/schemas/NutritionInput'
+        clearBrand:
+          type: boolean
+          description: Send true to clear the brand with clients that omit nulls. Cannot be combined with a non-null brand.
     FoodRef:
       type: object
       required:
@@ -1318,6 +1326,7 @@ components:
         changed payload or a deleted key returns 409.
     MealPatch:
       type: object
+      minProperties: 2
       required:
       - version
       properties:
@@ -1361,7 +1370,10 @@ components:
           pattern: '^[0-9]+(?:\.[0-9]{1,6})?$'
     NutritionInput:
       type: object
-      description: Exact JSON decimals, at most 6 fractional places after removing trailing zeros. Exponent notation is accepted within the same bounds.
+      description: Exact JSON decimals per 100 g or ml, at most 6 fractional places after removing trailing zeros.
+        Exponent notation is accepted within the same bounds. carbsG excludes fibre and includes polyols.
+        For totalCarbohydrateG, missing fibre leaves carbsG unknown. Each entry rounds half-up to 3 places
+        before summation. A missing macro in any entry makes that total unknown.
       required:
       - calories
       properties:

@@ -12,7 +12,7 @@ import javax.sql.DataSource
 class RuntimeController(private val database: DataSource,private val tokens: AccessTokens): SystemApi {
     override fun getLiveness() = ResponseEntity.ok(ProbeStatus(ProbeStatus.Status.ok))
     override fun getReadiness(): ResponseEntity<ProbeStatus> {
-        val ready=runCatching { database.connection.use { it.isValid(1) } && tokens.keys().isNotEmpty() }.getOrDefault(false)
+        val ready=runCatching { database.connection.use { it.isValid(1) } && tokens.ready() }.getOrDefault(false)
         return ResponseEntity.status(if(ready) 200 else 503).body(ProbeStatus(if(ready) ProbeStatus.Status.ok else ProbeStatus.Status.not_ready))
     }
 }

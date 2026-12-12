@@ -29,6 +29,18 @@ class DiaryMediaTest {
         }
     }
 
+    @Test fun `malformed signed link is omitted before public DTO conversion without losing valid photos`() {
+        val bad = UUID.randomUUID()
+        val good = UUID.randomUUID()
+        val dish = snapshots.obj("mediaIds" to listOf(bad, good))
+        val photos = withoutConfirmation(MediaResolver {
+            listOf(ResolvedMedia(bad, "https://images.test/invalid link", "https://images.test/thumb"), photo(good))
+        })
+        photos.execute { NutritionService.Result(200, dish) }
+        val result = dish.path("photos").toList().map { mapper.treeToValue(it, com.cookie.nutrition.generated.model.DiaryPhoto::class.java) }
+        assertThat(result.map { it.id }).containsExactly(good)
+    }
+
     @Test fun `dish ids reject malformed duplicate and oversized arrays`() {
         val id = UUID.randomUUID().toString()
         listOf(null, "url", listOf(1), listOf("1-2-3-4-5"), listOf(id, id.uppercase()),
@@ -92,7 +104,12 @@ class DiaryMediaTest {
             requests.add(listOf(exchange.requestMethod, headers.getFirst("Authorization"),
                 headers.getFirst("X-Cookie-User-Token"), headers.getFirst("traceparent"),
                 body.path("purpose").stringValue(), body.path("mediaIds")[0].stringValue()))
-            if (body.path("attach").booleanValue()) {
+            if (body.path("purpose").asString() == "DISH_PHOTO") {
+                val response = mapper.writeValueAsBytes(mapOf("items" to listOf(null, photo(id))))
+                exchange.responseHeaders.add("Content-Type", "application/json")
+                exchange.sendResponseHeaders(200, response.size.toLong())
+                exchange.responseBody.use { it.write(response) }
+            } else if (body.path("attach").booleanValue()) {
                 exchange.sendResponseHeaders(404, -1)
                 exchange.close()
             } else {
@@ -119,6 +136,11 @@ class DiaryMediaTest {
                 assertThat(requests.remove()).containsExactly("POST", "Bearer $credential", "user", "trace",
                     "SAVED_DISH_PHOTO", id.toString())
             }
+            val dish = snapshots.obj("mediaIds" to listOf(id))
+            withoutConfirmation(resolver).execute { NutritionService.Result(200, dish) }
+            assertThat(dish.path("photos")[0].path("id").asString()).isEqualTo(id.toString())
+            val attach = withoutConfirmation(resolver)
+            failure(503) { attach.execute { attach.attachDishes(listOf(dish)); error("Unexpected write") } }
         } finally {
             server.stop(0)
         }

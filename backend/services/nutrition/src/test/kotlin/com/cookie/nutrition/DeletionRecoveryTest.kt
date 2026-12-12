@@ -13,6 +13,25 @@ import org.springframework.test.util.ReflectionTestUtils
 import java.time.Duration
 
 class DeletionRecoveryTest {
+    @org.junit.jupiter.api.Test fun `interrupt during fetch leaves the batch unacknowledged`() {
+        val handler = mock(AccountDeletion::class.java)
+        val consumer = DeletionConsumer(mock(NatsJetStreamConnection::class.java), handler, mock(JdbcTemplate::class.java),
+            SimpleMeterRegistry(), MockEnvironment())
+        val subscription = mock(JetStreamSubscription::class.java)
+        val message = mock(Message::class.java)
+        `when`(subscription.isActive).thenReturn(true)
+        `when`(subscription.fetch(20, Duration.ofMillis(200))).thenAnswer {
+            Thread.currentThread().interrupt()
+            listOf(message)
+        }
+        ReflectionTestUtils.setField(consumer, "subscription", subscription)
+        try {
+            consumer.poll()
+            org.assertj.core.api.Assertions.assertThat(Thread.currentThread().isInterrupted).isTrue()
+        } finally { Thread.interrupted() }
+        verifyNoInteractions(message, handler)
+    }
+
     @ParameterizedTest @ValueSource(strings=["TERM","NAK"])
     fun `broker recovery failure cannot skip healthy batch tail`(fault:String) {
         val handler=mock(AccountDeletion::class.java)
@@ -23,6 +42,7 @@ class DeletionRecoveryTest {
         val badBytes=byteArrayOf(1);val goodBytes=byteArrayOf(2)
         `when`(bad.subject).thenReturn(DeletionConsumer.SUBJECT);`when`(good.subject).thenReturn(DeletionConsumer.SUBJECT)
         `when`(bad.data).thenReturn(badBytes);`when`(good.data).thenReturn(goodBytes)
+        `when`(good.metaData()).thenReturn(mock(NatsJetStreamMetaData::class.java))
         `when`(bad.metaData()).thenReturn(mock(NatsJetStreamMetaData::class.java))
         `when`(subscription.isActive).thenReturn(true)
         `when`(subscription.fetch(20,Duration.ofMillis(200))).thenReturn(listOf(bad,good))

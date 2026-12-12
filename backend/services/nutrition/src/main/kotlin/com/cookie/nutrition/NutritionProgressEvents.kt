@@ -42,14 +42,14 @@ internal class NutritionProgressEvents(private val jdbc: JdbcTemplate, private v
     }
 }
 
-internal fun NutritionService.handleProgressRequest(subject: String, bytes: ByteArray) {
+internal fun NutritionService.handleProgressRequest(subject: String, bytes: ByteArray): Boolean {
     val request = try { ProgressSourceRequest.parse(mapper, "nutrition", subject, bytes) }
     catch (_: RuntimeException) { invalid() }
-    tx.executeWithoutResult {
+    return checkNotNull(tx.execute {
         lock(request.user)
-        if (jdbc.update("INSERT INTO inbox_events(event_id) VALUES (?) ON CONFLICT DO NOTHING", request.id) == 0 ||
-            jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM account_tombstones WHERE user_id=?)", Boolean::class.java, request.user) == true
-        ) return@executeWithoutResult
+        if (jdbc.update("INSERT INTO inbox_events(event_id) VALUES (?) ON CONFLICT DO NOTHING", request.id) == 0) return@execute false
+        if (jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM account_tombstones WHERE user_id=?)", Boolean::class.java, request.user) == true)
+            return@execute true
         when (request) {
             is ProgressSourceRequest.Cut -> progress.requestCut(request.user, request.boundary)
             is ProgressSourceRequest.Replay -> {
@@ -57,7 +57,8 @@ internal fun NutritionService.handleProgressRequest(subject: String, bytes: Byte
                 progress.replay(request.user, request.first, request.last) { outbox.replay(request.user, it) }
             }
         }
-    }
+        true
+    })
 }
 
 internal fun runNutritionCommitWorker() = runProgressCommitWorker("nutrition") { jdbc, tx ->

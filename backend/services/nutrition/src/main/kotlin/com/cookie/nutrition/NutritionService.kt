@@ -59,15 +59,7 @@ class NutritionService(val jdbc: JdbcTemplate, val tx: TransactionTemplate, val 
                 }
                 "addDishToMeal","updateDish","deleteDish","addFoodEntry","updateFoodEntry","deleteFoodEntry" ->
                     mutateChild(user,operation,args,p,correlationId,photos)
-                "getRecentFoods" -> {
-                    val limit=limit(args)
-                    val docs=documents("meals",user)
-                    val entries=docs.sortedByDescending { snapshots.timestamp(it,"eatenAt").toInstant() }
-                        .flatMap { meal -> meal.path("dishes").flatMap { dish -> dish.path("items").toList().map { item ->
-                            snapshots.obj("name" to item.path("name"),"lastUsedAt" to meal.path("eatenAt"),"previousAmount" to item.path("amount"),"source" to item.path("source"))
-                        } } }.distinctBy { it.path("source").toString()+it.path("name").toString() }.take(limit)
-                    Result(200,snapshots.obj("items" to entries))
-                }
+                "getRecentFoods" -> Result(200, recentFoods(jdbc, snapshots, user, limit(args)))
                 "createSavedDish" -> {
                     snapshots.fields(p,setOf("name","items","mediaId"),setOf("name","items"))
                     val value=snapshots.obj("id" to UUID.randomUUID(),"name" to snapshots.text(p,"name"),"items" to snapshots.entries(p.path("items")),"version" to 1L)
@@ -81,7 +73,7 @@ class NutritionService(val jdbc: JdbcTemplate, val tx: TransactionTemplate, val 
                     val limit=limit(args)
                     val cursor=args["cursor"]?.toString()?.let { try { UUID.fromString(it) } catch (_: IllegalArgumentException) { invalid() } }
                     val docs=jdbc.query("SELECT document::text FROM saved_dishes WHERE user_id=? AND (?::uuid IS NULL OR id>?::uuid) ORDER BY id LIMIT ?",
-                        { rs,_ -> mapper.readTree(rs.getString(1)) },user,cursor,cursor,limit+1)
+                        { rs,_ -> snapshots.document(rs.getString(1)) },user,cursor,cursor,limit+1)
                     Result(200,snapshots.obj("items" to docs.take(limit),"nextCursor" to if(docs.size>limit) docs[limit-1].path("id").stringValue() else null))
                 }
                 "updateSavedDish" -> {
@@ -112,10 +104,10 @@ class NutritionService(val jdbc: JdbcTemplate, val tx: TransactionTemplate, val 
                 "listWaterEntries" -> Result(200,snapshots.obj("items" to documents("water_entries",user,snapshots.date(arg("date")))))
                 "addWaterEntry" -> {
                     snapshots.fields(p,setOf("clientGeneratedId","amountMl","consumedAt","localDate","timezone"),setOf("clientGeneratedId","amountMl","consumedAt","localDate","timezone"))
-                    validateWater(p)
                     val clientId=snapshots.uuid(p,"clientGeneratedId"); val hash=hash(p)
                     val previous=replay("water_entries",user,clientId,hash)
                     if(previous!=null) Result(200,previous) else {
+                        validateWater(p)
                         val value=(p.deepCopy() as ObjectNode);value.remove("clientGeneratedId")
                         val entryId=UUID.randomUUID();value.put("id",entryId.toString());value.put("version",1L)
                         insert("water_entries",user,entryId,clientId,hash,value)
@@ -149,10 +141,10 @@ class NutritionService(val jdbc: JdbcTemplate, val tx: TransactionTemplate, val 
     private fun checkVersion(row: Row, version: Long) { if(row.version!=version) conflict() }
     private fun row(table: String,user: UUID,id: UUID): Row = jdbc.query(
         "SELECT id,version,${if(table=="saved_dishes") "NULL::date" else "local_date"} AS local_date,document::text FROM $table WHERE id=? AND user_id=? AND document IS NOT NULL",
-        { rs,_ -> Row(rs.getObject("id",UUID::class.java),rs.getLong("version"),rs.getObject("local_date",LocalDate::class.java),mapper.readTree(rs.getString("document")) as ObjectNode) },id,user).singleOrNull() ?: missing()
+        { rs,_ -> Row(rs.getObject("id",UUID::class.java),rs.getLong("version"),rs.getObject("local_date",LocalDate::class.java),snapshots.document(rs.getString("document"))) },id,user).singleOrNull() ?: missing()
     private fun documents(table: String,user: UUID,date: LocalDate? = null): List<JsonNode> = jdbc.query(
         "SELECT document::text FROM $table WHERE user_id=? AND document IS NOT NULL" + if(date==null) " ORDER BY id" else " AND local_date=? ORDER BY id",
-        { rs,_ -> mapper.readTree(rs.getString(1)) },*if(date==null) arrayOf<Any>(user) else arrayOf<Any>(user,date))
+        { rs,_ -> snapshots.document(rs.getString(1)) },*if(date==null) arrayOf<Any>(user) else arrayOf<Any>(user,date))
     private fun hash(n: JsonNode): String {
         fun canonical(v: JsonNode): Any? = when {
             v.isObject -> v.properties().sortedBy { it.key }.associate { it.key to canonical(it.value) }
@@ -167,7 +159,7 @@ class NutritionService(val jdbc: JdbcTemplate, val tx: TransactionTemplate, val 
     private fun replay(table: String,user: UUID,clientId: UUID,hash: String): ObjectNode? = jdbc.query(
         "SELECT request_hash,document::text FROM $table WHERE user_id=? AND client_generated_id=?", { rs,_ ->
             if(rs.getString(1)!=hash || rs.getString(2)==null) conflict()
-            mapper.readTree(rs.getString(2)) as ObjectNode
+            snapshots.document(rs.getString(2))
         },user,clientId).singleOrNull()
     private fun insert(table: String,user: UUID,id: UUID,clientId: UUID,hash: String,value: ObjectNode) {
         jdbc.update("INSERT INTO $table(id,user_id,client_generated_id,request_hash,local_date,version,document) VALUES (?,?,?,?,?,1,?::jsonb)",id,user,clientId,hash,snapshots.date(value),value.toString())
@@ -177,10 +169,10 @@ class NutritionService(val jdbc: JdbcTemplate, val tx: TransactionTemplate, val 
     }
     private fun createMeal(user: UUID,p: JsonNode,photos: DiaryPhotos,requestHash: String = hash(p),correlationId: UUID? = null): Result {
         snapshots.fields(p,setOf("clientGeneratedId","localDate","eatenAt","timezone","dishes"),setOf("clientGeneratedId","localDate","eatenAt","timezone","dishes"))
-        snapshots.validateTime(p,"eatenAt")
         val clientId=snapshots.uuid(p,"clientGeneratedId")
         val previous=replay("meals",user,clientId,requestHash)
         if(previous!=null) return Result(200,snapshots.obj("meal" to previous,"dayTotals" to day(user,snapshots.date(previous)).path("total")))
+        snapshots.validateTime(p,"eatenAt")
         val inputDishes=p.path("dishes");if(!inputDishes.isArray || inputDishes.size() !in 1..50) invalid()
         val id=UUID.randomUUID()
         val dishes=inputDishes.toList().map { snapshots.dish(it,id.toString()) }
@@ -217,7 +209,7 @@ class NutritionService(val jdbc: JdbcTemplate, val tx: TransactionTemplate, val 
                 "addFoodEntry" -> { if(items.size>=100) invalid();result=snapshots.entry(p);items.add(result) }
                 "updateFoodEntry" -> {
                     val oldItem=items.first { it.path("id").stringValue()==childId }
-                    val merged=snapshots.merge(oldItem,p,setOf("name","brand","baseUnit","serving","amount","nutritionPer100"))
+                    val merged=snapshots.merge(oldItem,snapshots.foodPatch(p),setOf("name","brand","baseUnit","serving","amount","nutritionPer100"))
                     if (p.has("nutritionPer100")) merged.put("canonicalCarbs",true)
                     result=snapshots.entry(snapshots.entryInput(merged),childId!!,snapshots.version(merged));items[items.indexOf(oldItem)]=result
                 }

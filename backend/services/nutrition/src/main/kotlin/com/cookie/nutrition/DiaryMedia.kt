@@ -94,10 +94,21 @@ internal class DiaryPhotos(
                 if (e is RestClientResponseException && e.statusCode.value() == 404) throw NutritionFailure(400, "INVALID_MEDIA")
                 throw NutritionFailure(503, "MEDIA_UNAVAILABLE")
             }
-            val byId = photos.associateBy { it.id }
+            // The internal transport uses strings. Never hand a malformed signed link
+            // to public URI conversion after the local transaction has committed.
+            val byId = photos.filterNotNull().filter { usable(it.url) && usable(it.thumbnailUrl) }.associateBy { it.id }
+            if (attach && byId.size != photos.size) throw NutritionFailure(503, "MEDIA_UNAVAILABLE")
             if (attach && byId.keys != batch.toSet()) throw NutritionFailure(400, "INVALID_MEDIA")
             for (id in batch) byId[id]?.let { links[purpose to id] = it }
         }
+    }
+
+    private fun usable(link: String): Boolean = try {
+        val uri = URI.create(link)
+        uri.host != null && uri.userInfo == null && uri.fragment == null &&
+            (uri.scheme == "https" || (uri.scheme == "http" && uri.host in setOf("127.0.0.1", "localhost", "[::1]")))
+    } catch (_: IllegalArgumentException) {
+        false
     }
 
     // Only the detached HTTP result is enriched, after the write and outbox have committed.

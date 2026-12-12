@@ -440,8 +440,18 @@ class NutritionIntegrationTest {
         val input=meal().deepCopy() as ObjectNode;input.remove("dishes")
         val consumed=call(u,"consumeSavedDish",input,"savedDishId" to sid).body!!
         assertThat(call(u,"consumeSavedDish",input,"savedDishId" to sid).status).isEqualTo(200)
-        call(u,"updateSavedDish",json("""{"version":1,"name":"Different"}"""),"savedDishId" to sid)
-        assertThat(consumed.path("dishes")[0].path("name").stringValue()).isEqualTo("Lunch")
+        val changed = original.deepCopy() as ObjectNode
+        changed.put("name", "Different").put("version", 1)
+        (changed.path("items")[0] as ObjectNode).put("name", "New contents")
+        call(u,"updateSavedDish",changed,"savedDishId" to sid)
+        val persisted = call(u, "getDiaryDay", null, "date" to "2026-10-21").body!!.path("meals")[0]
+        assertThat(persisted.path("dishes")[0].path("name").asString()).isEqualTo("Lunch")
+        assertThat(persisted.path("dishes")[0].path("items")[0].path("name").asString()).isEqualTo("Food")
+        call(u, "deleteSavedDish", null, "savedDishId" to sid, "ifMatchVersion" to 2)
+        val replay = call(u, "consumeSavedDish", input, "savedDishId" to sid)
+        assertThat(replay.status).isEqualTo(200)
+        assertThat(replay.body).isEqualTo(persisted)
+        assertThat(count(u, "outbox_events")).isEqualTo(2)
         assertThat(consumed.path("dishes")[0].path("items")[0].path("id")).isNotEqualTo(saved.path("items")[0].path("id"))
         assertThat(count(u,"meals")).isEqualTo(1)
     }
@@ -522,7 +532,8 @@ class NutritionIntegrationTest {
         assertThat(duplicate.seqno).isEqualTo(first.seqno)
         assertThat(outbox.complete(c)).isFalse()
         val another=user();call(another,"createMeal",meal())
-        service.jdbc.update("UPDATE outbox_events SET subject='unmatched.subject' WHERE event_id=(SELECT event_id FROM outbox_events WHERE user_id=? LIMIT 1)",another)
+        val owner = JdbcTemplate(DriverManagerDataSource(postgres.jdbcUrl, postgres.username, postgres.password))
+        owner.update("UPDATE outbox_events SET subject='unmatched.subject' WHERE event_id=(SELECT event_id FROM outbox_events WHERE user_id=? LIMIT 1)",another)
         outbox.publishAvailable()
         assertThat(service.jdbc.queryForObject("SELECT count(*) FROM outbox_events WHERE user_id=? AND published_at IS NOT NULL",Long::class.java,another)).isEqualTo(1)
         assertThat(service.jdbc.queryForObject("SELECT count(*) FROM outbox_events WHERE user_id=? AND claim_id IS NULL AND available_at>clock_timestamp() AND published_at IS NULL",Long::class.java,another)).isEqualTo(1)
@@ -684,7 +695,6 @@ class NutritionIntegrationTest {
             FROM generate_series(1,21474)""",u)
     }
     @Test fun `provisioning rejects unsafe preexisting effective privileges`() {
-        val grants=Path.of("ops/runtime-grants.sql").toFile().readText()
         for (pollute in listOf("ALTER TABLE account_tombstones OWNER TO nutrition_runtime",
             "ALTER SCHEMA public OWNER TO nutrition_runtime",
             "ALTER DATABASE nutrition OWNER TO nutrition_runtime",
@@ -693,15 +703,20 @@ class NutritionIntegrationTest {
             "GRANT DELETE ON account_tombstones TO PUBLIC",
             "CREATE ROLE inherited_writer; GRANT inherited_writer TO nutrition_runtime",
             "ALTER DEFAULT PRIVILEGES GRANT DELETE ON TABLES TO PUBLIC")) {
-            java.sql.DriverManager.getConnection(postgres.jdbcUrl,postgres.username,postgres.password).use { connection ->
-                connection.autoCommit=false
-                try {
-                    connection.createStatement().use { statement ->
-                        statement.execute(pollute)
-                        assertThatThrownBy { statement.execute(grants) }.describedAs(pollute).isInstanceOf(java.sql.SQLException::class.java)
-                    }
-                } finally { connection.rollback() }
-            }
+            rejectGrants(pollute)
+        }
+    }
+
+    private fun rejectGrants(pollute: String) {
+        val grants = Path.of("ops/runtime-grants.sql").toFile().readText()
+        java.sql.DriverManager.getConnection(postgres.jdbcUrl,postgres.username,postgres.password).use { connection ->
+            connection.autoCommit=false
+            try {
+                connection.createStatement().use { statement ->
+                    statement.execute(pollute)
+                    assertThatThrownBy { statement.execute(grants) }.describedAs(pollute).isInstanceOf(java.sql.SQLException::class.java)
+                }
+            } finally { connection.rollback() }
         }
     }
 
@@ -710,8 +725,9 @@ class NutritionIntegrationTest {
         val u=user();call(u,"createMeal",meal())
         val ids=service.jdbc.queryForList("SELECT event_id FROM outbox_events WHERE user_id=? ORDER BY event_id",UUID::class.java,u)
         val bad=ids[0];val good=ids[1]
-        service.jdbc.update("UPDATE outbox_events SET subject='' WHERE event_id=?",bad)
         val owner=JdbcTemplate(DriverManagerDataSource(postgres.jdbcUrl,postgres.username,postgres.password))
+        val original = owner.queryForObject("SELECT subject FROM outbox_events WHERE event_id=?", String::class.java, bad)
+        owner.update("UPDATE outbox_events SET subject='' WHERE event_id=?",bad)
         owner.execute("""CREATE FUNCTION test_release_fault() RETURNS trigger LANGUAGE plpgsql AS ${'$'}${'$'}
             BEGIN IF OLD.event_id='$bad'::uuid AND NEW.claim_id IS NULL AND NEW.published_at IS NULL THEN
             RAISE EXCEPTION 'synthetic release failure'; END IF; RETURN NEW; END ${'$'}${'$'}""")
@@ -727,7 +743,7 @@ class NutritionIntegrationTest {
             owner.execute("DROP TRIGGER test_release_fault ON outbox_events")
             owner.execute("DROP FUNCTION test_release_fault()")
         }
-        service.jdbc.update("UPDATE outbox_events SET subject='cookie.events.nutrition.day.changed.v1',claimed_until=clock_timestamp()-interval '1 second' WHERE event_id=?",bad)
+        owner.update("UPDATE outbox_events SET subject=?,claimed_until=clock_timestamp()-interval '1 second' WHERE event_id=?",original,bad)
         outbox.publishAvailable()
         assertThat(service.jdbc.queryForObject("SELECT published_at IS NOT NULL FROM outbox_events WHERE event_id=?",Boolean::class.java,bad)).isTrue()
     }
@@ -929,13 +945,408 @@ class NutritionIntegrationTest {
         assertThat(http(u,"DELETE","/v1/diary/dishes/${dish.path("id").stringValue()}",version=2).statusCode()).isEqualTo(204)
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = [
+        "aggregate_id", "aggregate_type", "requestedAt", "2026-10-22T00:00Z", "2026-10-22T03:00:00+03:00",
+        "2026-10-22T24:00:00Z", "2026-10-22T00:00:00.Z",
+    ])
+    fun `inconsistent deletion cannot erase either account or consume the event id`(field: String) {
+        val a = user()
+        val b = user()
+        for (u in listOf(a, b)) call(u, "createMeal", meal())
+        val valid = deletionEvent(a)
+        val invalid = valid.deepCopy()
+        when (field) {
+            "aggregate_id" -> invalid.put(field, b.toString())
+            "aggregate_type" -> invalid.put(field, "meal")
+            "requestedAt" -> (invalid.path("payload") as ObjectNode).put(field, "2026-10-22T00:00Z")
+            else -> invalid.put("occurred_at", field)
+        }
+        failure(400) { deletion.handle(DeletionConsumer.SUBJECT, mapper.writeValueAsBytes(invalid)) }
+        for (u in listOf(a, b)) {
+            assertThat(count(u, "account_tombstones")).isZero()
+            assertThat(count(u, "meals")).isOne()
+            assertThat(count(u, "progress_source_facts")).isOne()
+        }
+        deletion.handle(DeletionConsumer.SUBJECT, mapper.writeValueAsBytes(valid))
+        assertThat(count(a, "meals")).isZero()
+        assertThat(count(b, "meals")).isOne()
+    }
+
+    private fun deletionEvent(user: UUID): ObjectNode {
+        val time = Instant.parse("2026-10-22T00:00:00Z")
+        return service.snapshots.obj("event_id" to UUID.randomUUID(), "event_type" to "account.deletion.requested",
+            "event_version" to 1, "producer" to "identity", "occurred_at" to time, "aggregate_type" to "account",
+            "aggregate_id" to user, "payload" to mapOf("accountId" to user, "deletionRequestId" to UUID.randomUUID(), "requestedAt" to time))
+    }
+
+    @Test fun `a photo removed after resolution leaves the committed snapshot readable without a second confirmation`() {
+        val u = user()
+        val id = UUID.randomUUID()
+        val input = meal()
+        (input.path("dishes")[0] as ObjectNode).putArray("mediaIds").add(id.toString())
+        var removed = false
+        val resolver = MediaResolver { batch ->
+            assertThat(batch.mediaIds).containsExactly(id)
+            if (removed) {
+                assertThat(batch.attach).isFalse()
+                emptyList()
+            } else {
+                assertThat(batch.attach).isTrue()
+                // Media validated the object, then removed it before Nutrition received the response.
+                removed = true
+                listOf(ResolvedMedia(id, "https://photo.test/full", "https://photo.test/thumb"))
+            }
+        }
+        assertThat(service.execute(u, "createMeal", emptyMap(), input, resolver = resolver).status).isEqualTo(201)
+        val day = service.execute(u, "getDiaryDay", mapOf("date" to "2026-10-21"), null, resolver = resolver)
+        val replay = service.execute(u, "createMeal", emptyMap(), input, resolver = resolver)
+        assertThat(replay.status).isEqualTo(200)
+        for (meal in listOf(day.body!!.path("meals")[0], replay.body!!.path("meal"))) {
+            val dish = meal.path("dishes")[0]
+            assertThat(dish.path("mediaIds").single().stringValue()).isEqualTo(id.toString())
+            assertThat(dish.path("photos").isEmpty).isTrue()
+        }
+        assertThat(events(u).count { it.path("event_type").asString() == "nutrition.media.attached" }).isOne()
+        assertThat(count(u, "meals")).isOne()
+    }
+
+    @Test fun `deletion between photo verification and commit blocks attachment and replay`() {
+        val u = user()
+        val input = meal()
+        (input.path("dishes")[0] as ObjectNode).putArray("mediaIds").add(UUID.randomUUID().toString())
+        failure(403) {
+            service.execute(u, "createMeal", emptyMap(), input, resolver = MediaResolver { batch ->
+                deletion.handle(DeletionConsumer.SUBJECT, mapper.writeValueAsBytes(deletionEvent(u)))
+                batch.mediaIds.map { ResolvedMedia(it, "https://photo.test/full", "https://photo.test/thumb") }
+            })
+        }
+        failure(403) { call(u, "createMeal", input) }
+        for (table in listOf("meals", "day_versions", "progress_source_facts", "outbox_events")) assertThat(count(u, table)).isZero()
+    }
+
+    @Test fun `legacy carbohydrate values stay unknown throughout reads replay and consumption`() {
+        val u = user()
+        val input = meal()
+        val item = input.path("dishes")[0].path("items")[0]
+        (item.path("nutritionPer100") as ObjectNode).put("carbsG", 17)
+        val mealId = call(u, "createMeal", input).body!!.path("meal").path("id").asString()
+        val savedId = call(u, "createSavedDish", input.path("dishes")[0]).body!!.path("id").asString()
+        service.jdbc.update("UPDATE meals SET document = document #- '{dishes,0,items,0,canonicalCarbs}' WHERE user_id=?", u)
+        service.jdbc.update("UPDATE saved_dishes SET document = document #- '{items,0,canonicalCarbs}' WHERE user_id=?", u)
+        fun checkItems(dish: JsonNode) {
+            val food = dish.path("items")[0]
+            assertThat(food.path("nutritionPer100").path("carbsG").isNull).isTrue()
+            assertThat(food.path("nutrition").path("carbsG").isNull).isTrue()
+        }
+        fun checkMeal(meal: JsonNode) {
+            assertThat(meal.path("nutrition").path("carbsG").isNull).isTrue()
+            val dish = meal.path("dishes")[0]
+            assertThat(dish.path("nutrition").path("carbsG").isNull).isTrue()
+            checkItems(dish)
+        }
+        val day = json(http(u, "GET", "/v1/diary/days/2026-10-21").body())
+        assertThat(day.path("total").path("carbsG").isNull).isTrue()
+        checkMeal(day.path("meals")[0])
+        checkMeal(json(http(u, "POST", "/v1/diary/meals", input).body()).path("meal"))
+        checkItems(json(http(u, "GET", "/v1/saved-dishes/$savedId").body()))
+        checkItems(json(http(u, "GET", "/v1/saved-dishes").body()).path("items")[0])
+        assertThat(count(u, "outbox_events")).isEqualTo(2)
+        checkMeal(call(u, "updateMeal", json("""{"version":1,"eatenAt":"2026-10-21T11:00:00Z"}"""), "mealId" to mealId).body!!)
+        val consume = (meal() as ObjectNode).also { it.remove("dishes") }
+        checkMeal(call(u, "consumeSavedDish", consume, "savedDishId" to savedId).body!!)
+        assertThat(events(u).filter { it.path("event_type").asString() == "nutrition.day.changed" }
+            .maxBy { it.path("aggregate_version").longValue() }.path("payload").path("nutritionTotals").path("carbsG").isNull).isTrue()
+    }
+
+    @Test fun `recent foods compare source UUIDs by value before applying the limit`() {
+        val u = user()
+        val id = "a0000000-0000-4000-8000-000000000001"
+        fun add(time: String, name: String, reference: String, grams: Int) {
+            val input = (meal() as ObjectNode).put("eatenAt", "2026-10-21T12:00:00.${time}Z")
+            val food = input.path("dishes")[0].path("items")[0] as ObjectNode
+            food.put("name", name).putObject("source").put("type", "CUSTOM").put("id", reference)
+            (food.path("amount") as ObjectNode).put("value", grams)
+            call(u, "createMeal", input)
+        }
+        add("000000002", "A", id.uppercase(), 2)
+        add("000000003", "A", id, 3)
+        add("000000001", "B", id, 1)
+        val items = json(http(u, "GET", "/v1/diary/recent-foods?limit=2").body()).path("items")
+        assertThat(items.toList().map { it.path("name").asString() }).containsExactly("A", "B")
+        assertThat(items[0].path("previousAmount").path("value").asInt()).isEqualTo(3)
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = ["A\\u0000B", "A\\uD800B"])
+    fun `invalid JSONB text is a permanent input error`(name: String) {
+        val u = user()
+        val response = http(u, "POST", "/v1/diary/meals", raw = meal().toString().replace("\"Food\"", "\"$name\""))
+        assertThat(response.statusCode()).isEqualTo(400)
+        assertThat(json(response.body()).path("code").asString()).isEqualTo("INVALID_INPUT")
+        for (table in listOf("meals", "day_versions", "outbox_events")) assertThat(count(u, table)).isZero()
+    }
+
+    @Test fun `food name length counts Unicode code points`() {
+        val u = user()
+        for ((size, expected) in listOf(200 to 201, 201 to 400)) {
+            val input = meal()
+            (input.path("dishes")[0].path("items")[0] as ObjectNode).put("name", "🍏".repeat(size))
+            assertThat(http(u, "POST", "/v1/diary/meals", input).statusCode()).isEqualTo(expected)
+        }
+    }
+
+    @Test fun `food brand can be cleared when clients omit nulls`() {
+        val u = user()
+        val input = meal()
+        (input.path("dishes")[0].path("items")[0] as ObjectNode).put("brand", "Original")
+        val dish = call(u, "createMeal", input).body!!.path("meal").path("dishes")[0]
+        val path = "/v1/diary/items/${dish.path("items")[0].path("id").asString()}"
+        val patch = json(com.cookie.mobile.generated.infrastructure.ApiClient.JSON_DEFAULT.encodeToString(
+            com.cookie.mobile.generated.model.FoodEntryPatch.serializer(),
+            com.cookie.mobile.generated.model.FoodEntryPatch(1, clearBrand = true),
+        ))
+        val response = http(u, "PATCH", path, patch)
+        assertThat(response.statusCode()).isEqualTo(200)
+        assertThat(json(response.body()).path("brand").isNull).isTrue()
+        assertThat(http(u, "PATCH", path, json("""{"version":2,"clearBrand":true,"brand":"B"}""")).statusCode()).isEqualTo(400)
+        assertThat(http(u, "PATCH", path, json("""{"version":2,"brand":null}""")).statusCode()).isEqualTo(200)
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = ["ALTER ROLE nutrition_runtime NOLOGIN",
+        "GRANT CREATE ON DATABASE nutrition TO nutrition_runtime", "GRANT MAINTAIN ON account_tombstones TO PUBLIC",
+        "GRANT UPDATE(envelope) ON outbox_events TO PUBLIC", "GRANT UPDATE(user_id) ON meals TO PUBLIC"])
+    fun `runtime provisioning refuses excess authority or an unusable login`(sql: String) = rejectGrants(sql)
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = ["outbox_events SET envelope=envelope", "outbox_events SET subject=subject",
+        "meals SET request_hash=request_hash", "water_entries SET client_generated_id=client_generated_id",
+        "saved_dishes SET user_id=user_id", "day_versions SET kind=kind"])
+    fun `runtime cannot rewrite event or ownership metadata`(assignment: String) {
+        assertThatThrownBy { service.jdbc.update("UPDATE $assignment WHERE false") }.isInstanceOf(org.springframework.dao.DataAccessException::class.java)
+    }
+
+    @Test fun `only a single Bearer credential selects the account`() {
+        val u = user()
+        val url = URI("http://127.0.0.1:$port/v1/water?date=2026-10-21")
+        fun status(vararg credentials: String): Int {
+            val request = HttpRequest.newBuilder(url)
+            for (credential in credentials) request.header("Authorization", credential)
+            return HttpClient.newHttpClient().send(request.GET().build(), HttpResponse.BodyHandlers.discarding()).statusCode()
+        }
+        assertThat(status("Bearer ${token(u)}", "Bearer ${token(user())}")).isEqualTo(401)
+        assertThat(status("bearer ${token(u)}")).isEqualTo(200)
+    }
+
+    @Test fun `Identity access lifetime and mounted key limits are enforced`(@org.junit.jupiter.api.io.TempDir dir: Path) {
+        val u = user()
+        val file = dir.resolve("keys")
+        val verifier = AccessTokens(NutritionProperties(jwksPath = file.toString()))
+        Files.writeString(file, JWKSet(key.toPublicJWK()).toString())
+        failure(401) { verifier.verify(token(u, 86401)) }
+        val oversized = com.nimbusds.jose.jwk.ECKey.Builder(key.toPublicJWK()).keyID("x".repeat(129)).build()
+        Files.writeString(file, JWKSet(oversized).toString())
+        failure(503) { verifier.verify(token(u)) }
+        val valid = JWKSet(key.toPublicJWK()).toString()
+        val invalid = valid.toByteArray().also { it[valid.indexOf(key.keyID)] = 0xff.toByte() }
+        Files.write(file, invalid)
+        assertThat(verifier.ready()).isFalse()
+        failure(503) { verifier.verify(token(u)) }
+        Files.writeString(file, valid)
+        assertThat(verifier.verify(token(u))).isEqualTo(u)
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = ["meal", "water", "saved"])
+    fun `zone aliases unknown to Progress never consume a sequence`(operation: String) {
+        val u = user()
+        val input = (if (operation == "water") water() else meal()) as ObjectNode
+        input.put("timezone", "UTC+00:00")
+        val path = when (operation) {
+            "water" -> "/v1/water"
+            "meal" -> "/v1/diary/meals"
+            else -> {
+                val saved = call(u, "createSavedDish", input.path("dishes")[0]).body!!
+                input.remove("dishes")
+                "/v1/saved-dishes/${saved.path("id").asString()}/consume"
+            }
+        }
+        assertThat(http(u, "POST", path, input).statusCode()).isEqualTo(400)
+        for (table in listOf("meals", "water_entries", "day_versions", "progress_source_facts", "outbox_events"))
+            assertThat(count(u, table)).isZero()
+        input.put("timezone", "UTC")
+        assertThat(http(u, "POST", path, input).statusCode()).isEqualTo(201)
+        assertThat(events(u).single { it.path("payload").has("sourceSeq") }.path("payload").path("sourceSeq").longValue()).isOne()
+    }
+
+    @Test fun `two owners share client keys but never child ids or template access`() {
+        val a = user()
+        val b = user()
+        val input = meal()
+        val drink = water()
+        val first = call(a, "createMeal", input).body!!.path("meal")
+        val dish = first.path("dishes")[0]
+        val item = dish.path("items")[0]
+        val waterId = call(a, "addWaterEntry", drink).body!!.path("id").asString()
+        val savedId = call(a, "createSavedDish", input.path("dishes")[0]).body!!.path("id").asString()
+        val consume = (meal() as ObjectNode).also { it.remove("dishes") }
+        val dishPath = "/v1/diary/dishes/${dish.path("id").asString()}"
+        val itemPath = "/v1/diary/items/${item.path("id").asString()}"
+        val savedPath = "/v1/saved-dishes/$savedId"
+        val patch = json("""{"version":1,"name":"Change"}""")
+        for (path in listOf(dishPath, itemPath, savedPath)) {
+            assertThat(http(b, "PATCH", path, patch).statusCode()).isEqualTo(404)
+            assertThat(http(b, "DELETE", path, version = 1).statusCode()).isEqualTo(404)
+        }
+        assertThat(http(b, "POST", "$dishPath/items", input.path("dishes")[0].path("items")[0]).statusCode()).isEqualTo(404)
+        assertThat(http(b, "POST", "/v1/diary/meals/${first.path("id").asString()}/dishes", input.path("dishes")[0]).statusCode()).isEqualTo(404)
+        assertThat(http(b, "GET", savedPath).statusCode()).isEqualTo(404)
+        assertThat(http(b, "POST", "$savedPath/consume", consume).statusCode()).isEqualTo(404)
+        assertThat(http(b, "DELETE", "/v1/water/$waterId", version = 1).statusCode()).isEqualTo(404)
+        assertThat(http(b, "PATCH", "/v1/water/$waterId", json("""{"version":1,"amountMl":5}""")).statusCode()).isEqualTo(404)
+        for (path in listOf("/v1/diary/recent-foods", "/v1/saved-dishes", "/v1/water?date=2026-10-21")) {
+            assertThat(json(http(b, "GET", path).body()).path("items").size()).isZero()
+        }
+        assertThat(events(b)).isEmpty()
+        assertThat(call(b, "createMeal", input).body!!.path("meal").path("id")).isNotEqualTo(first.path("id"))
+        assertThat(call(b, "addWaterEntry", drink).body!!.path("id").asString()).isNotEqualTo(waterId)
+        failure(409) { call(a, "addWaterEntry", (drink.deepCopy() as ObjectNode).put("amountMl", 42)) }
+        assertThat(count(a, "outbox_events")).isEqualTo(3)
+    }
+
+    @Test fun `parallel food editors have one winner and advance both parents once`() {
+        val u = user()
+        val input = meal()
+        val dish = call(u, "createMeal", input).body!!.path("meal").path("dishes")[0]
+        val id = dish.path("items")[0].path("id").asString()
+        val barrier = CyclicBarrier(2)
+        Executors.newFixedThreadPool(2).use { pool ->
+            val edits = listOf(0, 100).map { kcal ->
+                pool.submit<Int> {
+                    barrier.await(5, TimeUnit.SECONDS)
+                    val patch = json("""{"version":1,"nutritionPer100":{"calories":$kcal,"proteinG":0}}""")
+                    http(u, "PATCH", "/v1/diary/items/$id", patch).statusCode()
+                }
+            }
+            assertThat(edits.map { it.get(10, TimeUnit.SECONDS) }).containsExactlyInAnyOrder(200, 409)
+        }
+        val result = call(u, "createMeal", input).body!!.path("meal")
+        val after = result.path("dishes")[0]
+        for (node in listOf(result, after, after.path("items")[0])) {
+            assertThat(node.path("version").longValue()).isEqualTo(2)
+            assertThat(node.path("nutrition").path("proteinG").decimalValue()).isEqualByComparingTo("0")
+        }
+        assertThat(count(u, "outbox_events")).isEqualTo(4)
+    }
+
+    @Test fun `millilitres and fractional pieces survive JSONB edits and overflow rolls back`() {
+        val u = user()
+        val input = meal()
+        val food = input.path("dishes")[0].path("items")[0] as ObjectNode
+        food.put("baseUnit", "ML")
+        food.set("amount", json("""{"unit":"ML","value":12.5}"""))
+        food.set("nutritionPer100", json("""{"calories":1.004,"fatG":0}"""))
+        val item = call(u, "createMeal", input).body!!.path("meal").path("dishes")[0].path("items")[0]
+        assertThat(item.path("nutrition").path("calories").decimalValue()).isEqualByComparingTo("0.126")
+        val id = item.path("id").asString()
+        val patch = json("""{"version":1,"amount":{"unit":"PIECE","value":0.5},"serving":{"baseAmount":25,"name":"cup"}}""")
+        val edited = call(u, "updateFoodEntry", patch, "itemId" to id).body!!
+        assertThat(edited.path("nutrition").path("calories").decimalValue()).isEqualByComparingTo("0.126")
+        assertThat(edited.path("nutrition").path("fatG").decimalValue()).isEqualByComparingTo("0")
+        assertThat(edited.path("nutrition").path("proteinG").isNull).isTrue()
+        failure(400) { call(u, "updateFoodEntry", json("""{"version":2,"amount":{"unit":"PIECE","value":40000.000001}}"""), "itemId" to id) }
+        assertThat(call(u, "createMeal", input).body!!.path("meal").path("version").longValue()).isEqualTo(2)
+        assertThat(count(u, "progress_source_facts")).isEqualTo(2)
+        assertThat(count(u, "outbox_events")).isEqualTo(4)
+    }
+
+    @Test fun `pending photo confirmations expose a bounded backlog gauge`() {
+        val meters = SimpleMeterRegistry()
+        val publisher = NutritionOutbox(service.jdbc, natsConnection, meters)
+        val u = user()
+        val input = meal()
+        (input.path("dishes")[0] as ObjectNode).putArray("mediaIds").add(UUID.randomUUID().toString())
+        service.execute(u, "createMeal", emptyMap(), input, resolver = MediaResolver { batch ->
+            batch.mediaIds.map { ResolvedMedia(it, "https://photo.test/full", "https://photo.test/thumb") }
+        })
+        val owner = JdbcTemplate(DriverManagerDataSource(postgres.jdbcUrl, postgres.username, postgres.password))
+        owner.update("""UPDATE outbox_events SET occurred_at=now()-interval '23 hours'
+            WHERE user_id=? AND subject='cookie.events.nutrition.media.attached.v1'""", u)
+        publisher.refreshBacklog()
+        val age = meters.get("cookie.nutrition.outbox.media.oldest.age.seconds").gauge()
+        assertThat(age.value()).isGreaterThanOrEqualTo(23.0 * 3600)
+        assertThat(meters.get("cookie.nutrition.outbox.pending").gauge().value()).isEqualTo(3.0)
+        publisher.publishAvailable()
+        publisher.refreshBacklog()
+        assertThat(age.value()).isZero()
+        assertThat(meters.get("cookie.nutrition.outbox.publish").tags("event.type", "nutrition.media.attached",
+            "outcome", "success").counter().count()).isEqualTo(1.0)
+    }
+
+    @Test fun `day moves preserve immutable zones and publish both versions through an empty day`() {
+        val u = user()
+        val food = (meal() as ObjectNode).put("timezone", "Asia/Tokyo")
+        val drink = (water() as ObjectNode).put("timezone", "America/New_York")
+        val mealId = call(u, "createMeal", food).body!!.path("meal").path("id").asString()
+        val waterId = call(u, "addWaterEntry", drink).body!!.path("id").asString()
+        for ((op, key, id) in listOf(Triple("updateMeal", "mealId", mealId), Triple("updateWaterEntry", "waterEntryId", waterId))) {
+            failure(400) { call(u, op, json("""{"version":1,"timezone":"UTC"}"""), key to id) }
+        }
+        for ((index, day) in listOf("22", "21").withIndex()) {
+            val date = "2026-10-$day"
+            val patch = service.snapshots.obj("localDate" to date, "version" to index + 1)
+            call(u, "updateMeal", patch.deepCopy().put("eatenAt", "${date}T00:15:00+09:00"), "mealId" to mealId)
+            call(u, "updateWaterEntry", patch.deepCopy().put("consumedAt", "${date}T23:15:00-04:00"), "waterEntryId" to waterId)
+        }
+        for ((event, measure, value) in listOf(Triple("nutrition.day.changed", "mealCount", 1), Triple("nutrition.water.changed", "totalMl", 250))) {
+            val updates = events(u).filter { it.path("event_type").asString() == event }
+                .sortedBy { it.path("payload").path("sourceSeq").longValue() }
+            assertThat(updates.map { it.path("aggregate_version").longValue() }).containsExactly(1L, 2L, 1L, 2L, 3L)
+            val payloads = updates.map { it.path("payload") }
+            assertThat(payloads.map { it.path("localDate").asString().takeLast(2) }).containsExactly("21", "21", "22", "22", "21")
+            assertThat(payloads.map { it.path(measure).intValue() }).containsExactly(value, 0, value, 0, value)
+            assertThat(payloads.map { it.path("zoneProvenance").path("state").asString() })
+                .containsExactly("SINGLE", "EMPTY", "SINGLE", "EMPTY", "SINGLE")
+        }
+        assertThat(call(u, "addWaterEntry", drink).body!!.path("version").longValue()).isEqualTo(3)
+        assertThat(call(u, "createMeal", food).body!!.path("meal").path("version").longValue()).isEqualTo(3)
+        assertThat(count(u, "progress_source_facts")).isEqualTo(10)
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = ["GRANT SELECT ON meals TO PUBLIC",
+        "GRANT UPDATE(document) ON meals TO PUBLIC", "GRANT INSERT ON account_tombstones TO PUBLIC",
+        "CREATE POLICY extra_delete ON progress_source_accounts FOR DELETE TO PUBLIC USING (true)",
+        "CREATE POLICY extra_insert ON progress_source_accounts FOR INSERT TO nutrition_runtime WITH CHECK (true)"])
+    fun `PUBLIC must not inherit diary permissions even when held by runtime`(sql: String) = rejectGrants(sql)
+
+    @Test fun `exact legacy zone retries return current state without reissuing rejected provenance`() {
+        val u = user()
+        val owner = JdbcTemplate(DriverManagerDataSource(postgres.jdbcUrl, postgres.username, postgres.password))
+        for ((table, operation, input) in listOf(Triple("meals", "createMeal", meal()),
+            Triple("water_entries", "addWaterEntry", water()))) {
+            (input as ObjectNode).put("timezone", "UTC")
+            call(u, operation, input)
+            input.put("timezone", "UTC+00:00")
+            val hash = org.springframework.test.util.ReflectionTestUtils.invokeMethod<String>(service, "hash", input)
+            owner.update("""UPDATE $table SET request_hash=?,
+                document=jsonb_set(document,'{timezone}','"UTC+00:00"') WHERE user_id=?""", hash, u)
+            val retry = call(u, operation, input)
+            assertThat(retry.status).isEqualTo(200)
+            val result = retry.body!!
+            assertThat((result.get("meal") ?: result).path("timezone").asString()).isEqualTo("UTC")
+        }
+        assertThat(events(u)).hasSize(3)
+    }
+
     private fun http(u: UUID,method: String,path: String,body: JsonNode?=null,version: Int?=null,token: String=token(u),raw: String?=null,requestId: String?=null): HttpResponse<String> {
         val builder=HttpRequest.newBuilder(URI("http://127.0.0.1:$port$path")).header("Authorization","Bearer $token").header("Content-Type","application/json")
         version?.let { builder.header("If-Match-Version",it.toString()) }
         requestId?.let { builder.header("X-Request-Id",it) }
         return HttpClient.newHttpClient().send(builder.method(method,(raw ?: body?.toString())?.let { HttpRequest.BodyPublishers.ofString(it) }?:HttpRequest.BodyPublishers.noBody()).build(),HttpResponse.BodyHandlers.ofString())
     }
-    private fun token(u: UUID): String = SignedJWT(JWSHeader.Builder(JWSAlgorithm.ES256).keyID(key.keyID).type(JOSEObjectType("at+jwt")).build(),JWTClaimsSet.Builder().issuer("https://api.cookie.app").audience("cookie-api").subject(u.toString()).jwtID(user().toString()).claim("sid",user().toString()).issueTime(Date.from(Instant.now().minusSeconds(1))).expirationTime(Date.from(Instant.now().plusSeconds(600))).build()).apply { sign(ECDSASigner(key)) }.serialize()
+    private fun token(u: UUID, lifetime: Long = 600): String = SignedJWT(JWSHeader.Builder(JWSAlgorithm.ES256).keyID(key.keyID).type(JOSEObjectType("at+jwt")).build(),JWTClaimsSet.Builder().issuer("https://api.cookie.app").audience("cookie-api").subject(u.toString()).jwtID(user().toString()).claim("sid",user().toString()).issueTime(Date.from(Instant.now().minusSeconds(1))).expirationTime(Date.from(Instant.now().plusSeconds(lifetime))).build()).apply { sign(ECDSASigner(key)) }.serialize()
     companion object {
         val key=ECKeyGenerator(Curve.P_256).keyID("test").keyUse(KeyUse.SIGNATURE).algorithm(JWSAlgorithm.ES256).generate()
         val jwks=Files.createTempFile("nutrition-jwks-",".json").also { Files.writeString(it,JWKSet(key.toPublicJWK()).toString());it.toFile().deleteOnExit() }

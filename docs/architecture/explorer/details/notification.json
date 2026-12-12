@@ -1120,7 +1120,7 @@
           "detail": "Для приёма пищи сервис передаёт mealId и время либо признак удаления. Для воды снимок содержит totalMl, lastConsumedAt и первую и последнюю отметки каждого часа UTC в hourlyConsumptionTimes. Почасовые суммы hourlyConsumptionMl использует Progress.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-            "line": 286
+            "line": 281
           }
         },
         {
