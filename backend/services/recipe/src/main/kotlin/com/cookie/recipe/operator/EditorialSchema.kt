@@ -1,0 +1,44 @@
+package com.cookie.recipe.operator
+
+import com.cookie.recipe.*
+import org.springframework.stereotype.Component
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ObjectMapper
+
+@Component
+@OperatorOnly
+class EditorialSchema(private val mapper: ObjectMapper) {
+    private val schema = checkNotNull(javaClass.getResourceAsStream("/recipe-document-v1.schema.json")).use { mapper.readTree(it) }
+
+    fun validate(document: JsonNode) {
+        if (mapper.writeValueAsBytes(document).size > 262144) throw RecipeFailure("DOCUMENT_TOO_LARGE", 413)
+        checkField(document, schema, 0)
+    }
+
+    private fun checkField(node: JsonNode, definition: JsonNode, depth: Int) {
+        require(depth <= 32)
+        val spec = if (definition.has("\$ref")) schema.at(definition.text("\$ref").drop(1)) else definition
+        when (spec.text("type")) {
+            "object" -> {
+                require(node.isObject && spec.rows("required").all { node.has(it.asString()) })
+                for (key in node.propertyNames()) checkField(node.path(key),spec.path("properties").path(key),depth+1)
+            }
+            "array" -> {
+                require(node.isArray && node.size() <= spec.path("maxItems").asInt())
+                node.forEach { checkField(it,spec.path("items"),depth+1) }
+            }
+            "integer" -> require(node.isIntegralNumber && node.canConvertToInt())
+            "boolean" -> require(node.isBoolean)
+            "string" -> {
+                require(node.isString && node.asString().isNotBlank())
+                if (spec.has("maxLength")) require(node.asString().length <= spec.path("maxLength").asInt())
+                if (spec.has("pattern")) require(node.asString().matches(Regex(spec.text("pattern"))))
+            }
+            else -> throw RecipeFailure("UNKNOWN_FIELD")
+        }
+        if (spec.has("enum")) require(spec.rows("enum").any { it.asString() == node.asString() })
+    }
+
+    fun missing(doc: JsonNode) = schema.path("properties").propertyNames()
+        .filter { it !in setOf("storage", "reheating") && !doc.has(it) }
+}

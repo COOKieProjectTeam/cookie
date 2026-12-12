@@ -18,7 +18,7 @@ fun JsonNode.id(k: String): UUID = UUID.fromString(text(k))
 fun JsonNode.rows(k: String) = path(k).toList()
 fun JsonNode.canonical(): Any? = when {
     isObject -> propertyNames().sorted().associateWith { path(it).canonical() }
-    isArray -> map { it.canonical() }
+    isArray -> toList().map { it.canonical() }
     isNull -> null
     else -> this
 }

@@ -31,6 +31,30 @@ access:
     authentication:
       client_certificate: required
       password: required
+  - id: recipe-operator-imports
+    contract: operator
+    operations:
+    - importRecipeBatch
+    - getRecipeImport
+    - resolveRecipeImportRequirement
+    - revalidateRecipeImport
+    permission: recipe.operator.imports
+    exposure: operator
+    authentication:
+      client_certificate: required
+      password: required
+  - id: recipe-operator-drafts
+    contract: operator
+    operations:
+    - listRecipesForOperator
+    - getRecipeDraft
+    - putRecipeDraft
+    - overrideRecipeDraftIngredient
+    permission: recipe.operator.drafts
+    exposure: operator
+    authentication:
+      client_certificate: required
+      password: required
 messaging:
   publishes: []
   consumes:
@@ -56,6 +80,7 @@ ci: {
     "backend/platform/starter-testing/**",
     "docs/architecture/model/events.yaml",
     "docs/architecture/model/sync-calls.yaml",
+    "contracts/recipe/**",
     "deploy/docker/recipe.*"
   ],
   "descriptor_outputs": ["service_contracts"]

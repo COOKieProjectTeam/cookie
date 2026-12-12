@@ -294,6 +294,463 @@ paths:
           $ref: '#/components/responses/RecipeFailure'
         '429':
           $ref: '#/components/responses/RecipeFailure'
+  /imports:
+    post:
+      operationId: importRecipeBatch
+      tags:
+      - imports
+      security:
+      - operatorPassword: []
+      x-cookie-permission: recipe.operator.imports
+      x-cookie-client-certificate: required
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ImportBatch'
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '400':
+          $ref: '#/components/responses/RecipeFailure'
+        '401':
+          $ref: '#/components/responses/RecipeFailure'
+        '403':
+          $ref: '#/components/responses/RecipeFailure'
+        '404':
+          $ref: '#/components/responses/RecipeFailure'
+        '409':
+          $ref: '#/components/responses/RecipeFailure'
+        '413':
+          $ref: '#/components/responses/RecipeFailure'
+        '503':
+          $ref: '#/components/responses/RecipeFailure'
+        '412':
+          $ref: '#/components/responses/RecipeFailure'
+        '429':
+          $ref: '#/components/responses/RecipeFailure'
+  /imports/{batchId}:
+    get:
+      operationId: getRecipeImport
+      tags:
+      - imports
+      security:
+      - operatorPassword: []
+      x-cookie-permission: recipe.operator.imports
+      x-cookie-client-certificate: required
+      parameters:
+      - name: batchId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '400':
+          $ref: '#/components/responses/RecipeFailure'
+        '401':
+          $ref: '#/components/responses/RecipeFailure'
+        '403':
+          $ref: '#/components/responses/RecipeFailure'
+        '404':
+          $ref: '#/components/responses/RecipeFailure'
+        '409':
+          $ref: '#/components/responses/RecipeFailure'
+        '413':
+          $ref: '#/components/responses/RecipeFailure'
+        '503':
+          $ref: '#/components/responses/RecipeFailure'
+        '412':
+          $ref: '#/components/responses/RecipeFailure'
+        '429':
+          $ref: '#/components/responses/RecipeFailure'
+  /imports/{batchId}/requirements/{requirementId}:
+    put:
+      operationId: resolveRecipeImportRequirement
+      tags:
+      - imports
+      security:
+      - operatorPassword: []
+      x-cookie-permission: recipe.operator.imports
+      x-cookie-client-certificate: required
+      parameters:
+      - name: batchId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: requirementId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: If-Match
+        in: header
+        required: true
+        schema:
+          type: string
+          maxLength: 160
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Resolution'
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '400':
+          $ref: '#/components/responses/RecipeFailure'
+        '401':
+          $ref: '#/components/responses/RecipeFailure'
+        '403':
+          $ref: '#/components/responses/RecipeFailure'
+        '404':
+          $ref: '#/components/responses/RecipeFailure'
+        '409':
+          $ref: '#/components/responses/RecipeFailure'
+        '413':
+          $ref: '#/components/responses/RecipeFailure'
+        '503':
+          $ref: '#/components/responses/RecipeFailure'
+        '412':
+          $ref: '#/components/responses/RecipeFailure'
+        '429':
+          $ref: '#/components/responses/RecipeFailure'
+  /imports/{batchId}/revalidate:
+    post:
+      operationId: revalidateRecipeImport
+      tags:
+      - imports
+      security:
+      - operatorPassword: []
+      x-cookie-permission: recipe.operator.imports
+      x-cookie-client-certificate: required
+      parameters:
+      - name: batchId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: If-Match
+        in: header
+        required: true
+        schema:
+          type: string
+          maxLength: 160
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '400':
+          $ref: '#/components/responses/RecipeFailure'
+        '401':
+          $ref: '#/components/responses/RecipeFailure'
+        '403':
+          $ref: '#/components/responses/RecipeFailure'
+        '404':
+          $ref: '#/components/responses/RecipeFailure'
+        '409':
+          $ref: '#/components/responses/RecipeFailure'
+        '413':
+          $ref: '#/components/responses/RecipeFailure'
+        '503':
+          $ref: '#/components/responses/RecipeFailure'
+        '412':
+          $ref: '#/components/responses/RecipeFailure'
+        '429':
+          $ref: '#/components/responses/RecipeFailure'
+  /recipes:
+    get:
+      operationId: listRecipesForOperator
+      tags:
+      - drafts
+      security:
+      - operatorPassword: []
+      x-cookie-permission: recipe.operator.drafts
+      x-cookie-client-certificate: required
+      parameters:
+      - name: q
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 160
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 160
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 160
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '400':
+          $ref: '#/components/responses/RecipeFailure'
+        '401':
+          $ref: '#/components/responses/RecipeFailure'
+        '403':
+          $ref: '#/components/responses/RecipeFailure'
+        '404':
+          $ref: '#/components/responses/RecipeFailure'
+        '409':
+          $ref: '#/components/responses/RecipeFailure'
+        '413':
+          $ref: '#/components/responses/RecipeFailure'
+        '503':
+          $ref: '#/components/responses/RecipeFailure'
+        '412':
+          $ref: '#/components/responses/RecipeFailure'
+        '429':
+          $ref: '#/components/responses/RecipeFailure'
+  /recipes/{editorialKey}/draft:
+    get:
+      operationId: getRecipeDraft
+      tags:
+      - drafts
+      security:
+      - operatorPassword: []
+      x-cookie-permission: recipe.operator.drafts
+      x-cookie-client-certificate: required
+      parameters:
+      - name: editorialKey
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '400':
+          $ref: '#/components/responses/RecipeFailure'
+        '401':
+          $ref: '#/components/responses/RecipeFailure'
+        '403':
+          $ref: '#/components/responses/RecipeFailure'
+        '404':
+          $ref: '#/components/responses/RecipeFailure'
+        '409':
+          $ref: '#/components/responses/RecipeFailure'
+        '413':
+          $ref: '#/components/responses/RecipeFailure'
+        '503':
+          $ref: '#/components/responses/RecipeFailure'
+        '412':
+          $ref: '#/components/responses/RecipeFailure'
+        '429':
+          $ref: '#/components/responses/RecipeFailure'
+    put:
+      operationId: putRecipeDraft
+      tags:
+      - drafts
+      security:
+      - operatorPassword: []
+      x-cookie-permission: recipe.operator.drafts
+      x-cookie-client-certificate: required
+      parameters:
+      - name: editorialKey
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: If-Match
+        in: header
+        required: false
+        schema:
+          type: string
+          maxLength: 160
+      - name: If-None-Match
+        in: header
+        required: false
+        schema:
+          type: string
+          maxLength: 160
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecipeDocument'
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '400':
+          $ref: '#/components/responses/RecipeFailure'
+        '401':
+          $ref: '#/components/responses/RecipeFailure'
+        '403':
+          $ref: '#/components/responses/RecipeFailure'
+        '404':
+          $ref: '#/components/responses/RecipeFailure'
+        '409':
+          $ref: '#/components/responses/RecipeFailure'
+        '413':
+          $ref: '#/components/responses/RecipeFailure'
+        '503':
+          $ref: '#/components/responses/RecipeFailure'
+        '412':
+          $ref: '#/components/responses/RecipeFailure'
+        '429':
+          $ref: '#/components/responses/RecipeFailure'
+  /recipes/{editorialKey}/draft/bindings/{variantKey}/{lineKey}:
+    put:
+      operationId: overrideRecipeDraftIngredient
+      tags:
+      - drafts
+      security:
+      - operatorPassword: []
+      x-cookie-permission: recipe.operator.drafts
+      x-cookie-client-certificate: required
+      parameters:
+      - name: editorialKey
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+      - name: variantKey
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+      - name: lineKey
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: If-Match
+        in: header
+        required: true
+        schema:
+          type: string
+          maxLength: 160
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Binding'
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '400':
+          $ref: '#/components/responses/RecipeFailure'
+        '401':
+          $ref: '#/components/responses/RecipeFailure'
+        '403':
+          $ref: '#/components/responses/RecipeFailure'
+        '404':
+          $ref: '#/components/responses/RecipeFailure'
+        '409':
+          $ref: '#/components/responses/RecipeFailure'
+        '413':
+          $ref: '#/components/responses/RecipeFailure'
+        '503':
+          $ref: '#/components/responses/RecipeFailure'
+        '412':
+          $ref: '#/components/responses/RecipeFailure'
+        '429':
+          $ref: '#/components/responses/RecipeFailure'
 components:
   securitySchemes:
     operatorPassword:
@@ -441,3 +898,363 @@ components:
           type: string
           pattern: ^[0-9]{1,7}(\.[0-9]{1,20})?$
           nullable: true
+    RecipeDocument:
+      type: object
+      additionalProperties: false
+      required:
+      - formatVersion
+      - editorialKey
+      properties:
+        formatVersion:
+          type: integer
+          enum:
+          - 1
+        editorialKey:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+        title:
+          type: string
+          maxLength: 160
+        type:
+          type: string
+          enum:
+          - STANDARD
+          - BUILDER
+        description:
+          type: string
+          maxLength: 2000
+        mealTypes:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+            maxLength: 160
+        cuisine:
+          type: string
+          maxLength: 160
+        difficulty:
+          type: string
+          enum:
+          - EASY
+          - MEDIUM
+          - HARD
+        activeSeconds:
+          type: integer
+        totalSeconds:
+          type: integer
+        mealPrep:
+          type: boolean
+        dietTags:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+            maxLength: 160
+        equipment:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+            maxLength: 160
+        storage:
+          type: string
+          maxLength: 2000
+        reheating:
+          type: string
+          maxLength: 2000
+        isDemo:
+          type: boolean
+        catalogVisible:
+          type: boolean
+        variants:
+          type: array
+          maxItems: 20
+          items:
+            $ref: '#/components/schemas/RecipeVariant'
+    ImportBatch:
+      type: object
+      additionalProperties: false
+      required:
+      - formatVersion
+      - items
+      properties:
+        formatVersion:
+          type: integer
+        items:
+          type: array
+          maxItems: 100
+          items: {}
+          description: 'Each raw entry is independently validated as {expectedEditVersion, document: RecipeDocument}.'
+    RecipeVariant:
+      type: object
+      additionalProperties: false
+      required:
+      - key
+      - label
+      - default
+      - yield
+      - serving
+      - groups
+      - choices
+      - lines
+      - rules
+      - steps
+      properties:
+        key:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+        label:
+          type: string
+          maxLength: 160
+        default:
+          type: boolean
+        yield:
+          $ref: '#/components/schemas/Output'
+        serving:
+          $ref: '#/components/schemas/Output'
+        groups:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/Group'
+        choices:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/Choice'
+        lines:
+          type: array
+          maxItems: 200
+          items:
+            $ref: '#/components/schemas/RecipeLine'
+        rules:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/Rule'
+        steps:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/Step'
+    Output:
+      type: object
+      additionalProperties: false
+      required:
+      - value
+      - unit
+      properties:
+        value:
+          type: string
+          pattern: ^[0-9]{1,7}(\.[0-9]{1,20})?$
+        unit:
+          type: string
+          enum:
+          - SERVING
+          - PIECE
+    Group:
+      type: object
+      additionalProperties: false
+      required:
+      - key
+      - label
+      - position
+      properties:
+        key:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+        label:
+          type: string
+          maxLength: 160
+        position:
+          type: integer
+    InputAmount:
+      type: object
+      additionalProperties: false
+      required:
+      - value
+      - unit
+      properties:
+        value:
+          type: string
+          pattern: ^[0-9]{1,7}(\.[0-9]{1,20})?$
+        unit:
+          type: string
+          enum:
+          - G
+          - ML
+    RecipeLine:
+      type: object
+      additionalProperties: false
+      required:
+      - key
+      - groupKey
+      - ingredient
+      - input
+      - mode
+      - position
+      properties:
+        key:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+        groupKey:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+        ingredient:
+          $ref: '#/components/schemas/IngredientRequirement'
+        input:
+          $ref: '#/components/schemas/InputAmount'
+        prepared:
+          $ref: '#/components/schemas/InputAmount'
+        mode:
+          type: string
+          enum:
+          - FIXED
+          - OPTIONAL
+          - CHOICE
+        choiceKey:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+        defaultEnabled:
+          type: boolean
+        quantityControl:
+          $ref: '#/components/schemas/QuantityControl'
+        position:
+          type: integer
+    Choice:
+      type: object
+      additionalProperties: false
+      required:
+      - key
+      - label
+      - min
+      - max
+      - defaultLineKeys
+      properties:
+        key:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+        label:
+          type: string
+          maxLength: 160
+        min:
+          type: integer
+        max:
+          type: integer
+        defaultLineKeys:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+            pattern: ^[a-z][a-z0-9_-]{0,63}$
+    Rule:
+      type: object
+      additionalProperties: false
+      required:
+      - type
+      - left
+      - right
+      properties:
+        type:
+          type: string
+          enum:
+          - REQUIRES
+          - EXCLUDES
+        left:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+        right:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+    Step:
+      type: object
+      additionalProperties: false
+      required:
+      - key
+      - position
+      - text
+      - requiresAll
+      properties:
+        key:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+        position:
+          type: integer
+        text:
+          type: string
+          maxLength: 2000
+        requiresAll:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+            pattern: ^[a-z][a-z0-9_-]{0,63}$
+    QuantityControl:
+      type: object
+      additionalProperties: false
+      required:
+      - stepPerServing
+      - minPerServing
+      - maxPerServing
+      properties:
+        stepPerServing:
+          type: string
+          pattern: ^[0-9]{1,7}(\.[0-9]{1,20})?$
+        minPerServing:
+          type: string
+          pattern: ^[0-9]{1,7}(\.[0-9]{1,20})?$
+        maxPerServing:
+          type: string
+          pattern: ^[0-9]{1,7}(\.[0-9]{1,20})?$
+    IngredientRequirement:
+      type: object
+      additionalProperties: false
+      required:
+      - name
+      - state
+      - baseUnit
+      properties:
+        name:
+          type: string
+          maxLength: 160
+        state:
+          type: string
+          maxLength: 160
+        baseUnit:
+          type: string
+          enum:
+          - G
+          - ML
+        ingredientKey:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+        profileKey:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+    Binding:
+      type: object
+      additionalProperties: false
+      required:
+      - ingredientKey
+      - profileKey
+      properties:
+        ingredientKey:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+        profileKey:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+    Resolution:
+      type: object
+      additionalProperties: false
+      properties:
+        ingredientKey:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+        profileKey:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+        newIngredient:
+          $ref: '#/components/schemas/IngredientDocument'
+        newProfile:
+          $ref: '#/components/schemas/Profile'

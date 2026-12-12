@@ -926,3 +926,24 @@ gradle.projectsEvaluated {
 }
 
 tasks.register("validateOperatorAccessPolicies") { dependsOn(validateInternalAccessPolicies) }
+
+abstract class ValidateRecipeSchema: DefaultTask() {
+    @get:InputFile @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val source: RegularFileProperty
+    @get:InputFile @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val schema: RegularFileProperty
+
+    @TaskAction fun validate() {
+        val yaml = Yaml(SafeConstructor(LoaderOptions()))
+        val spec = yaml.load<Map<String, Any>>(source.get().asFile.readText())
+        val components = (spec.getValue("components") as Map<*, *>)["schemas"] as Map<*, *>
+        val export = yaml.load<Map<String, Any>>(schema.get().asFile.readText().replace("#/\$defs/", "#/components/schemas/"))
+        require(export - setOf("\$schema", "\$defs") == components["RecipeDocument"])
+        (export["\$defs"] as Map<*, *>).forEach { (name, value) -> require(value == components[name]) { "Drift in $name" } }
+    }
+}
+
+tasks.register<ValidateRecipeSchema>("validateRecipeSchema") {
+    source.set(layout.projectDirectory.file("contracts/openapi/operator/recipe.yaml"))
+    schema.set(layout.projectDirectory.file("contracts/recipe/recipe-document-v1.schema.json"))
+}

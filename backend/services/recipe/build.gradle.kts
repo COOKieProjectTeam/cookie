@@ -169,3 +169,8 @@ tasks.register<ValidateTask>("validateOperatorOpenApi") {
 }
 tasks.named("compileKotlin") { dependsOn("generateOperatorOpenApi") }
 tasks.named("check") { dependsOn("validateOperatorOpenApi") }
+
+val editorialSchema = rootProject.layout.projectDirectory.file("contracts/recipe/recipe-document-v1.schema.json")
+tasks.processResources { from(editorialSchema) }
+tasks.register("validateEditorialSchema") { dependsOn(":validateOperatorAccessPolicies", ":validateRecipeSchema") }
+tasks.named("check") { dependsOn("validateEditorialSchema") }

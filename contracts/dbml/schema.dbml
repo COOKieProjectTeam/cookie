@@ -514,6 +514,7 @@ Table recipe_operator_commands {
 
 Table recipe_editorial_audit {
   id uuid
+  actor_type text
   operator_id uuid
   occurred_at timestamptz
   action text
@@ -544,6 +545,72 @@ Table recipe_ingredient_measures {
   ingredient_id uuid
   label text
   position integer
+}
+
+Table recipe_recipes {
+  id uuid
+  editorial_key text
+  status text
+  current_version bigint
+  edit_version bigint
+  archived_at timestamptz
+  created_at timestamptz
+  updated_at timestamptz
+}
+
+Table recipe_recipe_drafts {
+  recipe_id uuid
+  based_on_version bigint
+  document jsonb
+  document_hash text
+  validation_state text
+  validation_report jsonb
+  review_digest text
+  updated_by uuid
+  updated_at timestamptz
+}
+
+Table recipe_import_batches {
+  id uuid
+  operator_id uuid
+  version bigint
+  format_version integer
+  created_at timestamptz
+}
+
+Table recipe_import_items {
+  batch_id uuid
+  position integer
+  editorial_key text
+  recipe_id uuid
+  draft_version bigint
+  status text
+  errors jsonb
+}
+
+Table recipe_import_requirements {
+  id uuid
+  batch_id uuid
+  match_key text
+  requirement jsonb
+  status text
+  candidates jsonb
+  selected_profile_id uuid
+  version bigint
+}
+
+Table recipe_draft_ingredient_bindings {
+  recipe_id uuid
+  variant_key text
+  line_key text
+  requirement_id uuid
+  ingredient_id uuid
+  profile_id uuid
+  ingredient_version bigint
+  profile_version bigint
+  binding_mode text
+  confirmed boolean
+  frozen jsonb
 }
 
 //////////////////////////////////////////////////////////////////////////

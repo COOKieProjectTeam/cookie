@@ -1,0 +1,27 @@
+{
+  "editorialKey": "rice-dry",
+  "name": "Рис",
+  "state": "DRY",
+  "baseUnit": "G",
+  "aliases": [
+    "Рисовая крупа"
+  ],
+  "allergens": [],
+  "measures": [],
+  "active": true,
+  "discoverable": true,
+  "primaryProfileKey": "standard",
+  "profiles": [
+    {
+      "editorialKey": "standard",
+      "label": "Основной",
+      "nutritionPer100": {
+        "calories": "350",
+        "proteinG": "7",
+        "fatG": "1",
+        "carbsG": "78",
+        "fiberG": "2"
+      }
+    }
+  ]
+}

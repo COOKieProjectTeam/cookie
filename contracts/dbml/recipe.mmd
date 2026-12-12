@@ -68,6 +68,7 @@ erDiagram
     }
     editorial_audit {
         uuid id
+        text actor_type
         uuid operator_id
         timestamptz occurred_at
         text action
@@ -95,4 +96,64 @@ erDiagram
         uuid ingredient_id
         text label
         integer position
+    }
+    recipes {
+        uuid id
+        text editorial_key
+        text status
+        bigint current_version
+        bigint edit_version
+        timestamptz archived_at
+        timestamptz created_at
+        timestamptz updated_at
+    }
+    recipe_drafts {
+        uuid recipe_id
+        bigint based_on_version
+        jsonb document
+        text document_hash
+        text validation_state
+        jsonb validation_report
+        text review_digest
+        uuid updated_by
+        timestamptz updated_at
+    }
+    import_batches {
+        uuid id
+        uuid operator_id
+        bigint version
+        integer format_version
+        timestamptz created_at
+    }
+    import_items {
+        uuid batch_id
+        integer position
+        text editorial_key
+        uuid recipe_id
+        bigint draft_version
+        text status
+        jsonb errors
+    }
+    import_requirements {
+        uuid id
+        uuid batch_id
+        text match_key
+        jsonb requirement
+        text status
+        jsonb candidates
+        uuid selected_profile_id
+        bigint version
+    }
+    draft_ingredient_bindings {
+        uuid recipe_id
+        text variant_key
+        text line_key
+        uuid requirement_id
+        uuid ingredient_id
+        uuid profile_id
+        bigint ingredient_version
+        bigint profile_version
+        text binding_mode
+        boolean confirmed
+        jsonb frozen
     }

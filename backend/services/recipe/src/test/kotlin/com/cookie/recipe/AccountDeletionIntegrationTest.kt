@@ -1,6 +1,11 @@
 package com.cookie.recipe
 
 import com.cookie.recipe.config.RecipeProperties
+import com.cookie.recipe.operator.*
+import com.cookie.recipe.generated.operatorapi.model.*
+import org.mockito.Mockito
+import java.nio.file.Path
+import tools.jackson.databind.node.ObjectNode
 import com.cookie.recipe.messaging.*
 import com.cookie.recipe.persistence.RecipeDatabase
 import com.cookie.recipe.security.Cursors
@@ -88,6 +93,33 @@ class AccountDeletionIntegrationTest {
             check(db.deleted(user))
             check(db.jdbc.queryForObject("SELECT count(*) FROM message_quarantine", Int::class.java) == 1)
         } finally { connection.close() }
+    }
+
+    private fun editors(): Editors {
+        val operator = UUID.randomUUID()
+        owner.update("""INSERT INTO operator_principals(id,login,certificate_spki_sha256,password_hash,enabled)
+            VALUES(?,?,?,?,true)""",operator,operator.toString(),operator.toString(),"disabled")
+        val request = MockHttpServletRequest("POST","/operator/v1/imports")
+        val auth = Mockito.mock(Authentication::class.java)
+        Mockito.`when`(auth.authenticate(request)).thenReturn(Principal(operator,"editor",1,"test"))
+        val source = DriverManagerDataSource(postgres.jdbcUrl,"recipe_operator","test-only-runtime")
+        val store = RecipeDatabase(JdbcTemplate(source), TransactionTemplate(DataSourceTransactionManager(source)))
+        return Editors(request,auth,store,mapper)
+    }
+
+    @Test
+    fun partialBatchAndReplay() {
+        val editor = editors()
+        val drafts = Drafts(editor,Dictionary(editor),EditorialSchema(mapper))
+        val batch = mapper.readTree(Path.of("examples/batch-20.json").toFile())
+        (batch.path("items").path(2).path("document") as ObjectNode).put("title",true)
+        val command = mapper.treeToValue(batch,ImportBatch::class.java)
+        val key = UUID.randomUUID()
+        val result = mapper.node(drafts.importRecipeBatch(key,command).body!!)
+        check(result.rows("items").count { it.text("status")=="SAVED" } == 19)
+        check(result.rows("requirements").size == 8)
+        check(mapper.node(drafts.importRecipeBatch(key,command).body!!).text("batchId") == result.text("batchId"))
+        check(owner.queryForObject("SELECT count(*) FROM recipe_drafts",Int::class.java) == 19)
     }
 
     companion object {

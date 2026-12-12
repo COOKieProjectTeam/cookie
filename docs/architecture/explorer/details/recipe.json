@@ -147,6 +147,70 @@
         }
       ],
       "nextFlows": []
+    },
+    {
+      "id": "recipe-import",
+      "title": "Пакетный импорт черновиков",
+      "description": "Проверка структуры и версии каждого документа.",
+      "operationIds": [
+        "recipe:importRecipeBatch",
+        "recipe:getRecipeImport",
+        "recipe:revalidateRecipeImport",
+        "recipe:getRecipeDraft",
+        "recipe:putRecipeDraft",
+        "recipe:listRecipesForOperator"
+      ],
+      "steps": [
+        {
+          "node": "recipe_operator",
+          "label": "Проверка структуры и версии каждого документа.",
+          "detail": "Проверка структуры и версии каждого документа.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/operator/EditorialSchema.kt",
+            "line": 13
+          }
+        },
+        {
+          "node": "recipe_db",
+          "label": "Точка сохранения на элемент. Ошибка БД откатывает пакет.",
+          "detail": "Точка сохранения на элемент. Ошибка БД откатывает пакет.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/operator/Drafts.kt",
+            "line": 176
+          }
+        }
+      ],
+      "nextFlows": []
+    },
+    {
+      "id": "recipe-ingredient-mapping",
+      "title": "Подтверждение профиля",
+      "description": "Поиск по нормализованному имени и состоянию.",
+      "operationIds": [
+        "recipe:resolveRecipeImportRequirement",
+        "recipe:overrideRecipeDraftIngredient"
+      ],
+      "steps": [
+        {
+          "node": "recipe_operator",
+          "label": "Поиск по нормализованному имени и состоянию.",
+          "detail": "Поиск по нормализованному имени и состоянию.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/operator/Drafts.kt",
+            "line": 70
+          }
+        },
+        {
+          "node": "recipe_db",
+          "label": "Подтверждение пакета сохраняет индивидуальный выбор.",
+          "detail": "Подтверждение пакета сохраняет индивидуальный выбор.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/operator/Drafts.kt",
+            "line": 213
+          }
+        }
+      ],
+      "nextFlows": []
     }
   ],
   "operationNotes": {
@@ -180,6 +244,38 @@
     },
     "recipe:getRecipeEditorialAudit": {
       "flowId": "recipe-operator-access",
+      "factIds": []
+    },
+    "recipe:importRecipeBatch": {
+      "flowId": "recipe-import",
+      "factIds": []
+    },
+    "recipe:getRecipeImport": {
+      "flowId": "recipe-import",
+      "factIds": []
+    },
+    "recipe:revalidateRecipeImport": {
+      "flowId": "recipe-import",
+      "factIds": []
+    },
+    "recipe:getRecipeDraft": {
+      "flowId": "recipe-import",
+      "factIds": []
+    },
+    "recipe:putRecipeDraft": {
+      "flowId": "recipe-import",
+      "factIds": []
+    },
+    "recipe:listRecipesForOperator": {
+      "flowId": "recipe-import",
+      "factIds": []
+    },
+    "recipe:resolveRecipeImportRequirement": {
+      "flowId": "recipe-ingredient-mapping",
+      "factIds": []
+    },
+    "recipe:overrideRecipeDraftIngredient": {
+      "flowId": "recipe-ingredient-mapping",
       "factIds": []
     }
   }
