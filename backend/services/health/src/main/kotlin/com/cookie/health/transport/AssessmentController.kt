@@ -7,6 +7,7 @@ import com.cookie.health.generated.model.*
 import com.cookie.health.persistence.HealthDatabase
 import com.cookie.health.persistence.HealthImports
 import com.cookie.health.persistence.HealthMeasurements
+import com.cookie.health.persistence.measurementDateOrNull
 import com.cookie.health.security.AssessmentReceipts
 import com.cookie.health.security.IdentityTokens
 import jakarta.servlet.http.HttpServletRequest
@@ -39,12 +40,12 @@ class AssessmentController(
         if (input.timezone !in ZoneId.getAvailableZoneIds()) invalid("timezone")
         if (input.profileVersion < 1) invalid("profileVersion")
         if (input.goalRevision < 0) invalid("goalRevision")
-        if (input.measurementOffsetMinutes !in -1080..1080) invalid("measurementOffsetMinutes")
+        if (measurementDateOrNull(input.measuredAt, input.measurementOffsetMinutes) == null) invalid("measurementOffsetMinutes")
         val zone = ZoneId.of(input.timezone)
         return database.forAccount(account) {
-            val now = clock.instant().truncatedTo(ChronoUnit.SECONDS)
-            if (input.measuredAt.toInstant() > now.plusSeconds(1) || input.measuredAt.year !in 1..9999 ||
-                input.measuredAt.nano % 1000 != 0) invalid("measuredAt")
+            val observed = clock.instant()
+            if (input.measuredAt.toInstant() > observed || input.measuredAt.nano % 1000 != 0) invalid("measuredAt")
+            val now = observed.truncatedTo(ChronoUnit.SECONDS)
             val date = now.atZone(zone).toLocalDate()
             val preview = calculateAssessment(input, date)
             val result = if (preview.outcome == HealthAssessmentPreview.Outcome.MAINTENANCE_PREVIEW_AVAILABLE) preview else {

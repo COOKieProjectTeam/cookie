@@ -15,6 +15,9 @@ spring:
   jackson:
     deserialization:
       fail-on-unknown-properties: true
+      use-big-decimal-for-floats: true
+      accept-float-as-int: false
+      fail-on-reading-dup-tree-key: true
   flyway:
     enabled: false
   task:

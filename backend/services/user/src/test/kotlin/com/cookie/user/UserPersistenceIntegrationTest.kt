@@ -37,6 +37,17 @@ import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import com.nimbusds.jose.EncryptionMethod
+import com.nimbusds.jose.JWEAlgorithm
+import com.nimbusds.jose.JWEHeader
+import com.nimbusds.jose.JWEObject
+import com.nimbusds.jose.Payload
+import com.nimbusds.jose.crypto.RSAEncrypter
+import java.nio.file.Files
+import org.junit.jupiter.api.io.TempDir
+import org.springframework.transaction.TransactionDefinition
+import org.springframework.transaction.TransactionTimedOutException
+import tools.jackson.databind.node.ObjectNode
 
 @Tag("integration")
 @Testcontainers
@@ -61,6 +72,95 @@ class UserPersistenceIntegrationTest {
         owner.execute("TRUNCATE profiles,account_tombstones,inbox_events,outbox_events,message_quarantine,progress_source_accounts CASCADE")
     }
     private fun id()=store.newId()
+
+    private fun testKeys(properties: UserProperties = UserProperties()) =
+        AssessmentKeys(properties, MockEnvironment().apply { setActiveProfiles("test") })
+
+    @Test
+    fun transactionTimeoutDuringRetryDoesNotBlockAnotherAccount() {
+        val first = activate()
+        val second = activate()
+        for (account in listOf(first, second)) {
+            owner.update("""INSERT INTO goal_attempts(id,user_id,purpose,receipt_id,intent_hash,result_hash,accepted_at,
+                effective_from,encrypted_command,encrypted_input,next_retry_at)
+                VALUES (?,?,'INITIAL',?,'intent','result',now(),CURRENT_DATE,'cmd','input',now()-interval '1 minute')""",
+                id(), account, id())
+        }
+        owner.update("UPDATE goal_attempts SET next_retry_at=now()-interval '2 minutes' WHERE user_id=?", first)
+        val manager = object : DataSourceTransactionManager(requireNotNull(store.jdbc.dataSource)) {
+            var failOnce = true
+            override fun doBegin(transaction: Any, definition: TransactionDefinition) {
+                if (failOnce) {
+                    failOnce = false
+                    throw TransactionTimedOutException("synthetic transaction timeout")
+                }
+                super.doBegin(transaction, definition)
+            }
+        }
+        val keys = testKeys()
+        val registry = SimpleMeterRegistry()
+        GoalAttempts(JdbcUserStore(store.jdbc, TransactionTemplate(manager), mapper, clock), keys, registry).retry()
+        assertThat(registry.get("cookie.user.goal_attempt.retry_failures").counter().count()).isEqualTo(1.0)
+        assertThat(owner.queryForList("SELECT user_id FROM goal_attempts WHERE next_retry_at>now()", UUID::class.java))
+            .containsExactly(second)
+    }
+
+    @Test
+    fun malformedResultIsPermanentAndDoesNotBlockCorrectedDelivery(@TempDir dir: Path) {
+        val user = activate()
+        val attempt = id()
+        val receipt = id()
+        owner.update("""INSERT INTO goal_attempts(id,user_id,purpose,receipt_id,intent_hash,result_hash,accepted_at,
+            effective_from,encrypted_command,encrypted_input) VALUES (?,?,'INITIAL',?,'intent','result',now(),CURRENT_DATE,'cmd','input')""",
+            attempt, user, receipt)
+        val key = RSAKeyGenerator(2048).keyID("user").generate()
+        val properties = UserProperties().apply {
+            assessmentDecryptionKeys = Files.writeString(dir.resolve("own"),
+                JWKSet(key).toString(false)).toString()
+        }
+        val keys = testKeys(properties)
+        val attempts = GoalAttempts(store, keys, SimpleMeterRegistry())
+        val eventId = id()
+        fun deliver(ciphertext: String) = attempts.consume(GoalAttempts.SUBJECT, mapper.writeValueAsBytes(mapOf(
+            "event_id" to eventId, "event_type" to "health.goal_assessment.resolved", "event_version" to 1,
+            "aggregate_version" to 1, "producer" to "health", "aggregate_type" to "goal_attempt", "aggregate_id" to attempt,
+            "occurred_at" to clock.instant(), "payload" to mapOf("accountId" to user, "attemptId" to attempt, "encryptedPayload" to ciphertext),
+        )))
+        val header = JWEHeader.Builder(JWEAlgorithm.RSA_OAEP_256,
+            EncryptionMethod.A256GCM).keyID(key.keyID).contentType("application/json").build()
+        val bad = JWEObject(header, Payload("{"))
+        bad.encrypt(RSAEncrypter(key.toPublicJWK()))
+        val malformed = mapper.readTree("""{"attemptId":{}}""")
+        val wrongShape = AssessmentWire.encrypt(key.toPublicJWK(), malformed)
+        assertAll(
+            { assertThatThrownBy { deliver(bad.serialize()) }.isInstanceOf(InvalidUserEvent::class.java) },
+            { assertThatThrownBy { deliver(wrongShape) }.isInstanceOf(InvalidUserEvent::class.java) },
+        )
+        val correction = mapper.valueToTree<JsonNode>(mapOf("accountId" to user, "attemptId" to attempt,
+            "receiptId" to receipt, "resultHash" to "result", "outcome" to "NEEDS_NEW_PREVIEW"))
+        deliver(AssessmentWire.encrypt(key.toPublicJWK(), correction))
+        assertThat(attempts.read(user, attempt).path("status").asString()).isEqualTo("NEEDS_NEW_PREVIEW")
+    }
+    @Test
+    fun assessmentResultRequiresValidWireAndAggregateVersionsBeforeInbox() {
+        val keys = testKeys()
+        val attempts = GoalAttempts(store, keys, SimpleMeterRegistry())
+        val attempt = id()
+        val event = mapper.valueToTree<ObjectNode>(mapOf(
+            "event_id" to id(), "event_type" to "health.goal_assessment.resolved", "event_version" to 1,
+            "producer" to "health", "aggregate_type" to "goal_attempt", "aggregate_id" to attempt,
+            "occurred_at" to clock.instant(), "payload" to mapOf("accountId" to id(), "attemptId" to attempt, "encryptedPayload" to "fixture"),
+        ))
+        fun consume() = attempts.consume("cookie.events.health.goal_assessment.resolved.v1", mapper.writeValueAsBytes(event))
+        assertThatThrownBy { consume() }.isInstanceOf(InvalidUserEvent::class.java)
+        event.put("aggregate_version", 1).put("event_version", "18446744073709551617".toBigInteger())
+        assertThatThrownBy { consume() }.isInstanceOf(InvalidUserEvent::class.java)
+        assertThat(owner.queryForObject("SELECT count(*) FROM inbox_events", Int::class.java)).isZero()
+        event.put("event_version", 1)
+        consume()
+        assertThat(owner.queryForObject("SELECT count(*) FROM inbox_events", Int::class.java)).isOne()
+    }
+
     private fun activate(user:UUID=id()):UUID { events.handle("cookie.events.account.activated.v1",event(user));return user }
     private fun event(user:UUID,type:String="account.activated",id:UUID=id(),version:Long=1)=mapper.writeValueAsBytes(mapOf(
         "event_id" to id,"event_type" to type,"event_version" to version,"producer" to "identity","aggregate_type" to "account",

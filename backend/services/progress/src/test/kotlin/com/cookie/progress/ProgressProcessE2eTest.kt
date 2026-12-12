@@ -57,12 +57,19 @@ class ProgressProcessE2eTest {
     @BeforeAll
     fun startServices(@TempDir directory: Path) {
         work = directory
+        // Stage the scripts while the container connection is fresh. Running all six
+        // migrations first can leave an idle Podman connection closed before the upload.
+        val scripts = listOf("user" to "progress-capture.sql", "nutrition" to "runtime-grants.sql",
+            "nutrition" to "progress-capture.sql")
+        for ((service, filename) in scripts) {
+            val source = root.resolve("backend/services/$service/ops/$filename")
+            postgres.copyFileToContainer(Transferable.of(Files.readAllBytes(source)), "/tmp/$service-$filename")
+        }
         val services = listOf("identity", "notification", "user", "health", "nutrition", "progress")
         for (service in services) provision(service)
         for (service in services) migrate(service)
+        for ((service, filename) in scripts) runSqlFile(service, filename)
         for (owner in listOf("user", "nutrition")) {
-            if (owner == "nutrition") runSqlFile(owner, "runtime-grants.sql")
-            runSqlFile(owner, "progress-capture.sql")
             val prefix = "COOKIE_" + owner.uppercase() + "_"
             val mode = if (owner == "nutrition") "--progress-commit-worker" else "--cookie.user.mode=progress-capture"
             launch(owner, "$owner-capture", mapOf(
@@ -249,6 +256,72 @@ class ProgressProcessE2eTest {
         expect(call("nutrition", "/v1/water/$entryId", token, "PATCH",
             mapOf("version" to 1, "consumedAt" to morning)), 200)
         checkWater(morning)
+        checkHealthImportAndPurge(token, account, day, now)
+    }
+
+    private fun checkHealthImportAndPurge(token: String, account: UUID, day: LocalDate, measuredAt: Instant) {
+        val initial = json(call("health", "/v1/health/weight", token)).path("items").single()
+        val registration = call("health", "/v1/health/connections", token, "POST",
+            mapOf("platform" to "HEALTH_CONNECT", "timezone" to "UTC"), keyed = true)
+        expect(registration, 201)
+        val source = mapper.readTree(registration.body())
+        val path = "/v1/health/connections/" + source.path("connectionId").stringValue()
+        // The original assessment uses the same captured instant minus one second.
+        val batch = json(call("health", "$path/batches", token, "POST", mapOf(
+            "generation" to source.path("generation"), "seq" to source.path("nextSeq"),
+            "items" to listOf(
+                mapOf("op" to "WEIGHT_UPSERT", "externalId" to "scale-1", "valueKg" to 71,
+                    "measuredAt" to measuredAt.toString(), "measurementOffsetMinutes" to 0),
+                mapOf("op" to "ACTIVITY_SNAPSHOT", "localDate" to day.toString(), "timezone" to "UTC", "steps" to 0),
+            ),
+        ), keyed = true))
+        val imported = batch.path("items")[0].path("measurementId").stringValue()
+        assertThat(imported).isNotEqualTo(initial.path("measurementId").stringValue())
+
+        fun projections(deleted: Boolean) = eventually("Health projections for imported weight and activity, deleted=$deleted") {
+            val facts = json(call("progress", "/v1/progress/days/$day", token)).path("facts")
+            val weights = json(call("progress", "/v1/progress/weight?from=$day&to=$day", token))
+            val latest = if (deleted) initial.path("measurementId").stringValue() else imported
+            val point = weights.path("latestKnown")
+            assertThat(point.path("measurementId").asString("")).isEqualTo(latest)
+            assertThat(point.path("source").asString("")).isEqualTo(if (deleted) "MANUAL" else "HEALTH_CONNECT")
+            assertThat(point.path("valueKg").stringValue().toBigDecimal()).isEqualByComparingTo(if (deleted) "70" else "71")
+            assertThat(weights.path("connectionState").asString("")).isEqualTo(if (deleted) "NOT_CONNECTED" else "CONNECTED")
+            if (deleted && initial.path("measurementLocalDate").stringValue() != day.toString()) {
+                assertThat(facts.hasNonNull("weight")).isFalse()
+            } else {
+                assertThat(facts.path("weight").path("measurementId").asString("")).isEqualTo(latest)
+            }
+            assertThat(facts.hasNonNull("activeKcal")).isFalse()
+            if (deleted) assertThat(facts.hasNonNull("steps")).isFalse()
+            else {
+                assertThat(facts.path("steps").isIntegralNumber).isTrue()
+                assertThat(facts.path("steps").intValue()).isZero()
+            }
+            db("notification") { connection ->
+                connection.prepareStatement("""SELECT version,deleted,payload FROM event_projections
+                    WHERE user_id=? AND kind='WEIGHT' AND entity_id=?""").use { query ->
+                    query.setObject(1, account)
+                    query.setString(2, imported)
+                    query.executeQuery().use { rows ->
+                        assertThat(rows.next()).isTrue()
+                        assertThat(rows.getLong("version")).isEqualTo(if (deleted) 2L else 1L)
+                        assertThat(rows.getBoolean("deleted")).isEqualTo(deleted)
+                        val payload = mapper.readTree(rows.getString("payload"))
+                        assertThat(payload.has("valueKg")).isFalse()
+                        assertThat(payload.has("measuredAt")).isEqualTo(!deleted)
+                    }
+                }
+            }
+        }
+        projections(deleted = false)
+        val purge = call("health", "$path/data", token, "DELETE", keyed = true, ifMatch = source.path("version").longValue())
+        expect(purge, 202)
+        val purgeId = mapper.readTree(purge.body()).path("purgeId").stringValue()
+        eventually("Health finishes the requested purge") {
+            assertThat(json(call("health", "$path/purges/$purgeId", token)).path("status").asString("")).isEqualTo("COMPLETED")
+        }
+        projections(deleted = true)
     }
 
     private fun registerAndLogin(): String {
@@ -354,9 +427,7 @@ class ProgressProcessE2eTest {
     }
 
     private fun runSqlFile(service: String, filename: String) {
-        val source = root.resolve("backend/services/$service/ops/$filename")
         val destination = "/tmp/$service-$filename"
-        postgres.copyFileToContainer(Transferable.of(Files.readAllBytes(source)), destination)
         val result = postgres.execInContainer("psql", "-X", "-U", postgres.username, "-d", service,
             "-v", "ON_ERROR_STOP=1", "-f", destination)
         assertThat(result.exitCode).withFailMessage("%s", result.stderr).isZero()
@@ -404,17 +475,18 @@ class ProgressProcessE2eTest {
     }
 
     private fun call(service: String, path: String, token: String? = null, method: String = "GET",
-                     body: Any? = null, keyed: Boolean = false): HttpResponse<String> =
-        request(URI("http://127.0.0.1:" + ports.getValue(service) + path), token, method, body, keyed)
+                     body: Any? = null, keyed: Boolean = false, ifMatch: Long? = null): HttpResponse<String> =
+        request(URI("http://127.0.0.1:" + ports.getValue(service) + path), token, method, body, keyed, ifMatch)
 
     private fun request(uri: URI, token: String? = null, method: String = "GET", body: Any? = null,
-                        keyed: Boolean = false): HttpResponse<String> {
+                        keyed: Boolean = false, ifMatch: Long? = null): HttpResponse<String> {
         val content = body?.let { HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(it)) }
             ?: HttpRequest.BodyPublishers.noBody()
         val builder = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(12))
             .header("Content-Type", "application/json").method(method, content)
         token?.let { builder.header("Authorization", "Bearer $it") }
         if (keyed) builder.header("Idempotency-Key", UUID.randomUUID().toString())
+        ifMatch?.let { builder.header("If-Match", it.toString()) }
         return http.send(builder.build(), HttpResponse.BodyHandlers.ofString())
     }
 

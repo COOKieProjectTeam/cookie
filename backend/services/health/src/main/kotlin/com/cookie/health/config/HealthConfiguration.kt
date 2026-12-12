@@ -3,6 +3,8 @@ package com.cookie.health.config
 import com.cookie.health.security.IdentityTokens
 import com.cookie.platform.web.BoundedHttpExchange
 import com.cookie.platform.web.BoundedRequestBodyFilter
+import com.cookie.platform.web.RequestIdFilter
+import org.springframework.boot.web.servlet.FilterRegistrationBean
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -36,6 +38,7 @@ class HealthProperties {
 @Configuration
 @EnableScheduling
 class HealthConfiguration {
+    @Bean fun requestIdFilter() = FilterRegistrationBean(RequestIdFilter()).apply { order = Int.MIN_VALUE }
     @Bean fun bodyLimit() = BoundedRequestBodyFilter(256 * 1024)
     @Bean fun clock(): Clock = Clock.systemUTC()
     @Bean fun transactions(manager: PlatformTransactionManager) = TransactionTemplate(manager).apply { timeout = 8 }

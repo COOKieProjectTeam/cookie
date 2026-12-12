@@ -7,6 +7,7 @@ import com.cookie.health.domain.AssessmentPolicy
 import com.cookie.health.generated.model.HealthAssessmentInput
 import com.cookie.health.generated.model.HealthAssessmentPreview
 import com.cookie.health.persistence.HealthMeasurements
+import com.cookie.health.persistence.measurementDateOrNull
 import com.cookie.health.security.AssessmentReceipts
 import com.cookie.health.transport.calculateAssessment
 import org.springframework.core.env.Environment
@@ -30,34 +31,32 @@ class HealthAssessmentExecution(
 ) {
     init {
         if (!environment.acceptsProfiles(Profiles.of("dev", "test"))) {
-            AssessmentWire.encryptionKeys(properties.assessmentDecryptionKeys, true)
-            AssessmentWire.encryptionKeys(properties.userEncryptionKeys, false)
+            recipientKeys()
         }
     }
+
+    private fun recipientKeys() = AssessmentWire.recipientKeys(properties.assessmentDecryptionKeys, properties.userEncryptionKeys)
 
     fun handle(subject: String, data: ByteArray) {
         val request = parse(subject, data)
         store.db.transactions.executeWithoutResult {
             store.db.lock(request.account)
-            val inserted = store.jdbc.update(
-                "INSERT INTO inbox_events(consumer_name,event_id,event_type) VALUES (?,?,?) ON CONFLICT DO NOTHING",
-                HealthDeletion.CONSUMER, request.event, AssessmentWire.REQUEST,
-            )
-            if (inserted == 0 || store.db.deleted(request.account)) return@executeWithoutResult
+            if (!store.db.firstDelivery(HealthDeletion.CONSUMER, request.event, AssessmentWire.REQUEST) ||
+                store.db.deleted(request.account)) return@executeWithoutResult
             val prior = store.jdbc.query(
                 "SELECT encrypted_result FROM assessment_executions WHERE user_id=? AND attempt_id=?",
                 { row, _ -> row.getString(1) }, request.account, request.attempt,
             ).singleOrNull()
             val encrypted = prior ?: compute(request)
             store.event(request.account, AssessmentWire.RESULT, 1, "goal_attempt", request.attempt.toString(), 1,
-                mapOf("accountId" to request.account, "attemptId" to request.attempt, "encryptedPayload" to encrypted))
+                mapOf("accountId" to request.account, "attemptId" to request.attempt, "encryptedPayload" to encrypted),
+                cause = request.event)
         }
     }
 
     private fun compute(request: Request): String {
         if (properties.assessmentDecryptionKeys.isBlank() || properties.userEncryptionKeys.isBlank()) throw AssessmentKeyUnavailable()
-        val key = AssessmentWire.encryptionKeys(properties.userEncryptionKeys, false).first()
-        val own = AssessmentWire.encryptionKeys(properties.assessmentDecryptionKeys, true)
+        val (own, key) = recipientKeys()
         val decrypted = try {
             AssessmentWire.decrypt(own, request.encrypted, mapper)
         } catch (e: AssessmentKeyUnavailable) {
@@ -81,10 +80,11 @@ class HealthAssessmentExecution(
             val fullInput = (input.deepCopy() as ObjectNode).apply {
                 for (name in listOf("foodRestrictions", "dietStyles", "allergies")) putArray(name)
             }
-            val model = if (claims.getStringClaim("policyVersion") == AssessmentPolicy.VERSION) {
+            val model = if (claims.getStringClaim("policyVersion") == AssessmentPolicy.VERSION &&
+                input.hasNonNull("measurementOffsetMinutes")) {
                 mapper.treeToValue(fullInput, HealthAssessmentInput::class.java).also {
                     require(it.purpose.value == claims.getStringClaim("purpose"))
-                }
+                }.takeIf { measurementDateOrNull(it.measuredAt, it.measurementOffsetMinutes) != null }
             } else null
             Triple(claims, model, date)
         } catch (e: AssessmentKeyUnavailable) {
@@ -109,7 +109,7 @@ class HealthAssessmentExecution(
                 weightId = UUID.randomUUID()
                 store.insert(request.account, HealthMeasurements.Weight(weightId, input.measuredAt, input.currentWeightKg,
                     1, "MANUAL", null, false, input.measurementOffsetMinutes,
-                    store.measurementDate(input.measuredAt, input.measurementOffsetMinutes)), first = true)
+                    store.measurementDate(input.measuredAt, input.measurementOffsetMinutes)), first = true, cause = request.event)
             }
         }
         val payload = store.json(mapOf(
@@ -129,14 +129,15 @@ class HealthAssessmentExecution(
         require(subject == SUBJECT && data.size <= 65536)
         val event = mapper.readTree(data)
         require(event.path("producer").asString() == "user" && event.path("event_type").asString() == AssessmentWire.REQUEST)
-        require(event.path("event_version").isIntegralNumber && event.path("event_version").asLong() == 1L)
+        AssessmentWire.requireVersions(event)
         Instant.parse(event.path("occurred_at").asString())
         val payload = event.path("payload")
-        val attempt = UUID.fromString(payload.path("attemptId").asString())
+        val attempt = AssessmentWire.uuid(payload.path("attemptId"))
         require(event.path("aggregate_type").asString() == "user")
-        val account = UUID.fromString(payload.path("accountId").asString())
+        val account = AssessmentWire.uuid(payload.path("accountId"))
         require(event.path("aggregate_id").asString() == account.toString())
-        Request(UUID.fromString(event.path("event_id").asString()), account, attempt, payload.path("encryptedPayload").asString())
+        require(payload.path("encryptedPayload").isString)
+        Request(AssessmentWire.uuid(event.path("event_id")), account, attempt, payload.path("encryptedPayload").stringValue())
     } catch (_: Exception) {
         throw InvalidHealthEvent("invalid_assessment_command")
     }

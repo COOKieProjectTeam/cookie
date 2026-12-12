@@ -34,6 +34,8 @@ paths:
           description: Invalid access token
         '404':
           description: Account unavailable
+        '413':
+          description: Request exceeds 256 KiB
         '503':
           description: Authentication or service temporarily unavailable
   /health/weight:
@@ -211,6 +213,7 @@ components:
       maximum: 1080
       description: UTC offset at the place and instant of measurement, in whole minutes east of UTC.
     HealthWeightInput:
+      description: measuredAt cannot be in the future. Precision is at most microseconds. The local date must have a year in 1–9999.
       type: "object"
       additionalProperties: false
       required: ["measuredAt","measurementOffsetMinutes","valueKg"]
@@ -225,7 +228,7 @@ components:
       properties:
         measuredAt: {"type":"string","format":"date-time"}
         measurementOffsetMinutes: {$ref: '#/components/schemas/HealthMeasurementOffsetMinutes'}
-        valueKg: {"type":"number"}
+        valueKg: {"type":"number","minimum":0.01,"maximum":999.99,"multipleOf":0.01}
     HealthWeight:
       type: "object"
       additionalProperties: false
@@ -292,7 +295,12 @@ components:
         revision: {"type":"integer","format":"int64","minimum":1}
     HealthImportItem:
       type: "object"
-      description: WEIGHT_UPSERT requires externalId, valueKg, measuredAt and measurementOffsetMinutes.
+      description: >-
+        WEIGHT_UPSERT requires externalId, valueKg, measuredAt and measurementOffsetMinutes.
+        measuredAt must be nonfuture with at most microsecond precision.
+        WEIGHT_DELETE requires externalId. Apple IDs are UUIDs. Both activity operations require
+        localDate and timezone. ACTIVITY_SNAPSHOT replaces both metrics. Missing or null means
+        unknown, zero is measured. ACTIVITY_DELETE has no metrics.
       additionalProperties: false
       required: ["op"]
       not:
@@ -301,15 +309,16 @@ components:
         not: {required: [externalId, valueKg, measuredAt, measurementOffsetMinutes]}
       properties:
         op: {"type":"string","enum":["WEIGHT_UPSERT","WEIGHT_DELETE","ACTIVITY_SNAPSHOT","ACTIVITY_DELETE"]}
-        externalId: {"type":"string","maxLength":200}
-        valueKg: {"type":"number"}
+        externalId: {"type":"string","minLength":1,"maxLength":200}
+        valueKg: {"type":"number","minimum":0.01,"maximum":999.99,"multipleOf":0.01}
         measuredAt: {"type":"string","format":"date-time"}
         measurementOffsetMinutes: {$ref: '#/components/schemas/HealthMeasurementOffsetMinutes'}
         localDate: {"type":"string","format":"date"}
         timezone: {"type":"string"}
-        steps: {"type":"integer","minimum":0,"nullable":true}
-        activeKcal: {"type":"number","minimum":0,"nullable":true}
+        steps: {"type":"integer","minimum":0,"maximum":2147483647,"nullable":true}
+        activeKcal: {"type":"number","minimum":0,"maximum":999999999.999,"multipleOf":0.001,"nullable":true}
     HealthBatch:
+      description: At most 256 KiB. Replay the same generation, sequence and body with the original UUIDv4 key.
       type: "object"
       additionalProperties: false
       required: ["generation","seq","items"]

@@ -40,6 +40,12 @@ Table connections as HealthConnections {
   }
 }
 
+Table connection_summaries as HealthConnectionSummaries {
+  user_id uuid [pk]
+  active_count bigint [not null]
+  version bigint [not null]
+}
+
 Table primary_connection_periods as HealthPrimaryPeriods {
   user_id uuid [not null]
   effective_from date [not null]
@@ -86,10 +92,13 @@ Table weight_measurements as HealthWeights {
   version bigint [not null]
   value_kg numeric(5,2)
   measured_at timestamptz
+  measurement_offset_minutes integer
+  measurement_local_date date
   deleted boolean [not null]
   indexes {
     (user_id,id) [pk]
     (user_id,connection_id,external_id) [unique]
+    (user_id,connection_id,id) [name: 'health_source_weights', note: 'WHERE NOT deleted AND connection_id IS NOT NULL']
   }
 }
 
@@ -105,6 +114,7 @@ Table import_batches as HealthBatches {
   indexes {
     (user_id,connection_id,generation,seq) [pk]
     (user_id,connection_id,idempotency_key) [unique]
+    created_at [name: 'health_batch_retention', note: 'WHERE response IS NOT NULL']
   }
 }
 
@@ -128,6 +138,7 @@ Table purge_jobs as HealthPurges {
   indexes {
     (user_id,id) [pk]
     (user_id,connection_id) [unique]
+    (retry_at,id) [name: 'health_pending_purges', note: 'WHERE NOT completed']
   }
 }
 
@@ -148,6 +159,13 @@ Table outbox_events as HealthOutbox {
   attempt_count integer [not null]
   published_at timestamptz
   last_error text
+  correlation_id uuid
+  causation_id uuid
+  indexes {
+    (user_id,connection_id) [name: 'health_outbox_by_source']
+    published_at [name: 'health_outbox_retention', note: 'WHERE published_at IS NOT NULL']
+    (available_at,event_id) [name: 'health_outbox_pending', note: 'WHERE published_at IS NULL']
+  }
 }
 
 Table assessment_executions as HealthAssessmentExecutions {

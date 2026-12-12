@@ -97,7 +97,8 @@ class GoalAttempts(private val store: JdbcUserStore, private val keys: Assessmen
                 "calculation" to AssessmentWire.calculationInput(input),
             ))
             val (command, savedInput) = try {
-                AssessmentWire.encrypt(keys.health().first(), body) to AssessmentWire.encrypt(keys.storage(), input)
+                val (own, health) = keys.recipients()
+                AssessmentWire.encrypt(health, body) to AssessmentWire.encrypt(own.first().toPublicJWK(), input)
             } catch (_: AssessmentKeyUnavailable) {
                 throw UserFailure("ASSESSMENT_KEY_UNAVAILABLE", 503)
             }
@@ -165,10 +166,7 @@ class GoalAttempts(private val store: JdbcUserStore, private val keys: Assessmen
             require(subject == SUBJECT && bytes.size in 1..65536)
             val event = mapper.readTree(bytes)
             require(event.path("event_type").asString() == AssessmentWire.RESULT && event.path("producer").asString() == "health")
-            val version = event.path("event_version")
-            require(version.isIntegralNumber && version.canConvertToInt() && version.intValue() == 1)
-            val aggregate = event.path("aggregate_version")
-            require(aggregate.isIntegralNumber && aggregate.canConvertToLong() && aggregate.longValue() > 0)
+            AssessmentWire.requireVersions(event)
             require(event.path("aggregate_type").asString() == "goal_attempt")
             Instant.parse(event.path("occurred_at").asString())
             val p = event.path("payload")

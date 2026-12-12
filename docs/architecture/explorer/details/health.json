@@ -3,22 +3,32 @@
   "facts": [
     {
       "id": "health-policy",
-      "label": "Nutrition policy",
+      "label": "Расчёт КБЖУ",
       "value": "eer2023-v1 · BigDecimal",
-      "description": "Inclusive target range. Preview receipts expire at local midnight or in 30 minutes.",
+      "description": "Границы включены. Граммы округляются один раз по HALF_UP до сотых.",
       "source": {
         "path": "backend/services/health/domain/src/main/kotlin/com/cookie/health/domain/AssessmentPolicy.kt",
-        "line": 43
+        "line": 118
       }
     },
     {
       "id": "health-import-limit",
-      "label": "Import limit",
+      "label": "Лимит импорта",
       "value": "100 operations · 256 KiB",
-      "description": "The import transaction checks source generation and a contiguous sequence.",
+      "description": "В одном пакете от 1 до 100 операций. Health сверяет поколение, ключ и непрерывность нумерации.",
       "source": {
         "path": "backend/services/health/src/main/kotlin/com/cookie/health/persistence/HealthImports.kt",
-        "line": 124
+        "line": 126
+      }
+    },
+    {
+      "id": "health-cleanup",
+      "label": "Очистка",
+      "value": "30 и 7 дней",
+      "description": "Каждую минуту Health удаляет до 500 старых ответов импорта и до 500 опубликованных событий. Хеш пакета остаётся для повторов.",
+      "source": {
+        "path": "backend/services/health/src/main/kotlin/com/cookie/health/persistence/HealthImports.kt",
+        "line": 331
       }
     }
   ],
@@ -37,28 +47,37 @@
         {
           "node": "health_gateway",
           "label": "Локальный Caddy",
-          "detail": "Маршрутизирует публичные запросы Health. Probes доступны напрямую оператору.",
+          "detail": "Пропускает публичные пути Health. Пробы доступны оператору напрямую.",
           "source": {
             "path": "deploy/docker/health.Caddyfile",
-            "line": 4
+            "line": 2
           }
         },
         {
           "node": "health",
-          "label": "Identity JWT",
-          "detail": "Account ownership and a signed receipt.",
+          "label": "Проверка владельца",
+          "detail": "Health берёт владельца из JWT Identity, проверяет часовой пояс, время и локальную дату замера.",
           "source": {
             "path": "backend/services/health/src/main/kotlin/com/cookie/health/transport/AssessmentController.kt",
-            "line": 36
+            "line": 37
           }
         },
         {
           "node": "health_db",
-          "label": "Check deletion",
-          "detail": "Shared account transaction without a business write.",
+          "label": "Проверка удаления",
+          "detail": "Разделяемая блокировка аккаунта. Предпросмотр не меняет историю.",
           "source": {
             "path": "backend/services/health/src/main/kotlin/com/cookie/health/persistence/HealthDatabase.kt",
-            "line": 20
+            "line": 34
+          }
+        },
+        {
+          "node": "health",
+          "label": "Подпись результата",
+          "detail": "Подписанный результат действует до ближайшей местной полуночи или 30 минут, в зависимости от того, что наступит раньше.",
+          "source": {
+            "path": "backend/services/health/src/main/kotlin/com/cookie/health/transport/AssessmentController.kt",
+            "line": 52
           }
         }
       ]
@@ -85,30 +104,61 @@
         {
           "node": "health_gateway",
           "label": "Локальный Caddy",
-          "detail": "Маршрутизирует публичные запросы Health. Probes доступны напрямую оператору.",
+          "detail": "Пропускает публичные пути Health. Пробы доступны оператору напрямую.",
           "source": {
             "path": "deploy/docker/health.Caddyfile",
-            "line": 4
+            "line": 2
           }
         },
         {
           "node": "health",
-          "label": "Generated API",
-          "detail": "JWT and account scoped import.",
+          "label": "Проверка запроса",
+          "detail": "Владелец из JWT, ключ идемпотентности и проверка тела до преобразования типов.",
           "source": {
             "path": "backend/services/health/src/main/kotlin/com/cookie/health/transport/AssessmentController.kt",
-            "line": 84
+            "line": 89
           }
         },
         {
           "node": "health_db",
-          "label": "Atomic batch",
-          "detail": "Generation, sequence, data and events commit together.",
+          "label": "Запись пакета",
+          "detail": "Под блокировкой аккаунта изменения, ответ и события фиксируются одной транзакцией. Повторы сверяются с сохранённым хешем.",
           "source": {
             "path": "backend/services/health/src/main/kotlin/com/cookie/health/persistence/HealthImports.kt",
-            "line": 119
+            "line": 121
+          }
+        },
+        {
+          "node": "health_db",
+          "label": "Основной источник дня",
+          "detail": "После первого назначения сохраняются и источник, и его часовой пояс. Неизвестные показатели отличаются от измеренного нуля.",
+          "source": {
+            "path": "backend/services/health/src/main/kotlin/com/cookie/health/persistence/HealthImports.kt",
+            "line": 248
+          }
+        },
+        {
+          "node": "health_db",
+          "label": "Очистка источника",
+          "detail": "Purge повышает поколение. Фоновая задача повторно сверяет срок под блокировкой и удаляет данные порциями.",
+          "source": {
+            "path": "backend/services/health/src/main/kotlin/com/cookie/health/persistence/HealthImports.kt",
+            "line": 339
+          }
+        },
+        {
+          "node": "nats",
+          "label": "Публикация из outbox",
+          "detail": "До 20 сообщений за проход. Аренда 30 с, ожидание подтверждения 10 с. Повтор через 1–300 с. Получатель проверяет дубли по event_id.",
+          "source": {
+            "path": "backend/services/health/src/main/kotlin/com/cookie/health/messaging/HealthPublisher.kt",
+            "line": 47
           }
         }
+      ],
+      "nextFlows": [
+        "progress-public-read",
+        "notification-snapshot-ingestion"
       ]
     },
     {
@@ -122,20 +172,38 @@
       "steps": [
         {
           "node": "nats",
-          "label": "Delivery",
-          "detail": "User command reaches the Health durable.",
+          "label": "Получение команды",
+          "detail": "Health читает команду User. Подтверждение после фиксации результата или записи метаданных в карантин.",
           "source": {
             "path": "backend/services/health/src/main/kotlin/com/cookie/health/messaging/HealthDeletion.kt",
-            "line": 77
+            "line": 106
+          }
+        },
+        {
+          "node": "health",
+          "label": "Проверка оценки",
+          "detail": "Health проверяет шифрование, подпись, аккаунт, время принятия и хеш расчёта.",
+          "source": {
+            "path": "backend/services/health/src/main/kotlin/com/cookie/health/messaging/HealthAssessmentExecution.kt",
+            "line": 74
           }
         },
         {
           "node": "health_db",
-          "label": "Commit",
-          "detail": "Inbox, first weight, execution and result share the transaction.",
+          "label": "Фиксация попытки",
+          "detail": "Inbox, первое взвешивание и зашифрованный результат фиксируются вместе. Повтор использует сохранённый результат.",
           "source": {
             "path": "backend/services/health/src/main/kotlin/com/cookie/health/messaging/HealthAssessmentExecution.kt",
-            "line": 38
+            "line": 46
+          }
+        },
+        {
+          "node": "nats",
+          "label": "Публикация из outbox",
+          "detail": "До 20 сообщений за проход. Аренда 30 с, ожидание подтверждения 10 с. Повтор через 1–300 с. Получатель проверяет дубли по event_id.",
+          "source": {
+            "path": "backend/services/health/src/main/kotlin/com/cookie/health/messaging/HealthPublisher.kt",
+            "line": 47
           }
         }
       ]
@@ -179,10 +247,10 @@
         {
           "node": "health_db",
           "label": "Проверить схему и доступ БД",
-          "detail": "Проверить схему и доступ БД",
+          "detail": "Проверяет доступ к таблицам и колонкам вплоть до V005. При ошибке возвращает 503.",
           "source": {
-            "path": "backend/services/health/src/main/kotlin/com/cookie/health/transport/SystemController.kt",
-            "line": 14
+            "path": "backend/services/health/src/main/kotlin/com/cookie/health/persistence/HealthDatabase.kt",
+            "line": 39
           }
         }
       ]
