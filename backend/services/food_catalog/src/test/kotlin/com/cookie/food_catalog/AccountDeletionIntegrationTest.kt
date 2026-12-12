@@ -97,6 +97,40 @@ class AccountDeletionIntegrationTest {
         assertThat(get(path,token(user())).statusCode()).isEqualTo(200)
     }
 
+    @Autowired lateinit var snapshots: com.cookie.food_catalog.application.SnapshotStore
+
+    @Test fun searchSnapshotIntegration() {
+        val key = "off:{test}:initialized"
+        redis.opsForValue().set(key,"v1")
+        var count = 0
+        val search = com.cookie.food_catalog.application.Search({
+            count++
+            com.cookie.food_catalog.application.Results((1..43).map {
+                Food(it.toString(),"Test $it",null,Base.G,Nutrients(1.toBigDecimal(),null,null,null,null,null),
+                    null,null,"GENERIC",null)
+            },false)
+        },snapshots,budget)
+        val q = "Секретный маркер"
+        val first = search.page(q,null)
+        val cursor = requireNotNull(first.next)
+        val second = search.page(q,cursor)
+        val third = search.page(q,second.next)
+        assertThat(listOf(first,second,third).map { it.items.size }).containsExactly(20,20,3)
+        assertThat((first.items + second.items + third.items).map { it.code }).containsExactlyElementsOf((1..43).map { it.toString() })
+        assertThat(third.next).isNull()
+        assertThatThrownBy { search.page(q,cursor+"A") }.hasMessage("INVALID_CURSOR")
+        assertThatThrownBy { search.page("другой",cursor) }.hasMessage("INVALID_CURSOR")
+        val keys = redis.keys("off:v1:search:*")
+        assertThat(keys).hasSize(2)
+        keys.forEach {
+            assertThat(redis.getExpire(it)).isBetween(580L,600L)
+            assertThat(it+redis.opsForValue().get(it)).doesNotContain(q,q.lowercase())
+        }
+        redis.delete(keys)
+        assertThatThrownBy { search.page(q,cursor) }.hasMessage("SEARCH_SNAPSHOT_EXPIRED")
+        assertThat(count).isOne()
+    }
+
     @Test fun effectivePermissions() {
         for (sql in listOf("UPDATE account_tombstones SET deleted_at=now()","DELETE FROM account_tombstones",
             "TRUNCATE inbox_events","CREATE TABLE bad(id int)","SELECT * FROM flyway_schema_history"))
@@ -111,6 +145,8 @@ class AccountDeletionIntegrationTest {
         assertThatThrownBy { fetch() }.hasMessage("SOURCE_UNAVAILABLE")
         redis.opsForValue().set(key, "v1")
         repeat(12) { fetch() }
+        val state = mapper.readTree(redis.opsForValue().get(key)!!)
+        assertThat(state.path("product").path("calls").toList().map { it.path("owner").asString() }.distinct()).hasSize(12)
         assertThatThrownBy { fetch() }.hasMessage("RATE_LIMITED")
         assertThat(calls).isEqualTo(12)
     }

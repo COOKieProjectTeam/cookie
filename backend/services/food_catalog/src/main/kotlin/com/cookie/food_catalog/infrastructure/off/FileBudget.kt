@@ -12,7 +12,7 @@ internal class FileBudget(directory: String) {
     fun update(source: String, owner: String, action: String, delay: Long, limit: Int): Long {
         val path = dir.resolve(source)
         FileChannel.open(dir.resolve("budget.lock"), StandardOpenOption.WRITE).use { lock ->
-            lock.lock().use {
+            requireNotNull(lock.tryLock()).use {
                 val rows = Files.readAllLines(path)
                 val header = rows.first().split(" ")
                 require(header.size == 5 && header[0] == "v1")

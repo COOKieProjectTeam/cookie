@@ -43,6 +43,47 @@ paths:
           $ref: '#/components/responses/Catalog429'
         '503':
           $ref: '#/components/responses/Catalog503'
+  /foods/search:
+    get:
+      tags:
+      - food
+      operationId: searchFoods
+      summary: До 20 из первой сотни кандидатов OFF
+      security:
+      - accessToken: []
+      parameters:
+      - name: q
+        in: query
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 120
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 512
+      responses:
+        '200':
+          description: До 20 из первой сотни кандидатов OFF
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CatalogSearchPage'
+        '400':
+          $ref: '#/components/responses/Catalog400'
+        '401':
+          $ref: '#/components/responses/Catalog401'
+        '403':
+          $ref: '#/components/responses/Catalog403'
+        '410':
+          $ref: '#/components/responses/Catalog410'
+        '429':
+          $ref: '#/components/responses/Catalog429'
+        '503':
+          $ref: '#/components/responses/Catalog503'
 components:
   securitySchemes:
     accessToken:
@@ -53,7 +94,7 @@ components:
         sid, jti, iat and exp claims.'
   responses:
     Catalog400:
-      description: INVALID_INPUT
+      description: INVALID_INPUT or INVALID_CURSOR
       content:
         application/json:
           schema:
@@ -94,6 +135,12 @@ components:
             type: integer
     Catalog503:
       description: SOURCE_UNAVAILABLE or AUTHENTICATION_UNAVAILABLE
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/CatalogError'
+    Catalog410:
+      description: SEARCH_SNAPSHOT_EXPIRED
       content:
         application/json:
           schema:
@@ -290,3 +337,19 @@ components:
       properties:
         code:
           type: string
+    CatalogSearchPage:
+      type: object
+      required:
+      - items
+      - partial
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CatalogProduct'
+          maxItems: 20
+        partial:
+          type: boolean
+        nextCursor:
+          type: string
+          nullable: true

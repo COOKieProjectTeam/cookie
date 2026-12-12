@@ -24,6 +24,7 @@ class FoodCatalogProperties {
     var contact = ""
     var egress = ""
     var hmac = ""
+    var durableCreatedAt = ""
     var journal = ""
     var exclusiveIp = false
     var provisionLocalBroker = false
@@ -50,9 +51,13 @@ class FoodCatalogConfiguration {
         require(properties.contact.all { it.code in 33..126 } && properties.contact.length <= 200)
         if (!local) {
             require(!properties.provisionLocalBroker && properties.contact.isNotBlank())
+            java.time.Instant.parse(properties.durableCreatedAt)
             val db = environment.getRequiredProperty("spring.datasource.url")
-            require(db.startsWith("jdbc:postgresql://") && db.substringAfter('?').split('&').filter {
-                it.startsWith("sslmode=") } == listOf("sslmode=verify-full") && !db.contains("sslfactory", true))
+            val jdbc = URI.create(db.removePrefix("jdbc:"))
+            require(db.startsWith("jdbc:postgresql://") && jdbc.host != null && jdbc.userInfo == null &&
+                jdbc.rawQuery == "sslmode=verify-full" && jdbc.fragment == null && jdbc.path == "/food_catalog")
+            require(environment.getProperty("spring.datasource.hikari.maximum-pool-size",Int::class.java,10) <= 10)
+            require(!environment.containsProperty("spring.datasource.hikari.jdbc-url"))
             require(environment.getProperty("spring.datasource.username") == "food_catalog_runtime")
             require(!environment.getProperty("spring.datasource.password").isNullOrBlank())
             val redis = URI.create(environment.getRequiredProperty("spring.data.redis.url"))

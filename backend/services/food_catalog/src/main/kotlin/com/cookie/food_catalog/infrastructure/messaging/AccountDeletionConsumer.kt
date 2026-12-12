@@ -46,7 +46,7 @@ class AccountDeletionConsumer(
     )
     private val lag = metrics.gauge("cookie.catalog.deletion.pending", AtomicLong(-1))
     @Volatile private var lastVerified = 0L
-    private var created: Instant? = null
+    private var created: Instant? = properties.durableCreatedAt.takeIf(String::isNotEmpty)?.let(Instant::parse)
     private var floor = 0L
     private fun verified(): Connection {
         val connection = broker.connection()

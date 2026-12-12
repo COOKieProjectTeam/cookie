@@ -32,23 +32,25 @@ class OffRequestBudget(
             catch (e: ExecutionException) { throw e.cause ?: e }
         }
         try {
-            val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(7500)
+            val deadline = System.nanoTime() + com.cookie.food_catalog.Deadline.limit(Duration.ofMillis(7500)).toNanos()
             val limit = if (source == "product") 12 else 6
-            val owner = UUID.randomUUID().toString()
-            val root = prefix + source
-            val keys = listOf(prefix + "initialized", root + ":window", root + ":slots", root + ":cooldown",
-                root + ":lease:" + key, root + ":failures")
-            fun update(action: String, delay: Long = 0): Long = try {
-                journal?.update(source, owner, action, delay, limit)
-                    ?: redis.execute(script, keys, action, owner, delay.toString(), limit.toString(),
-                        ThreadLocalRandom.current().nextLong(2000,4001).toString())
-            } catch (_: Exception) { unavailable() }
-            while (System.nanoTime() < deadline) {
+            val keys = listOf(prefix + "initialized")
+            val flight = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(key.toByteArray()))
+            var attempts = 0
+            while (System.nanoTime() < deadline && attempts < 2) {
+                val owner = UUID.randomUUID().toString()
+                fun update(action: String, delay: Long = 0): Long = try {
+                    journal?.update(source, owner, action, delay, limit)
+                        ?: redis.execute(script, keys, action, owner, delay.toString(), limit.toString(),
+                            ThreadLocalRandom.current().nextLong(2000,4001).toString(), source, flight)
+                } catch (_: Exception) { unavailable() }
                 cached()?.let { promise.complete(it); return it }
+                if (System.nanoTime() >= deadline) unavailable()
                 val status = update("reserve")
                 if (status == -1L) { Thread.sleep(80); continue }
                 if (status < 0) unavailable()
                 if (status > 0) throw CatalogFailure("RATE_LIMITED", 429, status)
+                attempts++
                 try {
                     // Another process may have committed between our first read and acquisition.
                     val value = cached() ?: request()
@@ -62,7 +64,7 @@ class OffRequestBudget(
                         val retry = failure?.retry ?: 0L
                         val wait = update(if (failure?.status == 429) "limited" else "failure", retry)
                         metrics.counter("cookie.catalog.off.cooldown", "source", source).increment()
-                        if (failure?.status != 429 && retry == 0L && wait in 1..4000 &&
+                        if (attempts == 1 && failure?.status != 429 && retry == 0L && wait in 1..4000 &&
                             System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(wait + 4100) < deadline && source == "product") {
                             Thread.sleep(wait)
                             continue
