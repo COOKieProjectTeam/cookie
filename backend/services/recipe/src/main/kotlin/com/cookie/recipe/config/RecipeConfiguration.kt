@@ -21,6 +21,7 @@ class RecipeProperties {
     var jwksUrl = "https://api.cookie.app/v1/auth/jwks"
     var issuer = "https://api.cookie.app"
     var audience = "cookie-api"
+    var mode = "api"
     var cursorKey = ""
     var provisionLocalBroker = true
     var natsUrl = "nats://localhost:4222"
@@ -32,12 +33,17 @@ class RecipeProperties {
 
 @Configuration
 @EnableScheduling
-class RecipeConfiguration {
-    @Bean fun bodyLimit() = BoundedRequestBodyFilter(256 * 1024)
+class RecipeConfiguration(environment: Environment) {
+    init { require(!environment.containsProperty("api.base-path")) }
+    @Bean fun bodyLimit(properties: RecipeProperties) = BoundedRequestBodyFilter(if (properties.mode == "operator") 8388608 else 262144)
     @Bean fun clock(): Clock = Clock.systemUTC()
-    @Bean fun transactions(manager: PlatformTransactionManager) = TransactionTemplate(manager).apply { timeout = 8 }
+    @Bean fun transactions(manager: PlatformTransactionManager) = TransactionTemplate(manager).apply {
+        timeout = 30
+        isolationLevel = org.springframework.transaction.TransactionDefinition.ISOLATION_READ_COMMITTED
+    }
 
     @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name = ["cookie.recipe.mode"], havingValue = "api", matchIfMissing = true)
     fun tokens(properties: RecipeProperties, environment: Environment, clock: Clock): IdentityTokens {
         val local = environment.acceptsProfiles(Profiles.of("dev", "test"))
         val origin = URI.create(properties.jwksUrl)

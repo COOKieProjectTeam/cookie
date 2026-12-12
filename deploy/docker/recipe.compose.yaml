@@ -34,5 +34,26 @@ services:
       recipe-migrate: {condition: service_completed_successfully}
       identity: {condition: service_started}
       nats: {condition: service_started}
+  recipe-operator:
+    build: {context: ../.., dockerfile: deploy/docker/recipe.Dockerfile}
+    profiles: [editorial]
+    ports: ["127.0.0.1:8089:8089"]
+    environment:
+      COOKIE_RECIPE_MODE: operator
+      COOKIE_RECIPE_DATABASE_URL: jdbc:postgresql://recipe-postgres:5432/recipe
+      COOKIE_RECIPE_DATABASE_USER: recipe_operator
+      COOKIE_RECIPE_DATABASE_PASSWORD: local-recipe-operator
+      PORT: 8089
+      SERVER_SSL_ENABLED: "true"
+      SERVER_SSL_CLIENT_AUTH: need
+      SERVER_SSL_CERTIFICATE: file:/tls/server.pem
+      SERVER_SSL_CERTIFICATE_PRIVATE_KEY: file:/tls/server.key
+      SERVER_SSL_TRUST_CERTIFICATE: file:/tls/ca.pem
+    volumes:
+      - ../../.cache/recipe/server.pem:/tls/server.pem:ro
+      - ../../.cache/recipe/server.key:/tls/server.key:ro
+      - ../../.cache/recipe/ca.pem:/tls/ca.pem:ro
+    depends_on:
+      recipe-migrate: {condition: service_completed_successfully}
 volumes:
   recipe-postgres:

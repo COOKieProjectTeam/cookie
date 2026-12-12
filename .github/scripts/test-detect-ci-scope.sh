@@ -398,6 +398,10 @@ expect_flag progress true
 classify contracts/openapi/public/progress.yaml
 expect_flag progress true
 expect_flag public_client true
+classify contracts/openapi/operator/recipe.yaml
+expect_flag recipe true
+expect_flag public_client false
+expect_flag service_contracts true
 classify contracts/openapi/internal/progress.yaml
 expect_flag progress true
 expect_flag service_contracts true

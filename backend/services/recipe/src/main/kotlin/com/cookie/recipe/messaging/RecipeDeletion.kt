@@ -15,6 +15,7 @@ import java.util.UUID
 class InvalidRecipeEvent(val reason: String) : RuntimeException(reason)
 
 @Component
+@org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name = ["cookie.recipe.mode"], havingValue = "api", matchIfMissing = true)
 class RecipeDeletion(private val database: RecipeDatabase, private val mapper: ObjectMapper) {
     private data class Request(val event: UUID, val account: UUID, val deletion: UUID, val requestedAt: Instant)
 
@@ -61,6 +62,7 @@ class RecipeDeletion(private val database: RecipeDatabase, private val mapper: O
 }
 
 @Component
+@org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name = ["cookie.recipe.mode"], havingValue = "api", matchIfMissing = true)
 class RecipeConsumer(
     broker: RecipeBroker,
     private val properties: RecipeProperties,
@@ -78,10 +80,12 @@ class RecipeConsumer(
         invalidReason = { (it as? InvalidRecipeEvent)?.reason },
         quarantine = { message, reason ->
             val digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(message.data))
-            database.jdbc.update(
-                "INSERT INTO message_quarantine(message_hash,subject,reason,stream_sequence) VALUES (?,?,?,?) ON CONFLICT DO NOTHING",
-                digest, message.subject.take(255), reason, message.metaData().streamSequence(),
-            )
+            database.transactions.executeWithoutResult {
+                database.jdbc.update(
+                    "INSERT INTO message_quarantine(message_hash,subject,reason,stream_sequence) VALUES (?,?,?,?) ON CONFLICT DO NOTHING",
+                    digest, message.subject.take(255), reason, message.metaData().streamSequence(),
+                )
+            }
         },
         processed = { metrics.counter("cookie.recipe.inbox.processed").increment() },
         quarantined = { quarantined.increment() },

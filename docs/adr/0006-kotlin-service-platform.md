@@ -74,3 +74,7 @@ Telemetry backends и любые отличающиеся platform-wide choices 
   Inbox runtime не создаётся до появления первого event consumer.
 - Первым пилотом становится один vertical slice. Остальные сервисы создаются
   после проверки шаблона на реальном HTTP, PostgreSQL, NATS и observability flow.
+
+## 2026-12-12 · Recipe
+
+[ADR 0021](../adr/0021-recipe-service.md) adds an isolated generated operator transport outside the public bundle. Direct TLS client certificates and passwords are mandatory.

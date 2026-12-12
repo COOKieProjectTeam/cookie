@@ -335,3 +335,7 @@ unexpected user context for forbidden mode              -> 403
 - [Kubernetes NetworkPolicy](https://kubernetes.io/docs/concepts/services-networking/network-policies/)
 - [SPIFFE workload identities and SVIDs](https://spiffe.io/docs/latest/deploying/svids/)
 - [NATS subject authorization](https://docs.nats.io/learn/security/authorization)
+
+## 2026-12-12 · Recipe
+
+[ADR 0021](../adr/0021-recipe-service.md) adds an isolated generated operator transport outside the public bundle. Direct TLS client certificates and passwords are mandatory.

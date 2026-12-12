@@ -245,7 +245,7 @@ test("catalogs group every item once by its owner and distinguish API visibility
         `${view}: items belong to their group`);
       if (view === "api") {
         const subgroups = [...group.markup.matchAll(/<h3 class="catalog-subheading">[\s\S]*?<\/h3>([\s\S]*?)(?=<h3 class="catalog-subheading">|$)/g)];
-        const orderedVisibility = ["public", "workload", "internal"];
+        const orderedVisibility = ["public", "operator", "workload", "internal"];
         const expectedSubgroups = orderedVisibility.map(visibility =>
           ui.data.operations.filter(operation => operation.service === group.owner && operation.visibility === visibility)
             .map(operation => operation.id)).filter(ids => ids.length);

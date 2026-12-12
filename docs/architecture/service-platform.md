@@ -203,3 +203,7 @@ implementation остаются rollout requirements:
 
 Пилот не меняет целевые границы из `model/services.yaml`. Он снижает риск
 массового размножения непроверенного bootstrap.
+
+## 2026-12-12 · Recipe
+
+[ADR 0021](../adr/0021-recipe-service.md) adds an isolated generated operator transport outside the public bundle. Direct TLS client certificates and passwords are mandatory.

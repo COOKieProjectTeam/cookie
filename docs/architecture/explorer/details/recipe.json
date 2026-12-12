@@ -114,6 +114,39 @@
         }
       ],
       "nextFlows": []
+    },
+    {
+      "id": "recipe-operator-access",
+      "title": "Доступ редактора",
+      "description": "Сертификат и персональный пароль проверяются на каждом запросе.",
+      "operationIds": [
+        "recipe:listRecipeIngredientsForOperator",
+        "recipe:getRecipeIngredientForOperator",
+        "recipe:putRecipeIngredient",
+        "recipe:addRecipeIngredientProfile",
+        "recipe:getRecipeEditorialAudit"
+      ],
+      "steps": [
+        {
+          "node": "recipe_operator",
+          "label": "Сертификат и персональный пароль проверяются на каждом запросе.",
+          "detail": "Сертификат и персональный пароль проверяются на каждом запросе.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/operator/Authentication.kt",
+            "line": 79
+          }
+        },
+        {
+          "node": "recipe_db",
+          "label": "После блокировки повторно проверяются полномочия, команда и аудит фиксируются вместе.",
+          "detail": "После блокировки повторно проверяются полномочия, команда и аудит фиксируются вместе.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/operator/Editors.kt",
+            "line": 34
+          }
+        }
+      ],
+      "nextFlows": []
     }
   ],
   "operationNotes": {
@@ -127,6 +160,26 @@
     },
     "recipe:getReadiness": {
       "flowId": "recipe-runtime",
+      "factIds": []
+    },
+    "recipe:listRecipeIngredientsForOperator": {
+      "flowId": "recipe-operator-access",
+      "factIds": []
+    },
+    "recipe:getRecipeIngredientForOperator": {
+      "flowId": "recipe-operator-access",
+      "factIds": []
+    },
+    "recipe:putRecipeIngredient": {
+      "flowId": "recipe-operator-access",
+      "factIds": []
+    },
+    "recipe:addRecipeIngredientProfile": {
+      "flowId": "recipe-operator-access",
+      "factIds": []
+    },
+    "recipe:getRecipeEditorialAudit": {
+      "flowId": "recipe-operator-access",
       "factIds": []
     }
   }

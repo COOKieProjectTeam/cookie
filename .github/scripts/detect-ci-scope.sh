@@ -333,7 +333,7 @@ while IFS= read -r -d '' path; do
         unmapped_component=true
       fi
       ;;
-    contracts/openapi/internal/progress.yaml | contracts/openapi/internal/media.yaml)
+    contracts/openapi/operator/recipe.yaml | contracts/openapi/internal/progress.yaml | contracts/openapi/internal/media.yaml)
       service_contracts=true
       ;;
     contracts/openapi/internal/*.yaml)

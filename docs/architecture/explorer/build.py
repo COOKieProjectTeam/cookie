@@ -342,6 +342,8 @@ def build_data(root: Path) -> dict:
             operations.extend(operations_for(repository, service_id, public["source"], "public"))
         if descriptor.get("runtime_openapi"):
             operations.extend(operations_for(repository, service_id, descriptor["runtime_openapi"], "internal"))
+        if descriptor.get("operator_openapi"):
+            operations.extend(operations_for(repository, service_id, descriptor["operator_openapi"]["source"], "operator"))
         if descriptor.get("internal_openapi"):
             operations.extend(operations_for(repository, service_id, descriptor["internal_openapi"]["source"], "workload"))
     operation_ids = {operation["id"] for operation in operations}

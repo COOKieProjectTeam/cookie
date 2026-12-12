@@ -16,6 +16,8 @@ dependencies {
     implementation(project(":backend:platform:starter-messaging"))
 
     implementation("org.springframework.boot:spring-boot-starter-jdbc")
+    implementation("org.springframework.security:spring-security-crypto")
+    implementation(libs.bouncycastle.provider)
     implementation(libs.nimbus.jose.jwt)
     implementation("tools.jackson.module:jackson-module-kotlin")
     implementation(libs.swagger.annotations.jakarta)
@@ -31,6 +33,7 @@ dependencies {
 }
 
 val generatedPublic = layout.buildDirectory.dir("generated/openapi/public")
+val generatedOperator = layout.buildDirectory.dir("generated/openapi/operator")
 val generatedRuntime = layout.buildDirectory.dir("generated/openapi/runtime")
 
 openApiGenerate {
@@ -96,6 +99,7 @@ tasks.register<GenerateTask>("generateRuntimeOpenApi") {
 sourceSets {
     main {
         kotlin.srcDir(generatedPublic.map { it.dir("src/main/kotlin") })
+        kotlin.srcDir(generatedOperator.map { it.dir("src/main/kotlin") })
         kotlin.srcDir(generatedRuntime.map { it.dir("src/main/kotlin") })
     }
 }
@@ -130,6 +134,10 @@ val integrationTest = tasks.register<Test>("integrationTest") {
     shouldRunAfter(tasks.named("test"))
 }
 
+tasks.processResources {
+    from("ops/runtime-grants.sql") { into("db/migration"); rename { "afterMigrate.sql" } }
+}
+
 springBoot {
     buildInfo()
 }
@@ -137,3 +145,27 @@ springBoot {
 tasks.named<BootJar>("bootJar") {
     archiveFileName.set("recipe.jar")
 }
+
+tasks.register<GenerateTask>("generateOperatorOpenApi") {
+    generatorName.set("kotlin-spring")
+    cleanupOutput.set(true)
+    inputSpec.set(rootProject.layout.projectDirectory.file("contracts/openapi/operator/recipe.yaml").asFile.absolutePath)
+    inputs.file(rootProject.layout.projectDirectory.file("contracts/openapi/public/recipe.yaml"))
+    outputDir.set(generatedOperator.get().asFile.absolutePath)
+    packageName.set("com.cookie.recipe.generated.operatorapi")
+    apiPackage.set("com.cookie.recipe.generated.operatorapi.api")
+    modelPackage.set("com.cookie.recipe.generated.operatorapi.model")
+    globalProperties.set(mapOf("apis" to "", "models" to "", "supportingFiles" to "ApiUtil.kt"))
+    configOptions.set(mapOf(
+        "interfaceOnly" to "true", "skipDefaultInterface" to "true", "useTags" to "true",
+        "useSpringBoot4" to "true", "useJackson3" to "true", "useBeanValidation" to "false",
+        "requestMappingMode" to "api_interface", "dateLibrary" to "java8", "enumPropertyNaming" to "UPPERCASE",
+    ))
+}
+
+tasks.register<ValidateTask>("validateOperatorOpenApi") {
+    inputSpec.set(rootProject.layout.projectDirectory.file("contracts/openapi/operator/recipe.yaml").asFile.absolutePath)
+    inputs.file(rootProject.layout.projectDirectory.file("contracts/openapi/public/recipe.yaml"))
+}
+tasks.named("compileKotlin") { dependsOn("generateOperatorOpenApi") }
+tasks.named("check") { dependsOn("validateOperatorOpenApi") }

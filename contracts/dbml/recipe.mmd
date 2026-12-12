@@ -11,6 +11,8 @@ erDiagram
         bigint version
         timestamptz created_at
         timestamptz updated_at
+        uuid primary_profile_id
+        jsonb document
     }
     ingredient_aliases {
         uuid ingredient_id
@@ -40,4 +42,57 @@ erDiagram
         text message_hash
         text reason
         timestamptz created_at
+    }
+    operator_principals {
+        uuid id
+        text login
+        text certificate_spki_sha256
+        text password_hash
+        boolean enabled
+        bigint credential_epoch
+        timestamptz updated_at
+    }
+    operator_auth_attempts {
+        uuid operator_id
+        timestamptz window_start
+        integer failures
+        timestamptz blocked_until
+    }
+    operator_commands {
+        uuid operator_id
+        uuid idempotency_key
+        text operation
+        text request_hash
+        jsonb result_ref
+        timestamptz created_at
+    }
+    editorial_audit {
+        uuid id
+        uuid operator_id
+        timestamptz occurred_at
+        text action
+        text entity_type
+        uuid entity_id
+        bigint before_version
+        bigint after_version
+        uuid request_id
+        text change_digest
+    }
+    ingredient_profiles {
+        uuid id
+        uuid ingredient_id
+        text editorial_key
+        text label
+        bigint version
+        boolean active
+    }
+    ingredient_allergens {
+        uuid ingredient_id
+        text allergen
+    }
+    ingredient_measures {
+        uuid id
+        uuid ingredient_id
+        text label
+        integer position
     }

@@ -88,3 +88,7 @@ and must be backed by `model/sync-calls.yaml`. Full enforcement rules are in
    synchronous dependency model.
 10. Reject internal or component runtime routes exposed by public gateway
     configuration.
+
+## 2026-12-12 · Recipe
+
+[ADR 0021](../adr/0021-recipe-service.md) adds an isolated generated operator transport outside the public bundle. Direct TLS client certificates and passwords are mandatory.

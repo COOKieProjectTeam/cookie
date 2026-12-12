@@ -8,10 +8,10 @@ import org.springframework.stereotype.Controller
 import com.cookie.recipe.persistence.RecipeDatabase
 
 @Controller
-class SystemController(private val database:RecipeDatabase,private val tokens:IdentityTokens):SystemApi {
+class SystemController(private val database:RecipeDatabase,private val tokens:IdentityTokens?):SystemApi {
     override fun getLiveness()=ResponseEntity.ok(ProbeStatus(ProbeStatus.Status.ok))
     override fun getReadiness():ResponseEntity<ProbeStatus> {
-        val ready=runCatching { database.ready() && tokens.ready() }.getOrDefault(false)
+        val ready=runCatching { if (tokens != null) database.ready() && tokens.ready() else database.jdbc.queryForObject("SELECT EXISTS(SELECT FROM operator_principals WHERE enabled)", Boolean::class.java) == true }.getOrDefault(false)
         return ResponseEntity.status(if(ready) 200 else 503).body(ProbeStatus(if(ready) ProbeStatus.Status.ok else ProbeStatus.Status.not_ready))
     }
 }

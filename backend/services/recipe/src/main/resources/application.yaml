@@ -40,4 +40,4 @@ cookie:
     nats-truststore-path: ${COOKIE_NATS_TRUSTSTORE_PATH:}
     nats-truststore-password: ${COOKIE_NATS_TRUSTSTORE_PASSWORD:}
     messaging-enabled: ${COOKIE_RECIPE_MESSAGING_ENABLED:true}
-    cursor-key: ${COOKIE_RECIPE_CURSOR_KEY}
+    cursor-key: ${COOKIE_RECIPE_CURSOR_KEY:}

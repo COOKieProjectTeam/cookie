@@ -112,6 +112,7 @@
     {id:"object_storage",x:1020,y:740,w:196,sub:"Закрытый бакет S3",kind:"store"},
     {id:"media_db",x:1020,y:890,w:196,sub:"PostgreSQL · inbox / jobs",kind:"store"},
     {id:"media_jwks",x:1020,y:1040,w:196,sub:"JWT сервиса и владельца",kind:"store"},
+    {id:"recipe_operator",x:18,y:1170,w:176,sub:"mTLS + Basic · :8089",kind:"service"},
     {id:"recipe",x:278,y:1170,w:206,sub:"HTTP · :8088",kind:"service"},
     {id:"recipe_db",x:516,y:1170,w:210,sub:"PostgreSQL · рецепты",kind:"store"},
     {id:"progress_gateway",x:18,y:1040,w:176,sub:"Локальный Caddy · :8086",kind:"gateway"},
@@ -305,6 +306,7 @@
     const renderOperation=o=>`<a href="${esc(hashFor("api",o.id))}" class="catalog-item ${op?.id===o.id?"selected":""}" ${op?.id===o.id?'aria-current="true"':""}><span class="item-heading">${methodPill(o.method)}<code>${esc(o.path)}</code></span><span class="item-description">${esc(o.summary)}</span></a>`;
     const groups=catalogGroups(ops,o=>o.service,group=>[
       [group.filter(o=>o.visibility==="public"),"Публичный API"],
+      [group.filter(o=>o.visibility==="operator"),"Редакторский API"],
       [group.filter(o=>o.visibility==="workload"),"Внутренний API"],
       [group.filter(o=>o.visibility==="internal"),"Закрытые probes"]
     ].filter(([items])=>items.length).map(([items,label])=>`<h3 class="catalog-subheading">${label}<span>${items.length}</span></h3>${items.map(renderOperation).join("")}`).join(""));
@@ -333,8 +335,8 @@
     const privateRoute = op.visibility !== "public";
     const grants = asArray(serviceById.get(op.service)?.descriptor?.access?.http);
     const callers = grants.filter(grant => grant.contract === "internal" && asArray(grant.operations).includes(op.originalOperationId))
-      .flatMap(grant => asArray(grant.callers).map(item => title(item.service)));
-    const caller = op.visibility === "workload" ? callers.join(", ") || "Сервис" : "Оркестратор / оператор";
+      .flatMap(grant => asArray(grant.callers).map(item => item.service === "mobile_bff" ? "Mobile BFF" : esc(title(item.service))));
+    const caller = op.visibility === "operator" ? "Редактор · mTLS + Basic" : op.visibility === "workload" ? callers.join(", ") || "Сервис" : "Оркестратор / оператор";
     return `<div class="eyeline">${serviceMark(op.service)}<span class="pill ${privateRoute?"internal":"implemented"}">${privateRoute?"Закрыт на ingress":"Публичный маршрут"}</span><code>${esc(op.id)}</code></div>
       <div class="operation-path">${methodPill(op.method)}<code>${esc(op.path)}</code></div><h2>${esc(op.summary)}</h2><p class="description">${esc(op.description||"")}</p>${sourceLink(op.source,op.source?.path||"OpenAPI")}
       <div class="flow-strip">${privateRoute?`${esc(caller)} <span class="arrow">→</span> ${esc(title(op.service))} <span class="pill internal">без публичного gateway</span>`:`${route?esc(route):`Клиент <span class="arrow">→</span> ${op.service==="nutrition"?"Локальный HTTP :8083 (ingress не подключён)":"API Gateway"} <span class="arrow">→</span> ${esc(title(op.service))}`}`} ${flow?`<span class="arrow">·</span>${mapFlowLink(flow,"Путь запроса","")}`:""}</div>

@@ -78,8 +78,13 @@ recipe-build:
 recipe-up:
 	$(RECIPE_COMPOSE) up -d --build recipe-api
 recipe-down:
-	$(RECIPE_COMPOSE) stop recipe-api recipe-migrate recipe-postgres
+	$(RECIPE_COMPOSE) stop recipe-operator recipe-api recipe-migrate recipe-postgres
 recipe-test:
 	$(GRADLEW) :backend:services:recipe:check :backend:services:recipe:integrationTest
 recipe-contracts:
 	$(GRADLEW) validateServiceDescriptors validateBundledPublicOpenApi :backend:services:recipe:openApiValidate
+
+recipe-dev-credentials:
+	$(PYTHON) backend/services/recipe/ops/dev-credentials.py
+recipe-operator-up:
+	$(RECIPE_COMPOSE) up -d --build recipe-operator

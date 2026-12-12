@@ -448,6 +448,8 @@ Table recipe_ingredients {
   version bigint
   created_at timestamptz
   updated_at timestamptz
+  primary_profile_id uuid
+  document jsonb
 }
 
 Table recipe_ingredient_aliases {
@@ -482,6 +484,66 @@ Table recipe_message_quarantine {
   message_hash text
   reason text
   created_at timestamptz
+}
+
+Table recipe_operator_principals {
+  id uuid
+  login text
+  certificate_spki_sha256 text
+  password_hash text
+  enabled boolean
+  credential_epoch bigint
+  updated_at timestamptz
+}
+
+Table recipe_operator_auth_attempts {
+  operator_id uuid
+  window_start timestamptz
+  failures integer
+  blocked_until timestamptz
+}
+
+Table recipe_operator_commands {
+  operator_id uuid
+  idempotency_key uuid
+  operation text
+  request_hash text
+  result_ref jsonb
+  created_at timestamptz
+}
+
+Table recipe_editorial_audit {
+  id uuid
+  operator_id uuid
+  occurred_at timestamptz
+  action text
+  entity_type text
+  entity_id uuid
+  before_version bigint
+  after_version bigint
+  request_id uuid
+  change_digest text
+}
+
+Table recipe_ingredient_profiles {
+  id uuid
+  ingredient_id uuid
+  editorial_key text
+  label text
+  version bigint
+  active boolean
+}
+
+Table recipe_ingredient_allergens {
+  ingredient_id uuid
+  allergen text
+}
+
+Table recipe_ingredient_measures {
+  id uuid
+  ingredient_id uuid
+  label text
+  position integer
 }
 
 //////////////////////////////////////////////////////////////////////////

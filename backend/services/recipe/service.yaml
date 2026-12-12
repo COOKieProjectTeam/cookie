@@ -6,6 +6,31 @@ database: recipe
 public_openapi:
   source: contracts/openapi/public/recipe.yaml
 runtime_openapi: contracts/openapi/runtime.yaml
+operator_openapi:
+  source: contracts/openapi/operator/recipe.yaml
+access:
+  http:
+  - id: recipe-operator-ingredients
+    contract: operator
+    operations:
+    - listRecipeIngredientsForOperator
+    - getRecipeIngredientForOperator
+    - putRecipeIngredient
+    - addRecipeIngredientProfile
+    permission: recipe.operator.ingredients
+    exposure: operator
+    authentication:
+      client_certificate: required
+      password: required
+  - id: recipe-operator-audit
+    contract: operator
+    operations:
+    - getRecipeEditorialAudit
+    permission: recipe.operator.audit
+    exposure: operator
+    authentication:
+      client_certificate: required
+      password: required
 messaging:
   publishes: []
   consumes:
@@ -22,6 +47,7 @@ ci: {
     "backend/platform/starter-web/**",
     "backend/platform/starter-postgres/**",
     "backend/platform/starter-messaging/**",
+    "contracts/openapi/operator/recipe.yaml",
     "contracts/openapi/public/recipe.yaml",
     "contracts/openapi/runtime.yaml",
     "contracts/openapi/generation.yaml"

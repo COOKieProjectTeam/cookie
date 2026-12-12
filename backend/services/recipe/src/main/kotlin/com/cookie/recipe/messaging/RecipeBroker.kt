@@ -12,6 +12,7 @@ import org.springframework.core.env.Profiles
 import org.springframework.stereotype.Component
 
 @Component
+@org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name = ["cookie.recipe.mode"], havingValue = "api", matchIfMissing = true)
 class RecipeBroker(properties: RecipeProperties, environment: Environment) {
     private val local = environment.acceptsProfiles(Profiles.of("dev", "test"))
     private val settings = NatsConnectionSettings(properties.natsUrl, local, properties.natsCredentialsPath,

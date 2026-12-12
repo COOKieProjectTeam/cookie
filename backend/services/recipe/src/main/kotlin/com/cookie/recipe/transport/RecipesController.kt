@@ -16,6 +16,7 @@ import org.springframework.stereotype.Controller
 import java.util.UUID
 
 @Controller
+@org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name = ["cookie.recipe.mode"], havingValue = "api", matchIfMissing = true)
 class RecipesController(
     private val db: RecipeDatabase,
     private val tokens: IdentityTokens,

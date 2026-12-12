@@ -10,6 +10,7 @@ import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
 @Component
+@org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name = ["cookie.recipe.mode"], havingValue = "api", matchIfMissing = true)
 class Cursors(properties: RecipeProperties, private val clock: Clock) {
     private val secret = SecretKeySpec(properties.cursorKey.toByteArray().also { require(it.size >= 32) }, "HmacSHA256")
     private fun sign(text: String) = Mac.getInstance("HmacSHA256").apply { init(secret) }.doFinal(text.toByteArray())

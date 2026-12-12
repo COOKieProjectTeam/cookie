@@ -14,7 +14,8 @@ fun main(args: Array<String>) {
     val mode=args.singleOrNull { it.startsWith("--cookie.recipe.mode=") }?.substringAfter('=')
         ?: System.getenv("COOKIE_RECIPE_MODE") ?: "api"
     when(mode) {
-        "api" -> SpringApplication.run(RecipeApplication::class.java,*args)
+        "provision-operator" -> com.cookie.recipe.operator.provision(args)
+        "operator", "api" -> SpringApplication.run(RecipeApplication::class.java,*args)
         "migrate" -> SpringApplication(RecipeMigrationApplication::class.java).apply {
             setWebApplicationType(WebApplicationType.NONE)
             setDefaultProperties(mapOf("spring.config.name" to "recipe-migrate"))
