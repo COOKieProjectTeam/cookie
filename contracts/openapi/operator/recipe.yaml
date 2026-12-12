@@ -853,6 +853,278 @@ paths:
           $ref: '#/components/responses/RecipeFailure'
         '429':
           $ref: '#/components/responses/RecipeFailure'
+  /publications:
+    post:
+      operationId: publishRecipeDrafts
+      tags:
+      - publish
+      security:
+      - operatorPassword: []
+      x-cookie-permission: recipe.operator.publish
+      x-cookie-client-certificate: required
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublishGroup'
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '400':
+          $ref: '#/components/responses/RecipeFailure'
+        '401':
+          $ref: '#/components/responses/RecipeFailure'
+        '403':
+          $ref: '#/components/responses/RecipeFailure'
+        '404':
+          $ref: '#/components/responses/RecipeFailure'
+        '409':
+          $ref: '#/components/responses/RecipeFailure'
+        '413':
+          $ref: '#/components/responses/RecipeFailure'
+        '503':
+          $ref: '#/components/responses/RecipeFailure'
+        '412':
+          $ref: '#/components/responses/RecipeFailure'
+        '429':
+          $ref: '#/components/responses/RecipeFailure'
+  /recipes/{editorialKey}/versions:
+    get:
+      operationId: listRecipeVersions
+      tags:
+      - publish
+      security:
+      - operatorPassword: []
+      x-cookie-permission: recipe.operator.publish
+      x-cookie-client-certificate: required
+      parameters:
+      - name: editorialKey
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 160
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '400':
+          $ref: '#/components/responses/RecipeFailure'
+        '401':
+          $ref: '#/components/responses/RecipeFailure'
+        '403':
+          $ref: '#/components/responses/RecipeFailure'
+        '404':
+          $ref: '#/components/responses/RecipeFailure'
+        '409':
+          $ref: '#/components/responses/RecipeFailure'
+        '413':
+          $ref: '#/components/responses/RecipeFailure'
+        '503':
+          $ref: '#/components/responses/RecipeFailure'
+        '412':
+          $ref: '#/components/responses/RecipeFailure'
+        '429':
+          $ref: '#/components/responses/RecipeFailure'
+  /recipes/{editorialKey}/versions/{version}:
+    get:
+      operationId: getRecipeVersion
+      tags:
+      - publish
+      security:
+      - operatorPassword: []
+      x-cookie-permission: recipe.operator.publish
+      x-cookie-client-certificate: required
+      parameters:
+      - name: editorialKey
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+      - name: version
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '400':
+          $ref: '#/components/responses/RecipeFailure'
+        '401':
+          $ref: '#/components/responses/RecipeFailure'
+        '403':
+          $ref: '#/components/responses/RecipeFailure'
+        '404':
+          $ref: '#/components/responses/RecipeFailure'
+        '409':
+          $ref: '#/components/responses/RecipeFailure'
+        '413':
+          $ref: '#/components/responses/RecipeFailure'
+        '503':
+          $ref: '#/components/responses/RecipeFailure'
+        '412':
+          $ref: '#/components/responses/RecipeFailure'
+        '429':
+          $ref: '#/components/responses/RecipeFailure'
+  /recipes/{editorialKey}/archive:
+    post:
+      operationId: archiveRecipe
+      tags:
+      - archive
+      security:
+      - operatorPassword: []
+      x-cookie-permission: recipe.operator.archive
+      x-cookie-client-certificate: required
+      parameters:
+      - name: editorialKey
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: If-Match
+        in: header
+        required: true
+        schema:
+          type: string
+          maxLength: 160
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '400':
+          $ref: '#/components/responses/RecipeFailure'
+        '401':
+          $ref: '#/components/responses/RecipeFailure'
+        '403':
+          $ref: '#/components/responses/RecipeFailure'
+        '404':
+          $ref: '#/components/responses/RecipeFailure'
+        '409':
+          $ref: '#/components/responses/RecipeFailure'
+        '413':
+          $ref: '#/components/responses/RecipeFailure'
+        '503':
+          $ref: '#/components/responses/RecipeFailure'
+        '412':
+          $ref: '#/components/responses/RecipeFailure'
+        '429':
+          $ref: '#/components/responses/RecipeFailure'
+  /recipes/{editorialKey}/versions/{version}/restore:
+    post:
+      operationId: restoreRecipeDraft
+      tags:
+      - archive
+      security:
+      - operatorPassword: []
+      x-cookie-permission: recipe.operator.archive
+      x-cookie-client-certificate: required
+      parameters:
+      - name: editorialKey
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+      - name: version
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: If-Match
+        in: header
+        required: true
+        schema:
+          type: string
+          maxLength: 160
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '400':
+          $ref: '#/components/responses/RecipeFailure'
+        '401':
+          $ref: '#/components/responses/RecipeFailure'
+        '403':
+          $ref: '#/components/responses/RecipeFailure'
+        '404':
+          $ref: '#/components/responses/RecipeFailure'
+        '409':
+          $ref: '#/components/responses/RecipeFailure'
+        '413':
+          $ref: '#/components/responses/RecipeFailure'
+        '503':
+          $ref: '#/components/responses/RecipeFailure'
+        '412':
+          $ref: '#/components/responses/RecipeFailure'
+        '429':
+          $ref: '#/components/responses/RecipeFailure'
 components:
   securitySchemes:
     operatorPassword:
@@ -1437,3 +1709,31 @@ components:
           type: integer
           minimum: 1
           maximum: 9999
+    PublishGroup:
+      type: object
+      additionalProperties: false
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/ReviewedDraft'
+    ReviewedDraft:
+      type: object
+      additionalProperties: false
+      required:
+      - editorialKey
+      - editVersion
+      - reviewDigest
+      properties:
+        editorialKey:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+        editVersion:
+          type: integer
+          format: int64
+        reviewDigest:
+          type: string
+          pattern: ^[0-9a-f]{64}$

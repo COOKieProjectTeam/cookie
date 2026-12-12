@@ -250,6 +250,67 @@
         }
       ],
       "nextFlows": []
+    },
+    {
+      "id": "recipe-publication",
+      "title": "Атомарная публикация",
+      "description": "Повторная проверка версий профилей и SHA-256.",
+      "operationIds": [
+        "recipe:publishRecipeDrafts",
+        "recipe:listRecipeVersions",
+        "recipe:getRecipeVersion"
+      ],
+      "steps": [
+        {
+          "node": "recipe_operator",
+          "label": "Повторная проверка версий профилей и SHA-256.",
+          "detail": "Повторная проверка версий профилей и SHA-256.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/operator/Publications.kt",
+            "line": 27
+          }
+        },
+        {
+          "node": "recipe_db",
+          "label": "Триггер строит индекс из снимка в транзакции группы.",
+          "detail": "Триггер строит индекс из снимка в транзакции группы.",
+          "source": {
+            "path": "backend/services/recipe/src/main/resources/db/migration/V004__immutable_recipe_publications.sql",
+            "line": 51
+          }
+        }
+      ],
+      "nextFlows": []
+    },
+    {
+      "id": "recipe-archive-restore",
+      "title": "Архив и восстановление",
+      "description": "Архивация отключает новые готовки.",
+      "operationIds": [
+        "recipe:archiveRecipe",
+        "recipe:restoreRecipeDraft"
+      ],
+      "steps": [
+        {
+          "node": "recipe_operator",
+          "label": "Архивация отключает новые готовки.",
+          "detail": "Архивация отключает новые готовки.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/operator/Publications.kt",
+            "line": 63
+          }
+        },
+        {
+          "node": "recipe_db",
+          "label": "Восстановление переносит строки исторической версии в отдельный черновик.",
+          "detail": "Восстановление переносит строки исторической версии в отдельный черновик.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/operator/Publications.kt",
+            "line": 74
+          }
+        }
+      ],
+      "nextFlows": []
     }
   ],
   "operationNotes": {
@@ -323,6 +384,26 @@
     },
     "recipe:previewRecipeDraft": {
       "flowId": "recipe-review",
+      "factIds": []
+    },
+    "recipe:publishRecipeDrafts": {
+      "flowId": "recipe-publication",
+      "factIds": []
+    },
+    "recipe:listRecipeVersions": {
+      "flowId": "recipe-publication",
+      "factIds": []
+    },
+    "recipe:getRecipeVersion": {
+      "flowId": "recipe-publication",
+      "factIds": []
+    },
+    "recipe:archiveRecipe": {
+      "flowId": "recipe-archive-restore",
+      "factIds": []
+    },
+    "recipe:restoreRecipeDraft": {
+      "flowId": "recipe-archive-restore",
       "factIds": []
     }
   }

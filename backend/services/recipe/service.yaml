@@ -65,6 +65,27 @@ access:
     authentication:
       client_certificate: required
       password: required
+  - id: recipe-operator-publish
+    contract: operator
+    operations:
+    - publishRecipeDrafts
+    - listRecipeVersions
+    - getRecipeVersion
+    permission: recipe.operator.publish
+    exposure: operator
+    authentication:
+      client_certificate: required
+      password: required
+  - id: recipe-operator-archive
+    contract: operator
+    operations:
+    - archiveRecipe
+    - restoreRecipeDraft
+    permission: recipe.operator.archive
+    exposure: operator
+    authentication:
+      client_certificate: required
+      password: required
 messaging:
   publishes: []
   consumes:

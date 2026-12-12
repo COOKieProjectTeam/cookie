@@ -10,7 +10,7 @@ import java.util.UUID
 
 data class ReviewedVariant(val variant: Variant, val original: Composition, val perServing: Composition)
 data class Publication(val recipeId: UUID, val version: Long, val metadata: JsonNode,
-                       val variants: List<ReviewedVariant>, val algorithm: Int = 1)
+                       val variants: List<ReviewedVariant>, val algorithm: Int = 1, val normalizedTitle: String = normalize(metadata.text("title")))
 
 @RestController
 @OperatorOnly

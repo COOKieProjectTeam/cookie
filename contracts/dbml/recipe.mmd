@@ -157,3 +157,40 @@ erDiagram
         boolean confirmed
         jsonb frozen
     }
+    recipe_versions {
+        uuid recipe_id
+        bigint version_number
+        integer snapshot_schema_version
+        jsonb document
+        text document_hash
+        uuid default_variant_id
+        timestamptz published_at
+        uuid published_by
+    }
+    recipe_variant_index {
+        uuid recipe_id
+        bigint version_number
+        uuid variant_id
+        boolean is_default
+        text recipe_type
+        text title
+        text normalized_title
+        text description
+        text cuisine
+        text difficulty
+        integer active_seconds
+        integer total_seconds
+        boolean meal_prep
+        boolean is_demo
+        boolean catalog_visible
+        jsonb meal_types
+        jsonb diet_tags
+        numeric calories
+        numeric protein_g
+        numeric fat_g
+        numeric carbs_g
+        numeric fiber_g
+        jsonb allergens
+        jsonb default_ingredient_ids
+        jsonb available_ingredient_ids
+    }

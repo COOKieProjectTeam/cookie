@@ -48,7 +48,7 @@ class Drafts(
             status,status,q.orEmpty().lowercase()).map { mapper.document(it) }, cursor)
     }
 
-    private fun batch(operator: UUID): UUID = UUID.randomUUID().also {
+    fun batch(operator: UUID): UUID = UUID.randomUUID().also {
         jdbc.update("INSERT INTO import_batches(id,operator_id,format_version) VALUES(?,?,1)",it,operator)
     }
 
@@ -109,6 +109,12 @@ class Drafts(
             LEFT JOIN recipe_drafts d ON r.id=d.recipe_id WHERE editorial_key=?""",key).singleOrNull()
         val id = old?.get("id") as? UUID ?: UUID.randomUUID()
         if (old?.get("document_hash") == hash && !restore) return id
+        if (old != null && !restore && old["document_hash"] == null) {
+            val published = jdbc.queryForList("""SELECT document->'metadata' AS content FROM recipe_versions v JOIN recipes r
+                ON v.recipe_id=r.id AND v.version_number=r.current_version WHERE r.id=?""",id).singleOrNull()
+            if (published != null && mapper.digest(mapper.readTree(published["content"].toString())) == hash)
+                throw RecipeFailure("UNCHANGED_PUBLICATION",409)
+        }
         expect(old?.get("edit_version") as? Long ?: 0, expected)
         if (old == null) jdbc.update("INSERT INTO recipes(id,editorial_key) VALUES(?,?)",id,key)
         jdbc.update("DELETE FROM recipe_drafts WHERE recipe_id=?",id)

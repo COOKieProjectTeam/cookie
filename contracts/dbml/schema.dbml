@@ -613,6 +613,45 @@ Table recipe_draft_ingredient_bindings {
   frozen jsonb
 }
 
+Table recipe_recipe_versions {
+  recipe_id uuid
+  version_number bigint
+  snapshot_schema_version integer
+  document jsonb
+  document_hash text
+  default_variant_id uuid
+  published_at timestamptz
+  published_by uuid
+}
+
+Table recipe_recipe_variant_index {
+  recipe_id uuid
+  version_number bigint
+  variant_id uuid
+  is_default boolean
+  recipe_type text
+  title text
+  normalized_title text
+  description text
+  cuisine text
+  difficulty text
+  active_seconds integer
+  total_seconds integer
+  meal_prep boolean
+  is_demo boolean
+  catalog_visible boolean
+  meal_types jsonb
+  diet_tags jsonb
+  calories numeric
+  protein_g numeric
+  fat_g numeric
+  carbs_g numeric
+  fiber_g numeric
+  allergens jsonb
+  default_ingredient_ids jsonb
+  available_ingredient_ids jsonb
+}
+
 //////////////////////////////////////////////////////////////////////////
 // SHOPPING SERVICE
 //////////////////////////////////////////////////////////////////////////

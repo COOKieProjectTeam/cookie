@@ -119,7 +119,45 @@ class AccountDeletionIntegrationTest {
         check(result.rows("items").count { it.text("status")=="SAVED" } == 19)
         check(result.rows("requirements").size == 8)
         check(mapper.node(drafts.importRecipeBatch(key,command).body!!).text("batchId") == result.text("batchId"))
-        check(owner.queryForObject("SELECT count(*) FROM recipe_drafts",Int::class.java) == 19)
+        check(owner.queryForObject("SELECT count(*) FROM recipe_drafts d JOIN recipes r ON r.id=d.recipe_id WHERE r.editorial_key LIKE 'sample-%'",Int::class.java) == 19)
+    }
+
+    @Test
+    fun atomicPublicationAndRestore() {
+        val editor = editors()
+        val dictionary = Dictionary(editor)
+        val drafts = Drafts(editor,dictionary,EditorialSchema(mapper))
+        val review = Review(editor,drafts)
+        val publisher = Publications(editor,drafts,review)
+        val doc = mapper.readTree(Path.of("examples/standard.json").toFile()) as ObjectNode
+        doc.put("editorialKey","published")
+        val batch = mapper.convertValue(mapOf("formatVersion" to 1,"items" to listOf(mapOf("expectedEditVersion" to 0,"document" to doc))),
+            ImportBatch::class.java)
+        val batchId = mapper.node(drafts.importRecipeBatch(UUID.randomUUID(),batch).body!!).id("batchId")
+        val report = mapper.node(drafts.getRecipeImport(batchId).body!!)
+        report.rows("requirements").forEachIndexed { index,item ->
+            val ingredient = mapper.readTree(Path.of("examples/rice.json").toFile()) as ObjectNode
+            ingredient.put("editorialKey","profile-$index")
+            ingredient.put("name",item.path("requirement").text("name"))
+            ingredient.put("state",item.path("requirement").text("state"))
+            val resolution = mapper.convertValue(mapOf("newIngredient" to ingredient),Resolution::class.java)
+            drafts.resolveRecipeImportRequirement(batchId,item.id("id"),UUID.randomUUID(),"\"1\"",resolution)
+        }
+        val checked = mapper.node(review.reviewRecipeDraft("published",UUID.randomUUID(),"\"4\"").body!!)
+        val item = ReviewedDraft("published",5,checked.text("reviewDigest"))
+        assertThrows<RecipeFailure> {
+            publisher.publishRecipeDrafts(UUID.randomUUID(),PublishGroup(listOf(item,item.copy(editorialKey="zzz"))))
+        }
+        check(owner.queryForObject("SELECT count(*) FROM recipe_versions",Int::class.java)==0)
+        publisher.publishRecipeDrafts(UUID.randomUUID(),PublishGroup(listOf(item)))
+        val first = publisher.getRecipeVersion("published",1).body!!
+        check(owner.queryForObject("SELECT count(*) FROM recipe_variant_index",Int::class.java)==1)
+        assertThrows<org.springframework.dao.DataAccessException> { editor.jdbc.execute("DELETE FROM recipe_versions") }
+        publisher.archiveRecipe("published",UUID.randomUUID(),"\"6\"")
+        publisher.restoreRecipeDraft("published",1,UUID.randomUUID(),"\"7\"")
+        val restored = review.reviewRecipeDraft("published",UUID.randomUUID(),"\"8\"").body!!
+        publisher.publishRecipeDrafts(UUID.randomUUID(),PublishGroup(listOf(item.copy(editVersion=9,reviewDigest=restored["reviewDigest"] as String))))
+        check(first == publisher.getRecipeVersion("published",1).body)
     }
 
     companion object {
