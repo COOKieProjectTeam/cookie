@@ -60,7 +60,9 @@ class KeyMaterial(
         require(key.algorithm == JWEAlgorithm.RSA_OAEP_256) {
             "Notification encryption JWK must declare alg=RSA-OAEP-256"
         }
-        require(!key.keyID.isNullOrBlank()) { "Notification encryption JWK must have kid" }
+        require(!key.keyID.isNullOrBlank() && key.keyID.length <= MAX_NOTIFICATION_KEY_ID_LENGTH) {
+            "Notification encryption JWK must have kid of at most $MAX_NOTIFICATION_KEY_ID_LENGTH characters"
+        }
     }
 
     private fun verifySigningOperation() {
@@ -94,6 +96,7 @@ class KeyMaterial(
     }
 
     companion object {
+        private const val MAX_NOTIFICATION_KEY_ID_LENGTH = 128
         private const val MINIMUM_RSA_BITS = 2048
         private const val SELF_TEST_PAYLOAD = "cookie-key-self-test"
     }

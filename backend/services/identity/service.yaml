@@ -36,6 +36,9 @@ ci: {
     "contracts/openapi/runtime.yaml",
     "contracts/openapi/generation.yaml"
   ],
-  "test_inputs": ["backend/platform/starter-testing/**"],
+  "test_inputs": [
+    "backend/platform/starter-testing/**",
+    "deploy/production/scripts/postgres-init-identity.sh"
+  ],
   "descriptor_outputs": ["service_contracts"]
 }

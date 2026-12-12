@@ -15,6 +15,20 @@ class LocaleTagTest {
     }
 
     @Test
+    fun `canonical locale must fit the column after normalization`() {
+        val raw = "x-lvariant-abcde-a" + "-a".repeat(118)
+        assertThat(raw.length).isLessThanOrEqualTo(LocaleTag.MAX_LENGTH)
+        assertThatThrownBy { LocaleTag.parse(raw) }.isInstanceOf(InvalidLocaleTagException::class.java)
+    }
+
+    @Test
+    fun `accepted private use locale survives reloading without changing its fingerprint input`() {
+        val accepted = LocaleTag.parse("UND-x-cookie")
+        assertThat(LocaleTag.reconstitute(accepted.value)).isEqualTo(accepted)
+        assertThat(LocaleTag.reconstitute("und-x-cookie").value).isEqualTo("und-x-cookie")
+    }
+
+    @Test
     fun `rejects malformed or oversized client values`() {
         listOf("", "ru_РУ", "ru--RU").forEach { malformed ->
             assertThatThrownBy { LocaleTag.parse(malformed) }
