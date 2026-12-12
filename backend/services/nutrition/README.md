@@ -161,3 +161,5 @@ Nutrition cut and replay subjects in `service.yaml`. Publish grants come from
 the descriptor, including the three Nutrition evidence/replay subjects.
 Keep the slot and database position together in recovery. Creating a slot
 after writes or replacing an invalidated slot cannot prove completeness.
+
+План ADR 0018 предусматривает последний живой снимок каждого продукта и идемпотентную команду добавления одной группы.

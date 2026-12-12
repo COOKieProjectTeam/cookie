@@ -150,3 +150,5 @@ limited by all stream limits (age, bytes and count), not guaranteed for seven da
 - Read another service's database to repair an event flow.
 - Put secrets, tokens, email contents or health/meal detail into logs or broker
   headers.
+
+Food Catalog получает только account.deletion.requested.v1. Nutrition публикует nutrition.meal.updated.v1 и nutrition.day.changed.v3 при добавлении группы. Повтор команды не публикует событий.

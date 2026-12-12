@@ -128,7 +128,8 @@ services:
     openapi_tags: [food]
     dbml: contracts/dbml/food-catalog.dbml
     consumes: [account.deletion.requested]
-    synchronous_dependencies: [open_food_facts]
+    synchronous_dependencies: [open_food_facts, identity]
+    implementation_note: OFF only, public JWKS and local account tombstones. Custom products remain planned.
     redis:
       - keyspace: off_search
         data: Open Food Facts search response cache

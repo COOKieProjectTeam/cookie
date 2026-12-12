@@ -317,6 +317,7 @@ Table user_message_quarantine as UserQuarantine {
 // FOOD CATALOG SERVICE
 //////////////////////////////////////////////////////////////////////////
 
+// Roadmap only. No custom tables in Flyway (ADR 0018).
 Table food_catalog_custom_foods as FCF {
   id uuid [pk]
   user_id uuid [not null, note: 'logical ref -> Identity.accounts.id']

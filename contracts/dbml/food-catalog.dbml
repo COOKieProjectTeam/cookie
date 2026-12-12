@@ -3,6 +3,7 @@
 // This file contains only tables owned by the food catalog service.
 // Cross-service references are logical IDs only; never add cross-service foreign keys.
 
+// Roadmap only. Neither custom table exists in Flyway. ADR 0018 reserves physical storage for inbox, tombstones and quarantine.
 Table custom_foods as CustomFoods {
   id uuid [pk]
   user_id uuid [not null, note: 'logical ref -> Identity.accounts.id']

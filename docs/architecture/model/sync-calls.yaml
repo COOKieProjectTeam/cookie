@@ -75,6 +75,11 @@ calls:
   - caller: notification
     callee: smtp
     purpose: authenticated TLS email submission
+  - caller: food_catalog
+    callee: identity
+    purpose: public signing-key discovery at /v1/auth/jwks
+    authentication: public_jwks_over_tls
+    user_context: none
   - caller: notification
     callee: identity
     purpose: public signing-key discovery at /v1/auth/jwks
