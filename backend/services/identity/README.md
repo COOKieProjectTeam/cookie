@@ -92,6 +92,10 @@ publisher sends them to the same subject. This recovers missed Notification
 deletions after stream expiry. See [ADR 0020](../../../docs/adr/0020-deletion-reconciliation.md)
 for upgrade and retention limits.
 
+V006 indexes published replays by original event time. Cleanup can find old
+replays even after a fresh publication and use the V003 publication-time index
+for regular events. Both paths retain the same batched, skip-locked deletion.
+
 Consumer acknowledgements are not implemented yet, so the
 service does not publish `account.deleted` and cannot leave
 `DELETION_PENDING`. Canonical email and the Argon2id password hash remain stored,

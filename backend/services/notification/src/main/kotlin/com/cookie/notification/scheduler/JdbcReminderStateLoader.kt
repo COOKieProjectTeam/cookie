@@ -43,7 +43,8 @@ class JdbcReminderStateLoader(private val jdbc:JdbcTemplate,private val reposito
                     calories.path("consumed").takeIf { it.isNumber }?.decimalValue(),calories.path("high").takeIf { it.isNumber }?.decimalValue(),
                     calories.path("unlimitedCalories").takeIf { it.isBoolean }?.booleanValue(),water.path("consumedMl").takeIf { it.isIntegralNumber }?.intValue(),
                     water.path("targetMl").takeIf { it.isIntegralNumber }?.intValue(),
-                    calories.path("low").takeIf { it.isNumber }?.decimalValue())
+                    calories.path("low").takeIf { it.isNumber }?.decimalValue(),
+                    water.instantOrNull("reminderSuppressionFrom"))
             },emitted=emitted,lastWaterSubmissionAt=waterSubmission)
     }
     private fun JsonNode.instantOrNull(field:String):Instant?=path(field).takeIf { it.isString }?.stringValue()?.let(Instant::parse)

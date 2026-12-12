@@ -30,10 +30,13 @@ internal class ProgressNotificationSnapshots(private val store: ProgressStore, p
                 "low" to calories?.low, "high" to calories?.high,
                 "cheatDay" to (override?.path("override")?.asString("") == "CHEAT_DAY"),
             ),
-            "water" to mapOf(
-                "consumedMl" to if (waterKnown) water.count("totalMl") else null,
-                "targetMl" to hydration,
-            ),
+            "water" to buildMap<String, Any?> {
+                put("consumedMl", if (waterKnown) water.count("totalMl") else null)
+                put("targetMl", hydration)
+                if (waterKnown && hydration != null) {
+                    water.reminderSuppressionFrom(hydration)?.let { put("reminderSuppressionFrom", it) }
+                }
+            },
         ))
         val version = store.jdbc.query(
             """INSERT INTO notification_versions(user_id,local_date,zone_id,version,payload) VALUES (?,?,?,1,?::jsonb)
@@ -42,6 +45,17 @@ internal class ProgressNotificationSnapshots(private val store: ProgressStore, p
             { row, _ -> row.getLong(1) }, user, day.date, zone, payload.toString(),
         ).singleOrNull() ?: return
         store.enqueue(user, "progress.day.updated", 2, "progress_day", "$user:$date:$zone", payload, version)
+    }
+
+    private fun JsonNode.reminderSuppressionFrom(target: Long): String? {
+        var consumed = 0L
+        for (hour in waterHours()) {
+            consumed += hour.volumeMl
+            // The first drink already prevents reminders for two hours, covering every
+            // subsequent drink in this UTC hour even if it is the one reaching the goal.
+            if (consumed >= target) return hour.first.toString()
+        }
+        return null
     }
 
     private fun JsonNode.belongsTo(zone: String): Boolean {

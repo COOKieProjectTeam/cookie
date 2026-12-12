@@ -3,6 +3,11 @@ package com.cookie.notification.delivery
 import com.cookie.notification.application.ports.PushEligibility
 import com.cookie.notification.config.DeliveryProperties
 import com.cookie.notification.config.FcmProperties
+import com.cookie.notification.domain.MealSnapshot
+import com.cookie.notification.domain.NotificationSettings
+import com.cookie.notification.domain.ReminderKind
+import com.cookie.notification.domain.ReminderPlanner
+import com.cookie.notification.domain.ReminderPlanningState
 import com.cookie.platform.web.BoundedHttpExchange
 import com.cookie.notification.security.DecryptionKeyUnavailableException
 import com.cookie.notification.security.VerificationPayloadDecryptor
@@ -237,6 +242,62 @@ class DeliveryWorkerRetryTest {
         assertThat(repository.status).isEqualTo("ACCEPTED")
     }
 
+    @Test fun `quiet hours starting during FCM authentication defer without recording a submission`() {
+        val active = repository.target
+        val quietEnd = clock.instant().plusSeconds(65)
+        val quiet = target(quietUntil = quietEnd)
+        val worker = worker {
+            clock.advance(Duration.ofSeconds(5))
+            if (clock.instant() < quietEnd) repository.target = quiet
+        }
+        responseStatus.set(200)
+        worker.process(repository.claim(1).single())
+        assertThat(requests.get()).isZero()
+        assertThat(repository.submissions).isZero()
+        assertThat(repository.providerFailures).isZero()
+        assertThat(repository.status).isEqualTo("PENDING")
+        assertThat(repository.code).isEqualTo("QUIET_HOURS")
+        assertThat(repository.delay).isEqualTo(Duration.ofMinutes(1))
+
+        clock.advance(requireNotNull(repository.delay))
+        repository.target = active
+        worker.process(repository.claim(1).single())
+        assertThat(requests.get()).isEqualTo(1)
+        assertThat(repository.submissions).isEqualTo(1)
+        assertThat(repository.status).isEqualTo("ACCEPTED")
+    }
+
+    @Test fun `future meal becoming current during FCM authentication cancels the unsent reminder`() {
+        val job = repository.claim(1).single()
+        val start = clock.instant().minus(Duration.ofHours(4))
+        val state = ReminderPlanningState(
+            NotificationSettings(requireNotNull(job.userId), timezone = "UTC", schedulingStartedAt = start),
+            foodStartedAt = start, waterStartedAt = start, lastWaterReminderAt = null,
+            meals = listOf(MealSnapshot("meal", clock.instant().plusSeconds(5))),
+        )
+        val policy = PushEligibility { _, kind, _, now ->
+            ReminderPlanner.isEligible(state, ReminderKind.valueOf(kind), "$start:initial", start.plusSeconds(14400), now)
+        }
+        responseStatus.set(200)
+        worker(eligibility = policy) { clock.advance(Duration.ofSeconds(5)) }.process(job)
+        assertThat(clock.instant()).isEqualTo(state.meals.single().eatenAt)
+        assertThat(requests.get()).isZero()
+        assertThat(repository.submissions).isZero()
+        assertThat(repository.providerFailures).isZero()
+        assertThat(repository.status).isEqualTo("CANCELLED")
+        assertThat(repository.code).isEqualTo("NO_LONGER_ELIGIBLE")
+    }
+
+    @Test fun `expiry during FCM authentication is a natural expiry without a provider attempt`() {
+        clock.advance(Duration.ofDays(1).minusSeconds(5))
+        worker { clock.advance(Duration.ofSeconds(5)) }.process(repository.claim(1).single())
+        assertThat(repository.status).isEqualTo("EXPIRED")
+        assertThat(repository.code).isEqualTo("EXPIRED")
+        assertThat(repository.providerFailures).isZero()
+        assertThat(repository.submissions).isZero()
+        assertThat(requests.get()).isZero()
+    }
+
     @Test fun `retry that cannot fit before expiry records its failure and terminates`() {
         clock.advance(Duration.ofDays(1).minusSeconds(5))
         worker().process(repository.claim(1).single())
@@ -246,12 +307,16 @@ class DeliveryWorkerRetryTest {
         assertThat(repository.claim(1)).isEmpty()
     }
 
-    private fun worker(enabled: Boolean = true) = DeliveryWorker(repository, decryptor,
+    private fun worker(
+        enabled: Boolean = true,
+        eligibility: PushEligibility = PushEligibility { _, _, _, _ -> true },
+        onAuth: () -> Unit = {},
+    ) = DeliveryWorker(repository, decryptor,
         VerificationSender { _, _ -> error("SMTP submission is not expected") },
         FcmPushSender(FcmProperties(enabled, "unused", "cookie-test",
             URI.create("http://127.0.0.1:${server.address.port}")),
-            FcmAccessToken { check(authenticated.get()); "test-token" }, http, mapper, templates, clock),
-        PushEligibility { _, _, _, _ -> true }, clock, DeliveryProperties(), mock(DeliveryMetrics::class.java))
+            FcmAccessToken { check(authenticated.get()); onAuth(); "test-token" }, http, mapper, templates, clock),
+        eligibility, clock, DeliveryProperties(), mock(DeliveryMetrics::class.java))
         .also(workers::add)
 
     private fun target(platform: String = "ANDROID", quietUntil: Instant? = null, waterUntil: Instant? = null) =
@@ -277,6 +342,7 @@ private class RecordingRetryRepository(val expiresAt: Instant) : DeliveryReposit
     var target = PushTarget(device, "ANDROID", "test-token", expiresAt.minusSeconds(86400))
     var claims = 0
     var providerFailures = 0
+    var submissions = 0
     var invalidations = 0
     var status = "PENDING"
     var code: String? = null
@@ -292,7 +358,7 @@ private class RecordingRetryRepository(val expiresAt: Instant) : DeliveryReposit
     override fun heartbeat(job: DeliveryJob) = true
     override fun currentPushTarget(job: DeliveryJob) = target
     override fun withPushSubmission(job: DeliveryJob, submit: (PushTarget) -> Unit): Boolean { submit(target); return true }
-    override fun markPushSubmission(job: DeliveryJob) = Unit
+    override fun markPushSubmission(job: DeliveryJob) { submissions++ }
     override fun invalidateDevice(target: PushTarget) { invalidations++ }
     override fun finish(job: DeliveryJob, status: String, code: String, providerId: String?, providerFailure: Boolean) {
         this.status = status

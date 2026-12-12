@@ -18,7 +18,7 @@
       "description": "При совместном запуске укажите PORT=8083. Порт 8082 занимает Notification. Нужны своя БД и файл публичных ключей Identity. В production Compose и ingress сервиса пока нет.",
       "source": {
         "path": "backend/services/nutrition/README.md",
-        "line": 158
+        "line": 160
       }
     },
     {
@@ -195,7 +195,7 @@
       "id": "nutrition-water",
       "label": "Вода",
       "value": "entry≤100 000 ml · day≤2 147 483 647 ml",
-      "description": "Сумма за день ограничена типом Int. При превышении лимита откатывается вся транзакция, включая outbox. Для пустого дня сохраняется версия и публикуются totalMl=0, lastConsumedAt=null и пустой массив hourlyConsumptionTimes.",
+      "description": "Сумма за день ограничена типом Int. Превышение лимита откатывает всю транзакцию, включая outbox. Для пустого дня сохраняется версия и публикуются totalMl=0, lastConsumedAt=null и пустые массивы hourlyConsumptionTimes и hourlyConsumptionMl.",
       "source": {
         "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
         "line": 268
@@ -298,7 +298,7 @@
       "description": "Миграции применяет schema owner; runtime-grants.sql проверяет ownership, flags, memberships и effective/default grants. Runtime не меняет schema/history и не update/delete tombstones.",
       "source": {
         "path": "backend/services/nutrition/README.md",
-        "line": 118
+        "line": 120
       }
     },
     {
@@ -789,10 +789,10 @@
         {
           "node": "nutrition_db",
           "label": "Записать снимок в outbox",
-          "detail": "Для даты и пользователя сервис увеличивает версию и собирает nutrition.water.changed v1. В hourlyConsumptionTimes хранится до 120 отметок по возрастанию. Сохраняются первая и последняя в каждом часу UTC. Пустой день даёт пустой массив, нулевой объём и lastConsumedAt=null.",
+          "detail": "Сервис увеличивает версию дня и записывает nutrition.water.changed v1. В hourlyConsumptionTimes попадают первая и последняя отметки каждого часа UTC без повторов, до 120 отметок. В hourlyConsumptionMl хранится по одной сумме на каждый час с записями в том же порядке, до 60 сумм. Записи с одинаковым временем учитываются в сумме по отдельности.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-            "line": 278
+            "line": 286
           }
         },
         {
@@ -857,7 +857,7 @@
           "detail": "Notification проверяет состав снимка до записи. Событие и его проекция фиксируются в одной транзакции. Повторный event_id, устаревшие версии и данные удалённых аккаунтов не изменяют расписание.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/messaging/NotificationEventHandler.kt",
-            "line": 71
+            "line": 72
           }
         }
       ],

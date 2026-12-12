@@ -160,6 +160,7 @@ Table outbox_events as OutboxEvents {
     (published_at, event_id) [name: 'idx_outbox_events_published_cleanup']
     (aggregate_id) [name: 'idx_outbox_deletion_account', note: 'Only account.deletion.requested v1']
     (replay_queued_at) [name: 'idx_outbox_pending_deletion_replay', note: 'Only unpublished replays']
+    (occurred_at, event_id) [name: 'idx_outbox_published_replay_cleanup', note: 'Only published replays']
   }
 
   Note: 'Service: Identity. Pending and expired-claim indexes are partial on unpublished rows; cleanup index is partial on published rows; claimed and cleaned with FOR UPDATE SKIP LOCKED'

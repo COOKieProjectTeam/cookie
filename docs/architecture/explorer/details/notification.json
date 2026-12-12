@@ -148,7 +148,7 @@
       "description": "Событие user.profile.updated меняет язык по умолчанию, пока пользователь не установит его через PATCH настроек.",
       "source": {
         "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/messaging/NotificationEventHandler.kt",
-        "line": 82
+        "line": 83
       }
     },
     {
@@ -238,17 +238,17 @@
       "description": "Интервал настраивается. Цикл включает activation baseline и mealId. Исправление времени меняет deadline; полностью неотправленный CANCELLED/EXPIRED цикл возобновляется с прежними occurrence/job ID. last_submitted_at сохраняет факт отправки после retention jobs. Без еды используется initial cycle. TTL — 1 day от выпуска.",
       "source": {
         "path": "backend/services/notification/domain/src/main/kotlin/com/cookie/notification/domain/ReminderPlanner.kt",
-        "line": 75
+        "line": 77
       }
     },
     {
       "id": "notification-water",
       "label": "Интервал напоминаний о воде",
       "value": "2 часа с последней учтённой отметки",
-      "description": "Планировщик учитывает активацию, уже наступившие отметки воды, резервирование напоминания и фактическую отправку. Будущая отметка задаёт время пересчёта. Задержка сдвигает следующее напоминание минимум на 2 часа, сохраняя отправку на остальные устройства. Достигнутая цель из Progress отменяет напоминание. Срок действия задания 2 часа.",
+      "description": "Планировщик отсчитывает два часа от самой поздней из четырёх отметок. Это включение напоминаний, последняя запись воды к текущему моменту, резервирование напоминания и отправка. Будущая запись задаёт время пересчёта. Задание действительно два часа. Отправка на одно устройство сохраняет возможность доставить то же напоминание на остальные устройства.",
       "source": {
         "path": "backend/services/notification/domain/src/main/kotlin/com/cookie/notification/domain/ReminderPlanner.kt",
-        "line": 85
+        "line": 86
       }
     },
     {
@@ -262,13 +262,23 @@
       }
     },
     {
+      "id": "notification-water-goal",
+      "label": "Остановка напоминаний о воде",
+      "value": "progress.day.updated v2 · water.reminderSuppressionFrom",
+      "description": "Планировщик и исполнитель проверяют, достигнута ли цель и наступил ли указанный момент. Будущие записи воды могут увеличить дневную сумму заранее. Если момент ещё не наступил, напоминания по интервалу остаются доступны. Для старых снимков без этого поля достаточно достижения цели.",
+      "source": {
+        "path": "backend/services/notification/domain/src/main/kotlin/com/cookie/notification/domain/ReminderPlanner.kt",
+        "line": 176
+      }
+    },
+    {
       "id": "notification-weigh",
       "label": "Weigh policy",
       "value": "один раз за local date, default 08:00",
       "description": "Запись измерения в текущую local date подавляет reminder; учитываются только extant измерения не из будущего. В первый день время раньше schedulingStartedAt не догоняется; предыдущие даты не восстанавливаются.",
       "source": {
         "path": "backend/services/notification/domain/src/main/kotlin/com/cookie/notification/domain/ReminderPlanner.kt",
-        "line": 93
+        "line": 95
       }
     },
     {
@@ -278,17 +288,17 @@
       "description": "Два независимых occurrence за local date. Нужны consumed, positive target и unlimitedCalories=false; null не означает zero. Daily delivery истекает на следующей местной полуночи.",
       "source": {
         "path": "backend/services/notification/domain/src/main/kotlin/com/cookie/notification/domain/ReminderPlanner.kt",
-        "line": 101
+        "line": 103
       }
     },
     {
       "id": "notification-progress-authority",
-      "label": "Resolved goals",
-      "value": "только Progress snapshot той же timezone и даты",
-      "description": "Timezone принадлежит настройкам Notification. Несовпадение/отсутствие snapshot подавляет calorie warnings, но не generic water. Same-day snapshot не имеет произвольного freshness timeout; direct User goal subscriptions отсутствуют.",
+      "label": "Цели на текущий день",
+      "value": "Снимок Progress за ту же дату и в том же часовом поясе",
+      "description": "Notification выбирает снимок по своему часовому поясу. Если снимка нет, предупреждения о калориях отключены, а напоминания о воде работают по интервалу. Наступление следующих суток меняет дату выборки.",
       "source": {
         "path": "backend/services/notification/domain/src/main/kotlin/com/cookie/notification/domain/ReminderPlanner.kt",
-        "line": 162
+        "line": 164
       }
     },
     {
@@ -308,7 +318,7 @@
       "description": "Future meal/water/weight пока не влияют на текущую eligibility, но добавляют wakeup. Пропуски не создают пачку исторических reminder occurrences; daily dedup key — date без timezone.",
       "source": {
         "path": "backend/services/notification/domain/src/main/kotlin/com/cookie/notification/domain/ReminderPlanner.kt",
-        "line": 48
+        "line": 61
       }
     },
     {
@@ -378,17 +388,17 @@
       "description": "Сервис сверяет тему, отправителя и версию события. Нужна положительная целочисленная aggregate_version. Для одного типа снимка обновление требует более новой версии. Для Progress переход с v1 на v2 разрешён независимо от номера, возврат к v1 запрещён. В проекции остаются только нужные для напоминаний поля.",
       "source": {
         "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/messaging/NotificationEventHandler.kt",
-        "line": 73
+        "line": 74
       }
     },
     {
       "id": "notification-upstream-status",
-      "label": "Реализованные producers",
-      "value": "Identity, User и Nutrition — реализованы; Health/Progress — fixtures",
-      "description": "User → JetStream → Notification проверен с реальным User Spring runtime, Notification JAR и отдельными БД. Nutrition HTTP → outbox → JetStream → Notification также проверен до inbox/projections. Health/Progress покрыты fixtures; production rollout User/Nutrition и provider delivery этим не подтверждаются.",
+      "label": "Сквозная проверка снимков Progress",
+      "value": "User и Nutrition → Progress → Notification",
+      "description": "Тест запускает сервисы отдельными процессами и ждёт, пока Notification получит из progress.day.updated v2 цель по воде, цель по калориям и фактическую калорийность. Затем переносит запись о воде с вечера на утро и проверяет, что время отключения напоминаний изменилось при той же дневной сумме.",
       "source": {
-        "path": "backend/services/user/src/test/kotlin/com/cookie/user/UserRuntimeIntegrationTest.kt",
-        "line": 199
+        "path": "backend/services/progress/src/test/kotlin/com/cookie/progress/ProgressProcessE2eTest.kt",
+        "line": 177
       }
     },
     {
@@ -478,7 +488,7 @@
       "description": "Persistent provider_failure_count увеличивается только при Retry; claim attempt_count остаётся аудитом. Unavailable/auth, key-specific retry, CHANNEL_PAUSED, quiet hours и water interval не расходуют бюджет и backoff. Exponential cap300 s, jitter, минимум10 s; provider minimum может быть больше300 s. Retry после expiry завершает EXPIRED; unavailable канал ставится на60 s pause; Apple credentials — только IOS, общая FCM авторизация — обе платформы.",
       "source": {
         "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/delivery/DeliveryWorker.kt",
-        "line": 142
+        "line": 153
       }
     },
     {
@@ -524,11 +534,11 @@
     {
       "id": "notification-preflight",
       "label": "Последняя проверка push",
-      "value": "current device + settings + projected eligibility",
-      "description": "Перед provider проверяются lease/expiry, ownership, enabled, deletion, timezone, locale, quiet и актуальные domain snapshots. Устаревший reminder → CANCELLED; quiet → retry до quiet end. Изменение после preflight не позволяет отозвать уже отправленный запрос.",
+      "value": "До получения токена OAuth и перед запросом FCM",
+      "description": "После получения токена OAuth исполнитель повторно проверяет срок задания, аренду, владельца устройства, версию привязки, данные дневника, тихие часы и интервал воды. Если проверка не пройдена, запрос на отправку в FCM не уходит и попытка провайдера не расходуется.",
       "source": {
         "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/delivery/DeliveryWorker.kt",
-        "line": 100
+        "line": 125
       }
     },
     {
@@ -568,7 +578,7 @@
       "description": "account.deletion.requested сериализуется с account operations; удаляются devices/settings/projections/deadlines/occurrences/user delivery jobs и cascade attempts. Поздние события и действующий JWT не могут восстановить state после tombstone.",
       "source": {
         "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/messaging/NotificationEventHandler.kt",
-        "line": 92
+        "line": 93
       }
     },
     {
@@ -578,7 +588,7 @@
       "description": "/readyz 200/503 проверяет БД isValid(1), свежие signing keys и decryption ring. Redis/NATS/provider outage не входит в readiness; /healthz отвечает200.",
       "source": {
         "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/transport/SystemController.kt",
-        "line": 17
+        "line": 20
       }
     },
     {
@@ -1012,7 +1022,7 @@
           "detail": "Проверяются type/version/subject/producer, supported template, expiry и registration attempt. Просроченное письмо не создаёт job.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/messaging/NotificationEventHandler.kt",
-            "line": 31
+            "line": 32
           }
         },
         {
@@ -1021,7 +1031,7 @@
           "detail": "inbox(consumer,eventId) защищает от redelivery. enqueueEmail ON CONFLICT(dedup_key) DO NOTHING хранит JWE, attemptId и expiry; payload не раскрывается.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/messaging/NotificationEventHandler.kt",
-            "line": 64
+            "line": 65
           }
         },
         {
@@ -1101,16 +1111,16 @@
           "detail": "user.profile.updated: userId, optional locale, positive aggregate_version. Обновляет default locale, timezone не задаёт.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/messaging/NotificationEventHandler.kt",
-            "line": 105
+            "line": 106
           }
         },
         {
           "node": "nutrition",
           "label": "Приёмы пищи и вода",
-          "detail": "Для приёма пищи сервис передаёт mealId и время либо признак удаления. При изменении воды в снимке дня остаются totalMl и lastConsumedAt. В hourlyConsumptionTimes попадают первая и последняя отметки каждого часа UTC без повторов.",
+          "detail": "Для приёма пищи сервис передаёт mealId и время либо признак удаления. Для воды снимок содержит totalMl, lastConsumedAt и первую и последнюю отметки каждого часа UTC в hourlyConsumptionTimes. Почасовые суммы hourlyConsumptionMl использует Progress.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-            "line": 254
+            "line": 286
           }
         },
         {
@@ -1119,16 +1129,16 @@
           "detail": "Для действующего измерения нужны время и значение. После проверки Notification оставляет время и идентификатор измерения. При удалении сохраняется признак удаления.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/messaging/NotificationEventHandler.kt",
-            "line": 120
+            "line": 121
           }
         },
         {
           "node": "progress",
           "label": "Цели на день",
-          "detail": "Событие progress.day.updated содержит дату, зону, калории и воду. В v2 для калорий передаются состояние цели и диапазон. Для воды обе версии содержат consumedMl и targetMl с явным null для неизвестных значений.",
+          "detail": "Обе версии progress.day.updated передают дату, зону, калории и воду. Неизвестные consumedMl и targetMl равны null. В v2 добавлены состояние и диапазон цели по калориям. Необязательное поле water.reminderSuppressionFrom допустимо только при достигнутой цели и в пределах местного дня.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/messaging/NotificationEventHandler.kt",
-            "line": 134
+            "line": 166
           }
         },
         {
@@ -1146,7 +1156,7 @@
           "detail": "Если поле hourlyConsumptionTimes присутствует, сервис проверяет порядок, число и диапазон отметок, а также соответствие lastConsumedAt и totalMl. У пустого дня массив пуст, последняя отметка равна null.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/messaging/NotificationEventHandler.kt",
-            "line": 170
+            "line": 180
           }
         },
         {
@@ -1155,7 +1165,7 @@
           "detail": "Под блокировкой аккаунта сервис исключает повторы по event_id и проверяет версию снимка. Устаревший снимок не заменяет новый. Для Progress переход на v2 имеет приоритет. Запись об удалении аккаунта блокирует поздние изменения.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/messaging/NotificationEventHandler.kt",
-            "line": 58
+            "line": 59
           }
         },
         {
@@ -1164,7 +1174,7 @@
           "detail": "Применённая новая версия вызывает dirty и afterCommit hint; stale/equal version не меняет deadline. Внешний provider в ingest transaction не вызывается.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/messaging/NotificationEventHandler.kt",
-            "line": 84
+            "line": 85
           }
         },
         {
@@ -1217,10 +1227,10 @@
         {
           "node": "notification",
           "label": "Определить срок напоминания о воде",
-          "detail": "Учитываются только наступившие отметки. Например, в 12:00 запись на 13:00 не скрывает питьё в 11:55. В 13:00 планировщик пересмотрит срок. Перед самой отправкой сервис снова проверяет двухчасовой интервал.",
+          "detail": "Планировщик учитывает только наступившие отметки воды. Для будущей записи он назначает пересчёт на указанное время. Если цель из Progress достигнута, напоминания прекращаются с water.reminderSuppressionFrom. Без этого поля цель действует сразу. Исполнитель проверяет оба условия перед отправкой.",
           "source": {
             "path": "backend/services/notification/domain/src/main/kotlin/com/cookie/notification/domain/ReminderPlanner.kt",
-            "line": 160
+            "line": 137
           }
         },
         {
@@ -1229,7 +1239,7 @@
           "detail": "Minimal projections, baselines, occurrences → food/water/weigh/calorie candidates и next wakeup; quiet/DST/day rollover и текущая timezone учтены.",
           "source": {
             "path": "backend/services/notification/domain/src/main/kotlin/com/cookie/notification/domain/ReminderPlanner.kt",
-            "line": 48
+            "line": 50
           }
         },
         {
@@ -1253,7 +1263,7 @@
         {
           "node": "notification_db",
           "label": "Claim с lease и fencing",
-          "detail": "До8 worker slots; lease120 s, heartbeat15 s; jobs остаются durable при падении процесса.",
+          "detail": "До восьми обработчиков получают задания в аренду на 120 секунд и продлевают её каждые 15 секунд. После остановки процесса задания остаются в PostgreSQL.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/delivery/JdbcDeliveryRepository.kt",
             "line": 59
@@ -1261,20 +1271,29 @@
         },
         {
           "node": "notification",
-          "label": "Final eligibility и quiet recheck",
-          "detail": "На транзакцию отправки отводится до 45 с. После блокировки аккаунта и токена сервис проверяет владельца, срок аренды, данные дневника и настройки. Таймаут блокировки до отправки приводит к повтору через 1 с. Тихие часы и интервал воды откладывают отправку.",
+          "label": "Проверить задание под блокировками",
+          "detail": "На транзакцию отправки отводится до 45 с. После блокировки аккаунта и токена сервис проверяет владельца, срок аренды, данные дневника и настройки. Таймаут блокировки до отправки приводит к повтору через 1 с.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/delivery/JdbcDeliveryRepository.kt",
             "line": 88
           }
         },
         {
+          "node": "notification",
+          "label": "Повторить проверку после получения токена OAuth",
+          "detail": "Перед запросом в FCM исполнитель снова проверяет актуальность напоминания, аренду, владельца и версию привязки устройства. Тихие часы и интервал между отправками воды откладывают запрос. Устаревшее напоминание отменяется. Только после успешной проверки сервис отмечает время отправки и вызывает FCM.",
+          "source": {
+            "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/delivery/DeliveryWorker.kt",
+            "line": 107
+          }
+        },
+        {
           "node": "fcm",
-          "label": "Android и iOS: FCM bounded request",
+          "label": "Отправить запрос в FCM",
           "detail": "На блокировку обновления ключа отводится до 5 с, на OAuth до 10 с, на отправку до 15 с. Android получает TTL до часа и тег, iOS получает заголовки APNs. Ответ 403 SENDER_ID_MISMATCH завершает одно задание без остановки канала. Ошибка учётных данных Apple приостанавливает iOS.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/delivery/PushProviders.kt",
-            "line": 41
+            "line": 79
           }
         },
         {
@@ -1292,7 +1311,7 @@
           "detail": "ACCEPTED/FAILED/CANCELLED/EXPIRED или scheduled retry; provider unavailable pause60 s, transient max10 persistent provider failures, технические отсрочки вне бюджета, jitter и expiry ограничивают повтор.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/delivery/DeliveryWorker.kt",
-            "line": 142
+            "line": 153
           }
         }
       ]
@@ -1389,7 +1408,7 @@
           "detail": "Сервис проверяет event_id в inbox. Если запись inbox уже истекла или событие старого запроса восстановлено с другим event_id, постоянная отметка удаления продолжает защищать аккаунт.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/messaging/NotificationEventHandler.kt",
-            "line": 60
+            "line": 59
           }
         },
         {
@@ -1398,7 +1417,7 @@
           "detail": "В одной транзакции сервис сохраняет постоянную отметку удаления и очищает устройства, настройки, проекции, расписание, задания и историю попыток. Только после фиксации обработчик разрешает ACK.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/messaging/NotificationEventHandler.kt",
-            "line": 92
+            "line": 93
           }
         },
         {

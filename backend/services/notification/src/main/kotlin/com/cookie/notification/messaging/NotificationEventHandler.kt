@@ -1,6 +1,7 @@
 package com.cookie.notification.messaging
 
 import com.cookie.notification.application.ports.DeliveryQueue
+import com.cookie.notification.domain.ReminderPolicy
 import com.cookie.notification.persistence.JdbcNotificationRepository
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.stereotype.Component
@@ -162,6 +163,15 @@ class NotificationEventHandler(
                     }
                 }
                 number(water,"consumedMl",true,true); number(water,"targetMl",true,true)
+                if (wireVersion == 2 && water.has("reminderSuppressionFrom")) {
+                    val from = instant(water, "reminderSuppressionFrom")
+                    val consumed = water.path("consumedMl").takeIf { it.isIntegralNumber }?.intValue()
+                    val target = water.path("targetMl").takeIf { it.isIntegralNumber }?.intValue()
+                    val localDate = try { from.atZone(ZoneId.of(zone)).toLocalDate() }
+                        catch (_: java.time.DateTimeException) { invalid("invalid_reminderSuppressionFrom") }
+                    if (localDate != day || !ReminderPolicy.waterGoalReached(consumed, target))
+                        invalid("invalid_reminderSuppressionFrom")
+                }
                 Projection("PROGRESS","$zone:$day",version,false)
             }
             else -> invalid("unsupported_event_type")
@@ -213,6 +223,9 @@ class NotificationEventHandler(
             result.put("wireVersion", wireVersion)
             val water=mapper.createObjectNode()
             listOf("consumedMl","targetMl").forEach { water.set(it,payload.path("water").path(it)) }
+            if (wireVersion == 2 && payload.path("water").has("reminderSuppressionFrom")) {
+                water.set("reminderSuppressionFrom", payload.path("water").path("reminderSuppressionFrom"))
+            }
             result.set("calories",calories); result.set("water",water)
         }
         return result

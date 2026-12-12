@@ -32,8 +32,9 @@ sealed interface ProviderResult {
 }
 
 fun interface PushSender {
-    fun send(job: DeliveryJob, target: PushTarget, beforeSubmission: () -> Unit): ProviderResult
-    fun send(job: DeliveryJob, target: PushTarget): ProviderResult = send(job, target) {}
+    /** A false guard means the caller already handled the job. Skip HTTP and return no provider outcome. */
+    fun send(job: DeliveryJob, target: PushTarget, beforeSubmission: () -> Boolean): ProviderResult?
+    fun send(job: DeliveryJob, target: PushTarget): ProviderResult = checkNotNull(send(job, target) { true })
 }
 
 interface DeliveryRepository {

@@ -634,26 +634,29 @@ class NutritionIntegrationTest {
             val entry = (water() as ObjectNode).put("consumedAt", time).put("timezone", zone)
             return call(u, "addWaterEntry", entry).body!!.path("id").stringValue()
         }
-        fun assertTimes(vararg expected: String) {
+        fun assertSnapshot(amounts: List<Int>, vararg expected: String) {
             val payload = events(u).maxBy { it.path("aggregate_version").longValue() }.path("payload")
             assertThat(payload.path("hourlyConsumptionTimes").isArray).isTrue()
             assertThat(payload.path("hourlyConsumptionTimes").asSequence().map { it.stringValue() }.toList()).containsExactly(*expected)
             assertThat(payload.path("lastConsumedAt").stringValue()).isEqualTo(expected.lastOrNull())
+            assertThat(payload.path("hourlyConsumptionMl").isArray).isTrue()
+            assertThat(payload.path("hourlyConsumptionMl").asSequence().map { it.intValue() }.toList()).isEqualTo(amounts)
+            assertThat(payload.path("totalMl").intValue()).isEqualTo(amounts.sum())
         }
+        val future = add("2026-10-21T13:00:00Z", "UTC")
         val last = add("2026-10-21T11:55:00Z")
         val first = add("2026-10-21T14:05:00+03:00")
         val middle = add("2026-10-21T11:30:00Z")
-        val future = add("2026-10-21T13:00:00Z", "UTC")
-        assertTimes("2026-10-21T11:05:00Z", "2026-10-21T11:55:00Z", "2026-10-21T13:00:00Z")
+        assertSnapshot(listOf(750, 250), "2026-10-21T11:05:00Z", "2026-10-21T11:55:00Z", "2026-10-21T13:00:00Z")
         call(u, "deleteWaterEntry", null, "waterEntryId" to first, "ifMatchVersion" to 1)
-        assertTimes("2026-10-21T11:30:00Z", "2026-10-21T11:55:00Z", "2026-10-21T13:00:00Z")
-        call(u, "updateWaterEntry", json("""{"version":1,"consumedAt":"2026-10-21T11:30:00Z"}"""), "waterEntryId" to last)
-        assertTimes("2026-10-21T11:30:00Z", "2026-10-21T13:00:00Z")
+        assertSnapshot(listOf(500, 250), "2026-10-21T11:30:00Z", "2026-10-21T11:55:00Z", "2026-10-21T13:00:00Z")
+        call(u, "updateWaterEntry", json("""{"version":1,"amountMl":350,"consumedAt":"2026-10-21T11:30:00Z"}"""), "waterEntryId" to last)
+        assertSnapshot(listOf(600, 250), "2026-10-21T11:30:00Z", "2026-10-21T13:00:00Z")
         call(u, "deleteWaterEntry", null, "waterEntryId" to future, "ifMatchVersion" to 1)
         call(u, "deleteWaterEntry", null, "waterEntryId" to last, "ifMatchVersion" to 2)
-        assertTimes("2026-10-21T11:30:00Z")
+        assertSnapshot(listOf(250), "2026-10-21T11:30:00Z")
         call(u, "deleteWaterEntry", null, "waterEntryId" to middle, "ifMatchVersion" to 1)
-        assertTimes()
+        assertSnapshot(emptyList())
     }
 
     @Test fun `daily water bound rejects overflow before commit including updates and moves`() {
@@ -662,7 +665,9 @@ class NutritionIntegrationTest {
         val response=http(u,"POST","/v1/water",last)
         assertThat(response.statusCode()).isEqualTo(201)
         val id=json(response.body()).path("id").stringValue()
-        assertThat(events(u).single().path("payload").path("totalMl").longValue()).isEqualTo(2147483647L)
+        val payload = events(u).single().path("payload")
+        assertThat(payload.path("totalMl").longValue()).isEqualTo(2147483647L)
+        assertThat(payload.path("hourlyConsumptionMl").asSequence().map { it.longValue() }.toList()).containsExactly(2147483647L)
         val one=water().deepCopy() as ObjectNode;one.put("amountMl",1)
         assertThat(http(u,"POST","/v1/water",one).statusCode()).isEqualTo(400)
         assertThat(http(u,"PATCH","/v1/water/$id",json("""{"version":1,"amountMl":83648}""")).statusCode()).isEqualTo(400)

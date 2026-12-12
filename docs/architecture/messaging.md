@@ -119,6 +119,7 @@ deliver that event more than once. Consumer inboxes deduplicate by event ID.
 User, Food Catalog, Nutrition, Recipe, Shopping, Health, Progress, Notification,
 Media and Meal Planner are target consumers because they own user-linked data.
 Notification, Nutrition, User, Health and Progress implement local deletion.
+Media blocks new access and schedules object erasure.
 Identity remains producer-only. [ADR 0020](../adr/0020-deletion-reconciliation.md)
 defines bounded republication from pending requests after lost broker history.
 An independent Progress reconciliation gate still applies. Without consumer

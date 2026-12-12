@@ -18,6 +18,7 @@ data class ProgressSnapshot(
     val waterConsumedMl: Int?,
     val waterTargetMl: Int?,
     val calorieLow: BigDecimal? = null,
+    val waterReminderSuppressionFrom: Instant? = null,
 )
 
 data class OccurrenceKey(val kind: ReminderKind, val cycle: String)
@@ -82,7 +83,7 @@ object ReminderPlanner {
         }
 
         val progress = progressForDay(state, now)
-        if (settings.waterEnabled && !waterGoalReached(progress)) {
+        if (settings.waterEnabled && !waterGoalReached(progress, now)) {
             val baseline = state.waterStartedAt ?: started
             val anchor = maxOf(baseline, lastWater(state, now) ?: baseline,
                 state.lastWaterReminderAt ?: baseline, state.lastWaterSubmissionAt ?: baseline)
@@ -137,7 +138,7 @@ object ReminderPlanner {
                 val baseline = state.waterStartedAt ?: started
                 settings.waterEnabled && scheduledAt >= baseline &&
                     maxOf(baseline, lastWater(state, now) ?: baseline).plusSeconds(7200) <= now &&
-                    !waterGoalReached(progress)
+                    !waterGoalReached(progress, now)
             }
             ReminderKind.WEIGH ->
                 settings.weighEnabled && cycle == day.toString() &&
@@ -172,8 +173,9 @@ object ReminderPlanner {
         return state.weightMeasurements.any { it <= now && it.atZone(zone).toLocalDate() == day }
     }
 
-    private fun waterGoalReached(progress: ProgressSnapshot?): Boolean =
-        ReminderPolicy.waterGoalReached(progress?.waterConsumedMl, progress?.waterTargetMl)
+    private fun waterGoalReached(progress: ProgressSnapshot?, now: Instant): Boolean =
+        ReminderPolicy.waterGoalReached(progress?.waterConsumedMl, progress?.waterTargetMl) &&
+            progress?.waterReminderSuppressionFrom?.isAfter(now) != true
 
     private fun exceeded(progress: ProgressSnapshot?): Boolean =
         ReminderPolicy.caloriesExceeded(progress?.caloriesConsumed, progress?.calorieHigh, progress?.unlimitedCalories)

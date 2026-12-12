@@ -242,6 +242,16 @@
       }
     },
     {
+      "id": "identity-published-replay-cleanup",
+      "label": "Очистка опубликованных повторов",
+      "value": "V006 · idx_outbox_published_replay_cleanup",
+      "description": "Частичный индекс по occurred_at и event_id включает только опубликованные записи с replay_queued_at. Он помогает найти старые события по исходному времени даже после недавней повторной публикации.",
+      "source": {
+        "path": "backend/services/identity/src/main/resources/db/migration/V006__published_replay_cleanup.sql",
+        "line": 3
+      }
+    },
+    {
       "id": "identity-outbox-loop",
       "label": "Outbox polling",
       "value": "500 мс · batch100 · lease30 с · ACK budget10 с",
@@ -825,6 +835,15 @@
           "source": {
             "path": "backend/services/identity/src/main/kotlin/com/cookie/identity/messaging/OutboxPublisher.kt",
             "line": 67
+          }
+        },
+        {
+          "node": "identity_db",
+          "label": "Очистить опубликованные повторы",
+          "detail": "Очистка outbox учитывает срок хранения от published_at, а для опубликованных повторов также от исходного occurred_at. Заявка DELETION_PENDING остаётся в Identity для следующих проверок.",
+          "source": {
+            "path": "backend/services/identity/src/main/kotlin/com/cookie/identity/persistence/JdbcOutboxRepository.kt",
+            "line": 138
           }
         }
       ],

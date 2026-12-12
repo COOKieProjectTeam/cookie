@@ -60,7 +60,8 @@ baseline; existing historical records never trigger an immediate catch-up burst.
 - Water: at least two hours since the latest water activity/reminder. Quiet hours
   and outages coalesce missed reminders into one current occurrence. A matching
   Progress snapshot with consumed water at or above the positive target suppresses
-  reminders. An unknown target does not suppress generic water reminders.
+  reminders from `water.reminderSuppressionFrom` when supplied. An unknown target
+  leaves generic water reminders enabled.
   Queue reservation and actual provider submission have separate timestamps:
   delayed delivery moves the next reminder at least two hours forward. Fanout
   to other devices of the same occurrence is allowed.
@@ -103,7 +104,7 @@ positive monotonic `aggregate_version` and the following full snapshots:
 | `user.profile.updated` | `userId`; locale updates affect defaults, not an explicitly chosen locale; settings timezone stays authoritative |
 | `nutrition.meal.created/updated` | `mealId,userId,eatenAt`; version belongs to the meal |
 | `nutrition.meal.deleted` | `mealId,userId`; higher-version tombstone |
-| `nutrition.water.changed` | `userId,localDate,totalMl,lastConsumedAt` and optional `hourlyConsumptionTimes`. An empty day has a null maximum and an empty array. |
+| `nutrition.water.changed` | `userId,localDate,totalMl,lastConsumedAt` and optional `hourlyConsumptionTimes,hourlyConsumptionMl`. Notification keeps the times. Progress uses both arrays. |
 | `health.weight.changed` | `measurementId,userId,deleted`; live measurements also contain `measuredAt,valueKg` |
 | `progress.day.updated` | `userId,localDate,timezone,calories,water`; version belongs to the daily snapshot |
 
@@ -111,7 +112,7 @@ Nutrition supplies the first and last drink of each occupied UTC hour, sorted
 and deduplicated. Every intermediate drink's two-hour silence period is covered
 by the two endpoints. Planning and pre-submission checks ignore future entries
 until their time arrives. A later snapshot replaces the entire day, including
-after a correction or deletion. Deploy the consumer before the producer.
+after a correction or deletion. Deploy Notification, then Progress, then Nutrition.
 Older snapshots retain only `lastConsumedAt` until the next update for that day.
 
 Progress v2 `calories` contains `consumed,goalState,goalId,goalRevision,low,high,cheatDay`.
@@ -120,8 +121,14 @@ the upper bound; under-limit is strictly less than the lower bound at or after
 20:00 local time. An absent goal, cheat day or unknown total suppresses calorie
 warnings. Older v1 progress snapshots contribute water without calorie warnings;
 a v1 message cannot replace a v2 daily projection.
-Progress `water` contains
-`consumedMl,targetMl`. Each field is present, with explicit null for unknown values.
+Progress `water` contains `consumedMl,targetMl`. Each field is present, with explicit
+null for unknown values. The daily total includes future entries. With hourly amounts,
+Progress v2 also supplies `reminderSuppressionFrom` when the target is met. It is
+the first drink in the first UTC hour whose cumulative total reaches the target.
+The first drink already blocks reminders for two hours, covering every later drink
+in that hour. This keeps reminders eligible before a future drink and works even
+when Progress arrives first. Retiming can change this instant without changing the
+daily total. Without the field, the previous daily-total rule applies.
 Negative quantities are invalid. Only a snapshot matching Notification's timezone
 and current local date can drive goal warnings or water-goal suppression. There is
 no arbitrary freshness timeout on an otherwise valid same-day snapshot. Future
@@ -157,6 +164,10 @@ Push delivery waits up to two seconds for each account and token lock. A timeout
 acquiring either lock rolls back the transaction before submission. The worker
 then releases its claim and schedules a one-second retry (`PUSH_LOCK_BUSY`) using
 the current lease token. This deferral does not count as a provider failure.
+After FCM authentication the worker checks the lease, owner, diary, expiry,
+water interval and quiet hours again under the same locks before recording
+submission. A quiet-hours deferral, cancellation or expiry sends no push and
+leaves the provider retry budget intact.
 Recovery of expired leases commits before the separate history cleanup transaction.
 A failed cleanup cannot undo an SMTP transition to `UNKNOWN` or strand a reclaimed job.
 

@@ -166,6 +166,15 @@
       "steps": [
         {
           "node": "progress",
+          "label": "Проверить почасовые объёмы",
+          "detail": "В nutrition.water.changed v1 поле hourlyConsumptionMl необязательно. Если оно есть, Progress сверяет порядок отметок, число часов с записями и сумму объёмов с totalMl. Одному такому часу соответствуют одна или две отметки в hourlyConsumptionTimes.",
+          "source": {
+            "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/ProgressInbox.kt",
+            "line": 231
+          }
+        },
+        {
+          "node": "progress",
           "label": "Взять объём воды из Nutrition",
           "detail": "Для расчёта цели используется totalMl из последнего снимка дня. Пока есть пробелы в событиях или зона дня не согласуется с данными, consumedMl остаётся null. Почасовые отметки Notification получает напрямую из Nutrition.",
           "source": {
@@ -174,12 +183,21 @@
           }
         },
         {
+          "node": "progress",
+          "label": "Определить начало паузы в напоминаниях",
+          "detail": "При известных объёме и цели Progress складывает суммы по часам UTC. В water.reminderSuppressionFrom попадает первая отметка первого часа, к концу которого набрана цель. Двухчасовая пауза после первой записи уже покрывает остаток этого часа. Если цель ещё не достигнута или почасовых сумм нет, поле отсутствует.",
+          "source": {
+            "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/ProgressNotificationSnapshots.kt",
+            "line": 50
+          }
+        },
+        {
           "node": "progress_db",
           "label": "Версия снимка",
           "detail": "Снимок выбирает цель по воде на ту же дату и среди тех же подтверждённых ревизий User, что и дневник. Версия увеличивается только при изменении содержимого.",
           "source": {
             "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/ProgressNotificationSnapshots.kt",
-            "line": 39
+            "line": 42
           }
         },
         {
@@ -194,10 +212,10 @@
         {
           "node": "notification",
           "label": "Входная проекция",
-          "detail": "Принимаются поля версии 2 и сохраняется независимая версия дневной проекции.",
+          "detail": "Notification принимает water.reminderSuppressionFrom только в пределах указанного местного дня и при достигнутой цели. Версия проекции хранится для конкретных даты и часового пояса.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/messaging/NotificationEventHandler.kt",
-            "line": 147
+            "line": 166
           }
         }
       ]
@@ -213,7 +231,7 @@
           "detail": "Progress принимает account.deletion.requested v1 от Identity и извлекает идентификаторы аккаунта и заявки вместе с исходным временем запроса.",
           "source": {
             "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/ProgressInbox.kt",
-            "line": 69
+            "line": 71
           }
         },
         {

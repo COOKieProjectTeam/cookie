@@ -29,6 +29,8 @@ quarantine retention; privileged replay uses a separate database role.
 V009 indexes the attempt history by delivery and push jobs by occurrence.
 Lease recovery commits independently of the 30-day history cleanup. A timed-out
 account or token lock defers the push for one second before any provider call.
+The worker repeats eligibility and quiet-hour checks after acquiring the FCM
+access token. Only a still-eligible push can record a submission and send HTTP.
 An FCM sender mismatch fails only the affected job. General authentication
 failures still pause the channel.
 Production runtime and replay never receive the migrator password. A one-shot

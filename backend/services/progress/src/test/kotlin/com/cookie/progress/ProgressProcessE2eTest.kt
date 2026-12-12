@@ -228,6 +228,27 @@ class ProgressProcessE2eTest {
             assertThat(notificationCount("""SELECT count(*) FROM delivery_jobs j JOIN reminder_occurrences o
                 ON o.id=j.occurrence_id WHERE o.user_id=? AND o.kind='CALORIES_EXCEEDED'""", account)).isOne()
         }
+
+        // Moving a drink changes reminder timing even when both services keep the same total.
+        val target = notificationSnapshot(account, day).path("water").path("targetMl").intValue()
+        val evening = day.atTime(19, 30).toInstant(ZoneOffset.UTC).toString()
+        val entry = call("nutrition", "/v1/water", token, "POST", mapOf(
+            "clientGeneratedId" to UUID.randomUUID(), "localDate" to day.toString(),
+            "consumedAt" to evening, "timezone" to "UTC", "amountMl" to target,
+        ))
+        expect(entry, 201)
+        fun checkWater(instant: String) = eventually("Notification receives water goal timing for $instant") {
+            val water = notificationSnapshot(account, day).path("water")
+            assertThat(water.path("reminderSuppressionFrom").asString("")).isEqualTo(instant)
+            assertThat(water.path("consumedMl").intValue()).isEqualTo(target)
+            assertThat(water.path("targetMl").intValue()).isEqualTo(target)
+        }
+        checkWater(evening)
+        val morning = day.atTime(8, 15).toInstant(ZoneOffset.UTC).toString()
+        val entryId = mapper.readTree(entry.body()).path("id").stringValue()
+        expect(call("nutrition", "/v1/water/$entryId", token, "PATCH",
+            mapOf("version" to 1, "consumedAt" to morning)), 200)
+        checkWater(morning)
     }
 
     private fun registerAndLogin(): String {

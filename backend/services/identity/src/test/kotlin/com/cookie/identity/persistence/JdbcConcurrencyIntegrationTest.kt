@@ -650,6 +650,18 @@ class JdbcConcurrencyIntegrationTest {
     }
 
     @Test
+    fun `published replay cleanup has a partial index for the original event time`() {
+        val indexes = jdbc.queryForList(
+            """SELECT indexdef FROM pg_indexes
+               WHERE schemaname = current_schema() AND tablename = 'outbox_events'""",
+            String::class.java,
+        )
+        assertThat(indexes).anySatisfy { definition ->
+            assertThat(definition).contains("(occurred_at, event_id)", "published_at IS NOT NULL", "replay_queued_at IS NOT NULL")
+        }
+    }
+
+    @Test
     fun `deletion replay preserves a legacy event across cleanup without resetting a live claim or retry`() {
         val at = Instant.now().minus(Duration.ofDays(60)).truncatedTo(ChronoUnit.MICROS)
         val account = insertAccount(at)
