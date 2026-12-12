@@ -132,8 +132,11 @@ services:
     implementation_note: OFF only, public JWKS and local account tombstones. Custom products remain planned.
     redis:
       - keyspace: off_search
-        data: Open Food Facts search response cache
+        data: ranked public OFF snapshots, HMAC cursor binding, 20 of up to 100 candidates
         ttl: 10m
+      - keyspace: off_budget
+        data: NAT group sliding reservations, leases and cooldown, persistent initialization marker
+        ttl: per-operation
       - keyspace: off_barcode
         data: Open Food Facts barcode response cache
         ttl: 1h

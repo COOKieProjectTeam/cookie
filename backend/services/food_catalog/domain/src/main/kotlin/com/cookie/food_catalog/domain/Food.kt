@@ -32,7 +32,7 @@ data class Nutrients(
             fun per(key: String) = values[key]?.multiply(hundred)?.divide(basis, 6, HALF_UP)
             val total = if ("carbohydrates" in values) null else per("carbohydrates-total")
             val fiber = per("fiber")
-            if (total != null && fiber != null && fiber > total) return null
+            if (fiber != null && per("carbohydrates-total")?.let { fiber > it } == true) return null
             val kcal = energy.multiply(hundred).divide(basis * divisor, 6, HALF_UP)
             val components = listOf(kcal, per("proteins"), per("fat"), per("carbohydrates"), fiber, total)
             if (components.filterNotNull().any { !it.inRange() }) return null

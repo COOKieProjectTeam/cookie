@@ -27,7 +27,7 @@ class OffHttp(private val config: FoodCatalogProperties, private val mapper: Obj
     fun send(builder: HttpRequest.Builder, search: Boolean = false): JsonNode {
         if (config.contact.isBlank()) unavailable()
         val source = if (search) "search" else "product"
-        val timeout = Duration.ofSeconds(if (search) 5 else 4)
+        val timeout = com.cookie.food_catalog.Deadline.limit(Duration.ofSeconds(if (search) 5 else 4))
         val request = builder.timeout(timeout).header("User-Agent", "COOKie/1.0 (" + config.contact + ")")
             .header("Accept", "application/json").build()
         val start = System.nanoTime()

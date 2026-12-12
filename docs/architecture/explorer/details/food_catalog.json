@@ -4,7 +4,7 @@
     {
       "id": "catalog-scope",
       "label": "Реализовано",
-      "value": "Карточка, меры, атрибуция, JWT и удаление",
+      "value": "Поиск OFF, карточка, меры, атрибуция, кэш, ранжирование, страницы, JWT и удаление",
       "description": "Без маршрута production. Клиент переносит снимок в дневник.",
       "source": {
         "path": "backend/services/food_catalog/src/main/kotlin/com/cookie/food_catalog/api/FoodController.kt",
@@ -34,6 +34,73 @@
   ],
   "flows": [
     {
+      "id": "food-catalog-search",
+      "title": "Поиск → выбор → дневник",
+      "description": "Клиент переносит снимок. Серверы не вызывают друг друга.",
+      "operationIds": [
+        "searchFoods"
+      ],
+      "nextFlows": [
+        "nutrition-children"
+      ],
+      "steps": [
+        {
+          "node": "catalog_gateway",
+          "label": "Поиск",
+          "detail": "Непустой запрос приходит через локальный Caddy.",
+          "source": {
+            "path": "deploy/docker/food-catalog.compose.yaml",
+            "line": 43
+          }
+        },
+        {
+          "node": "food_catalog",
+          "label": "Проверить JWT",
+          "detail": "До чтения кэша и повторная проверка владельца перед ответом.",
+          "source": {
+            "path": "backend/services/food_catalog/src/main/kotlin/com/cookie/food_catalog/api/FoodController.kt",
+            "line": 38
+          }
+        },
+        {
+          "node": "catalog_redis",
+          "label": "Снимок на 600 секунд",
+          "detail": "HMAC запроса. Подмена курсора даёт 400, потеря снимка 410.",
+          "source": {
+            "path": "backend/services/food_catalog/src/main/kotlin/com/cookie/food_catalog/infrastructure/redis/SearchSnapshotStore.kt",
+            "line": 62
+          }
+        },
+        {
+          "node": "open_food_facts",
+          "label": "До 100 кандидатов",
+          "detail": "Один POST без дополнительных карточек.",
+          "source": {
+            "path": "backend/services/food_catalog/src/main/kotlin/com/cookie/food_catalog/infrastructure/off/OffSearchClient.kt",
+            "line": 18
+          }
+        },
+        {
+          "node": "food_catalog",
+          "label": "Выбор порции",
+          "detail": "До 20 товаров на странице. Карточку дополнять не требуется.",
+          "source": {
+            "path": "backend/services/food_catalog/src/main/kotlin/com/cookie/food_catalog/api/FoodController.kt",
+            "line": 26
+          }
+        },
+        {
+          "node": "mobile_client",
+          "label": "Сохранить выбор",
+          "detail": "Клиент передаёт собственный снимок в Nutrition.",
+          "source": {
+            "path": "docs/architecture/food-catalog.md",
+            "line": 29
+          }
+        }
+      ]
+    },
+    {
       "id": "food-catalog-card",
       "title": "Food Catalog · карточка",
       "description": "Штрихкод остаётся строкой. Недостаточные данные дают 422.",
@@ -56,7 +123,7 @@
           "detail": "ES256 и локальный доступ до кэша.",
           "source": {
             "path": "backend/services/food_catalog/src/main/kotlin/com/cookie/food_catalog/api/FoodController.kt",
-            "line": 31
+            "line": 38
           }
         },
         {
@@ -138,6 +205,12 @@
       "flowId": "food-catalog-card",
       "notes": [
         "Код передаётся строкой. Карточка кешируется на час."
+      ]
+    },
+    "searchFoods": {
+      "flowId": "food-catalog-search",
+      "notes": [
+        "До 20 позиций. Снимок живёт 10 минут."
       ]
     }
   }

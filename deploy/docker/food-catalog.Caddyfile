@@ -1,5 +1,8 @@
 {
     admin off
+    log {
+        exclude http.log.error
+    }
     auto_https disable_redirects
 }
 https://catalog-gateway {
@@ -12,7 +15,7 @@ https://catalog-gateway {
 :8087 {
     @food {
         method GET
-        path /v1/foods/barcodes/*
+        path /v1/foods/barcodes/* /v1/foods/search
     }
     handle @food {
         reverse_proxy food-catalog:8087

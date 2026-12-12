@@ -22,6 +22,7 @@ internal fun JsonNode.portion(pack: Boolean): Portion? {
     val match = raw?.let { Regex("""(?i)^\s*(\d+(?:[.,]\d+)?)\s*(ml|g|мл|г)\s*$""").matchEntire(it) }
     val size = match?.groupValues?.get(1)?.replace(',', '.')?.toBigDecimalOrNull()
     val amount = path(key).number() ?: size ?: return null
+    if (textValue(key + "_unit")?.let { it.base() == null } == true) return null
     val unit = textValue(key + "_unit")?.base() ?: match?.groupValues?.get(2)?.base() ?: return null
     if (!amount.inRange() || amount.signum() == 0 || (size != null && (amount.compareTo(size) != 0 ||
             match.groupValues[2].base() != unit))) return null

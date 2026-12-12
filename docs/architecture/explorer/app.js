@@ -111,7 +111,7 @@
     {id:"food_catalog",x:278,y:1180,w:206,sub:"OFF · только чтение",kind:"service"},
     {id:"catalog_db",x:520,y:1300,w:212,sub:"Inbox · запрет доступа",kind:"store"},
     {id:"catalog_redis",x:758,y:1180,w:200,sub:"Кэш · квота IP",kind:"store"},
-    {id:"open_food_facts",x:995,y:1300,w:212,sub:"Product API v3.6",kind:"external"},
+    {id:"open_food_facts",x:995,y:1300,w:212,sub:"Search · Product v3.6",kind:"external"},
     {id:"progress_gateway",x:18,y:1040,w:176,sub:"Локальный Caddy · :8086",kind:"gateway"},
     {id:"progress",x:278,y:1040,w:206,sub:"Дневные проекции и серия",kind:"service"},
     {id:"progress_db",x:516,y:1040,w:210,sub:"PostgreSQL · факты и границы",kind:"store"},
@@ -139,7 +139,7 @@
   const baseEdges = [
     {id:"catalog-http",from:"catalog_gateway",to:"food_catalog",kind:"http",label:"/foods",path:"M194 1217H278",lx:201,ly:1205},
     {id:"catalog-postgres",from:"food_catalog",to:"catalog_db",kind:"store",label:"Проверка доступа",path:"M350 1254V1337H520",lx:360,ly:1325},
-    {id:"catalog-cache",from:"food_catalog",to:"catalog_redis",kind:"store",label:"Карточки · 1 час",path:"M484 1217H758",lx:550,ly:1205},
+    {id:"catalog-cache",from:"food_catalog",to:"catalog_redis",kind:"store",label:"Поиск 10 мин · код 1 ч",path:"M484 1217H758",lx:550,ly:1205},
     {id:"catalog-off",from:"food_catalog",to:"open_food_facts",kind:"http",label:"HTTPS",path:"M445 1254V1276H1095V1300",lx:1002,ly:1264},
     {id:"catalog-keys",from:"food_catalog",to:"identity",kind:"http",label:"JWKS TLS",path:"M278 1234H237V180H276",lx:241,ly:1158},
     {id:"catalog-events",from:"nats",to:"food_catalog",kind:"event",label:"Удаление",path:"M704 475H740V1155H421V1180",lx:564,ly:1146},

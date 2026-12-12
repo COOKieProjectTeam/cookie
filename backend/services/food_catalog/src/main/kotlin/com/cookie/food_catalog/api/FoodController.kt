@@ -18,9 +18,15 @@ import java.util.concurrent.TimeUnit
 
 @RestController
 class FoodController(
+    searchSource: SearchSource, store: SnapshotStore,
     private val request: HttpServletRequest, private val access: Access, private val tokens: IdentityTokens,
     private val consumer: AccountDeletionConsumer, source: ProductSource, cache: CardCache, budget: Budget,
 ) : FoodApi {
+    private val search = Search(searchSource,store,budget)
+    override fun searchFoods(q: String, cursor: String?) = guarded {
+        val page = search.page(q,cursor)
+        CatalogSearchPage(page.items.map { it.publicProduct() },page.partial,page.next)
+    }
     private val lookup = Lookup(source, cache, budget)
     override fun getFoodByBarcode(barcode: String) = guarded { lookup.card(barcode).publicProduct() }
 
@@ -28,15 +34,17 @@ class FoodController(
         val start = System.nanoTime()
         val header = request.getHeaders("Authorization").toList().singleOrNull()
         if (header == null || !header.startsWith("Bearer ", true)) throw CatalogFailure("INVALID_ACCESS_TOKEN", 401)
-        val user = tokens.verify(header.substring(7))
-        fun checkAccess() {
-            if (!consumer.ready()) unavailable()
-            access.check(user)
-            if (System.nanoTime() - start >= TimeUnit.SECONDS.toNanos(8)) unavailable()
+        return com.cookie.food_catalog.Deadline.run {
+            val user = tokens.verify(header.substring(7))
+            fun checkAccess() {
+                if (!consumer.ready()) unavailable()
+                access.check(user)
+                if (System.nanoTime() - start >= TimeUnit.SECONDS.toNanos(8)) unavailable()
+            }
+            checkAccess()
+            val result = try { block() } finally { checkAccess() }
+            ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(result)
         }
-        checkAccess()
-        val result = try { block() } finally { checkAccess() }
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(result)
     }
 }
 

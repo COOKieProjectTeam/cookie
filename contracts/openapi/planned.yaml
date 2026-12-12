@@ -56,29 +56,6 @@ paths:
 
   # ---------------------------------------------------------------- profile
   # ---------------------------------------------------------------- food
-  /foods/search:
-    get:
-      tags: [food]
-      operationId: searchFoods
-      summary: Поиск продуктов (custom foods + Open Food Facts)
-      parameters:
-        - name: q
-          in: query
-          required: true
-          schema:
-            type: string
-        - $ref: "#/components/parameters/Limit"
-        - $ref: "#/components/parameters/Cursor"
-      responses:
-        "200":
-          description: Результаты поиска
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/FoodSearchResult"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-
   /foods/custom:
     get:
       tags: [food]
@@ -1921,65 +1898,6 @@ components:
         baseAmount:
           type: number
           format: double
-
-    FoodSearchResult:
-      type: object
-      required: [custom, openFoodFacts, nextCursor]
-      properties:
-        custom:
-          type: array
-          items:
-            $ref: "#/components/schemas/CustomFoodSummary"
-        openFoodFacts:
-          type: array
-          items:
-            $ref: "#/components/schemas/OpenFoodFactsItem"
-        nextCursor:
-          type: string
-          nullable: true
-
-    CustomFoodSummary:
-      type: object
-      required: [id, source, name, brand, nutritionPer100, baseUnit, serving]
-      properties:
-        id:
-          type: string
-          format: uuid
-        source:
-          type: string
-          enum: [CUSTOM]
-        name:
-          type: string
-        brand:
-          type: string
-          nullable: true
-        nutritionPer100:
-          $ref: "#/components/schemas/Nutrition"
-        baseUnit:
-          type: string
-          enum: [G, ML]
-        serving:
-          $ref: "#/components/schemas/Serving"
-
-    OpenFoodFactsItem:
-      type: object
-      required: [source, barcode, name, brand, baseUnit, nutritionPer100]
-      properties:
-        source:
-          type: string
-          enum: [OPEN_FOOD_FACTS]
-        barcode:
-          type: string
-        name:
-          type: string
-        brand:
-          type: string
-          nullable: true
-        baseUnit:
-          type: string
-          enum: [G, ML]
-        nutritionPer100:
-          $ref: "#/components/schemas/Nutrition"
 
     CustomFoodInput:
       type: object
