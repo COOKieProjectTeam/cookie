@@ -47,6 +47,8 @@ class UserMigrationIntegrationTest {
         owner.update("""INSERT INTO daily_goal_overrides(id,user_id,local_date,type,unlimited_calories)
             VALUES (?,?,DATE '2026-10-23','CHEAT_DAY',true)""",UUID.randomUUID(),id)
         owner.execute("GRANT ALL ON ALL TABLES IN SCHEMA public TO user_app")
+        owner.execute("ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO user_app")
+        owner.execute("ALTER DEFAULT PRIVILEGES GRANT USAGE ON SEQUENCES TO user_app")
         val log=Files.createTempFile("cookie-user-migration-",".log")
         val process=ProcessBuilder(Path.of(System.getProperty("java.home"),"bin","java").toString(),"-Xmx128m","-jar",
             requireNotNull(System.getProperty("cookie.test.user-jar")),"--cookie.user.mode=migrate").apply {
@@ -82,6 +84,9 @@ class UserMigrationIntegrationTest {
             assertThatThrownBy { runtime.update("DELETE FROM account_tombstones") }.isInstanceOf(org.springframework.dao.DataAccessException::class.java)
             assertThatThrownBy { runtime.update("UPDATE profiles SET user_id=gen_random_uuid()") }.isInstanceOf(org.springframework.dao.DataAccessException::class.java)
             owner.execute("CREATE TABLE future_private_metadata(id integer)")
+            owner.execute("CREATE SEQUENCE future_private_sequence")
+            assertThatThrownBy { runtime.queryForObject("SELECT nextval('future_private_sequence')",Long::class.java) }
+                .isInstanceOf(org.springframework.dao.DataAccessException::class.java)
             assertThatThrownBy { runtime.queryForObject("SELECT count(*) FROM future_private_metadata",Int::class.java) }.isInstanceOf(org.springframework.dao.DataAccessException::class.java)
         } finally { if(process.isAlive) process.destroyForcibly() }
     }

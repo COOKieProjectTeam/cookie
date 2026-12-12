@@ -1,6 +1,8 @@
 package com.cookie.user.transport
 
 import com.cookie.user.domain.invalid
+import com.cookie.user.domain.ProfileChange
+import tools.jackson.databind.DeserializationFeature
 import com.cookie.contracts.assessment.AssessmentWire
 import org.springframework.core.MethodParameter
 import org.springframework.http.HttpInputMessage
@@ -14,13 +16,15 @@ import java.lang.reflect.Type
 /** Bound and validate JSON before generated DTO binding can coerce scalar types. */
 @ControllerAdvice
 class UserBodyAdvice(private val mapper:ObjectMapper):RequestBodyAdviceAdapter() {
+    private val reader = mapper.reader().with(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
+
     override fun supports(parameter:MethodParameter,targetType:Type,converterType:Class<out HttpMessageConverter<*>>)=
         parameter.containingClass==ProfileController::class.java
     override fun beforeBodyRead(inputMessage:HttpInputMessage,parameter:MethodParameter,targetType:Type,
                                 converterType:Class<out HttpMessageConverter<*>>):HttpInputMessage {
         val bytes=inputMessage.body.readNBytes(16385)
         if(bytes.size>16384) invalid()
-        val tree=try { mapper.readTree(bytes) } catch (_:Exception) { invalid() }
+        val tree=try { reader.readTree(bytes) } catch (_:Exception) { invalid() }
         if(tree==null || !tree.isObject) invalid()
         val permitted=when(parameter.method?.name) {
             "updateProfile" -> setOf("version","heightCm","activityLevel","timezone","locale","dietPreferences","allergies")
@@ -35,7 +39,7 @@ class UserBodyAdvice(private val mapper:ObjectMapper):RequestBodyAdviceAdapter()
                 "receipt" -> v.isString && v.stringValue().length in 1..8192
                 "input" -> AssessmentWire.validInput(v)
                 "version","targetMl" -> v.isIntegralNumber && v.canConvertToLong()
-                "heightCm","calories","proteinG","fatG","carbsG","fiberG","targetWeightKg","targetWeightChangeKgPerWeek" -> v.isNumber
+                "heightCm" -> v.isNumber && ProfileChange.validHeight(v.decimalValue())
                 "unlimitedCalories" -> v.isBoolean
                 "dietPreferences","allergies" -> v.isArray && v.size()<=20 && v.all { it.isString } && v.toList().map { it.stringValue() }.distinct().size==v.size()
                 else -> v.isString && v.stringValue().length<=100

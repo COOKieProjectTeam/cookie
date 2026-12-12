@@ -13,6 +13,19 @@ class UserContractTest {
     private val contract = File(requireNotNull(System.getProperty("cookie.test.user-contract")))
         .inputStream().use { Yaml().load<Map<String, Any>>(it) }
 
+    @Test fun `all User operations declare deletion and dependency failures and bounded bodies`() {
+        val paths = contract.getValue("paths") as Map<*, *>
+        for (path in paths.values) for (op in (path as Map<*, *>).values.filterIsInstance<Map<*, *>>()) {
+            val responses = op["responses"] as? Map<*, *> ?: continue
+            val required = listOf("400", "401", "403", "503") + if ("requestBody" in op) listOf("413") else emptyList()
+            for (status in required) {
+                val error = responses[status] as? Map<*, *>
+                assertThat(error?.get("content").toString()).describedAs("$status for ${op["operationId"]}").contains("UserError")
+                if (status == "503") assertThat(error?.get("headers").toString()).contains("Retry-After")
+            }
+        }
+    }
+
     private fun property(schema: String, name: String): Map<*, *> {
         val components = contract.getValue("components") as Map<*, *>
         val schemas = components["schemas"] as Map<*, *>

@@ -18,6 +18,7 @@ import java.security.MessageDigest
 class UserConsumer(broker: UserBroker, private val properties: UserProperties,
                    events: LifecycleEvents, goals: GoalAttempts, store: JdbcUserStore, registry: MeterRegistry) {
     private val failures = registry.counter("cookie.user.inbox.failures")
+    private val recoveryFailures = registry.counter("cookie.user.inbox.recovery.failures")
     private val processed = registry.counter("cookie.user.inbox.processed")
     private val quarantined = registry.counter("cookie.user.inbox.quarantined")
     private val progress = UserProgressEvents(store)
@@ -42,6 +43,7 @@ class UserConsumer(broker: UserBroker, private val properties: UserProperties,
         processed = { processed.increment() },
         quarantined = { quarantined.increment() },
         failed = { failures.increment() },
+        recoveryFailed = { recoveryFailures.increment() },
     )
 
     @Scheduled(fixedDelay = 100)
