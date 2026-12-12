@@ -248,7 +248,16 @@ jobs:
           cache-provider: basic
       - name: Require Docker for Testcontainers
         run: docker info
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.26.x'
+          cache: false
+      # Match S3TestServer's RELEASE.2025-09-07T16-13-09Z without pulling the unavailable Quay image.
+      - name: Build the isolated MinIO test server
+        run: GOBIN="$RUNNER_TEMP" GOWORK=off go install github.com/minio/minio@07c3a429bfed433e49018cb0f78a52145d4bedeb
       - name: Run Media unit and integration tests
+        env:
+          COOKIE_TEST_MINIO_BINARY: ${{ runner.temp }}/minio
         run: >-
           ./gradlew
           :backend:services:media:check
