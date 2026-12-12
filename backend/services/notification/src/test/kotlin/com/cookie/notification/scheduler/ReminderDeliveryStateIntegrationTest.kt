@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
+import org.junit.jupiter.params.provider.ValueSource
 import org.mockito.Mockito.doAnswer
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.spy
@@ -29,6 +30,7 @@ import org.testcontainers.junit.jupiter.Testcontainers
 import org.testcontainers.postgresql.PostgreSQLContainer
 import tools.jackson.databind.json.JsonMapper
 import java.sql.Timestamp
+import java.time.Duration
 import java.time.Instant
 import java.time.LocalTime
 import java.time.ZoneOffset
@@ -71,6 +73,82 @@ class ReminderDeliveryStateIntegrationTest {
 
     @AfterEach
     fun close() { registry.close() }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["start", "end", "timezone", "timezone-after-expiry"])
+    fun `quiet schedule changes wake deferred pushes without bypassing provider backoff`(change: String) {
+        clock.set(nextDay(Instant.now()).plusSeconds(22 * 3600 + 58 * 60))
+        val user = dailyUser(ReminderKind.WEIGH)
+        repository.registerDevice(user, RegisterDevice(DevicePlatform.ANDROID, "second", "second-$user"))
+        repository.updateSettings(user, SettingsPatch(quietStart = LocalTime.of(23, 0), quietEnd = LocalTime.of(8, 0)))
+        scheduler.process(user)
+        val (quiet, throttled) = deliveries.claim(2)
+        clock.set(clock.get().plusSeconds(4 * 60))
+        val oldEnd = nextDay(clock.get()).plusSeconds(8 * 3600)
+        deliveries.retry(quiet, "QUIET_HOURS", Duration.between(Instant.now(), oldEnd))
+        if (change == "timezone-after-expiry") {
+            // Only a fully unsent occurrence can reopen after expiry.
+            deliveries.retry(throttled, "CHANNEL_PAUSED", Duration.ofMinutes(1))
+        } else {
+            deliveries.withPushSubmission(throttled) {
+                deliveries.markPushSubmission(throttled)
+                deliveries.retry(throttled, "FCM_RATE_LIMIT", Duration.ofMinutes(10), providerFailure = true)
+            }
+        }
+        fun retryAt(id: UUID) = jdbc.queryForObject("SELECT next_attempt_at FROM delivery_jobs WHERE id=?",
+            Timestamp::class.java, id)!!.toInstant()
+        val backoff = retryAt(throttled.id)
+        assertThat(retryAt(quiet.id)).isAfter(quiet.expiresAt)
+        repository.updateSettings(user, SettingsPatch(locale = "en"))
+        assertThat(deliveries.claim(2)).isEmpty()
+
+        if (change == "timezone-after-expiry") {
+            // The old timezone crossed midnight before the user travelled west.
+            clock.set(nextDay(clock.get()).plusSeconds(1800))
+            jdbc.update("UPDATE delivery_jobs SET expires_at=now()-interval '1 second' WHERE id=?", quiet.id)
+            deliveries.maintain()
+            assertThat(jdbc.queryForObject("SELECT status FROM delivery_jobs WHERE id=?", String::class.java, quiet.id))
+                .isEqualTo("EXPIRED")
+        }
+        repository.updateSettings(user, when (change) {
+            "start" -> SettingsPatch(quietStart = LocalTime.of(8, 0))
+            "end" -> SettingsPatch(quietEnd = LocalTime.of(23, 0))
+            else -> SettingsPatch(timezone = "America/New_York")
+        })
+        scheduler.process(user)
+        val resumed = deliveries.claim(2).single()
+        assertThat(resumed.id).isEqualTo(quiet.id)
+        assertThat(resumed.providerFailureCount).isZero()
+        assertThat(eligibility.isEligible(user, resumed.kind, requireNotNull(resumed.occurrenceId), clock.get())).isTrue()
+        assertThat(retryAt(throttled.id)).isEqualTo(backoff)
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM delivery_jobs", Long::class.java)).isEqualTo(2)
+    }
+
+    @Test
+    fun `full Redis and PostgreSQL batches both progress and PostgreSQL wins over stale hints`() {
+        val dbOnly = user(food = true, water = false)
+        val staleHint = user(food = true, water = false)
+        val redisOnly = user(food = true, water = false)
+        val now = clock.get()
+        // Two oldest accounts followed by 98 orphaned deadlines fill the PostgreSQL sweep.
+        // The last account is due, but only Redis can pick it up on this tick.
+        jdbc.update("UPDATE reminder_deadlines SET due_at=? WHERE user_id IN (?,?)",
+            Timestamp.from(now.minusSeconds(120)), dbOnly, staleHint)
+        jdbc.update("""INSERT INTO reminder_deadlines(user_id,due_at)
+            SELECT gen_random_uuid(),? FROM generate_series(1,98)""", Timestamp.from(now.minusSeconds(60)))
+        val hints = jdbc.query("SELECT user_id,generation FROM reminder_deadlines WHERE user_id<>? ORDER BY due_at",
+            { row, _ ->
+                val id = row.getObject(1, UUID::class.java)
+                DeadlineHint(id, row.getLong(2) - if (id == staleHint) 1L else 0L)
+            }, dbOnly)
+        assertThat(hints).hasSize(100)
+        val redis = mock(RedisDeadlineIndex::class.java)
+        doAnswer { hints }.`when`(redis).due(now, 100)
+        ReminderScheduler(jdbc, repository, transactions, deliveries, redis, mapper, registry, true).tick()
+
+        assertThat(jdbc.queryForList("SELECT user_id FROM delivery_jobs", UUID::class.java))
+            .containsExactlyInAnyOrder(dbOnly, staleHint, redisOnly)
+    }
 
     @Test
     fun `corrected meal rearms an entirely unsent FOOD occurrence at its new deadline only`() {

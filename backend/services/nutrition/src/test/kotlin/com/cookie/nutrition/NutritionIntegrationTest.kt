@@ -628,13 +628,46 @@ class NutritionIntegrationTest {
         assertThat(events(u)).hasSize(2)
         assertThat(events(u).map { it.path("correlation_id").stringValue() }).containsOnly(requestId)
     }
+    @Test fun `water snapshots recompute first and last times per UTC hour after corrections and deletion`() {
+        val u = user()
+        fun add(time: String, zone: String = "Europe/Moscow"): String {
+            val entry = (water() as ObjectNode).put("consumedAt", time).put("timezone", zone)
+            return call(u, "addWaterEntry", entry).body!!.path("id").stringValue()
+        }
+        fun assertSnapshot(amounts: List<Int>, vararg expected: String) {
+            val payload = events(u).maxBy { it.path("aggregate_version").longValue() }.path("payload")
+            assertThat(payload.path("hourlyConsumptionTimes").isArray).isTrue()
+            assertThat(payload.path("hourlyConsumptionTimes").asSequence().map { it.stringValue() }.toList()).containsExactly(*expected)
+            assertThat(payload.path("lastConsumedAt").stringValue()).isEqualTo(expected.lastOrNull())
+            assertThat(payload.path("hourlyConsumptionMl").isArray).isTrue()
+            assertThat(payload.path("hourlyConsumptionMl").asSequence().map { it.intValue() }.toList()).isEqualTo(amounts)
+            assertThat(payload.path("totalMl").intValue()).isEqualTo(amounts.sum())
+        }
+        val future = add("2026-10-21T13:00:00Z", "UTC")
+        val last = add("2026-10-21T11:55:00Z")
+        val first = add("2026-10-21T14:05:00+03:00")
+        val middle = add("2026-10-21T11:30:00Z")
+        assertSnapshot(listOf(750, 250), "2026-10-21T11:05:00Z", "2026-10-21T11:55:00Z", "2026-10-21T13:00:00Z")
+        call(u, "deleteWaterEntry", null, "waterEntryId" to first, "ifMatchVersion" to 1)
+        assertSnapshot(listOf(500, 250), "2026-10-21T11:30:00Z", "2026-10-21T11:55:00Z", "2026-10-21T13:00:00Z")
+        call(u, "updateWaterEntry", json("""{"version":1,"amountMl":350,"consumedAt":"2026-10-21T11:30:00Z"}"""), "waterEntryId" to last)
+        assertSnapshot(listOf(600, 250), "2026-10-21T11:30:00Z", "2026-10-21T13:00:00Z")
+        call(u, "deleteWaterEntry", null, "waterEntryId" to future, "ifMatchVersion" to 1)
+        call(u, "deleteWaterEntry", null, "waterEntryId" to last, "ifMatchVersion" to 2)
+        assertSnapshot(listOf(250), "2026-10-21T11:30:00Z")
+        call(u, "deleteWaterEntry", null, "waterEntryId" to middle, "ifMatchVersion" to 1)
+        assertSnapshot(emptyList())
+    }
+
     @Test fun `daily water bound rejects overflow before commit including updates and moves`() {
         val u=user();seedWater(u)
         val last=water().deepCopy() as ObjectNode;last.put("amountMl",83647)
         val response=http(u,"POST","/v1/water",last)
         assertThat(response.statusCode()).isEqualTo(201)
         val id=json(response.body()).path("id").stringValue()
-        assertThat(events(u).single().path("payload").path("totalMl").longValue()).isEqualTo(2147483647L)
+        val payload = events(u).single().path("payload")
+        assertThat(payload.path("totalMl").longValue()).isEqualTo(2147483647L)
+        assertThat(payload.path("hourlyConsumptionMl").asSequence().map { it.longValue() }.toList()).containsExactly(2147483647L)
         val one=water().deepCopy() as ObjectNode;one.put("amountMl",1)
         assertThat(http(u,"POST","/v1/water",one).statusCode()).isEqualTo(400)
         assertThat(http(u,"PATCH","/v1/water/$id",json("""{"version":1,"amountMl":83648}""")).statusCode()).isEqualTo(400)
@@ -768,10 +801,16 @@ class NutritionIntegrationTest {
             notification.awaitProjection(u,"MEAL",3)
             assertThat(notification.jdbc.queryForObject("SELECT deleted FROM event_projections WHERE user_id=? AND kind='MEAL'",Boolean::class.java,u)).isTrue()
             seedWater(u)
-            val boundary=water().deepCopy() as ObjectNode;boundary.put("amountMl",83647)
+            val boundary=water().deepCopy() as ObjectNode;boundary.put("amountMl",83647).put("consumedAt","2026-10-21T13:00:00Z")
             assertThat(http(u,"POST","/v1/water",boundary).statusCode()).isEqualTo(201)
             outbox.publishAvailable();notification.awaitProjection(u,"WATER",1)
             assertThat(notification.jdbc.queryForObject("SELECT (payload->>'totalMl')::bigint FROM event_projections WHERE user_id=? AND kind='WATER'",Long::class.java,u)).isEqualTo(2147483647L)
+            val times = notification.jdbc.queryForObject(
+                "SELECT (payload->'hourlyConsumptionTimes')::text FROM event_projections WHERE user_id=? AND kind='WATER'", String::class.java, u,
+            )
+            assertThat(times).isNotNull()
+            assertThat(json(requireNotNull(times)).asSequence().map { it.stringValue() }.toList())
+                .containsExactly("2026-10-21T12:00:00Z", "2026-10-21T13:00:00Z")
             val countBefore=count(u,"outbox_events")
             val overflow=water().deepCopy() as ObjectNode;overflow.put("amountMl",1)
             assertThat(http(u,"POST","/v1/water",overflow).statusCode()).isEqualTo(400)

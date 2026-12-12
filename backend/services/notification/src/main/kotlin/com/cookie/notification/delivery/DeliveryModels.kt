@@ -32,8 +32,9 @@ sealed interface ProviderResult {
 }
 
 fun interface PushSender {
-    fun send(job: DeliveryJob, target: PushTarget, beforeSubmission: () -> Unit): ProviderResult
-    fun send(job: DeliveryJob, target: PushTarget): ProviderResult = send(job, target) {}
+    /** A false guard means the caller already handled the job. Skip HTTP and return no provider outcome. */
+    fun send(job: DeliveryJob, target: PushTarget, beforeSubmission: () -> Boolean): ProviderResult?
+    fun send(job: DeliveryJob, target: PushTarget): ProviderResult = checkNotNull(send(job, target) { true })
 }
 
 interface DeliveryRepository {
@@ -41,7 +42,7 @@ interface DeliveryRepository {
     fun beginSmtpSubmission(job: DeliveryJob): Boolean
     fun heartbeat(job: DeliveryJob): Boolean
     fun currentPushTarget(job: DeliveryJob): PushTarget?
-    /** Serializes target validation and submission with account/token mutations. */
+    /** True for a handled or deferred claim. False means the target is no longer eligible. */
     fun withPushSubmission(job: DeliveryJob, submit: (PushTarget) -> Unit): Boolean
     fun markPushSubmission(job: DeliveryJob)
     fun invalidateDevice(target: PushTarget)

@@ -36,11 +36,14 @@ Table identity_account_deletion_requests as IDADR {
   idempotency_key uuid [not null, note: 'Client-generated RFC 4122 UUIDv4 scoped to the account; never logged or copied into events']
   status varchar [not null, note: 'DELETION_PENDING is the only state implemented in v1']
   requested_at timestamptz [not null, note: 'PostgreSQL-backed command time returned unchanged on every accepted retry']
+  replay_event_id uuid [note: 'Original deletion event ID or the first recovery ID for legacy requests']
+  last_reconciled_at timestamptz
 
   indexes {
     (account_id, idempotency_key) [unique, name: 'uq_identity_account_deletion_requests_account_key', note: 'One account + one key always identifies the same accepted request']
     (account_id) [unique, name: 'uq_identity_account_deletion_requests_pending_account', note: 'Partial: WHERE status = DELETION_PENDING; prevents concurrent active deletion processes for one account']
     (requested_at, id) [name: 'idx_identity_account_deletion_requests_requested_at', note: 'Supports deterministic lifecycle/reconciliation scans without deleting pending evidence']
+    (`COALESCE(last_reconciled_at, requested_at)`, id) [name: 'idx_identity_account_deletion_reconciliation', note: 'Only DELETION_PENDING']
   }
 
   Note: 'Service: Identity aggregate root. Exact retries and later keys return this row; wrong-password attempts create no row. There is no v1 completion, grace period or cancellation'
@@ -152,12 +155,16 @@ Table identity_outbox_events as IDOE {
   claim_id uuid [null, note: 'fencing token for the current publisher lease']
   claimed_until timestamptz [null]
   published_at timestamptz [null]
+  replay_queued_at timestamptz [null, note: 'Queue age and ordering for pending deletion replays']
   attempt_count integer [not null, default: 0]
   last_error varchar [null]
   indexes {
     (available_at, occurred_at) [name: 'idx_identity_outbox_events_pending']
     (claimed_until) [name: 'idx_identity_outbox_events_expired_claims']
     (published_at, event_id) [name: 'idx_identity_outbox_events_published_cleanup']
+    (aggregate_id) [name: 'idx_identity_outbox_deletion_account', note: 'Only account.deletion.requested v1']
+    (replay_queued_at) [name: 'idx_identity_outbox_pending_deletion_replay', note: 'Only unpublished replays']
+    (occurred_at, event_id) [name: 'idx_identity_outbox_published_replay_cleanup', note: 'Only published replays']
   }
   Note: 'Service: Identity. Transactional outbox; pending/claim indexes are partial on unpublished rows and cleanup index is partial on published rows'
 }
@@ -1209,6 +1216,7 @@ Table notification_delivery_jobs as NotificationDeliveryJobs {
     lease_until [name: 'delivery_jobs_leases', note: 'Partial index WHERE status IN (CLAIMED, SMTP_SUBMITTING)']
     user_id [name: 'delivery_jobs_user', note: 'Partial index WHERE user_id IS NOT NULL']
     finished_at [name: 'delivery_jobs_finished', note: 'Partial index WHERE finished_at IS NOT NULL']
+    occurrence_id [name: 'delivery_jobs_occurrence', note: 'Partial index WHERE occurrence_id IS NOT NULL']
   }
   Note: 'Service: Notification. CHECK lease_token/lease_until both null or both set. EMAIL requires registration_attempt_id with null user_id/device_id; PUSH requires user_id/device_id with null registration_attempt_id. SMTP_SUBMITTING expired lease becomes terminal UNKNOWN, never an automatic retry. ACCEPTED means provider accepted, not proof of delivery'
 }
@@ -1220,6 +1228,9 @@ Table notification_delivery_attempts as NotificationDeliveryAttempts {
   finished_at timestamptz [null]
   outcome varchar(24) [null]
   safe_code varchar(64) [null]
+  indexes {
+    delivery_id [name: 'delivery_attempts_delivery']
+  }
   Note: 'Service: Notification. Id equals delivery claim fencing token; no provider payload or arbitrary errors'
 }
 Ref: NotificationDeliveryAttempts.delivery_id > NotificationDeliveryJobs.id [delete: cascade]

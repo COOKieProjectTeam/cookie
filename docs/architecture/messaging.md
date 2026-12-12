@@ -114,16 +114,16 @@ device identity or idempotency key. Identity inserts this outbox row in the same
 transaction that moves Account to `DELETION_PENDING` and revokes every refresh
 family. HTTP retries and competing keys for the same account return the existing
 request and do not create another logical event. Broker redelivery may still
-deliver that event more than once and is handled by future consumer inboxes.
+deliver that event more than once. Consumer inboxes deduplicate by event ID.
 
 User, Food Catalog, Nutrition, Recipe, Shopping, Health, Progress, Notification,
 Media and Meal Planner are target consumers because they own user-linked data.
-Notification, Nutrition, User and Health implement local deletion with a minimal
-tombstone. The remaining target consumers and acknowledgement events are planned. Identity remains producer-only, does not add a placeholder inbox and does
-not publish `account.deleted`; the account honestly remains
-`DELETION_PENDING`. Before completion is introduced, the system also needs a
-reconciliation/replay path for pending requests whose original event is older
-than broker retention.
+Notification, Nutrition, User, Health and Progress implement local deletion.
+Media blocks new access and schedules object erasure.
+Identity remains producer-only. [ADR 0020](../adr/0020-deletion-reconciliation.md)
+defines bounded republication from pending requests after lost broker history.
+An independent Progress reconciliation gate still applies. Without consumer
+completion receipts, the account remains `DELETION_PENDING`.
 
 ## Required operational fields
 
@@ -132,7 +132,9 @@ creation time, published time and last error. Inbox records у consumers expose
 consumer name, event id, event type and processed time. Retention and cleanup
 must preserve enough data to cover the maximum broker redelivery window.
 
-Identity v1 keeps published outbox rows for 7 days, completed and abandoned
+Identity v1 keeps published outbox rows for 7 days. Acknowledged deletion replays
+can be cleaned up once the original request is that old. The ledger persists.
+Identity retains completed and abandoned
 registration-attempt tombstones for at least 30 days, expired refresh families
 for a further 90 days and expired rate-limit buckets for a 1-day grace period.
 Expired active attempts are first marked abandoned and have password hash/locale

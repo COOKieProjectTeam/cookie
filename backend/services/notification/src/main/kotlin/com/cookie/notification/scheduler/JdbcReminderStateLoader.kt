@@ -31,7 +31,11 @@ class JdbcReminderStateLoader(private val jdbc:JdbcTemplate,private val reposito
             OccurrenceKey(ReminderKind.valueOf(rs.getString(1)),rs.getString(2))},userId).toSet() else emptySet()
         return ReminderPlanningState(settings,baselines.first,baselines.second,baselines.third,
             meals=projections.filter { it.first=="MEAL" }.map { MealSnapshot(it.second,requireNotNull(it.third.instantOrNull("eatenAt"))) },
-            waterRecords=projections.filter { it.first=="WATER" }.mapNotNull { it.third.instantOrNull("lastConsumedAt") },
+            waterRecords=projections.filter { it.first=="WATER" }.flatMap { (_, _, water) ->
+                // Older v1 snapshots stored only the maximum timestamp.
+                if (water.has("hourlyConsumptionTimes")) water.path("hourlyConsumptionTimes").asSequence().map { Instant.parse(it.stringValue()) }.toList()
+                else listOfNotNull(water.instantOrNull("lastConsumedAt"))
+            },
             weightMeasurements=projections.filter { it.first=="WEIGHT" }.mapNotNull { it.third.instantOrNull("measuredAt") },
             progress=projections.filter { it.first=="PROGRESS" }.map { row ->
                 val node=row.third;val calories=node.path("calories");val water=node.path("water")
@@ -39,7 +43,8 @@ class JdbcReminderStateLoader(private val jdbc:JdbcTemplate,private val reposito
                     calories.path("consumed").takeIf { it.isNumber }?.decimalValue(),calories.path("high").takeIf { it.isNumber }?.decimalValue(),
                     calories.path("unlimitedCalories").takeIf { it.isBoolean }?.booleanValue(),water.path("consumedMl").takeIf { it.isIntegralNumber }?.intValue(),
                     water.path("targetMl").takeIf { it.isIntegralNumber }?.intValue(),
-                    calories.path("low").takeIf { it.isNumber }?.decimalValue())
+                    calories.path("low").takeIf { it.isNumber }?.decimalValue(),
+                    water.instantOrNull("reminderSuppressionFrom"))
             },emitted=emitted,lastWaterSubmissionAt=waterSubmission)
     }
     private fun JsonNode.instantOrNull(field:String):Instant?=path(field).takeIf { it.isString }?.stringValue()?.let(Instant::parse)

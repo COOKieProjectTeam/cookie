@@ -44,6 +44,13 @@ class JdbcNotificationRepository(
         if (old.timezone != updated.timezone && updated.timezone != null) {
             reconcileDailyExpiry(userId, ZoneId.of(updated.timezone), now)
         }
+        if (old.timezone != updated.timezone || old.quietStart != updated.quietStart || old.quietEnd != updated.quietEnd) {
+            // A quiet-hours retry may now fall after expiry. Recheck under the delivery lock
+            // with the new settings, leaving provider backoff and in-flight leases untouched.
+            jdbc.update("""UPDATE delivery_jobs SET next_attempt_at=clock_timestamp()
+                WHERE user_id=? AND channel='PUSH' AND status='PENDING' AND last_code='QUIET_HOURS'
+                AND next_attempt_at>clock_timestamp() AND expires_at>clock_timestamp()""", userId)
+        }
         dirty(userId,now)
         updated
     }
@@ -60,7 +67,12 @@ class JdbcNotificationRepository(
             val expiry = date.plusDays(1).atStartOfDay(zone).toInstant()
             // Active work keeps its lease/backoff. Only an entirely unsent, naturally expired
             // occurrence can reopen, and only while its date is current in the new timezone.
+            // Expiry replaces last_code, so recover the deferral reason from the last attempt.
             jdbc.update("""UPDATE delivery_jobs SET expires_at=?,
+                next_attempt_at=CASE WHEN status='EXPIRED' AND (
+                    SELECT a.safe_code FROM delivery_attempts a WHERE a.delivery_id=delivery_jobs.id
+                    ORDER BY a.started_at DESC LIMIT 1
+                )='QUIET_HOURS' THEN clock_timestamp() ELSE next_attempt_at END,
                 status=CASE WHEN status='EXPIRED' THEN 'PENDING' ELSE status END,
                 finished_at=CASE WHEN status='EXPIRED' THEN NULL ELSE finished_at END,
                 last_code=CASE WHEN status='EXPIRED' THEN NULL ELSE last_code END
@@ -94,6 +106,12 @@ class JdbcNotificationRepository(
 
     override fun unregisterDevice(userId: UUID, deviceId: String): Unit = transaction(userId) {
         if (jdbc.update("DELETE FROM push_devices WHERE user_id=? AND device_id=?",userId,deviceId) == 0) throw NotificationDeviceNotFound()
+    }
+
+    override fun unregisterDeviceByRegistrationId(userId: UUID, registrationId: UUID): Unit = transaction(userId) {
+        if (jdbc.update("DELETE FROM push_devices WHERE user_id=? AND id=?", userId, registrationId) == 0) {
+            throw NotificationDeviceNotFound()
+        }
     }
 
     fun lockUser(userId: UUID) {

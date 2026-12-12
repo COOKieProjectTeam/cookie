@@ -650,6 +650,106 @@ class JdbcConcurrencyIntegrationTest {
     }
 
     @Test
+    fun `published replay cleanup has a partial index for the original event time`() {
+        val indexes = jdbc.queryForList(
+            """SELECT indexdef FROM pg_indexes
+               WHERE schemaname = current_schema() AND tablename = 'outbox_events'""",
+            String::class.java,
+        )
+        assertThat(indexes).anySatisfy { definition ->
+            assertThat(definition).contains("(occurred_at, event_id)", "published_at IS NOT NULL", "replay_queued_at IS NOT NULL")
+        }
+    }
+
+    @Test
+    fun `deletion replay preserves a legacy event across cleanup without resetting a live claim or retry`() {
+        val at = Instant.now().minus(Duration.ofDays(60)).truncatedTo(ChronoUnit.MICROS)
+        val account = insertAccount(at)
+        val key = UUID.randomUUID()
+        val request = insertDeletionRequest(account, key, at)
+        val event = UUID.randomUUID()
+        val outbox = JdbcOutboxRepository(jdbc)
+        jdbc.update(
+            """INSERT INTO outbox_events(event_id,event_type,event_version,aggregate_type,aggregate_id,
+                payload,occurred_at,available_at,published_at,correlation_id,trace_id)
+                VALUES (?, 'account.deletion.requested', 1, 'account', ?, ?::jsonb, ?, ?, ?, gen_random_uuid(), 'initial')""",
+            event, account.toString(),
+            """{"accountId":"$account","deletionRequestId":"$request","requestedAt":"$at"}""",
+            at.asJdbcTimestamp(), at.asJdbcTimestamp(), at.asJdbcTimestamp(),
+        )
+        fun dueAgain() {
+            jdbc.update("UPDATE account_deletion_requests SET last_reconciled_at = requested_at")
+        }
+        fun reconcile() = transactions.execute { outbox.reconcilePendingDeletions() }
+        val live = insertOutbox(Instant.now().minusSeconds(1), null)
+        assertThat(reconcile()).isOne()
+        assertThat(reconcile()).isZero()
+        val lease = UUID.randomUUID()
+        assertThat(outbox.claim(1, Duration.ofMinutes(1), lease).single().eventId).isEqualTo(live)
+        val replay = outbox.claim(1, Duration.ofMinutes(1), lease).single()
+        assertThat(replay.eventId).isEqualTo(event)
+        assertThat(replay.occurredAt).isEqualTo(at)
+        assertThat(replay.correlationId).isNull()
+        assertThat(replay.traceId).isNull()
+        dueAgain()
+        assertThat(reconcile()).isZero()
+        assertThat(outbox.release(event, lease, Duration.ofHours(1), "retry")).isNotNull()
+        dueAgain()
+        assertThat(reconcile()).isZero()
+        assertThat(outbox.claim(1, Duration.ofMinutes(1), UUID.randomUUID())).isEmpty()
+        jdbc.update("UPDATE outbox_events SET available_at=now() WHERE event_id=?", event)
+        val next = outbox.claim(1, Duration.ofMinutes(1), UUID.randomUUID()).single()
+        assertThat(next.attemptCount).isEqualTo(2)
+        assertThat(outbox.markPublished(event, next.claimId)).isTrue()
+        assertThat(outbox.deletePublishedBefore(Instant.now().minus(Duration.ofDays(7)), 10)).isOne()
+        dueAgain()
+        assertThat(reconcile()).isOne()
+        val rebuilt = outbox.claim(1, Duration.ofMinutes(1), UUID.randomUUID()).single()
+        assertThat(rebuilt.eventId).isEqualTo(event)
+        assertThat(rebuilt.occurredAt).isEqualTo(at)
+        assertThat(rebuilt.payload).contains(account.toString(), request.toString()).doesNotContain(key.toString())
+        assertThat(jdbc.queryForObject(
+            "SELECT (payload->>'requestedAt')::timestamptz=occurred_at AND (payload - 'accountId' - 'deletionRequestId' - 'requestedAt') = '{}'::jsonb FROM outbox_events WHERE event_id=?",
+            Boolean::class.java, event,
+        )).isTrue()
+    }
+
+    @Test
+    fun `deletion reconciliation skips locked rows and bounds catch up during a broker outage`() {
+        val at = Instant.now().minus(Duration.ofDays(30))
+        val locked = insertDeletionRequest(insertAccount(at), UUID.randomUUID(), at)
+        val recent = insertDeletionRequest(insertAccount(at), UUID.randomUUID(), Instant.now())
+        jdbc.update("""WITH old_accounts AS (
+            INSERT INTO accounts (id,created_at,status)
+            SELECT gen_random_uuid(), now() - interval '10 days', 'DELETION_PENDING' FROM generate_series(1,101)
+            RETURNING id
+        ) INSERT INTO account_deletion_requests (id,account_id,idempotency_key,status,requested_at)
+          SELECT gen_random_uuid(),id,gen_random_uuid(),'DELETION_PENDING',now()-interval '5 days' FROM old_accounts""")
+        val outbox = JdbcOutboxRepository(jdbc)
+        fun reconcile() = transactions.execute { outbox.reconcilePendingDeletions() }
+        transactions.executeWithoutResult {
+            jdbc.queryForObject("SELECT id FROM account_deletion_requests WHERE id=? FOR UPDATE", UUID::class.java, locked)
+            assertThat(CompletableFuture.supplyAsync { reconcile() }.get(5, TimeUnit.SECONDS)).isEqualTo(20)
+            assertThat(jdbc.queryForObject("SELECT replay_event_id IS NULL FROM account_deletion_requests WHERE id=?", Boolean::class.java, locked)).isTrue()
+        }
+        transactions.executeWithoutResult {
+            assertThat(reconcile()).isEqualTo(20)
+            assertThat(CompletableFuture.supplyAsync { reconcile() }.get(5, TimeUnit.SECONDS)).isZero()
+        }
+        repeat(3) { assertThat(reconcile()).isEqualTo(20) }
+        assertThat(reconcile()).isZero()
+        val batch = outbox.claim(100, Duration.ofMinutes(1), UUID.randomUUID())
+        assertThat(batch.map { it.eventId }).hasSize(100).doesNotHaveDuplicates()
+        assertThat(batch.any { it.payload.contains(locked.toString()) }).isTrue()
+        assertThat(batch.none { it.payload.contains(recent.toString()) }).isTrue()
+        batch.take(1).forEach { assertThat(outbox.markPublished(it.eventId, it.claimId)).isTrue() }
+        assertThat(reconcile()).isOne()
+        batch.drop(1).forEach { assertThat(outbox.markPublished(it.eventId, it.claimId)).isTrue() }
+        assertThat(reconcile()).isOne()
+        assertThat(reconcile()).isZero()
+    }
+
+    @Test
     fun `stale outbox claimant cannot publish and cleanup skips rows locked by another replica`() {
         val repository = JdbcOutboxRepository(jdbc)
         val now = Instant.now().truncatedTo(ChronoUnit.MICROS)

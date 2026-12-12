@@ -101,25 +101,16 @@ class DeliveryWorker(
                 // Settings may have changed after the claim. Read expiry under the same
                 // account lock as timezone changes, before provider TTL and retry decisions.
                 val job = job.withExpiry(target.deliveryExpiresAt ?: job.expiresAt)
-                if (target.nextWaterSubmissionAt != null) {
-                    repository.retry(job, "WATER_INTERVAL",
-                        Duration.between(clock.instant(), target.nextWaterSubmissionAt).coerceAtLeast(Duration.ofSeconds(1)))
+                if (!readyForPush(job, target, refresh = false)) return@withPushSubmission
+                val result = fcm.send(job, target) {
+                    // OAuth can cross a quiet-hours boundary or make a future diary entry current.
+                    if (!readyForPush(job, target, refresh = true)) return@send false
+                    repository.markPushSubmission(job)
+                    true
+                } ?: return@withPushSubmission
+                if (result is ProviderResult.Failed && result.code == "DELIVERY_EXPIRED") {
+                    repository.finish(job, "EXPIRED", "EXPIRED")
                     return@withPushSubmission
-                }
-                if (!eligibility.isEligible(requireNotNull(job.userId), job.kind,
-                        requireNotNull(job.occurrenceId), clock.instant())) {
-                    repository.finish(job, "CANCELLED", "NO_LONGER_ELIGIBLE")
-                    return@withPushSubmission
-                }
-                if (target.quietUntil != null) {
-                    repository.retry(job, "QUIET_HOURS", Duration.between(clock.instant(), target.quietUntil).coerceAtLeast(Duration.ofSeconds(1)))
-                    return@withPushSubmission
-                }
-                if (deferUnavailable(job, "FCM") || deferUnavailable(job, "FCM:${target.platform}")) return@withPushSubmission
-                val beforeSubmission = { repository.markPushSubmission(job) }
-                val result = when (target.platform) {
-                    "IOS", "ANDROID" -> fcm.send(job, target, beforeSubmission)
-                    else -> ProviderResult.Failed("UNSUPPORTED_PLATFORM")
                 }
                 if (result is ProviderResult.Failed && result.invalidDevice) repository.invalidateDevice(target)
                 // Apple credentials belong to the iOS transport behind FCM; Android can still send.
@@ -129,6 +120,26 @@ class DeliveryWorker(
             }
             if (!handled) repository.finish(job, "CANCELLED", "NO_LONGER_ELIGIBLE")
         }
+    }
+
+    private fun readyForPush(job: DeliveryJob, locked: PushTarget, refresh: Boolean): Boolean {
+        val eligible = eligibility.isEligible(requireNotNull(job.userId), job.kind,
+            requireNotNull(job.occurrenceId), clock.instant())
+        val target = if (refresh) repository.currentPushTarget(job) else locked
+        val now = clock.instant()
+        when {
+            !job.expiresAt.isAfter(now) -> repository.finish(job, "EXPIRED", "EXPIRED")
+            target == null || target.deviceId != locked.deviceId || target.platform != locked.platform ||
+                target.token != locked.token || target.revision != locked.revision ->
+                repository.finish(job, "CANCELLED", "NO_LONGER_ELIGIBLE")
+            target.nextWaterSubmissionAt != null -> repository.retry(job, "WATER_INTERVAL",
+                Duration.between(now, target.nextWaterSubmissionAt).coerceAtLeast(Duration.ofSeconds(1)))
+            !eligible -> repository.finish(job, "CANCELLED", "NO_LONGER_ELIGIBLE")
+            target.quietUntil != null -> repository.retry(job, "QUIET_HOURS",
+                Duration.between(now, target.quietUntil).coerceAtLeast(Duration.ofSeconds(1)))
+            else -> return !deferUnavailable(job, "FCM") && !deferUnavailable(job, "FCM:${target.platform}")
+        }
+        return false
     }
 
     private fun deferUnavailable(job: DeliveryJob, channel: String): Boolean {

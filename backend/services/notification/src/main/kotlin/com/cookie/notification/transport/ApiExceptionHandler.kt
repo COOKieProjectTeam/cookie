@@ -19,11 +19,12 @@ import org.springframework.transaction.TransactionException
 import org.springframework.web.ErrorResponse
 import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.RestControllerAdvice
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException
 import java.util.UUID
 
 @RestControllerAdvice
 class ApiExceptionHandler {
-    @ExceptionHandler(InvalidNotificationInput::class, HttpMessageNotReadableException::class)
+    @ExceptionHandler(InvalidNotificationInput::class, HttpMessageNotReadableException::class, MethodArgumentTypeMismatchException::class)
     fun invalid(request: HttpServletRequest): ResponseEntity<NotificationError> =
         response(400, "INVALID_REQUEST", "Invalid notification input", request)
 

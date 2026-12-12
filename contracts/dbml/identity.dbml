@@ -29,11 +29,14 @@ Table account_deletion_requests as AccountDeletionRequests {
   idempotency_key uuid [not null, note: 'Client-generated RFC 4122 UUIDv4 scoped to the account; never logged or copied into events']
   status varchar [not null, note: 'DELETION_PENDING is the only state implemented in v1']
   requested_at timestamptz [not null, note: 'PostgreSQL-backed command time returned unchanged on every accepted retry']
+  replay_event_id uuid [note: 'V005 retains the original event ID or the first recovery ID for legacy requests']
+  last_reconciled_at timestamptz
 
   indexes {
     (account_id, idempotency_key) [unique, name: 'uq_account_deletion_requests_account_key', note: 'One account + one key always identifies the same accepted request']
     (account_id) [unique, name: 'uq_account_deletion_requests_pending_account', note: 'Partial: WHERE status = DELETION_PENDING; prevents concurrent active deletion processes for one account']
     (requested_at, id) [name: 'idx_account_deletion_requests_requested_at', note: 'Supports deterministic lifecycle/reconciliation scans without deleting pending evidence']
+    (`COALESCE(last_reconciled_at, requested_at)`, id) [name: 'idx_account_deletion_reconciliation', note: 'Only DELETION_PENDING']
   }
 
   Note: 'Service: Identity aggregate root. Exact retries and later keys return this row; wrong-password attempts create no row. There is no v1 completion, grace period or cancellation'
@@ -147,6 +150,7 @@ Table outbox_events as OutboxEvents {
   claim_id uuid [null, note: 'fencing token for the current publisher lease']
   claimed_until timestamptz [null]
   published_at timestamptz [null]
+  replay_queued_at timestamptz [null, note: 'Queue age and ordering for pending deletion replays']
   attempt_count integer [not null, default: 0]
   last_error varchar [null]
 
@@ -154,6 +158,9 @@ Table outbox_events as OutboxEvents {
     (available_at, occurred_at) [name: 'idx_outbox_events_pending']
     (claimed_until) [name: 'idx_outbox_events_expired_claims']
     (published_at, event_id) [name: 'idx_outbox_events_published_cleanup']
+    (aggregate_id) [name: 'idx_outbox_deletion_account', note: 'Only account.deletion.requested v1']
+    (replay_queued_at) [name: 'idx_outbox_pending_deletion_replay', note: 'Only unpublished replays']
+    (occurred_at, event_id) [name: 'idx_outbox_published_replay_cleanup', note: 'Only published replays']
   }
 
   Note: 'Service: Identity. Pending and expired-claim indexes are partial on unpublished rows; cleanup index is partial on published rows; claimed and cleaned with FOR UPDATE SKIP LOCKED'

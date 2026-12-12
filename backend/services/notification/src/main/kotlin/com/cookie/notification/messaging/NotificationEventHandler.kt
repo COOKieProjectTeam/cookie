@@ -1,6 +1,7 @@
 package com.cookie.notification.messaging
 
 import com.cookie.notification.application.ports.DeliveryQueue
+import com.cookie.notification.domain.ReminderPolicy
 import com.cookie.notification.persistence.JdbcNotificationRepository
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.stereotype.Component
@@ -11,6 +12,8 @@ import java.sql.Timestamp
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 
 class InvalidNotificationEvent(val reason: String) : RuntimeException(reason)
@@ -111,7 +114,8 @@ class NotificationEventHandler(
             "nutrition.water.changed" -> {
                 val date = date(payload,"localDate")
                 number(payload,"totalMl",false,true)
-                nullableInstant(payload,"lastConsumedAt")
+                val latest = nullableInstant(payload, "lastConsumedAt")
+                if (payload.has("hourlyConsumptionTimes")) validateWaterTimes(payload, date, latest)
                 Projection("WATER",date.toString(),version,false)
             }
             "health.weight.changed" -> {
@@ -159,17 +163,47 @@ class NotificationEventHandler(
                     }
                 }
                 number(water,"consumedMl",true,true); number(water,"targetMl",true,true)
+                if (wireVersion == 2 && water.has("reminderSuppressionFrom")) {
+                    val from = instant(water, "reminderSuppressionFrom")
+                    val consumed = water.path("consumedMl").takeIf { it.isIntegralNumber }?.intValue()
+                    val target = water.path("targetMl").takeIf { it.isIntegralNumber }?.intValue()
+                    val localDate = try { from.atZone(ZoneId.of(zone)).toLocalDate() }
+                        catch (_: java.time.DateTimeException) { invalid("invalid_reminderSuppressionFrom") }
+                    if (localDate != day || !ReminderPolicy.waterGoalReached(consumed, target))
+                        invalid("invalid_reminderSuppressionFrom")
+                }
                 Projection("PROGRESS","$zone:$day",version,false)
             }
             else -> invalid("unsupported_event_type")
         }
     }
+    private fun validateWaterTimes(payload: JsonNode, date: LocalDate, latest: Instant?) {
+        val times = payload.path("hourlyConsumptionTimes")
+        val total = payload.path("totalMl").intValue()
+        fun malformed(): Nothing = invalid("invalid_hourlyConsumptionTimes")
+        // Local dates may mix timezones. Even at offsets +/-18h, there are at most
+        // 60 distinct UTC hours, each with a first and a last timestamp.
+        if (date.year !in 1..9999 || !times.isArray || times.size() > 120 || times.size() > total) malformed()
+        val start = date.atStartOfDay().toInstant(ZoneOffset.MAX)
+        val end = date.plusDays(1).atStartOfDay().toInstant(ZoneOffset.MIN)
+        val instants = times.asSequence().map { value ->
+            if (!value.isString) malformed()
+            val at = try { Instant.parse(value.stringValue()) } catch (_: java.time.DateTimeException) { malformed() }
+            if (at < start || at >= end) malformed()
+            at
+        }.toList()
+        if (instants.zipWithNext().any { (a, b) -> a >= b }) malformed()
+        if (instants.groupingBy { it.truncatedTo(ChronoUnit.HOURS) }.eachCount().values.any { it > 2 }) malformed()
+        if (instants.isEmpty() != (total == 0)) malformed()
+        if (instants.lastOrNull() != latest) malformed()
+    }
+
     private fun minimalPayload(type:String,payload:JsonNode,wireVersion:Int):JsonNode {
         val fields=when(type) {
             "user.profile.updated" -> listOf("userId","locale")
             "nutrition.meal.created","nutrition.meal.updated" -> listOf("mealId","userId","eatenAt")
             "nutrition.meal.deleted" -> listOf("mealId","userId")
-            "nutrition.water.changed" -> listOf("userId","localDate","totalMl","lastConsumedAt")
+            "nutrition.water.changed" -> listOf("userId","localDate","totalMl","lastConsumedAt","hourlyConsumptionTimes")
             "health.weight.changed" -> if(payload.path("deleted").booleanValue()) listOf("measurementId","userId","deleted") else listOf("measurementId","userId","deleted","measuredAt")
             "progress.day.updated" -> listOf("userId","localDate","timezone")
             else -> emptyList()
@@ -189,6 +223,9 @@ class NotificationEventHandler(
             result.put("wireVersion", wireVersion)
             val water=mapper.createObjectNode()
             listOf("consumedMl","targetMl").forEach { water.set(it,payload.path("water").path(it)) }
+            if (wireVersion == 2 && payload.path("water").has("reminderSuppressionFrom")) {
+                water.set("reminderSuppressionFrom", payload.path("water").path("reminderSuppressionFrom"))
+            }
             result.set("calories",calories); result.set("water",water)
         }
         return result
@@ -197,7 +234,10 @@ class NotificationEventHandler(
     private fun text(node:JsonNode,name:String):String { val value=node.path(name); if(!value.isString || value.stringValue().isBlank()) invalid("invalid_$name"); return value.stringValue() }
     private fun uuid(node:JsonNode,name:String):UUID = try { UUID.fromString(text(node,name)) } catch (_: IllegalArgumentException) { invalid("invalid_$name") }
     private fun instant(node:JsonNode,name:String):Instant = try { Instant.parse(text(node,name)) } catch (_: java.time.DateTimeException) { invalid("invalid_$name") }
-    private fun nullableInstant(node:JsonNode,name:String) { if(!node.has(name)) invalid("missing_$name"); if(!node.path(name).isNull) instant(node,name) }
+    private fun nullableInstant(node: JsonNode, name: String): Instant? {
+        if (!node.has(name)) invalid("missing_$name")
+        return if (node.path(name).isNull) null else instant(node, name)
+    }
     private fun date(node:JsonNode,name:String):LocalDate = try { LocalDate.parse(text(node,name)) } catch (_: java.time.DateTimeException) { invalid("invalid_$name") }
     private fun boolean(node:JsonNode,name:String):Boolean { if(!node.path(name).isBoolean) invalid("invalid_$name"); return node.path(name).booleanValue() }
     private fun number(node:JsonNode,name:String,nullable:Boolean,integer:Boolean) {

@@ -247,6 +247,83 @@ class ProgressPersistenceTest {
     }
 
     @Test
+    fun `hourly water moves reminder suppression without changing diary totals`() {
+        val user = UUID.randomUUID()
+        val date = "2026-11-18"
+        val clock = Clock.fixed(Instant.parse("${date}T12:00:00Z"), java.time.ZoneOffset.UTC)
+        val snapshots = ProgressNotificationSnapshots(store, mapper)
+        val calendar = ProgressCalendar(store, mapper, clock, snapshots::emit)
+        userBaseline(user)
+        fun goal(seq: Long, ml: Int) = receive(user, "user.hydration_goal.changed", "user", revision = seq, data = mapOf(
+            "sourceSeq" to seq, "revision" to seq - 2, "id" to UUID.randomUUID(), "effectiveFrom" to date, "targetMl" to ml,
+        ))
+        goal(3, 2000)
+        group(user, "user", 1, 3, "${date}T09:00:00Z", "0/C100")
+        val morning = "${date}T08:00:00Z"
+        fun water(seq: Long, times: List<String>, volumes: List<Int>?) {
+            val payload = mapOf(
+                "localDate" to date, "sourceSeq" to seq, "totalMl" to (volumes?.sum() ?: 2200),
+                "lastConsumedAt" to times.lastOrNull(), "hourlyConsumptionTimes" to times,
+                "zoneProvenance" to if (times.isEmpty()) mapOf("state" to "EMPTY")
+                    else mapOf("state" to "SINGLE", "timezone" to "Europe/Moscow"),
+            )
+            receive(user, "nutrition.water.changed", "nutrition", revision = seq,
+                data = if (volumes == null) payload else payload + ("hourlyConsumptionMl" to volumes))
+            group(user, "nutrition", seq, seq, "${date}T10:00:0${seq}Z", "0/C10$seq")
+        }
+        fun published() = store.jdbc.queryForObject(
+            """SELECT (envelope->'payload'->'water')::text FROM outbox_events WHERE user_id=?
+               AND subject='cookie.events.progress.day.updated.v2' ORDER BY (envelope->>'aggregate_version')::bigint DESC LIMIT 1""",
+            String::class.java, user,
+        )!!.let { mapper.readTree(it) }
+
+        water(1, listOf(morning, "${date}T18:05:00Z", "${date}T18:50:00Z"), listOf(500, 1700))
+        calendar.run(user)
+        assertEquals(2200L, published().count("consumedMl"))
+        assertEquals("${date}T18:05:00Z", published().path("reminderSuppressionFrom").stringValue())
+        water(2, listOf(morning, "${date}T16:30:00Z"), listOf(500, 1700))
+        calendar.run(user)
+        assertEquals(2200L, published().count("consumedMl"))
+        assertEquals("${date}T16:30:00Z", published().path("reminderSuppressionFrom").stringValue())
+        goal(4, 500)
+        group(user, "user", 4, 4, "${date}T11:00:00Z", "0/C110")
+        calendar.run(user)
+        assertEquals(morning, published().path("reminderSuppressionFrom").stringValue())
+        water(3, emptyList(), emptyList())
+        calendar.run(user)
+        assertEquals(0L, published().count("consumedMl"))
+        assertFalse(published().has("reminderSuppressionFrom"))
+        water(4, listOf(morning), null)
+        calendar.run(user)
+        assertEquals(2200L, published().count("consumedMl"))
+        assertFalse(published().has("reminderSuppressionFrom"))
+    }
+
+    @Test
+    fun `hourly water rejects inconsistent volumes and times before recording a fact`() {
+        val user = UUID.randomUUID()
+        val first = "2026-11-18T07:00:00Z"
+        val last = "2026-11-18T08:00:00Z"
+        val payload = mapOf(
+            "localDate" to "2026-11-18", "sourceSeq" to 1, "totalMl" to 500, "lastConsumedAt" to last,
+            "hourlyConsumptionTimes" to listOf(first, last), "hourlyConsumptionMl" to listOf(200, 300),
+            "zoneProvenance" to mapOf("state" to "SINGLE", "timezone" to "Europe/Moscow"),
+        )
+        for (invalid in listOf(
+            "hourlyConsumptionMl" to listOf(500), "hourlyConsumptionMl" to listOf(100, 300),
+            "hourlyConsumptionMl" to listOf(0, 500), "hourlyConsumptionMl" to listOf(200.5, 299.5),
+            "hourlyConsumptionTimes" to listOf(last, first), "lastConsumedAt" to first,
+            "hourlyConsumptionTimes" to listOf("2026-11-15T07:00:00Z", last),
+            "hourlyConsumptionTimes" to listOf(first, "2026-11-18T07:10:00Z", "2026-11-18T07:20:00Z", last),
+        )) {
+            assertThrows(InvalidProgressEvent::class.java) {
+                receive(user, "nutrition.water.changed", "nutrition", revision = 1, data = payload + invalid)
+            }
+        }
+        assertEquals(0L, store.highEvidence(user, "nutrition"))
+    }
+
+    @Test
     fun `water target follows the effective date in the diary and notification across midnight`() {
         val user = UUID.randomUUID()
         val boundary = Instant.parse("2026-12-07T05:00:00Z")
@@ -470,6 +547,7 @@ class ProgressPersistenceTest {
         val (aggregate, key) = when (type) {
             "account.deletion.requested" -> "account" to user.toString()
             "nutrition.day.changed" -> "nutrition_day" to "$user:${data.getValue("localDate")}"
+            "nutrition.water.changed" -> "water_day" to "$user:${data.getValue("localDate")}"
             "health.weight.changed" -> "weight_measurement" to data.getValue("measurementId").toString()
             "health.connection_summary.changed" -> "health_connections" to user.toString()
             "user.profile.updated", "user.goal.changed", "user.hydration_goal.changed" -> "user" to user.toString()

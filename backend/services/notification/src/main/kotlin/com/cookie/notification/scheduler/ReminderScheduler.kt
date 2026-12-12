@@ -38,12 +38,19 @@ class ReminderScheduler(
         if(!enabled)return
         try {
             val now=repository.now()
-            val hints=index.due(now,100)
-            val fallback=if(Duration.between(lastSweep,now)>=Duration.ofSeconds(30)) {
-                lastSweep=now
-                jdbc.query("SELECT user_id,generation FROM reminder_deadlines WHERE due_at<=? ORDER BY due_at LIMIT 100",{rs,_->DeadlineHint(rs.getObject("user_id",UUID::class.java),rs.getLong("generation"))},Timestamp.from(now))
+            val overdue = if (Duration.between(lastSweep, now) >= Duration.ofSeconds(30)) {
+                val batch = jdbc.query("SELECT user_id,generation FROM reminder_deadlines WHERE due_at<=? ORDER BY due_at,user_id LIMIT 100",
+                    { row, _ -> DeadlineHint(row.getObject("user_id", UUID::class.java), row.getLong("generation")) },
+                    Timestamp.from(now))
+                lastSweep = now
+                batch
             } else emptyList()
-            (hints+fallback).distinctBy { it.userId }.take(100).forEach { hint -> try { process(hint.userId,hint.generation) } catch (_:Exception) { failures.increment() } }
+            // Redis removes hints on read. Give each source its own bounded batch and prefer
+            // the authoritative generation if both sources contain the same user.
+            val hints = index.due(now, 100)
+            (overdue + hints).distinctBy { it.userId }.forEach { hint ->
+                try { process(hint.userId, hint.generation) } catch (_: Exception) { failures.increment() }
+            }
         } catch (_:Exception) { failures.increment() }
     }
     fun process(userId:UUID,expectedGeneration:Long?=null) {

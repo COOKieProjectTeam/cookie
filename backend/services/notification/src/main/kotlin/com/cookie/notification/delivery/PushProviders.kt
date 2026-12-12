@@ -43,7 +43,7 @@ class FcmPushSender(
     private val mapper: ObjectMapper, private val templates: NotificationTemplates, private val clock: Clock,
 ) : PushSender {
     init { require(!properties.enabled || properties.projectId.matches(Regex("[a-z][a-z0-9-]{4,62}"))) }
-    override fun send(job: DeliveryJob, target: PushTarget, beforeSubmission: () -> Unit): ProviderResult {
+    override fun send(job: DeliveryJob, target: PushTarget, beforeSubmission: () -> Boolean): ProviderResult? {
         if (!properties.enabled) return ProviderResult.Unavailable("FCM_DISABLED")
         if (target.platform !in setOf("IOS", "ANDROID")) return ProviderResult.Failed("UNSUPPORTED_PLATFORM")
         val token = try { tokens.token() } catch (_: Exception) { return ProviderResult.Unavailable("FCM_AUTH") }
@@ -70,11 +70,14 @@ class FcmPushSender(
                 }
             }
         }
-        return try {
-            val request = HttpRequest.newBuilder(properties.baseUrl.resolve("/v1/projects/${properties.projectId}/messages:send"))
+        val request = try {
+            HttpRequest.newBuilder(properties.baseUrl.resolve("/v1/projects/${properties.projectId}/messages:send"))
                 .timeout(Duration.ofSeconds(15)).header("Authorization", "Bearer $token").header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofByteArray(mapper.writeValueAsBytes(body))).build()
-            beforeSubmission()
+        } catch (_: Exception) { return ProviderResult.Retry("FCM_NETWORK") }
+        // A failed ownership/eligibility check must roll back its transaction, not spend an FCM retry.
+        if (!beforeSubmission()) return null
+        return try {
             val response = http.send(request, Duration.ofSeconds(15))
             val json = runCatching { mapper.readTree(response.body()) }.getOrNull()
             val fcmErrors = json?.path("error")?.path("details")?.filter {
@@ -84,6 +87,8 @@ class FcmPushSender(
                 response.statusCode() == 200 -> ProviderResult.Accepted(json?.path("name")?.takeIf { it.isString }?.stringValue())
                 "THIRD_PARTY_AUTH_ERROR" in fcmErrors -> ProviderResult.Unavailable("FCM_THIRD_PARTY_AUTH")
                 "UNREGISTERED" in fcmErrors -> ProviderResult.Failed("FCM_UNREGISTERED", true)
+                response.statusCode() == 403 && "SENDER_ID_MISMATCH" in fcmErrors ->
+                    ProviderResult.Failed("FCM_SENDER_ID_MISMATCH")
                 response.statusCode() == 401 || response.statusCode() == 403 -> ProviderResult.Unavailable("FCM_AUTH")
                 response.statusCode() == 429 -> ProviderResult.Retry("FCM_RATE_LIMIT",
                     retryAfter(response.headers().firstValue("Retry-After").orElse(null), clock.instant()))

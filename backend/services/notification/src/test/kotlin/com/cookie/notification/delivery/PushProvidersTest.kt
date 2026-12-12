@@ -4,6 +4,7 @@ import com.cookie.notification.config.FcmProperties
 import com.cookie.platform.web.BoundedHttpExchange
 import com.sun.net.httpserver.HttpServer
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
@@ -74,7 +75,8 @@ class PushProvidersTest {
         assertThat(send(404, fcmError("UNREGISTERED"))).isEqualTo(ProviderResult.Failed("FCM_UNREGISTERED", true))
         assertThat(send(401, fcmError("THIRD_PARTY_AUTH_ERROR"))).isEqualTo(ProviderResult.Unavailable("FCM_THIRD_PARTY_AUTH"))
         assertThat(send(401, "{} ")).isEqualTo(ProviderResult.Unavailable("FCM_AUTH"))
-        assertThat(send(403, fcmError("SENDER_ID_MISMATCH"))).isEqualTo(ProviderResult.Unavailable("FCM_AUTH"))
+        assertThat(send(403, "{}")).isEqualTo(ProviderResult.Unavailable("FCM_AUTH"))
+        assertThat(send(403, fcmError("SENDER_ID_MISMATCH"))).isEqualTo(ProviderResult.Failed("FCM_SENDER_ID_MISMATCH"))
     }
 
     @ParameterizedTest(name = "FCM {0}, Retry-After {1}: wait {2} seconds on both platforms")
@@ -114,6 +116,7 @@ class PushProvidersTest {
     @ValueSource(strings = ["IOS", "ANDROID"])
     fun `submission evidence is recorded only at actual provider dispatch`(platform: String) {
         val submissions = AtomicInteger()
+        val submit = { submissions.incrementAndGet(); true }
         val calls = AtomicInteger()
         val uri = server(200, """{"name":"message"}""") { _, _ ->
             assertThat(submissions.get()).isEqualTo(1)
@@ -122,22 +125,23 @@ class PushProvidersTest {
         val target = PushTarget(requireNotNull(job.deviceId), platform, "MiXeD-fcm-token", now)
         val enabled = FcmProperties(true, "unused", "cookie-test", uri)
         val disabled = FcmPushSender(FcmProperties(), FcmAccessToken { error("Disabled") }, http, mapper, templates, clock)
-        assertThat(disabled.send(job, target) { submissions.incrementAndGet() })
+        assertThat(disabled.send(job, target, submit))
             .isEqualTo(ProviderResult.Unavailable("FCM_DISABLED"))
         val unauthenticated = FcmPushSender(enabled, FcmAccessToken { error("OAuth unavailable") }, http, mapper, templates, clock)
-        assertThat(unauthenticated.send(job, target) { submissions.incrementAndGet() })
+        assertThat(unauthenticated.send(job, target, submit))
             .isEqualTo(ProviderResult.Unavailable("FCM_AUTH"))
         assertThat(submissions.get()).isZero()
         val sender = sender(uri)
         val expiredSender = FcmPushSender(enabled, FcmAccessToken { "oauth-token" }, http, mapper, templates,
             Clock.fixed(job.expiresAt, ZoneOffset.UTC))
-        assertThat(expiredSender.send(job, target) { submissions.incrementAndGet() })
+        assertThat(expiredSender.send(job, target, submit))
             .isEqualTo(ProviderResult.Failed("DELIVERY_EXPIRED"))
         assertThat(submissions.get()).isZero()
-        assertThat(sender.send(job, target) { error("Ownership fence lost") })
-            .isInstanceOf(ProviderResult.Retry::class.java)
+        assertThat(sender.send(job, target) { false }).isNull()
+        assertThatThrownBy { sender.send(job, target) { error("Ownership fence lost") } }
+            .isInstanceOf(IllegalStateException::class.java)
         assertThat(calls.get()).isZero()
-        assertThat(sender.send(job, target) { submissions.incrementAndGet() })
+        assertThat(sender.send(job, target, submit))
             .isEqualTo(ProviderResult.Accepted("message"))
         assertThat(calls.get()).isEqualTo(1)
     }

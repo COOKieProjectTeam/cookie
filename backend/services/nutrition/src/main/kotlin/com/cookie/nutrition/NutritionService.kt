@@ -12,6 +12,7 @@ import tools.jackson.databind.node.ObjectNode
 import java.security.MessageDigest
 import java.time.Instant
 import java.time.LocalDate
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 
 @Service
@@ -265,14 +266,27 @@ class NutritionService(val jdbc: JdbcTemplate, val tx: TransactionTemplate, val 
         return totals
     }
     private fun waterEvent(user: UUID,date: LocalDate,correlationId: UUID?) {
-        val entries=documents("water_entries",user,date)
-        val total=entries.fold(0L) { sum, entry ->
-            val next=sum+entry.path("amountMl").longValue()
-            if(next !in 0..Int.MAX_VALUE.toLong()) invalid()
-            next
+        // In each UTC hour the first and last drink cover every intermediate drink's
+        // two-hour inactivity window. Progress needs the full volume of that hour,
+        // including drinks at the same instant. At most 60 UTC hours fit a local date.
+        class Hour(var first: Instant, var last: Instant, var amountMl: Long = 0)
+        val entries = documents("water_entries", user, date)
+        val hours = sortedMapOf<Instant, Hour>()
+        var total = 0L
+        for (entry in entries) {
+            val amount = entry.path("amountMl").longValue()
+            total += amount
+            if (total !in 0..Int.MAX_VALUE.toLong()) invalid()
+            val time = snapshots.timestamp(entry, "consumedAt").toInstant()
+            val hour = hours.getOrPut(time.truncatedTo(ChronoUnit.HOURS)) { Hour(time, time) }
+            hour.first = minOf(hour.first, time)
+            hour.last = maxOf(hour.last, time)
+            hour.amountMl += amount
         }
+        val times = hours.values.flatMap { listOf(it.first, it.last) }.distinct()
         event(user,"nutrition.water.changed","water_day","$user:$date",nextDayVersion(user,date,"water"),snapshots.obj("userId" to user,"localDate" to date,
-            "totalMl" to total,"lastConsumedAt" to entries.maxOfOrNull { snapshots.timestamp(it,"consumedAt").toInstant() },
+            "totalMl" to total,"lastConsumedAt" to times.lastOrNull(), "hourlyConsumptionTimes" to times,
+            "hourlyConsumptionMl" to hours.values.map { it.amountMl },
             "zoneProvenance" to zoneProvenance(entries)),correlationId)
     }
 

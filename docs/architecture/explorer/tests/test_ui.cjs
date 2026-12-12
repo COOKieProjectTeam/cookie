@@ -455,6 +455,33 @@ test("toggling planned components preserves the scenario being traced", () => {
   }
 });
 
+test("both device removal routes lead to the account-scoped deletion flow", () => {
+  const ui = harness();
+  const removal = scenarioSnapshot(ui.data).find(flow => flow.id === "notification-unregister-device");
+  for (const id of ["unregisterDevice", "unregisterDeviceByRegistrationId"]) {
+    assert.ok(removal.operationIds.includes(id));
+    ui.navigate(`#api?item=${id}&service=notification`);
+    assert.ok(visibleText(detailMarkup(ui)).includes(id));
+    ui.click(`a[href="#map?flow=${removal.id}"]`);
+    assert.match(ui.markup(), /data-node="notification_db"/);
+  }
+});
+
+test("Notification continuations reach replayed deletions and water reminder decisions", () => {
+  const ui = harness();
+  for (const [operation, ...continuations] of [
+    ["requestAccountDeletion", "identity-deletion-reconciliation", "notification-account-deletion"],
+    ["addWaterEntry", "nutrition-outbox", "notification-snapshot-ingestion", "notification-reminder-delivery"],
+  ]) {
+    ui.navigate(`#api?item=${operation}`);
+    for (const id of continuations) {
+      ui.click(`a.mini-link[href="#flows?item=${id}"]`);
+      assert.equal(ui.hash(), `#flows?item=${id}`);
+      assert.ok(detailMarkup(ui).includes(`href="#map?flow=${id}"`));
+    }
+  }
+});
+
 test("push path reaches APNs through FCM and remains navigable on the map", () => {
   const ui = harness();
   const pushCalls = ui.data.calls.filter(call => call.caller === "notification"

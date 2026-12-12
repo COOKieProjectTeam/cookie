@@ -181,11 +181,23 @@ class ProgressProcessE2eTest {
             assertThat(row.path("streak").path("current").longValue()).isEqualTo(1)
             val snapshot = notificationSnapshot(account, day)
             assertThat(snapshot.path("wireVersion").intValue()).isEqualTo(2)
-            val waterGoal = json(call("user", "/v1/me/goals/hydration", token)).path("targetMl").intValue()
+            // Progress may already be READY while Notification still holds an earlier
+            // snapshot. Jackson's strict numeric accessors throw for a JSON null,
+            // bypassing the assertion retry. Wait for typed values before comparing.
+            val hydration = json(call("user", "/v1/me/goals/hydration", token)).path("targetMl")
+            val progressTarget = row.path("goal").path("waterTargetMl")
+            val notificationTarget = snapshot.path("water").path("targetMl")
+            assertThat(hydration.isIntegralNumber).describedAs("User hydration target").isTrue()
+            assertThat(progressTarget.isIntegralNumber).describedAs("Progress hydration target").isTrue()
+            assertThat(notificationTarget.isIntegralNumber).describedAs("Notification hydration target").isTrue()
+            val waterGoal = hydration.intValue()
             assertThat(waterGoal).isPositive()
-            assertThat(row.path("goal").path("waterTargetMl").intValue()).isEqualTo(waterGoal)
-            assertThat(snapshot.path("water").path("targetMl").intValue()).isEqualTo(waterGoal)
+            assertThat(progressTarget.intValue()).isEqualTo(waterGoal)
+            assertThat(notificationTarget.intValue()).isEqualTo(waterGoal)
             val calories = snapshot.path("calories")
+            assertThat(calories.path("goalId").isString).describedAs("Notification goal").isTrue()
+            assertThat(calories.path("consumed").isNumber).describedAs("Notification consumed calories").isTrue()
+            assertThat(calories.path("high").isNumber).describedAs("Notification upper bound").isTrue()
             assertThat(calories.path("goalId").stringValue()).isEqualTo(row.path("goal").path("id").stringValue())
             assertThat(calories.path("consumed").decimalValue()).isEqualByComparingTo(kcal + extra)
             assertThat(calories.path("consumed").decimalValue()).isGreaterThan(calories.path("high").decimalValue())
@@ -216,6 +228,27 @@ class ProgressProcessE2eTest {
             assertThat(notificationCount("""SELECT count(*) FROM delivery_jobs j JOIN reminder_occurrences o
                 ON o.id=j.occurrence_id WHERE o.user_id=? AND o.kind='CALORIES_EXCEEDED'""", account)).isOne()
         }
+
+        // Moving a drink changes reminder timing even when both services keep the same total.
+        val target = notificationSnapshot(account, day).path("water").path("targetMl").intValue()
+        val evening = day.atTime(19, 30).toInstant(ZoneOffset.UTC).toString()
+        val entry = call("nutrition", "/v1/water", token, "POST", mapOf(
+            "clientGeneratedId" to UUID.randomUUID(), "localDate" to day.toString(),
+            "consumedAt" to evening, "timezone" to "UTC", "amountMl" to target,
+        ))
+        expect(entry, 201)
+        fun checkWater(instant: String) = eventually("Notification receives water goal timing for $instant") {
+            val water = notificationSnapshot(account, day).path("water")
+            assertThat(water.path("reminderSuppressionFrom").asString("")).isEqualTo(instant)
+            assertThat(water.path("consumedMl").intValue()).isEqualTo(target)
+            assertThat(water.path("targetMl").intValue()).isEqualTo(target)
+        }
+        checkWater(evening)
+        val morning = day.atTime(8, 15).toInstant(ZoneOffset.UTC).toString()
+        val entryId = mapper.readTree(entry.body()).path("id").stringValue()
+        expect(call("nutrition", "/v1/water/$entryId", token, "PATCH",
+            mapOf("version" to 1, "consumedAt" to morning)), 200)
+        checkWater(morning)
     }
 
     private fun registerAndLogin(): String {

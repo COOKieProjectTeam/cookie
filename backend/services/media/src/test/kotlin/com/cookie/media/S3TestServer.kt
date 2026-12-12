@@ -17,7 +17,7 @@ import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
-/** An isolated MinIO instance. CI uses Testcontainers, developers can also supply a local MinIO binary. */
+/** Isolated MinIO via Testcontainers or a local binary. CI builds the same release from source. */
 class S3TestServer : AutoCloseable {
     val endpoint: URI
     val access = UUID.randomUUID().toString().take(16)

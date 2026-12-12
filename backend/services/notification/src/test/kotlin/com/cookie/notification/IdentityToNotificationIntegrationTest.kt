@@ -34,6 +34,40 @@ import java.util.concurrent.TimeUnit
 @Testcontainers
 class IdentityToNotificationIntegrationTest {
     @Test
+    fun `a pending deletion outliving the outbox and stream still erases local data`() {
+        val account = UUID.randomUUID()
+        val deletion = UUID.randomUUID()
+        notificationSql("INSERT INTO settings (user_id) VALUES ('$account')")
+        // Simulate a consumer recovering after both retention windows. Only the
+        // original Identity ledger remains. The two real processes communicate via JetStream.
+        DriverManager.getConnection(postgres.jdbcUrl, postgres.username, postgres.password).use { db ->
+            db.createStatement().use { sql ->
+                sql.execute("""WITH pending AS (
+                    INSERT INTO accounts (id, created_at, status)
+                    VALUES ('$account', now() - interval '100 days', 'DELETION_PENDING') RETURNING id
+                )
+                INSERT INTO account_deletion_requests (id, account_id, idempotency_key, status, requested_at)
+                SELECT '$deletion', id, gen_random_uuid(), 'DELETION_PENDING', now() - interval '60 days'
+                FROM pending""")
+            }
+        }
+        await().atMost(Duration.ofSeconds(15)).until {
+            notificationCount("account_tombstones WHERE user_id='$account' AND deletion_request_id='$deletion'") == 1L
+        }
+        assertThat(notificationCount("settings WHERE user_id='$account'")).isZero()
+        val eventId = DriverManager.getConnection(postgres.jdbcUrl, postgres.username, postgres.password).use { db ->
+            db.createStatement().use { sql ->
+                sql.executeQuery("SELECT replay_event_id FROM account_deletion_requests WHERE id='$deletion'").use {
+                    check(it.next())
+                    it.getObject(1, UUID::class.java)
+                }
+            }
+        }
+        assertThat(eventId).isNotEqualTo(deletion)
+        assertThat(notificationCount("inbox_events WHERE event_id='$eventId'")).isOne()
+    }
+
+    @Test
     fun `registration delivers encrypted email then authenticated preferences and deletion work`() {
         val attempt = UUID.randomUUID()
         val email = "notification-${attempt.toString().take(8)}@example.ru"
@@ -53,7 +87,7 @@ class IdentityToNotificationIntegrationTest {
                     consumer.numAckPending > 0 && consumer.redelivered > 0
                 }
             }
-            assertThat(notificationCount("inbox_events")).isZero()
+            assertThat(notificationCount("inbox_events WHERE event_type='notification.email.requested'")).isZero()
             assertThat(notificationCount("delivery_jobs")).isZero()
             assertThat(mailCount()).isZero()
         } finally {
@@ -105,6 +139,7 @@ class IdentityToNotificationIntegrationTest {
         assertThat(request(notificationPort, "DELETE", "/v1/notifications/devices/second-device", "", jwt).statusCode()).isEqualTo(404)
         assertThat(request(notificationPort, "DELETE", "/v1/notifications/devices/test-device", "", jwt).statusCode()).isEqualTo(204)
         assertThat(request(notificationPort, "DELETE", "/v1/notifications/devices/second-device", "", secondJwt).statusCode()).isEqualTo(204)
+        checkDeviceRemoval(jwt, secondJwt)
 
         // Re-publish the exact real producer envelope: inbox + delivery dedup survive broker replay.
         DriverManager.getConnection(postgres.jdbcUrl, postgres.username, postgres.password).use { db ->
@@ -128,8 +163,39 @@ class IdentityToNotificationIntegrationTest {
             mapOf("Idempotency-Key" to UUID.randomUUID().toString()))
         assertThat(deletion.statusCode()).isEqualTo(202)
         await().atMost(Duration.ofSeconds(20)).until { get(notificationPort, "/v1/notifications/settings", jwt).statusCode() == 403 }
+        assertThat(request(notificationPort, "DELETE", "/v1/notifications/device-registrations/${UUID.randomUUID()}", "", jwt)
+            .statusCode()).isEqualTo(403)
         assertThat(get(notificationPort, "/v1/notifications/settings", secondJwt).statusCode()).isEqualTo(200)
         assertThat(mailCount()).isEqualTo(2)
+    }
+
+    private fun checkDeviceRemoval(owner: String, other: String) {
+        val devices = "/v1/notifications/devices"
+        val registrations = "/v1/notifications/device-registrations"
+        val input = mapOf("platform" to "IOS", "token" to "synthetic-device-token")
+        fun register(id: String) = post(notificationPort, devices, input + ("deviceId" to id), owner)
+        fun delete(path: String, token: String?) = request(notificationPort, "DELETE", path, "", token).statusCode()
+
+        assertThat(register("mobile/02").statusCode()).isEqualTo(400)
+        assertThat(notificationCount("push_devices")).isZero()
+        val id = "ios:Phone_1-A.~+".padEnd(255, 'x')
+        assertThat(register(id).statusCode()).isEqualTo(201)
+        assertThat(delete("$devices/$id", owner)).isEqualTo(204)
+
+        // Simulate a pre-upgrade registration whose client ID cannot fit in a path segment.
+        val created = register("legacy")
+        assertThat(created.statusCode()).isEqualTo(201)
+        val registrationId = UUID.fromString(mapper.readTree(created.body()).path("id").stringValue())
+        notificationSql("UPDATE push_devices SET device_id='mobile/02' WHERE id='$registrationId'")
+        val path = "$registrations/$registrationId"
+        assertThat(delete(path, null)).isEqualTo(401)
+        assertThat(delete("$registrations/invalid", owner)).isEqualTo(400)
+        assertThat(delete("$registrations/1-2-3-4-5", owner)).isEqualTo(400)
+        assertThat(delete(path, other)).isEqualTo(404)
+        assertThat(notificationCount("push_devices")).isOne()
+        assertThat(delete(path, owner)).isEqualTo(204)
+        assertThat(delete(path, owner)).isEqualTo(404)
+        assertThat(notificationCount("push_devices")).isZero()
     }
 
     private fun registerAnotherAccount(password: String): String {
@@ -204,7 +270,8 @@ class IdentityToNotificationIntegrationTest {
             start("identity", common + mapOf("PORT" to identityPort.toString(),
                 "COOKIE_IDENTITY_DATABASE_URL" to postgres.jdbcUrl, "COOKIE_IDENTITY_DATABASE_USER" to postgres.username,
                 "COOKIE_IDENTITY_DATABASE_PASSWORD" to postgres.password,
-                "COOKIE_DEV_NOTIFICATION_PRIVATE_KEY_OUTPUT_PATH" to key.toString()))
+                "COOKIE_DEV_NOTIFICATION_PRIVATE_KEY_OUTPUT_PATH" to key.toString(),
+                "COOKIE_IDENTITY_DELETIONRECONCILIATIONDELAY" to "PT0.5S"))
             awaitService(identityPort)
             val migrationLog = temporary.resolve("notification-migration.log")
             val migration = ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),

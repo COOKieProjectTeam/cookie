@@ -23,6 +23,8 @@ erDiagram
     uuid idempotency_key
     varchar status
     timestamptz requested_at
+    uuid replay_event_id
+    timestamptz last_reconciled_at
   }
 
   RegistrationAttempts {
@@ -95,6 +97,7 @@ erDiagram
     uuid claim_id
     timestamptz claimed_until
     timestamptz published_at
+    timestamptz replay_queued_at
     integer attempt_count
     varchar last_error
   }

@@ -7,10 +7,20 @@ deployable application. PostgreSQL is authoritative; Redis is recoverable.
 ## Public API
 
 `contracts/openapi/public/notification.yaml` generates server interfaces/models
-and the active mobile client. The four stable operations are `registerDevice`,
-`unregisterDevice`, `getNotificationSettings`, `updateNotificationSettings` under
+and the active mobile client. The operations are `registerDevice`,
+`unregisterDevice`, `unregisterDeviceByRegistrationId`, `getNotificationSettings` and `updateNotificationSettings` under
 `/v1/notifications`. Only a verified Identity JWT `sub` selects an account.
 Probes remain `/healthz` and `/readyz` outside the public API/gateway.
+
+Use an installation UUID as `deviceId` and save the returned `PushDevice.id`.
+Registration now rejects IDs outside the contract's single literal ASCII path
+segment, including slashes, escapes, matrix parameters and dot segments.
+The existing `DELETE /devices/{deviceId}` still accepts legacy client IDs.
+For a previously registered ID that cannot be routed, use
+`DELETE /device-registrations/{registrationId}` with the server UUID.
+Both methods require the account lock and verify ownership. Missing and
+other-account registrations return 404. Removing a registration prevents
+subsequent submissions for the old binding.
 
 GET lazily creates default settings unless a deletion tombstone exists. PATCH
 merges supplied nested fields and rejects unknown fields, scalar type coercion,
@@ -50,7 +60,8 @@ baseline; existing historical records never trigger an immediate catch-up burst.
 - Water: at least two hours since the latest water activity/reminder. Quiet hours
   and outages coalesce missed reminders into one current occurrence. A matching
   Progress snapshot with consumed water at or above the positive target suppresses
-  reminders. An unknown target does not suppress generic water reminders.
+  reminders from `water.reminderSuppressionFrom` when supplied. An unknown target
+  leaves generic water reminders enabled.
   Queue reservation and actual provider submission have separate timestamps:
   delayed delivery moves the next reminder at least two hours forward. Fanout
   to other devices of the same occurrence is allowed.
@@ -70,6 +81,9 @@ The settings transaction also recalculates queued daily job expiry at midnight
 in the new zone. Naturally expired, entirely unsent daily jobs may resume only
 while their occurrence date is current; submitted/accepted work is never reopened.
 Workers read the current expiry under the account lock before submission/retry.
+Changing quiet hours or timezone makes pending pushes deferred for `QUIET_HOURS`
+due for revalidation. A daily job reopened after natural expiry uses the last
+attempt to identify this deferral. Other retry deadlines and active leases stay intact.
 Delivery rechecks current preferences, quiet hours, token ownership/revision,
 deletion and relevant projections. Invalidated diary data cancels pending pushes.
 Fully unsent cancelled daily occurrences can resume when a correction makes them
@@ -90,9 +104,16 @@ positive monotonic `aggregate_version` and the following full snapshots:
 | `user.profile.updated` | `userId`; locale updates affect defaults, not an explicitly chosen locale; settings timezone stays authoritative |
 | `nutrition.meal.created/updated` | `mealId,userId,eatenAt`; version belongs to the meal |
 | `nutrition.meal.deleted` | `mealId,userId`; higher-version tombstone |
-| `nutrition.water.changed` | `userId,localDate,totalMl,lastConsumedAt`; the timestamp is explicitly null for an empty day |
+| `nutrition.water.changed` | `userId,localDate,totalMl,lastConsumedAt` and optional `hourlyConsumptionTimes,hourlyConsumptionMl`. Notification keeps the times. Progress uses both arrays. |
 | `health.weight.changed` | `measurementId,userId,deleted`; live measurements also contain `measuredAt,valueKg` |
 | `progress.day.updated` | `userId,localDate,timezone,calories,water`; version belongs to the daily snapshot |
+
+Nutrition supplies the first and last drink of each occupied UTC hour, sorted
+and deduplicated. Every intermediate drink's two-hour silence period is covered
+by the two endpoints. Planning and pre-submission checks ignore future entries
+until their time arrives. A later snapshot replaces the entire day, including
+after a correction or deletion. Deploy Notification, then Progress, then Nutrition.
+Older snapshots retain only `lastConsumedAt` until the next update for that day.
 
 Progress v2 `calories` contains `consumed,goalState,goalId,goalRevision,low,high,cheatDay`.
 Calorie warnings use the inclusive range. Over-limit is strictly greater than
@@ -100,8 +121,14 @@ the upper bound; under-limit is strictly less than the lower bound at or after
 20:00 local time. An absent goal, cheat day or unknown total suppresses calorie
 warnings. Older v1 progress snapshots contribute water without calorie warnings;
 a v1 message cannot replace a v2 daily projection.
-Progress `water` contains
-`consumedMl,targetMl`. Each field is present, with explicit null for unknown values.
+Progress `water` contains `consumedMl,targetMl`. Each field is present, with explicit
+null for unknown values. The daily total includes future entries. With hourly amounts,
+Progress v2 also supplies `reminderSuppressionFrom` when the target is met. It is
+the first drink in the first UTC hour whose cumulative total reaches the target.
+The first drink already blocks reminders for two hours, covering every later drink
+in that hour. This keeps reminders eligible before a future drink and works even
+when Progress arrives first. Retiming can change this instant without changing the
+daily total. Without the field, the previous daily-total rule applies.
 Negative quantities are invalid. Only a snapshot matching Notification's timezone
 and current local date can drive goal warnings or water-goal suppression. There is
 no arbitrary freshness timeout on an otherwise valid same-day snapshot. Future
@@ -114,7 +141,9 @@ Deletion serializes with user updates, removes owned data, cancels pending jobs 
 retains a minimal lifecycle tombstone against late replay. Existing Identity JWTs
 may remain valid until expiry; the local tombstone closes Notification access once
 the deletion event is received. An already submitted provider request cannot be
-recalled.
+recalled. After a missed deletion, Identity periodically replays pending requests
+through JetStream from its durable ledger. Delivery can continue until local
+processing commits. See [reconciliation and its limits](../adr/0020-deletion-reconciliation.md).
 
 ## Reliability and operations
 
@@ -126,8 +155,21 @@ credentials cannot fetch arbitrary messages from the shared stream.
 
 Redis `cookie:notification:reminder_deadlines` stores opaque deadline identifiers
 and versions. Startup/reconnect and bounded periodic reconciliation rebuild it.
-A PostgreSQL overdue sweep remains active regardless of Redis health. Workers
-recheck authoritative deadlines and occurrence uniqueness before issuing work.
+A PostgreSQL overdue sweep reads up to 100 deadlines every 30 seconds in addition
+to the 100 Redis hints per tick. When both batches contain an account, its
+PostgreSQL generation takes precedence. Workers recheck authoritative deadlines
+and occurrence uniqueness before issuing work.
+
+Push delivery waits up to two seconds for each account and token lock. A timeout
+acquiring either lock rolls back the transaction before submission. The worker
+then releases its claim and schedules a one-second retry (`PUSH_LOCK_BUSY`) using
+the current lease token. This deferral does not count as a provider failure.
+After FCM authentication the worker checks the lease, owner, diary, expiry,
+water interval and quiet hours again under the same locks before recording
+submission. A quiet-hours deferral, cancellation or expiry sends no push and
+leaves the provider retry budget intact.
+Recovery of expired leases commits before the separate history cleanup transaction.
+A failed cleanup cannot undo an SMTP transition to `UNKNOWN` or strand a reclaimed job.
 
 SMTP uses mandatory production STARTTLS, certificate/hostname checks, one recipient
 and a stable Message-ID. Only proven pre-submission failures/negative transient
@@ -136,8 +178,10 @@ it. FCM is the sole bounded push adapter for Android and iOS. Its platform-speci
 payload preserves Android TTL/tag and Apple expiration/collapse ID. FCM honors
 `Retry-After` as seconds or an HTTP date, with a one-minute minimum for throttling,
 a ten-second minimum for server errors and a one-day maximum.
-FCM authentication failures pause both platforms. Apple credential failures pause
-only iOS, keeping Android delivery available; neither disables the device.
+An HTTP 403 with a typed `SENDER_ID_MISMATCH` fails only that job and leaves the
+registration enabled. General FCM authentication failures pause both platforms.
+Apple credential failures pause only iOS, keeping Android delivery available.
+Neither authentication failure disables the device.
 `UNREGISTERED` disables only the submitted token revision.
 Only retryable provider failures consume the persistent ten-failure budget and
 advance exponential backoff. Queue claims, unavailable channels, authentication or

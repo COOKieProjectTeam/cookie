@@ -28,8 +28,25 @@ class NotificationEventValidationTest {
         assertThatThrownBy { handler.handle("cookie.events.nutrition.water.changed.v1",body(1,total=4294967297L)) }.isInstanceOf(InvalidNotificationEvent::class.java)
         verifyNoInteractions(jdbc)
     }
-    private fun body(version:Any,eventVersion:Any=1,total:Any=100)=mapper.writeValueAsBytes(mapOf(
+    @Test fun `water timeline rejects malformed bounds ordering and inconsistent snapshots before persistence`() {
+        val first = "2026-09-17T12:05:00Z"
+        val last = "2026-09-17T12:55:00Z"
+        listOf<Any>(
+            first, emptyList<String>(), listOf(42, last), listOf("invalid", last),
+            listOf(first), listOf(last, last), listOf(last, first, last),
+            listOf(first, "2026-09-17T12:30:00Z", last),
+            listOf("2026-09-16T05:59:59Z", last), List(121) { last },
+        ).forEach { timeline ->
+            val input = body(1, total = 250, extra = mapOf("lastConsumedAt" to last, "hourlyConsumptionTimes" to timeline))
+            assertThatThrownBy { handler.handle("cookie.events.nutrition.water.changed.v1", input) }
+                .isInstanceOf(InvalidNotificationEvent::class.java)
+                .hasMessage("invalid_hourlyConsumptionTimes")
+        }
+        verifyNoInteractions(jdbc)
+    }
+
+    private fun body(version:Any,eventVersion:Any=1,total:Any=100,extra:Map<String,Any> = emptyMap())=mapper.writeValueAsBytes(mapOf(
         "event_id" to UUID.randomUUID(),"event_type" to "nutrition.water.changed","event_version" to eventVersion,"occurred_at" to Instant.now().toString(),
         "producer" to "nutrition","aggregate_type" to "water_day","aggregate_id" to UUID.randomUUID().toString(),"aggregate_version" to version,
-        "payload" to mapOf("userId" to UUID.randomUUID(),"localDate" to "2026-09-17","totalMl" to total,"lastConsumedAt" to null)))
+        "payload" to (mapOf("userId" to UUID.randomUUID(),"localDate" to "2026-09-17","totalMl" to total,"lastConsumedAt" to null) + extra)))
 }

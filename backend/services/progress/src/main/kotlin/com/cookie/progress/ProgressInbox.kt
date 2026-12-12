@@ -5,6 +5,8 @@ import tools.jackson.databind.ObjectMapper
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 
 internal data class SourceFact(
@@ -165,6 +167,7 @@ internal class ProgressInbox(private val store: ProgressStore, private val mappe
                 require(water <= Int.MAX_VALUE && payload.has("lastConsumedAt"))
                 if (!payload.path("lastConsumedAt").isNull) payload.instant("lastConsumedAt") else require(water == 0L)
                 payload.provenance()
+                payload.waterHours()
             }
             "health.activity.changed" -> {
                 payload.bool("deleted")
@@ -220,6 +223,36 @@ private fun JsonNode.provenance() {
         "EMPTY", "MIXED" -> Unit
         else -> error("Invalid timezone provenance")
     }
+}
+
+internal data class WaterHour(val first: Instant, val volumeMl: Long)
+
+/** Volumes are aligned with occupied UTC hours, each represented by its first and last drink. */
+internal fun JsonNode.waterHours(): List<WaterHour> {
+    if (!has("hourlyConsumptionMl")) return emptyList() // Legacy snapshots have no breakdown.
+    val times = path("hourlyConsumptionTimes")
+    val volumes = path("hourlyConsumptionMl")
+    require(times.isArray && times.size() <= 120 && volumes.isArray && volumes.size() <= 60)
+    val day = date("localDate")
+    val start = day.atStartOfDay().toInstant(ZoneOffset.MAX)
+    val end = day.plusDays(1).atStartOfDay().toInstant(ZoneOffset.MIN)
+    val origin = path("zoneProvenance")
+    val zone = if (origin.string("state") == "SINGLE") origin.zone("timezone") else null
+    val drinks = times.asSequence().map { value ->
+        val at = Instant.parse(requireNotNull(value.stringValue()))
+        require(at >= start && at < end && (zone == null || at.atZone(zone).toLocalDate() == day))
+        at
+    }.toList()
+    require(drinks.isEmpty() == (origin.string("state") == "EMPTY"))
+    require(drinks.zipWithNext().all { (a, b) -> a < b })
+    require(drinks.lastOrNull() == if (path("lastConsumedAt").isNull) null else instant("lastConsumedAt"))
+    val hours = drinks.groupBy { it.truncatedTo(ChronoUnit.HOURS) }.values
+    require(hours.size == volumes.size())
+    return hours.mapIndexed { index, marks ->
+        val volume = volumes.path(index)
+        require(marks.size <= 2 && volume.isIntegralNumber && volume.canConvertToInt() && volume.intValue() >= marks.size)
+        WaterHour(marks.first(), volume.longValue())
+    }.also { require(it.sumOf(WaterHour::volumeMl) == count("totalMl")) }
 }
 
 private fun JsonNode.checkBand(field: String, allowed: Set<String>, positiveLow: Boolean = false) {

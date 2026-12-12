@@ -72,6 +72,10 @@ paths:
         - accessToken: []
       operationId: unregisterDevice
       summary: Удалить push-токен устройства
+      description: >-
+        Remove this account's registration by the client-provided deviceId.
+        For legacy IDs that cannot be represented in a URL path segment,
+        use unregisterDeviceByRegistrationId with the id returned on registration.
       responses:
         "403":
           $ref: "#/components/responses/NotificationAccountDeleted"
@@ -83,6 +87,37 @@ paths:
           $ref: "#/components/responses/NotificationUnauthorized"
         "404":
           $ref: "#/components/responses/NotificationNotFound"
+
+  /notifications/device-registrations/{registrationId}:
+    delete:
+      tags: [notifications]
+      security:
+        - accessToken: []
+      operationId: unregisterDeviceByRegistrationId
+      summary: Удалить push-токен по идентификатору регистрации
+      description: >-
+        Remove a registration owned by the authenticated account using PushDevice.id.
+        Absent registrations and registrations owned by another account both return 404.
+      parameters:
+        - name: registrationId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: Удалено
+        "400":
+          $ref: "#/components/responses/NotificationBadRequest"
+        "401":
+          $ref: "#/components/responses/NotificationUnauthorized"
+        "403":
+          $ref: "#/components/responses/NotificationAccountDeleted"
+        "404":
+          $ref: "#/components/responses/NotificationNotFound"
+        "503":
+          $ref: "#/components/responses/NotificationUnavailable"
 
   /notifications/settings:
     get:
@@ -239,6 +274,11 @@ components:
           type: string
           minLength: 1
           maxLength: 255
+          pattern: '^(?!\.{1,2}$)[A-Za-z0-9._~!$&''()*+,=:@-]{1,255}$'
+          description: >-
+            Case-sensitive installation ID usable as one literal URI path segment.
+            Dot segments, percent escapes and matrix parameters are not accepted.
+            A UUID string is recommended.
 
     PushDevice:
       type: object
@@ -259,6 +299,7 @@ components:
         id:
           type: string
           format: uuid
+          description: Server-issued ID for unregisterDeviceByRegistrationId. Save it with the installation.
         enabled:
           type: boolean
 

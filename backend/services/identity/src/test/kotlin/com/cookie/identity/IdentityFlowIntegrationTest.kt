@@ -1399,8 +1399,10 @@ class IdentityFlowIntegrationTest {
         val payloadJson = requireNotNull(
             jdbc.queryForObject(
                 """
-                SELECT payload::text FROM outbox_events
-                WHERE aggregate_id = ? AND event_type = 'account.deletion.requested'
+                SELECT o.payload::text FROM outbox_events o
+                JOIN account_deletion_requests d ON d.replay_event_id = o.event_id
+                    AND d.account_id::text = o.aggregate_id
+                WHERE o.aggregate_id = ? AND o.event_type = 'account.deletion.requested'
                 """.trimIndent(),
                 String::class.java,
                 accountId.toString(),

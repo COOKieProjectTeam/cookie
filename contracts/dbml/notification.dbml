@@ -1,5 +1,5 @@
 // COOKie — Notification Service PostgreSQL schema.
-// Mirrors V001__notification_core.sql through V006__fcm_only_push.sql.
+// Mirrors V001__notification_core.sql through V009__delivery_lookup_indexes.sql.
 // Cross-service identifiers are logical references only, never foreign keys.
 
 Table account_tombstones as AccountTombstones {
@@ -147,6 +147,7 @@ Table delivery_jobs as DeliveryJobs {
     expires_at [name: 'delivery_jobs_expiry', note: 'Partial index WHERE status = PENDING']
     lease_until [name: 'delivery_jobs_leases', note: 'Partial index WHERE status IN (CLAIMED, SMTP_SUBMITTING)']
     user_id [name: 'delivery_jobs_user', note: 'Partial index WHERE user_id IS NOT NULL']
+    occurrence_id [name: 'delivery_jobs_occurrence', note: 'Partial index WHERE occurrence_id IS NOT NULL']
     finished_at [name: 'delivery_jobs_finished', note: 'Partial index WHERE finished_at IS NOT NULL']
   }
   Note: 'Service: Notification. CHECK lease_token/lease_until both null or both set. EMAIL requires registration_attempt_id with null user_id/device_id; PUSH requires user_id/device_id with null registration_attempt_id. SMTP_SUBMITTING expired lease becomes terminal UNKNOWN, never an automatic retry. ACCEPTED means provider accepted, not proof of delivery'
@@ -159,6 +160,9 @@ Table delivery_attempts as DeliveryAttempts {
   finished_at timestamptz [null]
   outcome varchar(24) [null]
   safe_code varchar(64) [null]
+  indexes {
+    delivery_id [name: 'delivery_attempts_delivery']
+  }
   Note: 'Service: Notification. Id equals delivery claim fencing token; no provider payload or arbitrary errors'
 }
 Ref: DeliveryAttempts.delivery_id > DeliveryJobs.id [delete: cascade]

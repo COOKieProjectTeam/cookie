@@ -120,6 +120,96 @@ class NotificationCoreIntegrationTest {
         send("nutrition.meal.created",mapOf("userId" to user,"mealId" to UUID.randomUUID(),"eatenAt" to Instant.now().toString()),version=1)
         assertThat(eligibility.isEligible(user,"FOOD",occurrence,repository.now())).isFalse()
     }
+    @Test fun `future water never masks a recent drink in planning or before push submission`() {
+        val user = readyUser()
+        val noon = Instant.parse("2026-09-17T12:00:00Z")
+        val started = Timestamp.from(noon.minusSeconds(6 * 3600))
+        jdbc.update("UPDATE settings SET scheduling_started_at=?,water_started_at=?,food_enabled=false WHERE user_id=?", started, started, user)
+        val occurrence = UUID.randomUUID()
+        jdbc.update("""INSERT INTO reminder_occurrences(id,user_id,kind,cycle_key,scheduled_at)
+            VALUES (?,?,'WATER','queued',?)""", occurrence, user, Timestamp.from(noon))
+        val loader = JdbcReminderStateLoader(jdbc, repository, mapper)
+        fun plan(at: Instant) = ReminderPlanner.plan(requireNotNull(loader.load(user)), at)
+        fun eligible(at: Instant) = eligibility.isEligible(user, "WATER", occurrence, at)
+        val recent = noon.minusSeconds(300)
+        val future = noon.plusSeconds(3600)
+        val legacy = mapOf("userId" to user, "localDate" to "2026-09-17", "totalMl" to 250, "lastConsumedAt" to recent.toString())
+        send("nutrition.water.changed", legacy, version = 1)
+        assertThat(eligible(noon)).isFalse()
+        fun snapshot(version: Long, vararg times: Instant) {
+            send("nutrition.water.changed", legacy + mapOf(
+                "totalMl" to times.size * 250, "lastConsumedAt" to times.lastOrNull()?.toString(),
+                "hourlyConsumptionTimes" to times.map { it.toString() },
+            ), version = version)
+        }
+        snapshot(2, recent, future)
+        assertThat(plan(noon).due.map { it.kind }).doesNotContain(ReminderKind.WATER)
+        assertThat(plan(noon).nextWakeup).isEqualTo(future)
+        assertThat(eligible(noon)).isFalse()
+        assertThat(eligible(future.plusSeconds(7199))).isFalse()
+        assertThat(eligible(future.plusSeconds(7200))).isTrue()
+        assertThat(plan(future.plusSeconds(7200)).due.map { it.kind }).contains(ReminderKind.WATER)
+
+        // A correction removes the past drink. The future one only counts once it occurs.
+        snapshot(3, future)
+        snapshot(2, recent, future)
+        assertThat(eligible(noon)).isTrue()
+        assertThat(eligible(future)).isFalse()
+        snapshot(4)
+        assertThat(eligible(future)).isTrue()
+    }
+
+    @Test fun `future water completing the Progress goal only suppresses reminders from its effective hour`() {
+        val user = readyUser()
+        val noon = Instant.parse("2026-09-17T12:00:00Z")
+        val future = noon.plusSeconds(6 * 3600)
+        val started = Timestamp.from(noon.minusSeconds(6 * 3600))
+        jdbc.update("UPDATE settings SET scheduling_started_at=?,water_started_at=?,food_enabled=false WHERE user_id=?", started, started, user)
+        val occurrence = UUID.randomUUID()
+        jdbc.update("""INSERT INTO reminder_occurrences(id,user_id,kind,cycle_key,scheduled_at)
+            VALUES (?,?,'WATER','queued',?)""", occurrence, user, Timestamp.from(noon))
+        val loader = JdbcReminderStateLoader(jdbc, repository, mapper)
+        fun verifyWater(at: Instant, allowed: Boolean) {
+            val plan = ReminderPlanner.plan(requireNotNull(loader.load(user)), at)
+            assertThat(plan.due.any { it.kind == ReminderKind.WATER }).isEqualTo(allowed)
+            assertThat(eligibility.isEligible(user, "WATER", occurrence, at)).isEqualTo(allowed)
+        }
+        fun progress(version: Long, from: String? = null, consumed: Int = 2000) {
+            val water = mutableMapOf<String, Any>("consumedMl" to consumed, "targetMl" to 2000)
+            if (from != null) water["reminderSuppressionFrom"] = from
+            send("progress.day.updated", mapOf(
+                "userId" to user, "localDate" to "2026-09-17", "timezone" to "UTC",
+                "calories" to mapOf("consumed" to null, "low" to null, "high" to null,
+                    "goalState" to "NO_CALORIE_GOAL", "cheatDay" to false),
+                "water" to water,
+            ), version, wireVersion = 2)
+        }
+        // Progress and Nutrition can arrive in either order. The clock alone can close this window.
+        progress(1)
+        verifyWater(noon, false)
+        progress(2, future.toString())
+        verifyWater(noon, true)
+        verifyWater(future.minusSeconds(1), true)
+        verifyWater(future, false)
+        send("nutrition.water.changed", mapOf("userId" to user, "localDate" to "2026-09-17",
+            "totalMl" to 2000, "lastConsumedAt" to future.toString(),
+            "hourlyConsumptionTimes" to listOf(future.toString()), "hourlyConsumptionMl" to listOf(2000)), version = 1)
+        verifyWater(noon, true)
+        verifyWater(future.plusSeconds(7200), false)
+        progress(3, started.toInstant().toString())
+        progress(2, future.toString())
+        verifyWater(noon, false)
+        progress(4, consumed = 250)
+        verifyWater(noon, true)
+        listOf("invalid", "2026-09-18T00:00:00Z").forEach { invalid ->
+            assertThatThrownBy { progress(5, invalid) }
+                .isInstanceOf(com.cookie.notification.messaging.InvalidNotificationEvent::class.java)
+        }
+        assertThatThrownBy { progress(5, future.toString(), consumed = 1999) }
+            .isInstanceOf(com.cookie.notification.messaging.InvalidNotificationEvent::class.java)
+        verifyWater(noon, true)
+    }
+
     @Test fun `goal warning needs matching timezone and new snapshot cancels a queued warning`() {
         val user=readyUser()
         val day=repository.now().atZone(java.time.ZoneId.of("UTC")).toLocalDate().toString()
