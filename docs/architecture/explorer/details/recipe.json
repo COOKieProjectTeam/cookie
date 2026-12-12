@@ -361,6 +361,26 @@
         }
       ],
       "nextFlows": []
+    },
+    {
+      "id": "recipe-preferences",
+      "title": "Избранное и рекомендации",
+      "description": "Одна запись на аккаунт и карточку. Повтор возвращает квитанцию после проверки удаления.",
+      "operationIds": [
+        "setRecipePreference"
+      ],
+      "steps": [
+        {
+          "node": "recipe_db",
+          "label": "Одна запись на аккаунт и карточку. Повтор возвращает квитанцию после проверки удаления.",
+          "detail": "Одна запись на аккаунт и карточку. Повтор возвращает квитанцию после проверки удаления.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Commands.kt",
+            "line": 33
+          }
+        }
+      ],
+      "nextFlows": []
     }
   ],
   "operationNotes": {
@@ -466,6 +486,10 @@
     },
     "previewRecipe": {
       "flowId": "recipe-preview",
+      "factIds": []
+    },
+    "setRecipePreference": {
+      "flowId": "recipe-preferences",
       "factIds": []
     }
   }

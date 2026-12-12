@@ -23,6 +23,7 @@ import java.util.UUID
 class RecipesController(
     private val db: RecipeDatabase,
     private val tokens: IdentityTokens,
+    private val commands: com.cookie.recipe.persistence.Commands,
     private val catalog: Catalog,
     private val request: HttpServletRequest,
     private val cursors: Cursors,
@@ -38,12 +39,12 @@ class RecipesController(
 
     override fun listRecipes(q: String?, ingredientIds: List<UUID>?, mealType: String?, diet: List<RecipeDietType>?,
         cuisine: String?, type: String?, maxTotalMinutes: Int?, minCalories: String?, maxCalories: String?,
-        mealPrep: Boolean?, sort: String?, limit: Int?, cursor: String?): ResponseEntity<RecipeSummaryPage> {
+        mealPrep: Boolean?, sort: String?, limit: Int?, cursor: String?, favorite: Boolean?): ResponseEntity<RecipeSummaryPage> {
         val user = account()
         val pro = catalog.pro(user)
         val filters = Filters(normalize(q.orEmpty()),ingredientIds.orEmpty().sortedBy { it.toString() },mealType,
             diet.orEmpty().map { it.value }.sorted(),cuisine,type,maxTotalMinutes,minCalories?.toBigDecimal(),
-            maxCalories?.toBigDecimal(),mealPrep,sort ?: "RELEVANCE",limit ?: 20)
+            maxCalories?.toBigDecimal(),mealPrep,sort ?: "RELEVANCE",limit ?: 20,favorite)
         return db.forAccount(user) { ok<RecipeSummaryPage>(catalog.list(user,pro,filters,cursor)) }
     }
 
@@ -53,6 +54,9 @@ class RecipesController(
         val pro = catalog.pro(user)
         return db.forAccount(user) { ok<RecipeDetails>(catalog.details(user,catalog.current(recipeId,recipeVersion),pro,variantId)) }
     }
+
+    override fun setRecipePreference(recipeId: UUID, idempotencyKey: UUID, recipePreferenceInput: RecipePreferenceInput) =
+        ok<RecipePreferenceState>(commands.preference(account(),recipeId,idempotencyKey,recipePreferenceInput.preference.value).result)
 
     override fun previewRecipe(recipeId: UUID, recipePreviewInput: RecipePreviewInput): ResponseEntity<RecipePreview> {
         val user = account()

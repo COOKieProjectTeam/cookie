@@ -652,6 +652,28 @@ Table recipe_recipe_variant_index {
   available_ingredient_ids jsonb
 }
 
+Table recipe_recipe_account_state {
+  account_id uuid
+  preference_revision bigint
+  history_revision bigint
+}
+
+Table recipe_recipe_preferences {
+  account_id uuid
+  recipe_id uuid
+  preference text
+  updated_at timestamptz
+}
+
+Table recipe_recipe_commands {
+  account_id uuid
+  idempotency_key uuid
+  operation text
+  request_hash text
+  result jsonb
+  created_at timestamptz
+}
+
 //////////////////////////////////////////////////////////////////////////
 // SHOPPING SERVICE
 //////////////////////////////////////////////////////////////////////////

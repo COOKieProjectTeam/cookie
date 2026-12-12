@@ -194,3 +194,22 @@ erDiagram
         jsonb default_ingredient_ids
         jsonb available_ingredient_ids
     }
+    recipe_account_state {
+        uuid account_id
+        bigint preference_revision
+        bigint history_revision
+    }
+    recipe_preferences {
+        uuid account_id
+        uuid recipe_id
+        text preference
+        timestamptz updated_at
+    }
+    recipe_commands {
+        uuid account_id
+        uuid idempotency_key
+        text operation
+        text request_hash
+        jsonb result
+        timestamptz created_at
+    }

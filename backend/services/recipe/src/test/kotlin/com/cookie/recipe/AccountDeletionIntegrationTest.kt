@@ -168,10 +168,22 @@ class AccountDeletionIntegrationTest {
         val first = publisher.getRecipeVersion("published",1).body!!
         check(owner.queryForObject("SELECT count(*) FROM recipe_variant_index",Int::class.java)==1)
         assertThrows<org.springframework.dao.DataAccessException> { editor.jdbc.execute("DELETE FROM recipe_versions") }
+        val commands = com.cookie.recipe.persistence.Commands(db,mapper,catalog)
+        val commandId = UUID.randomUUID()
+        commands.preference(user,recipeId,commandId,"FAVORITE")
+        commands.preference(user,recipeId,UUID.randomUUID(),"DO_NOT_RECOMMEND")
+        check(commands.preference(user,recipeId,commandId,"FAVORITE").replay)
+        check(catalog.preference(user,recipeId)=="DO_NOT_RECOMMEND")
+        check(catalog.preference(UUID.randomUUID(),recipeId)=="NONE")
+        assertThrows<RecipeFailure> { commands.preference(user,recipeId,commandId,"NONE") }
         publisher.archiveRecipe("published",UUID.randomUUID(),"\"6\"")
         publisher.restoreRecipeDraft("published",1,UUID.randomUUID(),"\"7\"")
         val restored = review.reviewRecipeDraft("published",UUID.randomUUID(),"\"8\"").body!!
         publisher.publishRecipeDrafts(UUID.randomUUID(),PublishGroup(listOf(item.copy(editVersion=9,reviewDigest=restored["reviewDigest"] as String))))
+        check(catalog.preference(user,recipeId)=="DO_NOT_RECOMMEND")
+        RecipeDeletion(db,mapper).handle(RecipeDeletion.SUBJECT,event(user))
+        check(catalog.preference(user,recipeId)=="NONE")
+        assertThrows<RecipeFailure> { commands.preference(user,recipeId,commandId,"FAVORITE") }
         check(first == publisher.getRecipeVersion("published",1).body)
     }
 

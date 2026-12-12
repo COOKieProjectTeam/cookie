@@ -16,7 +16,7 @@ import java.util.UUID
 data class Filters(
     val term: String, val ingredients: List<UUID>, val meal: String?, val diets: List<String>,
     val cuisine: String?, val type: String?, val minutes: Int?, val min: BigDecimal?, val max: BigDecimal?,
-    val mealPrep: Boolean?, val sort: String, val limit: Int,
+    val mealPrep: Boolean?, val sort: String, val limit: Int, val favorite: Boolean? = null,
 )
 
 private data class Candidate(
@@ -83,6 +83,9 @@ class Catalog(
         }
     }
 
+    fun preference(user: UUID, id: UUID) = jdbc.queryForList("SELECT preference FROM recipe_preferences WHERE account_id=? AND recipe_id=?",
+        String::class.java,user,id).singleOrNull() ?: "NONE"
+
     private fun summary(user: UUID, candidate: Candidate, pro: Boolean): Document {
         val r = candidate.row
         val version = r.path("version_number").asLong()
@@ -96,7 +99,7 @@ class Catalog(
             "nutritionPerServing" to nutrientNames.zip(fields.map { r.text(it).toBigDecimal().setScale(3).toPlainString() }).toMap(),
             "allergens" to r.path("allergens"),"selection" to Selection(candidate.id,version,candidate.variant),
             "matchedIngredientIds" to candidate.matched,"availableExtraIngredientIds" to candidate.extras,
-            "capabilities" to policy.capabilities(),
+            "capabilities" to policy.capabilities(), "preference" to preference(user,candidate.id),
         )
     }
 
@@ -107,11 +110,14 @@ class Catalog(
         require(f.type==null || f.type in setOf("STANDARD","BUILDER"))
         require((f.minutes ?: 0)>=0 && (f.min ?: BigDecimal.ZERO)>=BigDecimal.ZERO && (f.max==null || f.max>=(f.min ?: BigDecimal.ZERO)))
         val scope = "$user:catalog:"+mapper.digest(f)
-        val revision = db.revision()
+        val revision = db.revision() + if (f.favorite==null) "" else ":" + jdbc.queryForObject(
+            "SELECT coalesce((SELECT preference_revision FROM recipe_account_state WHERE account_id=?),0)",Long::class.java,user)
         val after = cursors.after(cursor,scope,revision)
         val rows = jdbc.queryForList("""SELECT to_jsonb(i)::text FROM recipe_variant_index i JOIN recipes r
             ON i.recipe_id=r.id AND i.version_number=r.current_version
-            WHERE r.status='PUBLISHED' AND i.catalog_visible AND (i.recipe_type='STANDARD' OR i.is_default)""",String::class.java)
+            WHERE r.status='PUBLISHED' AND i.catalog_visible AND (i.recipe_type='STANDARD' OR i.is_default)
+            AND (?::boolean IS NULL OR ?=EXISTS(SELECT FROM recipe_preferences p WHERE p.account_id=?
+                AND p.recipe_id=i.recipe_id AND preference='FAVORITE'))""",String::class.java,f.favorite,f.favorite,user)
         val candidates = rows.mapNotNull { json ->
             val r = mapper.readTree(requireNotNull(json))
             val title = r.text("normalized_title")

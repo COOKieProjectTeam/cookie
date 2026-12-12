@@ -806,75 +806,6 @@ paths:
           $ref: "#/components/responses/NotFound"
 
   # ---------------------------------------------------------------- recipes
-  /recipes/{recipeId}/favorite:
-    parameters:
-      - name: recipeId
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-    put:
-      tags: [recipes]
-      operationId: setRecipeFavorite
-      summary: Добавить/убрать рецепт из избранного
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [favorite]
-              properties:
-                favorite:
-                  type: boolean
-      responses:
-        "200":
-          description: Статус обновлён
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/RecipeUserState"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "404":
-          $ref: "#/components/responses/NotFound"
-
-  /recipes/{recipeId}/feedback:
-    parameters:
-      - name: recipeId
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-    put:
-      tags: [recipes]
-      operationId: setRecipeFeedback
-      summary: Оставить фидбек по рекомендации (не влияет на favorite)
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [feedback]
-              properties:
-                feedback:
-                  type: string
-                  enum: [LIKE, DO_NOT_RECOMMEND, NONE]
-      responses:
-        "200":
-          description: Фидбек сохранён
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/RecipeUserState"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "404":
-          $ref: "#/components/responses/NotFound"
-
   /recipes/{recipeId}/cooking-sessions:
     parameters:
       - name: recipeId
@@ -2437,16 +2368,6 @@ components:
       properties:
         value: {type: number, minimum: 0, exclusiveMinimum: true}
         unit: {type: string, enum: [SERVING, PIECE]}
-
-    RecipeUserState:
-      type: object
-      required: [favorite, feedback]
-      properties:
-        favorite:
-          type: boolean
-        feedback:
-          type: string
-          enum: [LIKE, DO_NOT_RECOMMEND, NONE]
 
     CookingSession:
       type: object

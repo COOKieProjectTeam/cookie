@@ -142,6 +142,11 @@ paths:
         schema:
           type: string
           maxLength: 2048
+      - name: favorite
+        in: query
+        required: false
+        schema:
+          type: boolean
       responses:
         '200':
           description: Successful result
@@ -237,6 +242,53 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/RecipePreview'
+        '400':
+          $ref: '#/components/responses/RecipeFailure'
+        '401':
+          $ref: '#/components/responses/RecipeFailure'
+        '403':
+          $ref: '#/components/responses/RecipeFailure'
+        '404':
+          $ref: '#/components/responses/RecipeFailure'
+        '409':
+          $ref: '#/components/responses/RecipeFailure'
+        '413':
+          $ref: '#/components/responses/RecipeFailure'
+        '503':
+          $ref: '#/components/responses/RecipeFailure'
+  /recipes/{recipeId}/preference:
+    put:
+      operationId: setRecipePreference
+      tags:
+      - recipes
+      security:
+      - accessToken: []
+      parameters:
+      - name: recipeId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecipePreferenceInput'
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecipePreferenceState'
         '400':
           $ref: '#/components/responses/RecipeFailure'
         '401':
@@ -642,6 +694,7 @@ components:
       - matchedIngredientIds
       - availableExtraIngredientIds
       - capabilities
+      - preference
       properties:
         recipeId:
           type: string
@@ -704,6 +757,8 @@ components:
             format: uuid
         capabilities:
           $ref: '#/components/schemas/RecipeCapabilities'
+        preference:
+          $ref: '#/components/schemas/RecipePreference'
     RecipeSummaryPage:
       type: object
       additionalProperties: false
@@ -931,3 +986,29 @@ components:
           maxItems: 100
           items:
             $ref: '#/components/schemas/RecipeStep'
+    RecipePreference:
+      type: string
+      enum:
+      - NONE
+      - FAVORITE
+      - DO_NOT_RECOMMEND
+    RecipePreferenceInput:
+      type: object
+      additionalProperties: false
+      required:
+      - preference
+      properties:
+        preference:
+          $ref: '#/components/schemas/RecipePreference'
+    RecipePreferenceState:
+      type: object
+      additionalProperties: false
+      required:
+      - recipeId
+      - preference
+      properties:
+        recipeId:
+          type: string
+          format: uuid
+        preference:
+          $ref: '#/components/schemas/RecipePreference'

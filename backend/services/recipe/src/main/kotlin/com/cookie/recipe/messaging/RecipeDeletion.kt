@@ -47,6 +47,7 @@ class RecipeDeletion(private val database: RecipeDatabase, private val mapper: O
                 "INSERT INTO account_tombstones(account_id,deletion_request_id,deleted_at) VALUES (?,?,?) ON CONFLICT DO NOTHING",
                 request.account, request.deletion, java.sql.Timestamp.from(request.requestedAt),
             )
+            database.jdbc.update("DELETE FROM recipe_account_state WHERE account_id=?", request.account)
         }
     }
 
