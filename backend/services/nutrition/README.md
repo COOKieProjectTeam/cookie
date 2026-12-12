@@ -162,4 +162,8 @@ the descriptor, including the three Nutrition evidence/replay subjects.
 Keep the slot and database position together in recovery. Creating a slot
 after writes or replacing an invalidated slot cannot prove completeness.
 
-План ADR 0018 предусматривает последний живой снимок каждого продукта и идемпотентную команду добавления одной группы.
+По ADR 0018 недавние возвращают последнюю живую позицию по точному eatenAt,
+при равенстве по mealId, внутри приёма с конца обеих коллекций. OFF объединяется
+по коду независимо от названия. Количество, мера, КБЖУ порции и база берутся
+из дневника. Чтение всех живых документов владельца требует контроля задержки.
+Следующий шаг ADR 0018 — идемпотентное добавление группы.

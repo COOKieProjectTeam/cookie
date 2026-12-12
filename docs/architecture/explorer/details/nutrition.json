@@ -108,7 +108,7 @@
       "description": "Новый meal содержит минимум1 dish; последующее удаление детей может оставить пустой meal. Saved-dish содержит1…100 items.",
       "source": {
         "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-        "line": 167
+        "line": 172
       }
     },
     {
@@ -118,7 +118,7 @@
       "description": "PATCH проверяет version, DELETE — ifMatchVersion. Child edit увеличивает version родительского meal. Stale version и изменённый idempotency payload дают409.",
       "source": {
         "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/Snapshots.kt",
-        "line": 124
+        "line": 139
       }
     },
     {
@@ -128,7 +128,7 @@
       "description": "Первое создание201, exact replay200 с текущей записью. Изменённый body либо удалённый client key →409. Saved-dish CRUD не имеет такой creation idempotency.",
       "source": {
         "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-        "line": 150
+        "line": 155
       }
     },
     {
@@ -148,7 +148,7 @@
       "description": "Replay проверяется до чтения изменяемого шаблона. Изменение/удаление saved-dish не меняет уже записанный meal. CRUD шаблонов не публикует diary events.",
       "source": {
         "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-        "line": 83
+        "line": 88
       }
     },
     {
@@ -158,7 +158,7 @@
       "description": "Превышение daily cap откатывает весь write/outbox. Пустой день публикует totalMl=0 и lastConsumedAt=null; water day version сохраняется.",
       "source": {
         "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-        "line": 236
+        "line": 241
       }
     },
     {
@@ -168,7 +168,7 @@
       "description": "Progress получает число приёмов, признак наличия еды, итоги по нутриентам и зоны приёмов с едой. Notification получает события изменения приёмов и воды.",
       "source": {
         "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-        "line": 236
+        "line": 241
       }
     },
     {
@@ -280,6 +280,16 @@
         "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/RuntimeController.kt",
         "line": 20
       }
+    },
+    {
+      "id": "nutrition-recent",
+      "label": "Недавние",
+      "value": "Последняя живая порция",
+      "description": "Внутри одного приёма порядок обратный. Списки изолированы по владельцу.",
+      "source": {
+        "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
+        "line": 52
+      }
     }
   ],
   "flows": [
@@ -383,7 +393,7 @@
           "detail": "IANA date/time, bounded exact decimals и account-scoped clientGeneratedId/hash. Exact create replay200, первый201; изменённый request или stale version409.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-            "line": 161
+            "line": 166
           }
         },
         {
@@ -392,7 +402,7 @@
           "detail": "Mutation публикует meal event и day snapshot, при переносе — оба дня. Delete хранит key/hash/version tombstone и публикует более новую meal.deleted version.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-            "line": 212
+            "line": 217
           }
         },
         {
@@ -455,7 +465,7 @@
           "detail": "Поиск childId выполняется с user_id. Меняются собственный snapshot, child/parent versions и meal totals; immutable source остаётся provenance.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-            "line": 177
+            "line": 182
           }
         },
         {
@@ -464,7 +474,7 @@
           "detail": "Приём и снимок дня записываются вместе. Удаление последней строки еды сохраняет приём и сбрасывает hasFoodEntries.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-            "line": 236
+            "line": 241
           }
         },
         {
@@ -526,7 +536,7 @@
           "detail": "Список: UUID cursor, limit1…100. PATCH/DELETE проверяют version. Удаление физическое; ранее consumed meals не меняются.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-            "line": 64
+            "line": 69
           }
         },
         {
@@ -581,7 +591,7 @@
           "detail": "Hash включает savedDishId и input. Existing exact retry200; иначе клонируются snapshots с новыми child IDs.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-            "line": 83
+            "line": 88
           }
         },
         {
@@ -590,7 +600,7 @@
           "detail": "Первый consumption201. Meal/day outbox записываются атомарно с meal.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-            "line": 161
+            "line": 166
           }
         },
         {
@@ -650,7 +660,7 @@
           "detail": "Версии и idempotency account-scoped. В каждой затронутой дате totalMl≤Int.MAX_VALUE; overflow откатывает всю mutation. Empty day сохраняет version и публикует0/null.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-            "line": 236
+            "line": 241
           }
         },
         {
@@ -862,7 +872,7 @@
     "getRecentFoods": {
       "flowId": "nutrition-read",
       "notes": [
-        "Nutrition реализован автономно; локальный PORT=8083, production ingress/Compose пока не подключены."
+        "Последняя живая порция с КБЖУ. Порядок по eatenAt и mealId. OFF объединяется по коду без обращения к поставщику."
       ]
     },
     "listWaterEntries": {

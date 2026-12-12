@@ -1384,6 +1384,7 @@ components:
           maximum: 1000000
           multipleOf: 0.000001
     RecentFoodsResponse:
+      description: Latest live portion per product. OFF identity uses its barcode regardless of the edited name.
       type: object
       required:
       - items
@@ -1397,6 +1398,9 @@ components:
             - lastUsedAt
             - previousAmount
             - source
+            - baseUnit
+            - nutritionPer100
+            - nutrition
             properties:
               name:
                 type: string
@@ -1407,6 +1411,19 @@ components:
                 $ref: '#/components/schemas/Amount'
               source:
                 $ref: '#/components/schemas/FoodRef'
+              brand:
+                type: string
+                nullable: true
+                maxLength: 200
+              baseUnit:
+                type: string
+                enum: [G, ML]
+              serving:
+                $ref: '#/components/schemas/Serving'
+              nutritionPer100:
+                $ref: '#/components/schemas/Nutrition'
+              nutrition:
+                $ref: '#/components/schemas/Nutrition'
     SavedDish:
       type: object
       required:

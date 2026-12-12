@@ -101,7 +101,8 @@ class Repository:
         name = self.relative(path)
         local_gateways = {"deploy/docker/health.Caddyfile", "deploy/docker/progress.Caddyfile"}
         supported_type = path.suffix in SOURCE_SUFFIXES or name in local_gateways
-        if not name.startswith(SOURCE_ROOTS) or not supported_type:
+        client_food = name.startswith("apps/mobile/shared/src/commonMain/kotlin/com/cookie/mobile/food/") and path.suffix == ".kt"
+        if not (name.startswith(SOURCE_ROOTS) or client_food) or not supported_type:
             raise BuildError(f"Unsupported source file: {name}")
         if any(part.startswith(".") or part in {"build", "secrets", "node_modules", "__pycache__"} for part in Path(name).parts):
             raise BuildError(f"Private/generated source cannot be embedded: {name}")

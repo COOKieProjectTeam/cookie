@@ -49,11 +49,16 @@ class NutritionService(val jdbc: JdbcTemplate, val tx: TransactionTemplate, val 
                     mutateChild(user,operation,args,p,correlationId)
                 "getRecentFoods" -> {
                     val limit=limit(args)
-                    val docs=documents("meals",user)
-                    val entries=docs.sortedByDescending { snapshots.timestamp(it,"eatenAt").toInstant() }
-                        .flatMap { meal -> meal.path("dishes").flatMap { dish -> dish.path("items").toList().map { item ->
-                            snapshots.obj("name" to item.path("name"),"lastUsedAt" to meal.path("eatenAt"),"previousAmount" to item.path("amount"),"source" to item.path("source"))
-                        } } }.distinctBy { it.path("source").toString()+it.path("name").toString() }.take(limit)
+                    val docs = documents("meals", user).sortedWith(
+                        compareByDescending<JsonNode> { snapshots.timestamp(it,"eatenAt").toInstant() }
+                            .thenBy { it.path("id").asString() })
+                    val entries = docs.asSequence().flatMap { meal ->
+                        meal.path("dishes").toList().asReversed().asSequence().flatMap { dish ->
+                            dish.path("items").toList().asReversed().asSequence().map { item ->
+                                snapshots.recent(item, meal.path("eatenAt"))
+                            }
+                        }
+                    }.distinctBy(snapshots::recentKey).take(limit).toList()
                     Result(200,snapshots.obj("items" to entries))
                 }
                 "createSavedDish" -> {

@@ -60,6 +60,31 @@ class NutritionIntegrationTest {
     @Autowired lateinit var consumer: DeletionConsumer
     @LocalServerPort var port: Int=0
     @org.junit.jupiter.api.BeforeEach fun isolateOutbox() { service.jdbc.update("DELETE FROM outbox_events") }
+    @Test fun lastOffPortion() {
+        val u = user()
+        val food = meal().path("dishes")[0].path("items")[0].toString()
+            .replace("\"MANUAL\"", "\"OPEN_FOOD_FACTS\",\"barcode\":\"0000000000001\"")
+        val original = meal()
+        val input = json(original.toString().replace(original.path("dishes")[0].path("items")[0].toString(),
+            food + "," + food.replace("150", "100")))
+        assertThat(http(u, "POST", "/v1/diary/meals", input).statusCode()).isEqualTo(201)
+        val items = json(http(u, "GET", "/v1/diary/recent-foods").body()).path("items")
+        assertThat(items[0].path("previousAmount").path("value").asInt()).isEqualTo(100)
+        assertThat(items.size()).isOne()
+        assertThat(items[0].path("nutrition").path("calories").asString().toBigDecimal()).isEqualByComparingTo("100")
+        assertThat(items[0].path("nutritionPer100").path("fiberG").isNull).isTrue()
+        val second = meal()
+        val renamed = json(second.toString().replace("12:00:00Z", "12:00:00.001Z")
+            .replace(second.path("dishes")[0].path("items")[0].toString(),
+                food.replace("Food","Edited") + "," + food.replace("0000000000001","0000000000002")))
+        val added = json(http(u,"POST","/v1/diary/meals",renamed).body()).path("meal")
+        fun recentFoods() = json(http(u,"GET","/v1/diary/recent-foods").body()).path("items")
+        assertThat(recentFoods().size()).isEqualTo(2)
+        assertThat(recentFoods()[1].path("name").asString()).isEqualTo("Edited")
+        assertThat(http(u,"DELETE","/v1/diary/meals/" + added.path("id").asString(),version=1).statusCode()).isEqualTo(204)
+        assertThat(recentFoods()).isEqualTo(items)
+        assertThat(json(http(user(), "GET", "/v1/diary/recent-foods").body()).path("items").size()).isZero()
+    }
     private fun user()=UUID.fromString("01900000-0000-7000-8000-${UUID.randomUUID().toString().takeLast(12)}")
     private fun json(s: String)=mapper.readTree(s)
     private fun meal(client: UUID=UUID.randomUUID())=json("""{"clientGeneratedId":"$client","localDate":"2026-10-21","eatenAt":"2026-10-21T12:00:00Z","timezone":"Europe/Moscow","dishes":[{"name":"Lunch","items":[{"source":{"type":"MANUAL"},"name":"Food","baseUnit":"G","amount":{"value":150,"unit":"G"},"nutritionPer100":{"calories":100,"proteinG":10}}]}]}""")
