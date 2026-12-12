@@ -60,3 +60,5 @@ accepted until a separate ADR chooses them.
 как минимум внешняя проверка HTTPS endpoint, alerts по VM/disk, регулярные
 snapshots data disk и проверенный restore. Локальный container healthcheck не
 заменяет внешний мониторинг отказа VM или зоны.
+
+Для Food Catalog допустимы только шаблоны маршрутов, классы ошибок, счётчики бюджета, кэша, отсева, lag и задержки. Исключить query, коды продуктов, JWT, тела, данные дневника и идентификаторы пользователей из телеметрии.
