@@ -125,7 +125,7 @@ class OutboxPublisher(
             record.eventId,
             record.claimId,
             outboxRetryBackoff(record.attemptCount) { bound -> random.nextLong(bound) },
-            exception.message ?: exception.javaClass.simpleName,
+            exception.javaClass.simpleName.ifEmpty { "Exception" },
         )
         if (retryAt == null) {
             logger.info("Ignored stale outbox release eventId={}", record.eventId)

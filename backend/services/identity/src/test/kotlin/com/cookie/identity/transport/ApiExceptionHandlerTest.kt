@@ -1,5 +1,6 @@
 package com.cookie.identity.transport
 
+import com.cookie.identity.application.IdentityUnavailableException
 import com.cookie.identity.application.InvalidCredentialsException
 import com.cookie.identity.application.InvalidTokenException
 import com.cookie.identity.application.RegistrationAttemptConflictException
@@ -13,6 +14,9 @@ import com.cookie.identity.domain.InvalidPasswordException
 import com.cookie.identity.domain.InvalidPasswordReason
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
 import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.dao.TransientDataAccessResourceException
 import org.springframework.http.HttpHeaders
@@ -128,5 +132,18 @@ class ApiExceptionHandlerTest {
         assertThat(resolver.resolveMethod(retryableFailure)?.name).isEqualTo("databaseUnavailable")
         assertThat(resolver.resolveMethod(lockTimeout)?.name).isEqualTo("uncategorizedDatabaseFailure")
         assertThat(resolver.resolveMethod(permanentFailure)?.name).isEqualTo("unexpected")
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension::class)
+    fun `request diagnostics keep failure types without messages or nested database details`(output: CapturedOutput) {
+        val cause = SQLException("synthetic-row-detail", "55P03")
+        handler.unavailable(IdentityUnavailableException("synthetic-dependency-detail"), request)
+        handler.databaseUnavailable(TransientDataAccessResourceException("synthetic-db-detail", cause), request)
+        handler.unexpected(DataIntegrityViolationException("synthetic-constraint-detail", cause), request)
+
+        assertThat(output.all)
+            .doesNotContain("synthetic-")
+            .contains("IdentityUnavailableException", "TransientDataAccessResourceException", "DataIntegrityViolationException")
     }
 }

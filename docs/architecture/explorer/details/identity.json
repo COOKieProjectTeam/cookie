@@ -145,7 +145,7 @@
       "id": "identity-session-limits",
       "label": "Refresh / logout limits",
       "value": "IP 120/мин · family 30/мин для каждой операции",
-      "description": "Refresh family bucket расходуется только новой rotation; обнаруженный reuse отзывает family даже без прохождения business bucket.",
+      "description": "Лимит ротаций расходуется только при выдаче нового refresh-токена. При выходе списание лимита семейства откатывается вместе с отзывом. Лимит IP действует отдельно.",
       "source": {
         "path": "backend/services/identity/application/src/main/kotlin/com/cookie/identity/application/IdentityRateLimiter.kt",
         "line": 40
@@ -310,6 +310,36 @@
         "path": "backend/platform/starter-web/src/main/kotlin/com/cookie/platform/web/IdentityAccessKeyPolicy.kt",
         "line": 5
       }
+    },
+    {
+      "id": "identity-jwe-key-bound",
+      "label": "Ключ шифрования письма",
+      "value": "RSA ≥ 2048 бит · kid до 128 символов",
+      "description": "При запуске Identity проверяет публичный ключ Notification. Слишком длинный идентификатор не позволит получателю расшифровать письмо.",
+      "source": {
+        "path": "backend/services/identity/src/main/kotlin/com/cookie/identity/security/KeyMaterial.kt",
+        "line": 63
+      }
+    },
+    {
+      "id": "identity-cleaner-progress",
+      "label": "Очередность очистки",
+      "value": "Продолжение со следующей таблицы",
+      "description": "Если на обработку таблицы не хватило времени, следующий запуск на том же экземпляре начинает со следующей таблицы. После ошибки БД повтор для этой таблицы переносится на следующий запуск.",
+      "source": {
+        "path": "backend/services/identity/src/main/kotlin/com/cookie/identity/persistence/IdentityDataRetentionJob.kt",
+        "line": 98
+      }
+    },
+    {
+      "id": "identity-runtime-grants",
+      "label": "Права роли приложения",
+      "value": "V008 · identity_app",
+      "description": "Приложение может обновить время сверки и идентификатор события, но не может удалить заявку или изменить исходную квитанцию. Мигратор использует отдельную роль.",
+      "source": {
+        "path": "backend/services/identity/src/main/resources/db/migration/V008__identity_runtime_privileges.sql",
+        "line": 41
+      }
     }
   ],
   "flows": [
@@ -342,7 +372,7 @@
         {
           "node": "identity",
           "label": "IP limit → validation → exact retry",
-          "detail": "Проверяются locale, canonical email, admission policy, password и proof. Exact fingerprint совпадает — no-op; иначе email limiter и Argon2 до транзакции.",
+          "detail": "Сервис проверяет лимит IP, локаль до и после нормализации, канонический email, пароль и proof. Точный повтор не расходует лимит email и не запускает Argon2.",
           "source": {
             "path": "backend/services/identity/application/src/main/kotlin/com/cookie/identity/application/RegistrationUseCases.kt",
             "line": 43
@@ -606,8 +636,17 @@
         },
         {
           "node": "identity",
-          "label": "IP limit, UUIDv4, verifier lookup",
-          "detail": "Неправильный Idempotency-Key —400; неизвестный или неподтверждённый refresh —401. Account определяется lookup по проверенному refresh credential, не из запроса пользователя.",
+          "label": "Проверить заголовок и длину токена",
+          "detail": "Нужен один заголовок Idempotency-Key с полным UUIDv4. Операция принимает строку refreshToken длиной 32–512 символов. При нарушении формата сервис возвращает 400.",
+          "source": {
+            "path": "backend/services/identity/src/main/kotlin/com/cookie/identity/transport/AuthController.kt",
+            "line": 98
+          }
+        },
+        {
+          "node": "identity",
+          "label": "Проверить лимит IP и токен",
+          "detail": "Сервис определяет аккаунт по подтверждённому refresh-токену. Неверный токен даёт 401.",
           "source": {
             "path": "backend/services/identity/application/src/main/kotlin/com/cookie/identity/application/AuthenticationUseCases.kt",
             "line": 184
@@ -616,7 +655,7 @@
         {
           "node": "identity_db",
           "label": "Account + family FOR UPDATE",
-          "detail": "Неактивный account/истёкшая или revoked family —401. Другой ключ для уже использованного credential — reuse: family revoke фиксируется до401.",
+          "detail": "Сначала блокируется аккаунт, затем семейство. Повтор погашенного токена с другим ключом отзывает семейство даже при исчерпанном лимите ротаций или переводе часов назад.",
           "source": {
             "path": "backend/services/identity/application/src/main/kotlin/com/cookie/identity/application/AuthenticationUseCases.kt",
             "line": 199
@@ -670,17 +709,26 @@
         },
         {
           "node": "identity",
-          "label": "IP limit и parsing",
-          "detail": "Malformed/unknown token либо несовпадающий verifier завершаются no-op. Это не401; transport validation тела всё ещё может дать400.",
+          "label": "Проверить длину токена",
+          "detail": "Операция принимает строку refreshToken длиной 32–512 символов. При нарушении формата сервис возвращает 400.",
+          "source": {
+            "path": "backend/services/identity/src/main/kotlin/com/cookie/identity/transport/AuthController.kt",
+            "line": 106
+          }
+        },
+        {
+          "node": "identity",
+          "label": "Проверить лимит IP и токен",
+          "detail": "Если токен неизвестен или не подтверждён, выход завершается с кодом 204 без изменения сессии.",
           "source": {
             "path": "backend/services/identity/application/src/main/kotlin/com/cookie/identity/application/AuthenticationUseCases.kt",
-            "line": 245
+            "line": 253
           }
         },
         {
           "node": "identity_db",
           "label": "Проверенная family → revoke",
-          "detail": "Для известного verifier расходуется family bucket, затем family блокируется, verifier перепроверяется и фиксируется revoke(LOGOUT).",
+          "detail": "Identity блокирует семейство и заново проверяет токен. Списание лимита семейства и отзыв фиксируются в одной транзакции. При откате лимит IP остаётся списанным.",
           "source": {
             "path": "backend/services/identity/application/src/main/kotlin/com/cookie/identity/application/AuthenticationUseCases.kt",
             "line": 261
@@ -692,7 +740,7 @@
           "detail": "Access JWT уже выпущены и не удаляются этой операцией; offline JWT consumers могут принимать их до exp. Другие refresh families не отзываются.",
           "source": {
             "path": "backend/services/identity/src/main/kotlin/com/cookie/identity/transport/AuthController.kt",
-            "line": 101
+            "line": 107
           }
         }
       ]
@@ -729,7 +777,7 @@
           "detail": "Один Authorization:Bearer и canonical UUIDv4 Idempotency-Key. Затем IP limit, JWT signature/iss/aud/expiry/sub/sid/jti, account limiter. Ошибка access JWT —401; accountId берётся только из sub.",
           "source": {
             "path": "backend/services/identity/src/main/kotlin/com/cookie/identity/transport/AuthController.kt",
-            "line": 136
+            "line": 140
           }
         },
         {
@@ -756,7 +804,7 @@
           "detail": "deletionRequestId/status/requestedAt; no-store/no-cache. Событие дойдёт до Notification асинхронно; до его ingestion удаление там ещё не применено.",
           "source": {
             "path": "backend/services/identity/src/main/kotlin/com/cookie/identity/transport/AuthController.kt",
-            "line": 123
+            "line": 126
           }
         }
       ],
@@ -896,7 +944,7 @@
           "detail": "Контроллер устанавливает public cache5 минут. HTTP handler не обращается к PostgreSQL или NATS.",
           "source": {
             "path": "backend/services/identity/src/main/kotlin/com/cookie/identity/transport/AuthController.kt",
-            "line": 130
+            "line": 134
           }
         },
         {
@@ -978,7 +1026,8 @@
         "202 одинаков для новой попытки, existing email и допустимого exact retry; email может не быть отправлен.",
         "Для existing account сохраняется abandoned attempt с id/proof/fingerprint и неотправленным token verifier, без password hash/locale и email event. Exact retry расходует только IP bucket; изменённый payload конфликтует так же, как для pending.",
         "Конфликт повторного attemptId/proof с другими данными:409. Validation:400; body>16KiB:413; applicable bucket:429+Retry-After; временная БД/hash capacity:503.",
-        "Независимый256-битный proof хранится клиентом до отправки; он не включается в JWE/email/link. Новое письмо после expiry требует нового attemptId+proof."
+        "Независимый256-битный proof хранится клиентом до отправки; он не включается в JWE/email/link. Новое письмо после expiry требует нового attemptId+proof.",
+        "Попытка задаётся UUID в строковом формате с дефисами. Числа и логические значения не преобразуются в строки."
       ]
     },
     "resendEmailVerification": {
@@ -1017,7 +1066,7 @@
     "logout": {
       "flowId": "identity-logout",
       "notes": [
-        "204 для валидного logout и malformed/unknown/уже отозванного refresh; access JWT не требуется.",
+        "Ответ 204 возвращается и для неизвестного токена в допустимых границах длины. Для выхода не нужен access JWT.",
         "Отзывается только предъявленная family. Уже выданные access JWT сохраняют криптографическую валидность до exp, если consumer не применил отдельный lifecycle gate.",
         "400 transport validation,413 body,429 IP/family,503 зависимость. Событие logout отсутствует."
       ]

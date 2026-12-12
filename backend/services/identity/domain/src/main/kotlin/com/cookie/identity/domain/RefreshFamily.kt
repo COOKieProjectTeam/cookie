@@ -94,12 +94,13 @@ class RefreshFamily private constructor(
         now: Instant,
     ): RefreshDecision {
         val presented = loadedCredentials[credentialId] ?: return RefreshDecision.INVALID
-        if (!verifierMatches || now.isBefore(presented.createdAt) || now.isBefore(lastActivityAt)) {
+        if (!verifierMatches || status != RefreshFamilyStatus.ACTIVE || !expiresAt.isAfter(now)) {
             return RefreshDecision.INVALID
         }
-        if (status != RefreshFamilyStatus.ACTIVE || !expiresAt.isAfter(now)) return RefreshDecision.INVALID
-        if (credentialId == currentCredentialId) return RefreshDecision.ROTATE
-        if (!presented.wasRedeemedWith(idempotencyKey)) return RefreshDecision.TOKEN_REUSE
+        // Clock rollback must prevent issuance, but cannot undo evidence of a completed rotation.
+        if (presented.isRedeemed && !presented.wasRedeemedWith(idempotencyKey)) return RefreshDecision.TOKEN_REUSE
+        if (now.isBefore(presented.createdAt) || now.isBefore(lastActivityAt)) return RefreshDecision.INVALID
+        if (!presented.isRedeemed) return RefreshDecision.ROTATE
         return if (presented.canRetryWith(currentCredentialId, now)) RefreshDecision.RETRY else RefreshDecision.STALE_RETRY
     }
 
@@ -129,11 +130,10 @@ class RefreshFamily private constructor(
 
     fun revoke(reason: RefreshFamilyRevokeReason, now: Instant) {
         if (status == RefreshFamilyStatus.REVOKED) return
-        check(!now.isBefore(lastActivityAt)) { "Refresh family revocation cannot precede its last activity" }
         status = RefreshFamilyStatus.REVOKED
-        revokedAt = now
+        revokedAt = maxOf(now, lastActivityAt)
         revokeReason = reason
-        if (reason == RefreshFamilyRevokeReason.TOKEN_REUSE_DETECTED) reuseDetectedAt = now
+        if (reason == RefreshFamilyRevokeReason.TOKEN_REUSE_DETECTED) reuseDetectedAt = revokedAt
     }
 
     fun credentialSnapshots(): List<RefreshCredential> = loadedCredentials.values.toList()
