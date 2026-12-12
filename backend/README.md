@@ -16,5 +16,8 @@
 [Autonomous Nutrition](services/nutrition/README.md) owns diary snapshots, saved
 meals and water on main's Identity/platform foundation. Its real producer tests
 require PostgreSQL and JetStream. Run `:backend:services:nutrition:check` and
-`:backend:services:nutrition:integrationTest`. Recipe/Media, the Notification
-end-to-end check, and HTML atlas addition are explicit follow-ups in ADR 0014.
+`:backend:services:nutrition:integrationTest`. Recipe import remains planned. Media attachments are optional.
+
+## Media
+
+[Media Service](services/media/README.md) provides private diary photos via signed S3 transfers, PostgreSQL and JetStream.

@@ -8,6 +8,8 @@ public_openapi:
 runtime_openapi: contracts/openapi/runtime.yaml
 messaging:
   publishes:
+    - type: nutrition.media.attached
+      version: 1
     - type: nutrition.meal.created
       version: 1
     - type: nutrition.meal.updated
@@ -31,7 +33,7 @@ messaging:
       version: 1
     - type: progress.nutrition_replay.requested
       version: 1
-synchronous_dependencies: []
+synchronous_dependencies: [media]
 infrastructure_dependencies: [postgresql, nats_jetstream, identity_public_jwks]
 probes:
   liveness: /healthz
@@ -43,6 +45,8 @@ ci: {
     "backend/platform/starter-web/**",
     "backend/platform/starter-postgres/**",
     "backend/platform/starter-messaging/**",
+    "backend/clients/media/**",
+    "contracts/openapi/internal/media.yaml",
     "contracts/openapi/public/nutrition.yaml",
     "contracts/openapi/runtime.yaml",
     "contracts/openapi/generation.yaml"

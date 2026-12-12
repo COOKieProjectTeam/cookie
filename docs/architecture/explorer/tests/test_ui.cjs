@@ -289,7 +289,7 @@ test("visible service filters select, survive reload and reset each catalog", ()
 test("event filters distinguish publishing and consuming, including empty results", () => {
   const ui = harness();
   ui.navigate("#events?plan=1");
-  for (const service of ["identity", "notification", "progress"]) {
+  for (const service of ["identity", "notification", "progress", "media"]) {
     ui.click(`[data-action="catalog-filter"][data-service="${service}"]`);
     for (const direction of ["published", "consumed", "all"]) {
       ui.click(`[data-action="event-direction"][data-direction="${direction}"]`);
@@ -619,5 +619,71 @@ test("Health preview and account-scoped import link to owned flows", () => {
     assert.ok(flow.operationIds.includes(id));
     ui.navigate(`#map?flow=${flow.id}`);
     assert.match(ui.markup(), /data-node="health"/);
+  }
+});
+
+
+test("Media exposes a direct S3 path and a private Nutrition attachment call", () => {
+  const ui = harness(undefined, "#map?item=media");
+  for (const id of ["media_client", "media", "media_db", "media_jwks", "object_storage"])
+    assert.match(ui.markup(), new RegExp(`data-node="${id}"`));
+  for (const id of ["local-media", "client-s3", "media-s3", "media-db", "nutrition-media", "media-jwks", "nats-media"])
+    assert.match(ui.markup(), new RegExp(`data-edge="${id}"`));
+  assert.doesNotMatch(ui.markup(), /data-edge="gateway-media"/);
+  ui.click('[data-edge="nutrition-media"]');
+  ui.click('a[href^="#api?item=media%3AresolveMedia"]');
+  const strip = ui.markup().match(/<div class="flow-strip">([\s\S]*?)<\/div>/)[1];
+  assert.match(visibleText(strip), /Nutrition.*Media/);
+  assert.doesNotMatch(visibleText(strip), /Mobile BFF/);
+  assert.match(visibleText(detailMarkup(ui)), /Bearer <workload JWT>/);
+  assert.equal(ui.data.calls.find(c => c.caller === "nutrition" && c.callee === "media").status, "implemented");
+  assert.equal(ui.data.calls.find(c => c.caller === "media" && c.callee === "object_storage").status, "implemented");
+  const direct = ui.data.calls.find(c => c.caller === "mobile_client" && c.callee === "object_storage");
+  assert.equal(direct.status, "implemented");
+  assert.match(ui.data.sources[direct.implementation_source], /class PhotoTransfers/);
+  assert.equal(ui.data.calls.find(c => c.caller === "recipe" && c.callee === "media").status, "planned");
+  ui.navigate("#events?service=media&direction=consumed");
+  assert.deepEqual(catalogIds(ui).sort(), ["account.deletion.requested", "nutrition.media.attached"]);
+  const attachment = ui.data.events.find(e => e.type === "nutrition.media.attached");
+  assert.equal(attachment.subject, "cookie.events.nutrition.media.attached.v1");
+  assert.equal(attachment.aggregate_type, "media_attachment");
+  assert.deepEqual(attachment.payload, ["userId", "purpose", "mediaIds"]);
+  assert.ok(attachment.implementedConsumers.includes("media"));
+  assert.ok(ui.data.events.find(e => e.type === "account.deletion.requested").implementedConsumers.includes("media"));
+});
+
+test("Media paths connect upload, processing, retrieval and deletion to the implemented operations", () => {
+  const ui = harness();
+  const details = ui.data.details.find(d => d.serviceId === "media");
+  const flows = ui.data.details.flatMap(d => d.flows);
+  const flow = id => flows.find(f => f.id === id);
+  for (const op of ui.data.operations.filter(o => o.service === "media")) {
+    const note = details.operationNotes[op.id];
+    assert.ok(note, op.id);
+    assert.ok(flow(note.flowId).operationIds.includes(op.id));
+    assert.ok(note.factIds.length && note.factIds.every(id => details.facts.some(f => f.id === id)));
+    ui.navigate("#api?item=" + encodeURIComponent(op.id));
+    if (op.visibility === "public") {
+      const strip = ui.markup().match(/<div class="flow-strip">([\s\S]*?)<\/div>/)[1];
+      assert.match(visibleText(strip), /Локальный HTTP :8087/);
+      assert.doesNotMatch(visibleText(strip), /API Gateway/);
+    }
+    ui.navigate("#map?flow=" + note.flowId);
+    for (const step of flow(note.flowId).steps) assert.match(ui.markup(), new RegExp('data-node="' + step.node + '"'));
+  }
+  for (const id of ["media-upload", "media-download"]) {
+    assert.equal(flow(id).steps.at(-1).node, "object_storage");
+  }
+  assert.ok(flow("media-confirm").nextFlows.includes("media-process"));
+  assert.ok(flow("nutrition-outbox").nextFlows.includes("media-attachment"));
+  assert.ok(flow("nutrition-saved").nextFlows.includes("nutrition-outbox"));
+  assert.ok(flows.some(f => f.id.startsWith("identity-") && f.nextFlows?.includes("media-deletion")));
+  for (const id of ["media-process", "media-deletion", "media-remove"])
+    assert.ok(flow(id).nextFlows.includes("media-cleanup"));
+  for (const id of ["nutrition-read", "nutrition-meal", "nutrition-children", "nutrition-saved"])
+    assert.ok(flow(id).steps.some(step => step.node === "media"));
+  for (const node of ["media_db", "media_jwks", "nats"]) {
+    assert.ok(flow("media-ready").steps.some(step => step.node === node));
+    assert.ok(!flow("media-live").steps.some(step => step.node === node));
   }
 });

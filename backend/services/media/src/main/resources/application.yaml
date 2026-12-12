@@ -1,0 +1,52 @@
+spring:
+  application:
+    name: media
+  datasource:
+    url: ${COOKIE_MEDIA_DATABASE_URL}
+    username: ${COOKIE_MEDIA_DATABASE_USER}
+    password: ${COOKIE_MEDIA_DATABASE_PASSWORD:}
+    hikari:
+      maximum-pool-size: 12
+      connection-timeout: 2000
+      validation-timeout: 1000
+      data-source-properties:
+        options: '-c statement_timeout=5000 -c lock_timeout=2000'
+        socketTimeout: 10
+  flyway:
+    enabled: false
+  jackson:
+    deserialization:
+      accept-float-as-int: false
+      fail-on-unknown-properties: true
+      fail-on-trailing-tokens: true
+      fail-on-null-for-primitives: true
+    mapper:
+      allow-coercion-of-scalars: false
+  servlet:
+    multipart:
+      enabled: false
+  task:
+    scheduling:
+      pool:
+        size: 4
+server:
+  port: ${PORT:8087}
+  forward-headers-strategy: none
+  max-http-request-header-size: 20KB
+management:
+  endpoints:
+    web:
+      exposure:
+        exclude: '*'
+cookie:
+  media:
+    issuer: ${COOKIE_IDENTITY_ISSUER:https://api.cookie.app}
+    audience: ${COOKIE_IDENTITY_AUDIENCE:cookie-api}
+    jwks-path: ${COOKIE_IDENTITY_JWKS_PATH}
+    workload-issuer: ${COOKIE_MEDIA_WORKLOAD_ISSUER:}
+    workload-jwks-path: ${COOKIE_MEDIA_WORKLOAD_JWKS_PATH:}
+    nats-url: ${COOKIE_NATS_URL:nats://localhost:4222}
+    nats-credentials-path: ${COOKIE_NATS_CREDENTIALS_PATH:}
+    nats-truststore-path: ${COOKIE_NATS_TRUSTSTORE_PATH:}
+    nats-truststore-password: ${COOKIE_NATS_TRUSTSTORE_PASSWORD:}
+    provision-local-broker: ${COOKIE_NATS_PROVISION_LOCAL:true}

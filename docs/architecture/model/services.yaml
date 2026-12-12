@@ -1,6 +1,6 @@
 schema_version: 1
 model_status: target
-updated_at: 2026-11-24
+updated_at: 2026-12-12
 source:
   miro_board: https://miro.com/app/board/uXjVGuhJKXc=/
   authority: docs/architecture/README.md
@@ -43,6 +43,7 @@ infrastructure:
   object_storage:
     protocol: s3_compatible
     product: TBD
+    implementation_note: Media defaults to storage.yandexcloud.net in ru-central1. Endpoint and region are configurable.
 
 deployment:
   active_environments: [local_dev, production]
@@ -145,6 +146,7 @@ services:
     openapi_tags: [diary]
     dbml: contracts/dbml/nutrition.dbml
     publishes:
+      - nutrition.media.attached
       - nutrition.meal.created
       - nutrition.meal.updated
       - nutrition.meal.deleted
@@ -154,9 +156,9 @@ services:
       - nutrition.progress_cut.confirmed
       - nutrition.progress_fact.replayed
     consumes: [account.deletion.requested, progress.nutrition_cut.requested, progress.nutrition_replay.requested]
-    synchronous_dependencies: []
-    planned_synchronous_dependencies: [recipe, media, meal_planner]
-    implementation_note: Autonomous diary; Recipe import and Media attachments await real callees.
+    synchronous_dependencies: [media]
+    planned_synchronous_dependencies: [recipe, meal_planner]
+    implementation_note: Optional Media client for attachments. Diary reads tolerate unavailable URLs.
 
   - id: recipe
     name: Recipe Service
@@ -255,11 +257,12 @@ services:
     name: Media Service
     kind: domain_service
     stateful: true
-    purpose: media metadata, ownership, lifecycle and pre-signed object access
+    purpose: private dish photos, upload quotas, processing, deletion and pre-signed S3 access
     openapi_tags: [media]
     dbml: contracts/dbml/media.dbml
-    consumes: [account.deletion.requested]
+    consumes: [account.deletion.requested, nutrition.media.attached]
     synchronous_dependencies: [object_storage]
+    implementation_note: Media verifies user and workload JWTs locally with separate public JWKS files.
 
   - id: meal_planner
     name: Meal Planner Service

@@ -107,6 +107,8 @@ outbox/inbox and generated public client operations. It is not deployed by the
 current production topology. Automatic onboarding depends on the planned
 Health-owned nutrition assessment and idempotent initial weight API (ADR 0015).
 
+[Media Service](backend/services/media/README.md) supports direct S3 transfers, photo processing and private diary attachments. See [ADR 0018](docs/adr/0018-media-service.md) for access, quotas and deletion.
+
 Nutrition now implements autonomous diary, saved-dish and hydration APIs with
 transactional events. See [service instructions](backend/services/nutrition/README.md)
 and [ADR 0014](docs/adr/0014-autonomous-nutrition-service.md). Notification PR #20

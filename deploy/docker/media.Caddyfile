@@ -1,0 +1,12 @@
+:8088 {
+    @media path /v1/media/uploads /v1/media/*/complete /v1/media/*
+    handle @media {
+        request_body {
+            max_size 16384
+        }
+        reverse_proxy media:8087
+    }
+    handle {
+        respond 404
+    }
+}

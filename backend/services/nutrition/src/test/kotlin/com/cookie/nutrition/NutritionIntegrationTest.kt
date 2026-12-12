@@ -1,5 +1,7 @@
 package com.cookie.nutrition
 
+import com.cookie.media.client.generated.model.ResolveMediaRequest.Purpose
+import com.cookie.media.client.generated.model.ResolvedMedia
 import com.cookie.platform.postgres.CommitMarkerReader
 import com.nimbusds.jose.JOSEObjectType
 import com.nimbusds.jose.JWSAlgorithm
@@ -68,6 +70,114 @@ class NutritionIntegrationTest {
     private fun count(u: UUID,table: String)=service.jdbc.queryForObject("SELECT count(*) FROM $table WHERE user_id=?",Long::class.java,u)!!
     private fun events(u: UUID): List<JsonNode> = service.jdbc.query("SELECT envelope::text FROM outbox_events WHERE user_id=?",{rs,_ -> mapper.readTree(rs.getString(1))},u)
     private fun failure(status: Int,body: ()->Unit) { assertThatThrownBy(body).isInstanceOfSatisfying(NutritionFailure::class.java) { assertThat(it.status).isEqualTo(status) } }
+
+    @Test fun `media checks are outside transaction and only a committed attachment confirms retention`() {
+        val u = user()
+        val id = UUID.randomUUID()
+        val input = meal()
+        (input.path("dishes")[0] as ObjectNode).putArray("mediaIds").add(id.toString())
+        val resolver = MediaResolver { batch ->
+            assertThat(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()).isFalse()
+            assertThat(batch.mediaIds).containsExactly(id)
+            batch.mediaIds.map { ResolvedMedia(it, "https://photo.test/full", "https://photo.test/thumb") }
+        }
+        assertThat(http(u, "POST", "/v1/diary/meals", input).statusCode()).isEqualTo(503)
+        failure(400) { service.execute(u, "createMeal", emptyMap(), input, resolver = MediaResolver { emptyList() }) }
+        assertThat(count(u, "meals")).isZero()
+        assertThat(events(u)).isEmpty()
+        val created = service.execute(u, "createMeal", emptyMap(), input, resolver = resolver)
+        val dish = created.body!!.path("meal").path("dishes")[0]
+        assertThat(dish.path("photos")[0].path("thumbnailUrl").stringValue()).isEqualTo("https://photo.test/thumb")
+        val stored = service.jdbc.queryForObject("SELECT document::text FROM meals WHERE user_id=?", String::class.java, u)
+        assertThat(stored).contains(id.toString()).doesNotContain("photo.test")
+        fun confirmations() = events(u).filter { it.path("event_type").asString() == "nutrition.media.attached" }
+        val attached = confirmations().single()
+        assertThat(attached.path("aggregate_type").asString()).isEqualTo("media_attachment")
+        assertThat(attached.path("aggregate_version").longValue()).isEqualTo(1L)
+        assertThat(attached.path("event_version").intValue()).isEqualTo(1)
+        UUID.fromString(attached.path("aggregate_id").asString())
+        assertThat(attached.path("payload")).isEqualTo(
+            json("""{"userId":"$u","purpose":"DISH_PHOTO","mediaIds":["$id"]}"""))
+        assertThat(events(u).toString()).doesNotContain("photo.test")
+        assertThat(events(u).filterNot { it == attached }.toString()).doesNotContain(id.toString())
+        assertThat(count(u, "progress_source_facts")).isEqualTo(1L)
+        outbox.publishAvailable()
+        val published = natsConnection.connected().jetStreamManagement()
+            .getLastMessage("COOKIE_EVENTS", "cookie.events.nutrition.media.attached.v1")
+        assertThat(mapper.readTree(published.data)).isEqualTo(attached)
+        val replay = http(u, "POST", "/v1/diary/meals", input)
+        assertThat(replay.statusCode()).isEqualTo(200)
+        assertThat(json(replay.body()).path("meal").path("dishes")[0].path("photos").isEmpty).isTrue()
+        val args = mapOf("dishId" to dish.path("id").stringValue())
+        val detached = service.execute(u, "updateDish", args, json("""{"version":1,"mediaIds":[]}"""))
+        assertThat(detached.body!!.path("mediaIds").isEmpty).isTrue()
+        failure(409) {
+            service.execute(u, "updateDish", args, json("""{"version":2,"mediaIds":["$id"]}"""),
+                resolver = MediaResolver { batch ->
+                    service.execute(u, "updateDish", args, json("""{"version":2,"name":"Concurrent"}"""))
+                    resolver.resolve(batch)
+                })
+        }
+        assertThat(confirmations()).containsExactly(attached) // no replay, detach or stale-version event
+        val saved = input.path("dishes")[0].deepCopy() as ObjectNode
+        saved.remove("mediaIds")
+        saved.put("mediaId", id.toString())
+        val template = service.execute(u, "createSavedDish", emptyMap(), saved, resolver = MediaResolver {
+            assertThat(it.purpose).isEqualTo(Purpose.SAVED_DISH_PHOTO)
+            assertThat(it.attach).isTrue()
+            resolver.resolve(it)
+        }).body!!
+        assertThat(template.path("media").path("id").stringValue()).isEqualTo(id.toString())
+        val updated = service.execute(u, "updateSavedDish", mapOf("savedDishId" to template.path("id").stringValue()),
+            json("""{"version":1,"mediaId":null}""")).body!!
+        assertThat(updated.hasNonNull("mediaId")).isFalse()
+        val savedEvent = confirmations().single { it.path("payload").path("purpose").asString() == "SAVED_DISH_PHOTO" }
+        assertThat(savedEvent.path("aggregate_id")).isNotEqualTo(attached.path("aggregate_id"))
+        assertThat(confirmations()).hasSize(2)
+    }
+
+    @Test fun `a failed second media batch or rolled back commit cannot retain any attachment`() {
+        val u = user()
+        val input = meal() as ObjectNode
+        val ids = List(249) { UUID.randomUUID() }
+        val template = input.path("dishes")[0] as ObjectNode
+        val dishes = (ids + ids.first()).chunked(5).map { batch ->
+            template.deepCopy().also { it.set("mediaIds", mapper.valueToTree(batch)) }
+        }
+        input.set("dishes", mapper.valueToTree(dishes))
+        val sizes = mutableListOf<Int>()
+        var failSecondBatch = true
+        val resolver = MediaResolver { batch ->
+            sizes += batch.mediaIds.size
+            if (failSecondBatch && sizes.size == 2) error("Second batch unavailable")
+            batch.mediaIds.map { ResolvedMedia(it, "https://photo.test/full", "https://photo.test/thumb") }
+        }
+        failure(503) { service.execute(u, "createMeal", emptyMap(), input, resolver = resolver) }
+        assertThat(sizes).containsExactly(100, 100)
+        assertThat(count(u, "meals")).isZero()
+        assertThat(events(u)).isEmpty()
+        failSecondBatch = false
+        val owner = JdbcTemplate(DriverManagerDataSource(postgres.jdbcUrl, postgres.username, postgres.password))
+        owner.execute("CREATE FUNCTION fail_media_commit() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RAISE EXCEPTION ''reject media confirmation''; END'")
+        owner.execute("""CREATE CONSTRAINT TRIGGER reject_media_attachment AFTER INSERT ON outbox_events
+            DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.subject='cookie.events.nutrition.media.attached.v1')
+            EXECUTE FUNCTION fail_media_commit()""")
+        try {
+            assertThatThrownBy { service.execute(u, "createMeal", emptyMap(), input, resolver = resolver) }
+                .hasStackTraceContaining("reject media confirmation")
+        } finally {
+            owner.execute("DROP TRIGGER reject_media_attachment ON outbox_events")
+            owner.execute("DROP FUNCTION fail_media_commit()")
+        }
+        assertThat(count(u, "meals")).isZero()
+        assertThat(events(u)).isEmpty()
+        sizes.clear()
+        service.execute(u, "createMeal", emptyMap(), input, resolver = resolver)
+        assertThat(sizes).containsExactly(100, 100, 49)
+        val event = events(u).single { it.path("event_type").asString() == "nutrition.media.attached" }
+        assertThat(event.path("payload").path("mediaIds").toList().map { it.asString() })
+            .containsExactlyElementsOf(ids.map(UUID::toString))
+    }
 
     @Test fun `HTTP validates Identity signature isolates owners and uses generated transport`() {
         val u=user();val input=meal()

@@ -63,6 +63,8 @@ class AuthenticationFilter(private val tokens: AccessTokens,private val mapper: 
         try {
             val raw=request.getHeader("Authorization")?.takeIf { it.startsWith("Bearer ") }?.substring(7) ?: throw NutritionFailure(401,"UNAUTHORIZED")
             request.setAttribute("nutrition.user",tokens.verify(raw))
+            request.setAttribute("nutrition.token",raw)
+            response.setHeader("Cache-Control", "private, no-store")
             if(request.method in setOf("POST","PATCH")) {
                 val body=try { mapper.readTree(request.inputStream) } catch (_: Exception) { invalid() }
                 if(body==null || !body.isObject) invalid()

@@ -38,3 +38,6 @@ cookie:
     nats-credentials-path: ${COOKIE_NATS_CREDENTIALS_PATH:}
     nats-truststore-path: ${COOKIE_NATS_TRUSTSTORE_PATH:}
     nats-truststore-password: ${COOKIE_NATS_TRUSTSTORE_PASSWORD:}
+    media:
+      origin: ${COOKIE_NUTRITION_MEDIA_ORIGIN:}
+      workload-token-path: ${COOKIE_NUTRITION_MEDIA_WORKLOAD_TOKEN_PATH:}

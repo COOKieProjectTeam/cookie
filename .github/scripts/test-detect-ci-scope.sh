@@ -107,6 +107,10 @@ for source_set in commonMain commonTest jvmMain jvmTest; do
   expect_flag mobile true
   expect_flag public_client false
   expect_flag identity false
+  case "$source_set" in
+    commonMain | jvmMain) expect_flag media true ;;
+    commonTest | jvmTest) expect_flag media false ;;
+  esac
 done
 
 classify apps/mobile/README.md
@@ -337,6 +341,7 @@ done
 
 classify backend/services/nutrition/src/main/kotlin/Example.kt
 expect_flag nutrition true
+expect_flag media true
 expect_flag identity false
 classify contracts/openapi/public/nutrition.yaml
 expect_flag nutrition true
@@ -358,6 +363,29 @@ done
 
 classify backend/services/health/src/main/kotlin/example.kt
 expect_flag health true
+
+classify backend/services/media/src/main/kotlin/Example.kt
+expect_flag media true
+expect_flag public_client false
+expect_flag nutrition false
+classify contracts/openapi/public/media.yaml
+expect_flag media true
+expect_flag public_client true
+expect_flag service_contracts true
+expect_flag nutrition true
+classify contracts/openapi/internal/media.yaml
+expect_flag media true
+expect_flag nutrition true
+expect_flag service_contracts true
+expect_flag public_client false
+classify backend/clients/media/src/main/kotlin/Example.kt
+expect_flag media true
+expect_flag nutrition true
+expect_flag public_client false
+for path in .github/workflows/ci.yml settings.gradle.kts apps/mobile/shared/build.gradle.kts contracts/openapi/public/identity.yaml backend/platform/starter-postgres/src/main/kotlin/Example.kt backend/platform/starter-messaging/src/main/kotlin/Example.kt backend/platform/starter-testing/src/main/kotlin/Example.kt; do
+  classify "$path"
+  expect_flag media true
+done
 
 classify backend/services/progress/src/main/kotlin/Example.kt
 expect_flag progress true

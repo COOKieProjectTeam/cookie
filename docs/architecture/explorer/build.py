@@ -25,9 +25,10 @@ EXPLORER = Path("docs/architecture/explorer")
 MODEL = Path("docs/architecture/model")
 METHODS = ("get", "put", "post", "delete", "options", "head", "patch", "trace")
 SOURCE_ROOTS = ("backend/", "contracts/", "docs/architecture/", "docs/adr/", "deploy/", "infra/terraform/")
+KMP_PHOTO_CLIENT = "apps/mobile/shared/src/commonMain/kotlin/com/cookie/mobile/PhotoTransfers.kt"
 SOURCE_SUFFIXES = {".kt", ".kts", ".yaml", ".yml", ".json", ".md", ".sql", ".dbml", ".mmd", ".sh", ".tf", ".tftpl", ".conf", ".py"}
 NODE_ALIASES = {"mobile_client", "gateway", "identity_db", "notification_db", "user_db", "nutrition_db", "health_db", "health_gateway", "nutrition_client", "nutrition_jwks", "nats", "redis", "smtp", "apns", "fcm", "object_storage"}
-NODE_ALIASES.update({"progress_db", "progress_gateway"})
+NODE_ALIASES.update({"progress_db", "progress_gateway", "media_db", "media_jwks", "media_client"})
 
 
 class BuildError(ValueError):
@@ -101,7 +102,7 @@ class Repository:
         name = self.relative(path)
         local_gateways = {"deploy/docker/health.Caddyfile", "deploy/docker/progress.Caddyfile"}
         supported_type = path.suffix in SOURCE_SUFFIXES or name in local_gateways
-        if not name.startswith(SOURCE_ROOTS) or not supported_type:
+        if not (name.startswith(SOURCE_ROOTS) or name == KMP_PHOTO_CLIENT) or not supported_type:
             raise BuildError(f"Unsupported source file: {name}")
         if any(part.startswith(".") or part in {"build", "secrets", "node_modules", "__pycache__"} for part in Path(name).parts):
             raise BuildError(f"Private/generated source cannot be embedded: {name}")
@@ -362,8 +363,13 @@ def build_data(root: Path) -> dict:
         for callee in call.get("callees", [call.get("callee")]):
             if not callee:
                 raise BuildError(f"Call has no callee: {call}")
+            implemented = call["caller"] in descriptors and callee in (set(descriptors) | external)
+            if call["caller"] in external and callee in external and call.get("implementation_source"):
+                # The shared mobile library has no backend service descriptor.
+                repository.read_source(call["implementation_source"])
+                implemented = True
             calls.append({**call, "callee": callee,
-                          "status": "implemented" if call["caller"] in descriptors and callee in (set(descriptors) | external) else "planned",
+                          "status": "implemented" if implemented else "planned",
                           "source": repository.source(calls_path, "calls", str(index))})
     details = []
     for path in sorted((repository.root / EXPLORER / "details").glob("*.json")):

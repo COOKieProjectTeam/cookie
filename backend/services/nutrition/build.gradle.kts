@@ -9,6 +9,7 @@ plugins {
 }
 
 dependencies {
+    implementation(project(":backend:clients:media"))
     implementation(project(":backend:platform:starter-web"))
     implementation(project(":backend:platform:starter-postgres"))
     implementation(project(":backend:platform:starter-messaging"))

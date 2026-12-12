@@ -1228,19 +1228,63 @@ Ref: NotificationDeliveryAttempts.delivery_id > NotificationDeliveryJobs.id [del
 // MEDIA SERVICE
 //////////////////////////////////////////////////////////////////////////
 
-Table media_objects as MO {
+Table media_objects {
   id uuid [pk]
-  owner_user_id uuid [null, note: 'logical ref -> Identity.accounts.id']
-  purpose varchar [not null, note: 'DISH_PHOTO | RECIPE_PHOTO | SAVED_DISH_PHOTO']
-  storage_key varchar [not null]
-  content_type varchar [not null]
-  size_bytes bigint [not null]
-  status varchar [not null, note: 'PENDING | READY | DELETED']
+  owner_id uuid [not null]
+  request_key uuid [not null]
+  purpose text [not null, note: 'DISH_PHOTO or SAVED_DISH_PHOTO']
+  input_type text [not null]
+  input_size bigint [not null]
   created_at timestamptz [not null]
-  completed_at timestamptz [null]
-  deleted_at timestamptz [null]
+  put_until timestamptz [not null]
+  expire_at timestamptz [note: 'NULL on committed attachment or deleted receipt']
+  status text [not null, note: 'PENDING, PROCESSING, READY, FAILED or DELETED']
+  output_reservation bigint [not null]
+  input_removed boolean [not null]
+  input_cleanup_at timestamptz
+  verification_attempts smallint [not null]
+  available_at timestamptz
+  lease_id uuid
+  attempts integer [not null]
+  ready_id uuid
+  indexes {
+    (owner_id,request_key) [unique]
+    (owner_id,created_at)
+  }
+}
 
-  Note: 'Service: Media. Binary lives in S3-compatible Object Storage, not PostgreSQL'
+Table media_variants {
+  media_id uuid [not null, ref: > media_objects.id]
+  generation uuid [not null]
+  cleanup_at timestamptz
+  content_type text
+  full_size bigint
+  thumbnail_size bigint
+  indexes {
+    (media_id,generation) [pk]
+  }
+}
+
+Ref: media_objects.(id,ready_id) > media_variants.(media_id,generation)
+
+Table media_retired_generations {
+  generation uuid [pk]
+}
+
+Table media_account_tombstones {
+  account_id uuid [pk]
+  deletion_request_id uuid [not null]
+  requested_at timestamptz [not null]
+}
+
+Table media_inbox_events {
+  event_id uuid [pk]
+  received_at timestamptz [not null]
+}
+
+Table media_message_quarantine {
+  stream_sequence bigint [pk]
+  reason text [not null]
 }
 
 //////////////////////////////////////////////////////////////////////////
