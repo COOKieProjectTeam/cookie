@@ -38,7 +38,7 @@
       "description": "Один незавершённый запрос на источник. Резерв до отправки сохраняется ещё 60 секунд после результата. При 429 и 503 учитываются заголовки до чтения тела. Потеря исхода блокирует новые обращения до сверки.",
       "source": {
         "path": "backend/services/food_catalog/src/main/kotlin/com/cookie/food_catalog/infrastructure/off/OffRequestBudget.kt",
-        "line": 50
+        "line": 48
       }
     },
     {
@@ -48,7 +48,7 @@
       "description": "Курсор не продлевает срок. 400 при подмене, 410 при потере снимка.",
       "source": {
         "path": "backend/services/food_catalog/src/main/kotlin/com/cookie/food_catalog/infrastructure/redis/SearchSnapshotStore.kt",
-        "line": 56
+        "line": 55
       }
     },
     {
@@ -95,7 +95,7 @@
       "id": "catalog-readiness",
       "label": "Готовность каталога",
       "value": "PostgreSQL, JWKS, потребитель и бюджет",
-      "description": "Фоновая проверка Redis раз в секунду, без резерва и запроса OFF. При недоступности бюджета readyz даёт 503, healthz остаётся 200. В Compose при потере Redis запросы получают 503. Только заранее настроенная VM с выделенным IP и общим журналом может вернуть частичную первую страницу без Redis.",
+      "description": "Фоновая проверка Redis раз в секунду, без резерва и запроса OFF. При недоступности бюджета readyz даёт 503, healthz остаётся 200. Если Redis недоступен, карточка, первая страница и продолжение дают 503 без запросов к OFF. Все экземпляры за одним исходящим IP используют общий бюджет в Redis.",
       "source": {
         "path": "backend/services/food_catalog/src/main/kotlin/com/cookie/food_catalog/api/RuntimeController.kt",
         "line": 16
@@ -148,7 +148,7 @@
           "detail": "HMAC запроса. Подмена курсора даёт 400, потеря снимка 410.",
           "source": {
             "path": "backend/services/food_catalog/src/main/kotlin/com/cookie/food_catalog/infrastructure/redis/SearchSnapshotStore.kt",
-            "line": 56
+            "line": 55
           }
         },
         {

@@ -1,20 +1,14 @@
 package com.cookie.food_catalog
 
-import com.cookie.food_catalog.infrastructure.messaging.AccountDeletionConsumer
 import com.cookie.food_catalog.application.Lookup
+import com.cookie.food_catalog.application.Results
 import com.cookie.food_catalog.configuration.FoodCatalogProperties
+import com.cookie.food_catalog.domain.*
+import com.cookie.food_catalog.infrastructure.messaging.AccountDeletionConsumer
 import com.cookie.food_catalog.infrastructure.off.OffHttp
 import com.cookie.food_catalog.infrastructure.off.OffProductClient
-import org.springframework.mock.env.MockEnvironment
-import org.junit.jupiter.params.ParameterizedTest
-import org.junit.jupiter.params.provider.ValueSource
-import java.util.concurrent.CopyOnWriteArrayList
 import com.cookie.food_catalog.infrastructure.off.OffRequestBudget
 import com.cookie.food_catalog.infrastructure.redis.OffCache
-import com.cookie.food_catalog.domain.*
-import com.sun.net.httpserver.HttpServer
-import java.net.InetSocketAddress
-import org.springframework.data.redis.core.StringRedisTemplate
 import com.nimbusds.jose.JOSEObjectType
 import com.nimbusds.jose.JWSAlgorithm
 import com.nimbusds.jose.JWSHeader
@@ -25,26 +19,9 @@ import com.nimbusds.jose.jwk.KeyUse
 import com.nimbusds.jose.jwk.gen.ECKeyGenerator
 import com.nimbusds.jwt.JWTClaimsSet
 import com.nimbusds.jwt.SignedJWT
+import com.sun.net.httpserver.HttpServer
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry
-import org.assertj.core.api.Assertions.*
-import org.flywaydb.core.Flyway
-import org.junit.jupiter.api.Tag
-import org.junit.jupiter.api.Test
-import org.springframework.beans.factory.annotation.Autowired
-import org.springframework.boot.test.context.SpringBootTest
-import org.springframework.boot.test.web.server.LocalServerPort
-import org.springframework.jdbc.core.JdbcTemplate
-import org.springframework.jdbc.datasource.DriverManagerDataSource
-import org.springframework.test.context.ActiveProfiles
-import org.springframework.test.context.DynamicPropertyRegistry
-import org.springframework.test.context.DynamicPropertySource
-import org.testcontainers.containers.GenericContainer
-import org.testcontainers.junit.jupiter.Container
-import org.testcontainers.junit.jupiter.Testcontainers
-import org.testcontainers.postgresql.PostgreSQLContainer
-import tools.jackson.databind.JsonNode
-import tools.jackson.databind.ObjectMapper
-import tools.jackson.databind.node.ObjectNode
+import java.net.InetSocketAddress
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -55,9 +32,34 @@ import java.time.Instant
 import java.time.OffsetDateTime
 import java.util.Date
 import java.util.UUID
-import java.util.concurrent.Executors
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import org.assertj.core.api.Assertions.*
+import org.flywaydb.core.Flyway
+import org.junit.jupiter.api.Tag
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.boot.test.web.server.LocalServerPort
+import org.springframework.data.redis.core.StringRedisTemplate
+import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.jdbc.datasource.DriverManagerDataSource
+import org.springframework.mock.env.MockEnvironment
+import org.springframework.test.context.ActiveProfiles
+import org.springframework.test.context.DynamicPropertyRegistry
+import org.springframework.test.context.DynamicPropertySource
+import org.testcontainers.containers.GenericContainer
+import org.testcontainers.junit.jupiter.Container
+import org.testcontainers.junit.jupiter.Testcontainers
+import org.testcontainers.postgresql.PostgreSQLContainer
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ObjectMapper
+import tools.jackson.databind.node.ObjectNode
 
 @Tag("integration")
 @Testcontainers
@@ -212,6 +214,43 @@ class AccountDeletionIntegrationTest {
         } finally { server.stop(0) }
     }
 
+    @Test fun errorStatusSurvivesLargeAndTruncatedBodies() {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1",0),0)
+        val requests = AtomicInteger()
+        server.executor = java.util.concurrent.Executor { Thread.startVirtualThread(it) }
+        server.createContext("/") { exchange ->
+            val code = if (exchange.requestURI.path.contains("/search")) 503 else 429
+            requests.incrementAndGet()
+            exchange.responseHeaders.add("Retry-After","90")
+            exchange.sendResponseHeaders(code,262145)
+            try {
+                exchange.responseBody.write(ByteArray(if (code == 429) 262145 else 1))
+                exchange.responseBody.flush()
+            }
+            catch (_: java.io.IOException) { /* response cancelled after headers */ }
+            finally { exchange.close() }
+        }
+        server.start()
+        try {
+            val http = localOff(server)
+            val peer = OffRequestBudget(redis, FoodCatalogProperties().apply { egress = "test" }, meters)
+            for ((source,code) in listOf("product" to 429,"search" to 503)) {
+                listOf(budget, peer).forEachIndexed { attempt, instance ->
+                    val failure = catchThrowable {
+                        instance.load(source,"key$attempt",{ null }) {
+                            http.send(HttpRequest.newBuilder(URI.create("https://example.invalid/$source")), source=="search")
+                        }
+                    }
+                    assertThat(failure).isInstanceOf(CatalogFailure::class.java)
+                    assertThat((failure as CatalogFailure).status).isEqualTo(code)
+                    if (attempt == 0) assertThat(failure.retry).describedAs(source).isEqualTo(90)
+                    else assertThat(failure.retry).describedAs(source).isBetween(89L,90L)
+                }
+            }
+            assertThat(requests.get()).isEqualTo(2)
+        } finally { server.stop(0) }
+    }
+
     @Test fun upstreamFailureChargesEveryAttemptAndPausesPeers() {
         val key = "off:{test}:initialized"
         redis.opsForValue().set(key, "v1")
@@ -245,6 +284,25 @@ class AccountDeletionIntegrationTest {
         assertThatThrownBy { budget.load<Int>("search","new-key",{ null }) { ++requests } }
             .hasMessage("SOURCE_UNAVAILABLE")
         assertThat(requests).isZero()
+    }
+
+    @Test fun invalidRedisStateCannotReopenTheBudget() {
+        val key = "off:{test}:initialized"
+        var requests = 0
+        try {
+            for (corrupt in listOf("""{"version":1,"product":false}""",
+                """{"version":1,"search":{"calls":{},"pause":0,"failures":0}}""")) {
+                redis.opsForValue().set(key, corrupt)
+                budget.probe()
+                val failure = catchThrowable {
+                    budget.load<Int>("product", "invalid", { null }) { ++requests }
+                }
+                assertThat(requests).isZero()
+                assertThat(failure).hasMessage("SOURCE_UNAVAILABLE")
+                assertThat(budget.ready()).isFalse()
+                assertThat(redis.opsForValue().get(key)).isEqualTo(corrupt)
+            }
+        } finally { provisionBudget() }
     }
 
     @Test fun budgetFailsClosedAndChargesBeforeSending() {
@@ -285,17 +343,36 @@ class AccountDeletionIntegrationTest {
         redis.opsForValue().set(key,"v1")
         fun status(path: String) = get(path,"invalid").statusCode()
         await { status("/readyz") == 200 }
+        val bearer = token(user())
+        val searchPath = "/v1/foods/search?q=milk"
+        val cardPath = "/v1/foods/barcodes/749"
+        val snapshot = snapshots.save(snapshots.key("milk"), Results(emptyList(), false))
+        val cursor = snapshots.cursor(snapshot, 20)
+        val before = offRequests.get()
+        fun assertUnavailable(path: String) {
+            val response = get(path, bearer)
+            assertThat(response.statusCode()).describedAs(path).isEqualTo(503)
+            assertThat(mapper.readTree(response.body()).path("code").asString()).isEqualTo("SOURCE_UNAVAILABLE")
+            assertThat(offRequests.get()).isEqualTo(before)
+        }
         val docker = redisServer.dockerClient
         docker.pauseContainerCmd(redisServer.containerId).exec()
         try {
             await { status("/readyz") == 503 }
             assertThat(status("/healthz")).isEqualTo(200)
+            assertUnavailable(searchPath)
+            assertUnavailable("$searchPath&cursor=$cursor")
+            assertUnavailable(cardPath)
         } finally { docker.unpauseContainerCmd(redisServer.containerId).exec() }
         await { status("/readyz") == 200 }
         assertThat(redis.opsForValue().get(key)).isEqualTo("v1")
-        redis.delete(key)
-        try { await { status("/readyz") == 503 } }
-        finally { redis.opsForValue().set(key,"v1") }
+        val prefix = "off:v2:search:" + snapshot.key
+        redis.delete(listOf(prefix, "$prefix:${snapshot.id}", key))
+        try {
+            await { status("/readyz") == 503 }
+            assertUnavailable(searchPath)
+            assertUnavailable(cardPath)
+        } finally { redis.opsForValue().set(key, "v1") }
     }
 
     @Test fun mvcAndFilterShareAnErrorEnvelope() {
@@ -345,7 +422,19 @@ class AccountDeletionIntegrationTest {
             }
             start()
         }
-        @org.junit.jupiter.api.AfterAll @JvmStatic fun stop() = jwks.stop(0)
+        val offRequests = AtomicInteger()
+        val offServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/") { exchange ->
+                offRequests.incrementAndGet()
+                exchange.sendResponseHeaders(503, -1)
+                exchange.close()
+            }
+            start()
+        }
+        @org.junit.jupiter.api.AfterAll @JvmStatic fun stop() {
+            jwks.stop(0)
+            offServer.stop(0)
+        }
         class RedisContainer: GenericContainer<RedisContainer>("redis:8.2-alpine")
         @Container @JvmStatic val redisServer=RedisContainer().withExposedPorts(6379)
         fun brokerUrl() = "nats://${nats.host}:${nats.getMappedPort(4222)}"
@@ -364,6 +453,7 @@ class AccountDeletionIntegrationTest {
             r.add("cookie.catalog.jwks-url") { "http://127.0.0.1:${jwks.address.port}/v1/auth/jwks" }
             r.add("cookie.catalog.nats-url",::brokerUrl)
             r.add("cookie.catalog.provision-local-broker") { true }
+            r.add("cookie.catalog.test-port") { offServer.address.port }
             r.add("cookie.catalog.egress") { "test" }
             r.add("cookie.catalog.hmac") { UUID.randomUUID().toString() }
             r.add("spring.data.redis.url") { "redis://${redisServer.host}:${redisServer.getMappedPort(6379)}" }

@@ -22,6 +22,6 @@ class Search(private val source: SearchSource, private val store: SnapshotStore,
             budget.load("search",key,{ store.current(key) }) { store.save(key, source.fetch(query)) } to 0
         val results = snapshot.results
         return Page(results.foods.drop(offset).take(20), results.partial,
-            if (snapshot.id.isNotEmpty() && offset + 20 < results.foods.size) store.cursor(snapshot,offset + 20) else null)
+            if (offset + 20 < results.foods.size) store.cursor(snapshot,offset + 20) else null)
     }
 }

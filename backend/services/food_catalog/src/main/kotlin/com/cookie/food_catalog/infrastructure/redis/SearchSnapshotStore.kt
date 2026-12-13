@@ -21,7 +21,6 @@ class SearchSnapshotStore(
     private val clock: Clock, config: FoodCatalogProperties, private val metrics: MeterRegistry,
 ) : SnapshotStore {
     private val secret = SecretKeySpec(config.hmac.toByteArray(), "HmacSHA256")
-    private val independent = config.exclusiveIp
     private val prefix = "off:v2:search:"
     private val encoder = Base64.getUrlEncoder().withoutPadding()
     private fun sign(text: String): String = encoder.encodeToString(Mac.getInstance("HmacSHA256").run {
@@ -46,7 +45,7 @@ class SearchSnapshotStore(
         current
     } catch (_: Exception) {
         metrics.counter("cookie.catalog.search.cache","result","error").increment()
-        if (independent) null else unavailable()
+        unavailable()
     }
 
     override fun save(key: String, result: Results): Snapshot {
@@ -60,8 +59,8 @@ class SearchSnapshotStore(
             redis.opsForValue().set(prefix + key,id,ttl)
             snapshot
         } catch (_: Exception) {
-            if (!independent) unavailable()
-            snapshot.copy(id = "", results = result.copy(partial = true))
+            metrics.counter("cookie.catalog.search.cache","result","error").increment()
+            unavailable()
         }
     }
 

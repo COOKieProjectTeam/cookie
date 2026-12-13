@@ -30,8 +30,6 @@ class FoodCatalogProperties {
     var durableCreatedAt = ""
     var durableVerifiedAt = ""
     var durableAckFloor = -1L
-    var journal = ""
-    var exclusiveIp = false
     var provisionLocalBroker = false
     var natsUrl = "nats://localhost:4222"
     var natsCredentialsPath = ""
@@ -58,7 +56,6 @@ class FoodCatalogConfiguration {
         val local = environment.acceptsProfiles(Profiles.of("dev", "test"))
         require(!environment.containsProperty("api.base-path"))
         require(properties.hmac.length >= 32 && properties.egress.matches(Regex("[a-zA-Z0-9_-]{1,64}")))
-        require(properties.journal.isNotBlank() == properties.exclusiveIp)
         require(properties.contact.all { it.code in 33..126 } && properties.contact.length <= 200)
         if (!local) {
             require(!properties.provisionLocalBroker && properties.contact.isNotBlank())

@@ -21,8 +21,7 @@ class OffRequestBudget(
         setLocation(ClassPathResource("budget.lua"))
         setResultType(Long::class.javaObjectType)
     }
-    private val prefix = "off:{${config.egress}}:"
-    private val journal = config.journal.takeIf { it.isNotBlank() }?.let { FileBudget(it) }
+    private val keys = listOf("off:{${config.egress}}:initialized")
 
     // Probe the provisioned state in the background. Readiness never reserves a call.
     @Volatile private var lastHealthy = 0L
@@ -30,8 +29,7 @@ class OffRequestBudget(
     @org.springframework.scheduling.annotation.Scheduled(fixedDelay = 1000)
     fun probe() {
         val healthy = try {
-            if (journal != null) journal.ready()
-            else redis.execute(script, listOf(prefix + "initialized"), "probe") == 1L
+            redis.execute(script, keys, "probe") == 1L
         } catch (_: Exception) { false }
         lastHealthy = if (healthy) System.nanoTime() else 0L
     }
@@ -48,14 +46,12 @@ class OffRequestBudget(
         try {
             val deadline = System.nanoTime() + com.cookie.food_catalog.Deadline.limit(Duration.ofMillis(7500)).toNanos()
             val limit = if (source == "product") 12 else 6
-            val keys = listOf(prefix + "initialized")
             var attempts = 0
             while (System.nanoTime() < deadline && attempts < 2) {
                 val owner = UUID.randomUUID().toString()
                 fun update(action: String, delay: Long = 0): Long = try {
-                    journal?.update(source, owner, action, delay, limit)
-                        ?: redis.execute(script, keys, action, owner, delay.toString(), limit.toString(),
-                            ThreadLocalRandom.current().nextLong(2000,4001).toString(), source)
+                    redis.execute(script, keys, action, owner, delay.toString(), limit.toString(),
+                        ThreadLocalRandom.current().nextLong(2000,4001).toString(), source)
                 } catch (_: Exception) { unavailable() }
                 cached()?.let { promise.complete(it); return it }
                 if (System.nanoTime() >= deadline) unavailable()

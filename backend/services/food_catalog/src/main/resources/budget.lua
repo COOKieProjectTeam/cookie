@@ -3,21 +3,28 @@
 local raw = redis.call('GET',KEYS[1])
 if not raw then return -2 end
 local all = raw == 'v1' and {version=1} or cjson.decode(raw)
-if all.version ~= 1 then return -2 end
+if type(all) ~= 'table' or all.version ~= 1 then return -2 end
+if raw ~= 'v1' and all.search == nil and all.product == nil then return -2 end
 local action,owner,delay,limit,jitter,source = unpack(ARGV)
 local clock = redis.call('TIME')
 local now = clock[1]*1000 + math.floor(clock[2]/1000)
-if now < (all.last or 0) then return -2 end
-if action == 'probe' then
-  for _, endpoint in ipairs({'search','product'}) do
-    if all[endpoint] then
-      for _,call in ipairs(all[endpoint].calls) do
-        if call.lease > 0 and call.lease <= now then return -2 end
-      end
+if all.last ~= nil and (type(all.last) ~= 'number' or now < all.last) then return -2 end
+
+-- Only a missing endpoint is unused. A malformed record must never grant a fresh quota.
+for _, endpoint in ipairs({'search','product'}) do
+  local saved = all[endpoint]
+  if saved ~= nil then
+    if type(saved) ~= 'table' or type(saved.calls) ~= 'table' or #saved.calls == 0
+       or type(saved.pause) ~= 'number' or type(saved.failures) ~= 'number'
+       or (saved.limited ~= nil and type(saved.limited) ~= 'boolean') then return -2 end
+    for _,call in ipairs(saved.calls) do
+      if type(call) ~= 'table' or type(call.owner) ~= 'string' or type(call.time) ~= 'number'
+         or type(call.lease) ~= 'number' or call.lease < 0 then return -2 end
+      if action == 'probe' and call.lease > 0 and call.lease <= now then return -2 end
     end
   end
-  return 1
 end
+if action == 'probe' then return 1 end
 local state = all[source] or {calls={},pause=0,failures=0}
 -- A lease only bounds waiting. Expiry cannot prove the absence of Retry-After.
 -- Serialize per endpoint until the previous outcome is durably recorded.

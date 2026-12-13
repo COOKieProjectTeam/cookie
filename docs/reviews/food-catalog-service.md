@@ -14,7 +14,7 @@
 | Каталог публикует только поиск и карточку | [food_catalog.yaml:50](../../contracts/openapi/public/food_catalog.yaml#L50) | Bundle содержит 50 путей и 67 операций с учётом Media, пять операций пользовательского каталога остаются в planned | Внешний ingress не менялся |
 | Проверка до чтения и после ожидания | [FoodController.kt:39](../../backend/services/food_catalog/src/main/kotlin/com/cookie/food_catalog/api/FoodController.kt#L39) | FoodCatalogAuthenticationTest проверил подпись, поля JWT, ротацию, прекращение доверия на 300-й секунде. AccountDeletionIntegrationTest подтвердил 401 и 403, повтор события и карантин | После последней проверки уже отправленные байты не отзываются |
 | Общий снимок | [SearchSnapshotStore.kt:56](../../backend/services/food_catalog/src/main/kotlin/com/cookie/food_catalog/infrastructure/redis/SearchSnapshotStore.kt#L56) | searchSnapshotIntegration, 43 позиции, 20/20/3, один вызов, 400 при подмене, 410 при потере | Не измеряли смещение часов между машинами |
-| Общий лимит | [budget.lua:30](../../backend/services/food_catalog/src/main/resources/budget.lua#L30) | Две JVM, одна отправка одинакового поиска, общий 429 и 503 при потере состояния. FoodCatalogRecoveryE2eTest проверяет повторное открытие журнала при недоступном Redis | Нет подтверждения реальной топологии NAT и отказа диска |
+| Общий лимит | [budget.lua:36](../../backend/services/food_catalog/src/main/resources/budget.lua#L36) | Две JVM, одна отправка одинакового поиска, общий 429 и 503 при потере состояния. readinessTracksRedisAndLivenessStaysIndependent проверяет отказ Redis без обращений к OFF | Нет подтверждения реальной топологии NAT и отказа диска |
 | Недавние | [NutritionService.kt:66](../../backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt#L66) | [NutritionIntegrationTest.kt:176](../../backend/services/nutrition/src/test/kotlin/com/cookie/nutrition/NutritionIntegrationTest.kt#L176) на базе вернул 150 вместо 100. На исправленной версии вернул 100, переименование не добавило дубль | Стоимость чтения всей истории не измеряли |
 | Повтор без новых эффектов | [NutritionService.kt:202](../../backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt#L202) | [NutritionIntegrationTest.kt:255](../../backend/services/nutrition/src/test/kotlin/com/cookie/nutrition/NutritionIntegrationTest.kt#L255) на базе вернул второй 201. После V003 вернул 200 и прежний id, число событий не изменилось. Проверены конфликт, удаление и повтор при 50 группах | Клиент сохраняет ключ и состав до получения ответа |
 | Реальное тело запроса | [FoodSnapshotMapper.kt:49](../../apps/mobile/shared/src/commonMain/kotlin/com/cookie/mobile/food/FoodSnapshotMapper.kt#L49) | Generated KMP на JVM отправил числа и пропустил неизвестные ключи. Ключ для добавления обязателен только у AddDishToMealInput | Android и iOS targets отсутствуют |
@@ -38,8 +38,8 @@ processE2e завершился успешно.
 На промежуточной ревизии `313efd43` два независимых статических обзора
 выявили пробел в обработке незакрытых резервирований, доверие к сохранённому
 durable после длительного разрыва и несовместимость тестового пропуска WAL с
-защитой слота. Регрессии unresolvedFileReservationNeverExpiresIntoPermission
-и anUncommittedRetryAfterCannotDisappearWithTheWindow падали на старом
+защитой слота. Регрессия anUncommittedRetryAfterCannotDisappearWithTheWindow
+падала на старом
 лимитере. Если ответ с Retry-After потерян, разрешить новые отправки по таймеру
 нельзя. До сохранения результата сериализуем отправки по каждому источнику.
 Оператору нужна независимая сверка последнего ACK, времени и retention перед
@@ -84,8 +84,8 @@ Food Catalog. Операции должны показывать локальн�
 | Инвариант | Регрессия | Наблюдение до исправления |
 |---|---|---|
 | Одна отправка на резерв | oneGetCannotRetryBelowTheBudget | При обрыве до заголовков JDK отправил два GET |
-| Статус до чтения тела и общий срок | errorStatusSurvivesLargeAndTruncatedBodies, firstRetryAfterIncludesTheJournalWindow, redisRetryAfterIncludesTheMinuteWindow | Терялся 429, короткий Retry-After игнорировал местную паузу |
-| Бюджет на всю минуту | journalWindowCoversSubmissionAfterReservation, redisWindowCoversSubmissionAfterReservation, journalWaitsForBriefContentionBeforeRecordingOutcome | Время бронирования предшествовало отправке. Краткая конкуренция мешала записи исхода |
+| Статус до чтения тела и общий срок | errorStatusSurvivesLargeAndTruncatedBodies, redisRetryAfterIncludesTheMinuteWindow | Терялся 429, короткий Retry-After игнорировал местную паузу |
+| Бюджет на всю минуту | redisWindowCoversSubmissionAfterReservation | Окно начиналось до фактической отправки |
 | HTTP и readiness | FailureStatusTest, mvcAndFilterShareAnErrorEnvelope, readinessTracksRedisAndLivenessStaysIndependent | Вместо 405 и 500 выдавался 503, отсутствовал Bearer, пауза контейнера Redis оставляла readyz зелёным |
 | Форматы OFF, выдача и порции | RussianFoodRankingTest, servingBasisComesFromTheSelectedInputSet | Потеря бренда и порции, запрос в 121 символ принят, бренд вытеснял точное название |
 | Количество и идентичность | FoodSnapshotMapperTest, equivalentOffRecent, recentUuidCaseAndLegacyCarbs | Значение 100 переносилось из граммов в PIECE. Эквивалентные коды и варианты регистра UUID дублировались |
@@ -99,8 +99,7 @@ Food Catalog. Операции должны показывать локальн�
 Сравнение с открытым PR №68 на `1d22c771` ограничено потоковым RecentFoods
 и декодированием старых углеводов. При объединении сверить оба файла и тесты
 снова. Полное сканирование приёмов под блокировкой остаётся. Команда и
-V003 остаются в одном PR по согласованному объёму. Отдельный режим журнала
-сохранён для выделенной VM, переключения при аварии нет. Персональные блюда
+V003 остаются в одном PR по согласованному объёму. Персональные блюда
 с фотографиями и порции без массы остаются отдельным сценарием Nutrition и Media.
 
 ## Повторное ревью PR №61 на 1b581d55
@@ -118,7 +117,7 @@ V003 остаются в одном PR по согласованному объ�
 Применён общий путь чтения JSONB из PR №68. При объединении сохранить
 обработку часовых поясов из той ветки и очистку подтверждений до удаления
 приёмов из этой. Изменений формата JSONB и миграций по замечаниям нет.
-Условия выбора бюджета описаны в [README каталога](../../backend/services/food_catalog/README.md#L19).
+Условия работы общего бюджета описаны в [README каталога](../../backend/services/food_catalog/README.md#L19).
 Результаты на итоговом SHA и ссылка на CI находятся в описании PR.
 
 ## Повторное ревью PR №61 на 50633f66
@@ -131,6 +130,20 @@ Redis и локальным HTTP-сервером воспроизвёл два 
 ровно 751 и 752. Повторное чтение 752 обслуживает кэш.
 Тест metadataOnlyAggregateFallsBackWithoutMaskingCorruptData проверяет выбор
 пригодного input_set и отказ 503 при повреждении структуры.
+
+[Объём MVP](https://github.com/COOKieProjectTeam/cookie/pull/61#discussion_r4901140159).
+В [ADR 0021](../adr/0021-food-catalog-off-and-diary-confirmation.md) закреплён
+один общий бюджет Redis. Локальный лимитер, его настройки и проверки файлового
+хранилища исключены. Это сокращение объёма, а не исправление поведения Compose.
+errorStatusSurvivesLargeAndTruncatedBodies теперь проверяет на общем Redis
+сохранение статуса и Retry-After для второго экземпляра лимитера. При остановке
+Redis readinessTracksRedisAndLivenessStaysIndependent проверяет 503 для карточки,
+поиска и продолжения, 200 для healthz и ноль отправок в локальный имитатор OFF.
+
+В копии 29f2c6dd проверка invalidRedisStateCannotReopenTheBudget обнаружила
+одну отправку вместо нуля для повреждённого ключа с `product: false`.
+Теперь проверка структуры общая для пробы и бронирования. При ошибке
+запросы блокируются, повреждённый ключ остаётся без изменений.
 
 ## До включения трафика
 

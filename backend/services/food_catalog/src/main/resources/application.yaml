@@ -49,5 +49,3 @@ cookie:
     contact: ${COOKIE_OFF_CONTACT:}
     egress: ${COOKIE_OFF_EGRESS}
     hmac: ${COOKIE_CATALOG_HMAC}
-    journal: ${COOKIE_OFF_JOURNAL:}
-    exclusive-ip: ${COOKIE_OFF_EXCLUSIVE_IP:false}
