@@ -237,6 +237,15 @@
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/persistence/PlanPublisher.kt",
             "line": 22
           }
+        },
+        {
+          "node": "meal_planner",
+          "label": "Проверить назначения",
+          "detail": "Сверить состав, отзыв и фактический выход. При сбое показать неизвестный статус.",
+          "source": {
+            "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/transport/PlanAvailability.kt",
+            "line": 33
+          }
         }
       ]
     },
@@ -254,7 +263,7 @@
           "detail": "Отклонить устаревшие правки.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/transport/MealPlansController.kt",
-            "line": 50
+            "line": 51
           }
         },
         {
@@ -282,7 +291,7 @@
           "detail": "Сериализовать с завершением задания.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/transport/MealPlansController.kt",
-            "line": 66
+            "line": 67
           }
         },
         {
@@ -560,6 +569,70 @@
           }
         }
       ]
+    },
+    {
+      "id": "planner-purchases",
+      "title": "Собрать закупку за диапазон",
+      "description": "Покупки включают полные партии по нескольким неделям. Корзина не создаётся.",
+      "operationIds": [
+        "getMealPlanIngredients"
+      ],
+      "steps": [
+        {
+          "node": "meal_planner_db",
+          "label": "Сверить календарь",
+          "detail": "Проверить все даты, владельца и ревизии затронутых планов.",
+          "source": {
+            "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/transport/PurchasePreviewController.kt",
+            "line": 47
+          }
+        },
+        {
+          "node": "meal_planner",
+          "label": "Выбрать готовки",
+          "detail": "Оставить одну строку на партию. Начатые требуют явного включения.",
+          "source": {
+            "path": "backend/services/meal_planner/domain/src/main/kotlin/com/cookie/meal_planner/domain/PurchasePreview.kt",
+            "line": 41
+          }
+        },
+        {
+          "node": "user",
+          "label": "Сверить ограничения",
+          "detail": "Получить свежие данные о диете, исключениях и аллергенах.",
+          "source": {
+            "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/transport/PurchasePreviewController.kt",
+            "line": 97
+          }
+        },
+        {
+          "node": "recipe",
+          "label": "Проверить допуск",
+          "detail": "Сверить состояние закреплённой версии, редакционное подтверждение и справочник.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/RecipePlanningQueries.kt",
+            "line": 105
+          }
+        },
+        {
+          "node": "meal_planner",
+          "label": "Сложить точные количества",
+          "detail": "Отдельные суммы по сырью, состоянию и единице измерения.",
+          "source": {
+            "path": "backend/services/meal_planner/domain/src/main/kotlin/com/cookie/meal_planner/domain/PurchasePreview.kt",
+            "line": 49
+          }
+        },
+        {
+          "node": "meal_planner_db",
+          "label": "Повторить проверку",
+          "detail": "Перечитать ревизии под общей блокировкой аккаунта.",
+          "source": {
+            "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/transport/PurchasePreviewController.kt",
+            "line": 121
+          }
+        }
+      ]
     }
   ],
   "operationNotes": {
@@ -645,6 +718,10 @@
     },
     "confirmMealPlanDayRecalculation": {
       "flowId": "planner-recalculate",
+      "factIds": []
+    },
+    "getMealPlanIngredients": {
+      "flowId": "planner-purchases",
       "factIds": []
     }
   }

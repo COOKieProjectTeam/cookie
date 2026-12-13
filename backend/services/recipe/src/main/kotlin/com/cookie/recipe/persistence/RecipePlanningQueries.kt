@@ -101,6 +101,23 @@ class RecipePlanningQueries(
         }
     }
 
+    /** Check stored editorial approvals without exposing historical recipes or relying on current visibility. */
+    fun pins(input: com.cookie.recipe.generated.internalapi.model.RecipePinQuery): Document {
+        require(input.cooks.size in 1..10 && input.cooks.all { it.requestedServings in 1..9999 && it.recipeVersion>0 })
+        val rows=input.cooks.joinToString(",") { "(?::uuid,?::bigint,?::text,?::text)" }
+        val checked=jdbc.query("""SELECT x.digest,x.review,x.id,x.version FROM (VALUES $rows) AS x(id,version,digest,review)
+            JOIN recipe_planning_candidates p ON p.recipe_id=x.id AND p.version_number=x.version
+                AND p.selection_digest=x.digest AND p.review_digest=x.review
+            JOIN recipe_versions v USING(recipe_id,version_number)
+            WHERE p.algorithm=1 AND v.snapshot_schema_version=1 AND $freshPlanningConfiguration
+                AND NOT EXISTS(SELECT FROM recipe_version_revocations q WHERE q.recipe_id=x.id AND q.version_number=x.version)""",
+            { rs,_ -> listOf(rs.getString(1),rs.getString(2),rs.getObject(3,UUID::class.java),rs.getLong(4)) },
+            *input.cooks.flatMap { listOf<Any>(it.recipeId,it.recipeVersion,it.selectionDigest,it.reviewDigest) }.toTypedArray()).toSet()
+        return mapOf("revision" to revision(input.scope),"allowed" to input.cooks.map {
+            listOf(it.selectionDigest,it.reviewDigest,it.recipeId,it.recipeVersion) in checked
+        })
+    }
+
     fun resolve(input: RecipeBatchQuery, scheduled: Boolean): Document {
         require(input.cooks.size in 1..10 && input.cooks.all { it.requestedServings in 1..9999 && it.recipeVersion > 0 })
         if (input.revision != revision(input.scope)) stale()

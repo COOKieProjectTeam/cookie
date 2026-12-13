@@ -15,7 +15,8 @@ import java.time.LocalDate
 
 @Controller
 @ConditionalOnProperty(name=["cookie.meal-planner.mode"],havingValue="api",matchIfMissing=true)
-class MealPlansController(
+internal class MealPlansController(
+    private val checks: PlanAvailability,
     private val scheduler: PlanningScheduler, private val jobs: GenerationJobs,
     private val commands: PlannerCommands, private val notifications: PlannerNotifications,
     private val db: MealPlannerDatabase,
@@ -37,7 +38,7 @@ class MealPlansController(
     }
 
     override fun getMealPlan(planId: UUID) = access.authenticate().let { caller ->
-        respond(access.transact(caller) { plans.plan(caller.period,planId) })
+        respond(checks.read(caller,planId))
     }
 
     override fun approveMealPlan(planId: UUID,idempotencyKey: UUID,plannerApproval: PlannerApproval) =

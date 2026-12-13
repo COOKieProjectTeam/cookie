@@ -783,7 +783,8 @@
       "description": "Разрешить точный состав до десяти готовок в одной согласованной выборке.",
       "operationIds": [
         "recipe:resolveRecipePlanningBatch",
-        "recipe:resolveScheduledRecipeBatch"
+        "recipe:resolveScheduledRecipeBatch",
+        "recipe:checkRecipePlanningPins"
       ],
       "nextFlows": [
         "recipe-publication"
@@ -813,7 +814,16 @@
           "detail": "Разрешить точный состав до десяти готовок в одной согласованной выборке.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/RecipePlanningQueries.kt",
-            "line": 104
+            "line": 121
+          }
+        },
+        {
+          "node": "recipe",
+          "label": "Проверить ранее закреплённый состав",
+          "detail": "Для предпросмотра вернуть только допуск конкретного выбора. Проверить отзыв, digest и версии ингредиентов.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/RecipePlanningQueries.kt",
+            "line": 105
           }
         }
       ]
@@ -1048,6 +1058,10 @@
       "factIds": []
     },
     "recipe:resolveScheduledRecipeBatch": {
+      "flowId": "recipe-planning-resolve",
+      "factIds": []
+    },
+    "recipe:checkRecipePlanningPins": {
       "flowId": "recipe-planning-resolve",
       "factIds": []
     }

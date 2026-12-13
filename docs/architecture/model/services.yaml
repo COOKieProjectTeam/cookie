@@ -276,7 +276,7 @@ services:
     kind: domain_service
     stateful: true
     purpose: 7-day plans, planned cooks and per-meal allocations
-    openapi_tags: [meal-plan, plan-changes, plan-recalculation]
+    openapi_tags: [meal-plan, plan-changes, plan-recalculation, purchases]
     dbml: contracts/dbml/meal-planner.dbml
     consumes: [account.deletion.requested]
     publishes: [meal.plan.notification.changed]

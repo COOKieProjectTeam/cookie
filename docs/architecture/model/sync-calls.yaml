@@ -39,7 +39,7 @@ calls:
   - caller: meal_planner
     callee: recipe
     implementation: implemented
-    operations: [listRecipePlanningCandidates, resolveRecipePlanningBatch, listScheduledRecipeCandidates, resolveScheduledRecipeBatch]
+    operations: [listRecipePlanningCandidates, resolveRecipePlanningBatch, checkRecipePlanningPins, listScheduledRecipeCandidates, resolveScheduledRecipeBatch]
     purpose: resolve versioned author variants and filter candidates for plan generation
   - caller: meal_planner
     callee: user

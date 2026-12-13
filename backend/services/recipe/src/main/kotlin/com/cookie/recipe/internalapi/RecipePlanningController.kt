@@ -62,7 +62,7 @@ class RecipePlanningController(
         if (caller.subject != "meal_planner") denied()
         val scheduled = when (method) {
             "listScheduledRecipeCandidates", "resolveScheduledRecipeBatch" -> true
-            "listRecipePlanningCandidates", "resolveRecipePlanningBatch" -> false
+            "listRecipePlanningCandidates", "resolveRecipePlanningBatch", "checkRecipePlanningPins" -> false
             else -> denied()
         }
         val delegated = request.getHeaders("X-Cookie-User-Token").toList()
@@ -135,6 +135,11 @@ class RecipePlanningController(
                                                traceparent: String?) =
         execute<RecipeCandidatePage>(recipeCandidateQuery.scope, xCookiePlanningGrant, true, "recipe.planning.candidates",
             524288) { repository.candidates(recipeCandidateQuery, true) }
+
+    override fun checkRecipePlanningPins(xCookieUserToken: String, recipePinQuery: RecipePinQuery,
+                                         traceparent: String?) =
+        execute<RecipePinResult>(recipePinQuery.scope, xCookieUserToken, false, "recipe.planning.pins",
+            524288) { repository.pins(recipePinQuery) }
 
     override fun resolveRecipePlanningBatch(xCookieUserToken: String, recipeBatchQuery: RecipeBatchQuery,
                                             traceparent: String?) =

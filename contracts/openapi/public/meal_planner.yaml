@@ -5,6 +5,8 @@ info:
 servers:
   - url: /v1
 tags:
+  - name: purchases
+    description: Whole-cook ingredient preview
   - name: plan-recalculation
     description: Versioned remaining-day changes
   - name: plan-changes
@@ -539,6 +541,39 @@ paths:
           $ref: '#/components/responses/Planner500'
         '503':
           $ref: '#/components/responses/Planner503'
+  /meal-plan-ingredients/preview:
+    post:
+      operationId: getMealPlanIngredients
+      tags: [purchases]
+      security:
+        - accessToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PurchasePreviewInput'}
+      responses:
+        '200':
+          description: Successful result.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PurchasePreview'}
+        '400':
+          $ref: '#/components/responses/Planner400'
+        '401':
+          $ref: '#/components/responses/Planner401'
+        '403':
+          $ref: '#/components/responses/Planner403'
+        '404':
+          $ref: '#/components/responses/Planner404'
+        '409':
+          $ref: '#/components/responses/Planner409'
+        '413':
+          $ref: '#/components/responses/Planner413'
+        '500':
+          $ref: '#/components/responses/Planner500'
+        '503':
+          $ref: '#/components/responses/Planner503'
 components:
   securitySchemes:
     accessToken:
@@ -872,3 +907,78 @@ components:
         expiresAt: {type: string, format: date-time}
         allocations: {type: array, items: {$ref: '#/components/schemas/PlanAdjustmentDetail'}}
         warnings: {type: array, items: {type: string}}
+    PurchasePlanVersion:
+      type: object
+      additionalProperties: false
+      required: [planId, revision]
+      properties:
+        planId: {type: string, format: uuid}
+        revision: {type: integer, format: int64}
+    PurchaseGroupExclusion:
+      type: object
+      additionalProperties: false
+      required: [plannedCookId, groupId]
+      properties:
+        plannedCookId: {type: string, format: uuid}
+        groupId: {type: string, format: uuid}
+    PurchasePreviewInput:
+      type: object
+      additionalProperties: false
+      required: [from, to, planVersions]
+      properties:
+        from: {type: string, format: date}
+        to: {type: string, format: date}
+        planVersions: {type: array, items: {$ref: '#/components/schemas/PurchasePlanVersion'}}
+        excludedCookIds: {type: array, items: {type: string, format: uuid}}
+        includedStartedCookIds: {type: array, items: {type: string, format: uuid}}
+        excludedGroups: {type: array, items: {$ref: '#/components/schemas/PurchaseGroupExclusion'}}
+    PurchaseFraction:
+      type: object
+      additionalProperties: false
+      required: [numerator, denominator]
+      properties:
+        numerator: {type: string}
+        denominator: {type: string}
+    PurchaseSource:
+      type: object
+      additionalProperties: false
+      required: [planId, plannedCookId, groupId, lineId, exactAmount]
+      properties:
+        planId: {type: string, format: uuid}
+        plannedCookId: {type: string, format: uuid}
+        groupId: {type: string, format: uuid}
+        lineId: {type: string, format: uuid}
+        exactAmount: {$ref: '#/components/schemas/PurchaseFraction'}
+    PurchaseIngredient:
+      type: object
+      additionalProperties: false
+      required: [ingredientId, name, state, unit, exactAmount, displayAmount, sources]
+      properties:
+        ingredientId: {type: string, format: uuid}
+        name: {type: string}
+        state: {type: string}
+        unit: {type: string}
+        exactAmount: {$ref: '#/components/schemas/PurchaseFraction'}
+        displayAmount: {type: string, pattern: '^[0-9]+([.][0-9]+)?$'}
+        sources: {type: array, items: {$ref: '#/components/schemas/PurchaseSource'}}
+    PurchaseCook:
+      type: object
+      additionalProperties: false
+      required: [planId, plannedCookId, purchaseFamilyId, requestedServings, ingredients]
+      properties:
+        planId: {type: string, format: uuid}
+        plannedCookId: {type: string, format: uuid}
+        purchaseFamilyId: {type: string, format: uuid}
+        requestedServings: {type: integer}
+        ingredients: {type: array, items: {$ref: '#/components/schemas/PurchaseIngredient'}}
+    PurchasePreview:
+      type: object
+      additionalProperties: false
+      required: [planVersions, ingredients, cooks, accessUntil, renewalConfirmed, coverageWarning]
+      properties:
+        planVersions: {type: array, items: {$ref: '#/components/schemas/PurchasePlanVersion'}}
+        ingredients: {type: array, items: {$ref: '#/components/schemas/PurchaseIngredient'}}
+        cooks: {type: array, items: {$ref: '#/components/schemas/PurchaseCook'}}
+        accessUntil: {type: string, format: date-time}
+        renewalConfirmed: {type: boolean}
+        coverageWarning: {type: boolean}

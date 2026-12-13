@@ -16,10 +16,11 @@ Table cart_recipe_items as CartRecipeItems {
   id uuid [pk]
   cart_id uuid [not null, ref: > Carts.id]
   recipe_id uuid [not null, note: 'logical ref -> Recipe.recipes.id']
-  recipe_version integer [not null]
+  recipe_version bigint [not null]
   variant_id uuid [not null]
   selection jsonb [not null]
   planned_cook_id uuid [note: 'Logical ref to Meal Planner; absent for direct catalog adds']
+  purchase_family_id uuid [note: 'Active planned purchase only. Clear on retirement.']
   available_group_ids jsonb [not null, note: 'Cart-only subset of local groups already prepared']
   recipe_title_snapshot varchar [not null]
   servings numeric [not null, check: `servings BETWEEN 1 AND 9999 AND servings = trunc(servings)`]
@@ -28,6 +29,7 @@ Table cart_recipe_items as CartRecipeItems {
 
   indexes {
     (cart_id, planned_cook_id) [unique]
+    (cart_id, purchase_family_id) [unique]
   }
 
   Note: 'Service: Shopping'
@@ -38,7 +40,6 @@ Table cart_import_jobs as CartImportJobs {
   user_id uuid [not null, note: 'logical ref -> Identity.accounts.id']
   client_generated_id uuid [not null]
   request_hash varchar [not null]
-  meal_plan_id uuid [not null, note: 'logical ref -> Meal Planner.meal_plans.id']
   from_date date [not null]
   to_date date [not null]
   status varchar [not null, note: 'PENDING | RUNNING | COMPLETED | FAILED']
@@ -55,11 +56,23 @@ Table cart_import_jobs as CartImportJobs {
   Note: 'Service: Shopping. Commit the job and its cook rows together before acknowledging the import.'
 }
 
+Table cart_import_job_plans as CartImportJobPlans {
+  job_id uuid [not null, ref: > CartImportJobs.id]
+  plan_id uuid [not null]
+  plan_revision bigint [not null, check: `plan_revision > 0`]
+
+  indexes {
+    (job_id, plan_id) [pk]
+  }
+}
+
 Table cart_import_job_cooks as CartImportJobCooks {
   job_id uuid [not null, ref: > CartImportJobs.id]
+  plan_id uuid [not null]
+  purchase_family_id uuid [not null]
   planned_cook_id uuid [not null, note: 'Logical ref to Meal Planner']
   recipe_id uuid [not null]
-  recipe_version integer [not null, check: `recipe_version >= 1`]
+  recipe_version bigint [not null, check: `recipe_version >= 1`]
   variant_id uuid [not null]
   selection jsonb [not null]
   purchase_snapshot jsonb [not null]
@@ -98,3 +111,5 @@ Table adjustments as Adjustments {
 
   Note: 'Service: Shopping. required_amount is NOT stored — derived from shopping_cart_recipe_ingredients'
 }
+
+Ref: CartImportJobCooks.(job_id, plan_id) > CartImportJobPlans.(job_id, plan_id)

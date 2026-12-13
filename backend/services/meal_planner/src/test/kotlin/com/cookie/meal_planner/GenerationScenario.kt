@@ -60,7 +60,7 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
     private val calendar=mapOf("accountId" to account,"calendarRevision" to 3,"timezone" to "UTC",
         "openDay" to today.toString(),"closesAt" to start.atStartOfDay(ZoneOffset.UTC).toInstant().toString(),
         "nextTimezone" to "UTC","awaitingOpening" to false)
-    private fun context(): Any {
+    private fun context(start:LocalDate): Any {
         val range=mapOf("low" to 100,"center" to 100,"high" to 100,"kind" to "RANGE")
         val upper=mapOf("high" to 100,"kind" to "UPPER_LIMIT")
         val targets=mapOf("outcome" to "CALCULATED","effectiveFrom" to today.toString(),"revision" to 1,
@@ -128,7 +128,9 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
                 path=="/periods" -> fixture.periods()
                 path=="/grant" -> mapOf("token" to fixture.issue(mapper.readTree(exchange.requestBody)))
                 path.endsWith("/calendar") -> calendar
-                path.endsWith("/context") -> context()
+                path.endsWith("/context") -> context(LocalDate.parse(mapper.readTree(exchange.requestBody).path("weekStart").asString()))
+                path.endsWith("/pins") -> mapOf("revision" to "r1","allowed" to
+                    mapper.readTree(exchange.requestBody).path("cooks").toList().map { !revoked })
                 path.endsWith("/candidates") -> mapOf("revision" to "r1","catalogEmpty" to false,"items" to cards)
                 path.endsWith("/resolve") -> batch(mapper.readTree(exchange.requestBody))
                 else -> error("Unexpected path $path")
@@ -195,6 +197,7 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
         call("$endpoint/$job/notification",mapOf("enabled" to true),method="PUT")
         check(firstIntent()==1L)
         check(sql.queryForObject("SELECT count(*) FROM outbox_events WHERE account_id=?",Long::class.java,account)!!>=1)
+        purchases(planId)
         val approved=call("/meal-plans/$planId/approve",mapOf("expectedRevision" to 1))
         check(approved.path("revision").longValue()==2L)
         call("/meal-plans/$planId/approve",mapOf("expectedRevision" to 1),409)
@@ -216,6 +219,64 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
         call("/meal-plans/$planId",code=404)
         call(endpoint,initial,409,key)
         check(firstIntent()==0L)
+    }
+
+    @Volatile private var revoked=false
+    private fun purchases(plan:String) {
+        val path="/meal-plan-ingredients/preview"
+        val first=UUID.fromString(plan)
+        val next=UUID.randomUUID()
+        val second=start.plusDays(7)
+        fun input(from:LocalDate,to:LocalDate,both:Boolean=false,revision:Int=1)=mapOf(
+            "from" to from,"to" to to,"planVersions" to listOfNotNull(
+                mapOf("planId" to first,"revision" to 1),
+                if(both) mapOf("planId" to next,"revision" to revision) else null))
+        val one=input(start,start)
+        check(call(path,one).path("ingredients").single().path("displayAmount").asString()=="200")
+        check(call(path,input(start.plusDays(6),start.plusDays(6))).path("ingredients").isEmpty)
+        check(call(path,input(start,second),409).path("details").path("unknownDates").asString()==second.toString())
+        revoked=true
+        check(call(path,one,409).path("code").asString()=="RECIPE_REVOKED")
+        check(call("/meal-plans/$plan").path("days").first().path("items").first().path("availability").asString()=="BLOCKED")
+        revoked=false
+        check(call("/meal-plans/$plan").path("freshness").asString()=="CURRENT")
+
+        // Two separate published weeks, same recipe IDs, independent batches.
+        val manager=org.springframework.jdbc.datasource.DataSourceTransactionManager(requireNotNull(sql.dataSource))
+        org.springframework.transaction.support.TransactionTemplate(manager).executeWithoutResult {
+            sql.update("""INSERT INTO plans VALUES(?,?,?,1,?,?,'DRAFT',1,now(),'v1','r1')""",account,next,cycle,second,second.plusDays(6))
+            sql.update("INSERT INTO plan_revisions VALUES(?,?,1,'GENERATE','fixture')",account,next)
+            sql.update("""INSERT INTO generation_jobs(account_id,job_id,cycle_id,week_index,week_start,kind,state,
+                grant_id,grant_revision,algorithm_version,seed,result_plan_id,result_revision,completed_at)
+                VALUES(?,gen_random_uuid(),?,1,?,'NEXT_WEEK','COMPLETED',gen_random_uuid(),1,'fixture',1,?,1,now())""",
+                account,cycle,second,next)
+            sql.update("""INSERT INTO plan_days SELECT account_id,?,gen_random_uuid(),start_date+7,local_date+7,day_index,kind,targets
+                FROM plan_days WHERE account_id=? AND plan_id=?""",next,account,first)
+            sql.update("""INSERT INTO active_plan_dates SELECT account_id,local_date,plan_id,day_id FROM plan_days
+                WHERE account_id=? AND plan_id=?""",account,next)
+            sql.update("""INSERT INTO planned_cooks
+                SELECT account_id,?,gen_random_uuid(),gen_random_uuid(),recipe_id,recipe_version,selection,
+                    selection_digest,review_digest,snapshot,base_servings,requested_servings,serving_size,planned_unit,
+                    expected_yield,status,version FROM planned_cooks WHERE account_id=? AND plan_id=?""",next,account,first)
+            sql.update("""INSERT INTO plan_items SELECT i.account_id,n.plan_id,gen_random_uuid(),d.day_id,n.planned_cook_id,
+                    i.meal_type,i.position,i.serving_size,i.planned_unit,i.serving_count,i.planned_amount,i.nutrition,true,1
+                FROM plan_items i JOIN planned_cooks c USING(account_id,plan_id,planned_cook_id)
+                JOIN plan_days prior USING(account_id,plan_id,day_id)
+                JOIN planned_cooks n ON n.account_id=c.account_id AND n.plan_id=? AND n.recipe_id=c.recipe_id
+                JOIN plan_days d ON d.plan_id=n.plan_id AND d.day_index=prior.day_index
+                WHERE i.account_id=? AND i.plan_id=?""",next,account,first)
+        }
+        val span=input(start,second.plusDays(1),true)
+        val preview=call(path,span)
+        check(preview.path("coverageWarning").asBoolean())
+        check(preview.path("ingredients").single().path("displayAmount").asString()=="1600")
+        check(preview.path("cooks").size()==16)
+        val cook=preview.path("cooks").first().path("plannedCookId").asString()
+        val skip=mapOf("plannedCookId" to cook,"groupId" to group)
+        check(call(path,span+("excludedGroups" to listOf(skip))).path("ingredients").single().path("displayAmount").asString()=="1500")
+        check(call(path,span+("excludedCookIds" to listOf(cook))).path("cooks").size()==15)
+        call(path,input(start,second,true,2),409)
+        check(call("/meal-plans/$plan").path("week").path("status").asString()=="DRAFT")
     }
 
     private fun edits(plan: String) {

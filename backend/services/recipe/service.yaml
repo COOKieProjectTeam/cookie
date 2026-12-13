@@ -26,6 +26,13 @@ access:
     exposure: internal
     authentication: {workload_identity: required, user_context: required, planning_grant: forbidden}
     callers: [{service: meal_planner}]
+  - id: recipe-planning-pins
+    contract: internal
+    operations: [checkRecipePlanningPins]
+    permission: recipe.planning.pins
+    exposure: internal
+    authentication: {workload_identity: required, user_context: required, planning_grant: forbidden}
+    callers: [{service: meal_planner}]
   - id: recipe-planning-jobs-candidates
     contract: internal
     operations: [listScheduledRecipeCandidates]

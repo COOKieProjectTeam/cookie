@@ -231,6 +231,8 @@ class RecipeInternalHttp {
                 check(scheduled.items == page.items)
                 val cook = RecipePlanningCook(recipe,1,entry.selectionDigest,entry.reviewDigest,4)
                 val batch = RecipeBatchQuery(scope,page.revision,listOf(cook, cook.copy(reviewDigest="invalid")))
+                val pins = com.cookie.recipe.client.generated.model.RecipePinQuery(scope,batch.cooks)
+                check(client.pins(pins,workload,access).allowed == listOf(true,false))
                 val result = client.resolve(batch,workload,access,false)
                 check(result.items.first().composition?.requestedServings == 4) { result.items.first().errorCode ?: "Missing exact result" }
                 check(result.items.first().allocations == entry.allocations)

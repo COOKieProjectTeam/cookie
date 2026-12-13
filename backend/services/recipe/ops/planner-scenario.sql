@@ -5,6 +5,7 @@ DECLARE
     period uuid := gen_random_uuid();
     cycle uuid := gen_random_uuid();
     plan uuid := gen_random_uuid();
+    next_plan uuid := gen_random_uuid();
     cook uuid := '00000000-0000-0000-0000-000000000002';
     second uuid := gen_random_uuid();
     recipe uuid := '00000000-0000-0000-0000-000000000003';
@@ -20,9 +21,11 @@ BEGIN
     INSERT INTO planning_cycles VALUES(a,cycle,period,'2026-01-01','UTC','ACTIVE',1,NULL);
     INSERT INTO plans VALUES(a,plan,cycle,0,'2026-01-01','2026-01-07','DRAFT',2,now(),'ctx','recipes');
     INSERT INTO plan_revisions VALUES(a,plan,1,'GENERATE','fixture',now()),(a,plan,2,'EDIT','fixture',now());
+    INSERT INTO plans VALUES(a,next_plan,cycle,1,'2026-01-08','2026-01-14','DRAFT',1,now(),'ctx','recipes');
+    INSERT INTO plan_revisions VALUES(a,next_plan,1,'GENERATE','fixture',now());
     INSERT INTO planned_cooks VALUES
       (a,plan,cook,cook,recipe,2,chosen,'a','b','{}',6,4,1,'SERVING',4,'PLANNED',1),
-      (a,plan,second,second,recipe,2,chosen,'a','b','{}',6,1,1,'SERVING',1,'PLANNED',1);
+      (a,next_plan,second,second,recipe,2,chosen,'a','b','{}',6,1,1,'SERVING',1,'PLANNED',1);
     FOR i IN 0..6 LOOP
         day := gen_random_uuid();
         INSERT INTO plan_days VALUES(a,plan,day,'2026-01-01',date '2026-01-01'+i,i,'ORDINARY',NULL);
@@ -31,8 +34,11 @@ BEGIN
             portion := CASE WHEN i=2 THEN 2 ELSE 1 END;
             INSERT INTO plan_items VALUES(a,plan,gen_random_uuid(),day,cook,'LUNCH',0,1,'SERVING',portion,portion,'{}',true,1);
         END IF;
-        IF i=2 THEN
-            INSERT INTO plan_items VALUES(a,plan,gen_random_uuid(),day,second,'DINNER',1,1,'SERVING',1,1,'{}',true,1);
+        day := gen_random_uuid();
+        INSERT INTO plan_days VALUES(a,next_plan,day,'2026-01-08',date '2026-01-08'+i,i,'ORDINARY',NULL);
+        INSERT INTO active_plan_dates VALUES(a,date '2026-01-08'+i,next_plan,day);
+        IF i=0 THEN
+            INSERT INTO plan_items VALUES(a,next_plan,gen_random_uuid(),day,second,'DINNER',1,1,'SERVING',1,1,'{}',true,1);
         END IF;
     END LOOP;
     IF NOT EXISTS (SELECT FROM plan_items WHERE planned_cook_id=cook

@@ -57,6 +57,9 @@ class RecipePlanningClient(origin: URI, allowLocalHttp: Boolean = false) {
         call(workload) { if (scheduled) it.listScheduledRecipeCandidates(token,input,trace)
             else it.listRecipePlanningCandidates(token,input,trace) }
 
+    fun pins(input: com.cookie.recipe.client.generated.model.RecipePinQuery, workload: String, token: String, trace: String? = null) =
+        call(workload) { it.checkRecipePlanningPins(token,input,trace) }
+
     fun resolve(input: RecipeBatchQuery, workload: String, token: String, scheduled: Boolean, trace: String? = null) =
         call(workload) { if (scheduled) it.resolveScheduledRecipeBatch(token,input,trace)
             else it.resolveRecipePlanningBatch(token,input,trace) }

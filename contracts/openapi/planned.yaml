@@ -1120,84 +1120,26 @@ paths:
           $ref: "#/components/responses/NotFound"
 
   # ---------------------------------------------------------------- meal-plan
-  /meal-plans/{planId}/ingredients:
-    parameters:
-      - name: planId
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-    get:
-      tags: [meal-plan]
-      operationId: getMealPlanIngredients
-      summary: Предпросмотр покупки на полные объёмы уникальных запланированных готовок за диапазон дней
-      description: Для каждой готовки применяется тот же расчёт полного числа стандартных порций (CartServings), что при импорте.
-      parameters:
-        - name: from
-          in: query
-          required: true
-          schema:
-            type: string
-            format: date
-        - name: to
-          in: query
-          required: true
-          schema:
-            type: string
-            format: date
-      responses:
-        "200":
-          description: Список ингредиентов
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  ingredients:
-                    type: array
-                    items:
-                      $ref: "#/components/schemas/PlanIngredient"
-        "400":
-          $ref: "#/components/responses/BadRequest"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "404":
-          $ref: "#/components/responses/NotFound"
-
-  /meal-plans/{planId}/add-to-cart:
-    parameters:
-      - name: planId
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
+  /meal-plan-ingredients/add-to-cart:
     post:
       tags: [meal-plan]
       operationId: addMealPlanToCart
       summary: Добавить в корзину каждую запланированную готовку из диапазона один раз
       description: |
-        До ответа 202 Shopping сохраняет задачу и исходные готовки одной транзакцией.
-        Для каждой готовки закреплены plannedCookId, RecipeSelection и полный объём в CartServings.
-        Если объём хотя бы одной готовки нельзя представить точно, запрос завершается с 400 до создания задачи.
-        Повтор clientGeneratedId своего аккаунта с теми же planId, from и to возвращает исходную задачу даже после изменения плана.
-        Другой план или диапазон с этим ключом даёт 409. Пересечение разных запросов дедуплицируется по паре корзина и plannedCookId.
+        Перед повторным чтением плана найти принятую задачу по владельцу, ключу и хешу исходной команды.
+        До ответа 202 Shopping сохраняет задачу, версии планов, полные партии и точные снимки одной транзакцией.
+        Повтор исходного намерения возвращает ту же задачу. Изменение тела с тем же ключом даёт 409.
+        При пересечении диапазонов дедупликация по корзине и plannedCookId. Преемник занятой purchaseFamilyId требует согласования.
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [from, to, clientGeneratedId]
+              required: [clientGeneratedId, preview]
               properties:
                 clientGeneratedId: {type: string, format: uuid}
-                from:
-                  type: string
-                  format: date
-                to:
-                  type: string
-                  format: date
+                preview: {$ref: './public/meal_planner.yaml#/components/schemas/PurchasePreviewInput'}
       responses:
         "202":
           description: Задача импорта и её неизменяемый вход сохранены
@@ -2359,21 +2301,6 @@ components:
           format: uri
 
     # ------------------------------------------------------------ meal-plan
-    PlanIngredient:
-      type: object
-      required: [ingredientId, name, amount, unit]
-      properties:
-        ingredientId:
-          type: string
-          format: uuid
-        name:
-          type: string
-        amount:
-          type: number
-        unit:
-          type: string
-          enum: [G, ML]
-
     CartImportJob:
       type: object
       required: [jobId, status, cartId, errorCode, createdAt, completedAt]

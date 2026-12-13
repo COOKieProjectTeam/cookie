@@ -116,6 +116,59 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/RecipeBatchQuery'
+  /internal/v1/planning/pins:
+    post:
+      tags:
+      - recipePlanning
+      operationId: checkRecipePlanningPins
+      summary: checkRecipePlanningPins
+      security:
+      - workloadIdentity: []
+      x-cookie-permission: recipe.planning.pins
+      x-cookie-user-context: required
+      x-cookie-planning-grant: forbidden
+      parameters:
+      - name: X-Cookie-User-Token
+        in: header
+        required: true
+        schema:
+          type: string
+        description: Delegated Identity access JWT
+      - name: traceparent
+        in: header
+        schema:
+          type: string
+      responses:
+        '200':
+          description: RecipePinResult
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecipePinResult'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/RecipeUnauthorized'
+        '403':
+          $ref: '#/components/responses/Denied'
+        '404':
+          $ref: '#/components/responses/Missing'
+        '405':
+          $ref: '#/components/responses/RecipeMethodNotAllowed'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '500':
+          $ref: '#/components/responses/ServerError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecipePinQuery'
   /internal/v1/planning-jobs/candidates:
     post:
       tags:
@@ -584,3 +637,22 @@ components:
         items:
           type: array
           items: {$ref: '#/components/schemas/RecipePlanningResult'}
+    RecipePinQuery:
+      type: object
+      additionalProperties: false
+      required: [scope, cooks]
+      properties:
+        scope: {$ref: '#/components/schemas/RecipePlanningScope'}
+        cooks:
+          type: array
+          minItems: 1
+          maxItems: 10
+          items: {$ref: '#/components/schemas/RecipePlanningCook'}
+    RecipePinResult:
+      type: object
+      required: [revision, allowed]
+      properties:
+        revision: {type: string}
+        allowed:
+          type: array
+          items: {type: boolean}

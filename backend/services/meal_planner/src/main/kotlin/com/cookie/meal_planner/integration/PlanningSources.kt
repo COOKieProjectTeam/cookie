@@ -186,6 +186,18 @@ class PlanningSources(
         VerifiedWeek(menu,result)
     }
 
+    fun pins(period: PlanningPeriod, duty: Duty, jwt: String, cooks: List<RecipePlanningCook>): List<Boolean> = remote {
+        var revision:String?=null
+        cooks.chunked(10).flatMap { rows ->
+            val batch=(recipes ?: unavailable()).pins(RecipePinQuery(scope(period,duty),rows),
+                workload(settings.recipeWorkloadPath),jwt)
+            if (revision!=null && revision!=batch.revision) changed()
+            revision=batch.revision
+            require(batch.allowed.size==rows.size)
+            batch.allowed
+        }
+    }
+
     fun publication(period: PlanningPeriod,duty: Duty): Instant = remote {
         val current=provider.period(period.accountId)
         if (current==null || !current.covers(clock.instant())) throw MealPlannerFailure("ENTITLEMENT_EXPIRED",403)
