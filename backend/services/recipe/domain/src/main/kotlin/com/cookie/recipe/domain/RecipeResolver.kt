@@ -173,17 +173,22 @@ class RecipeResolver(private val variant: Variant) {
         variant.rules.forEach { require(it.left in lines && it.right in lines && it.left!=it.right) }
         val default = resolve(selection)
         val fixed = variant.lines.filter { it.mode=="FIXED" }.map { it.lineId }.toMutableSet()
-        // Independent additions only increase size and enable steps. Check both endpoints
-        // once per constrained selection. The valid author selection already witnesses each one.
+        // Unconstrained additions can only enable more steps. For each legal core, the empty
+        // extension proves the steps work and the sum of capacities bounds every extension.
         val constrained = variant.rules.flatMap { listOf(it.left, it.right) }.toSet()
         val optional = variant.lines.filter { it.mode == "OPTIONAL" }
-        val independent = optional.filterNot { it.lineId in constrained }.map { it.lineId }
-        val ranges = variant.choices.map { c ->
+        val reachable = optional.filterNot { it.lineId in constrained }.map { it.lineId }.toMutableSet()
+        var extraCapacity = reachable.size
+        val ranges = variant.choices.mapNotNull { c ->
             val ids = options[c.choiceId].orEmpty().map { it.lineId }
             require(c.min in 0..c.max && c.max in 1..ids.size)
-            ids to (c.min..c.max)
+            if (c.min == 0 && ids.none { it in constrained }) {
+                // Every member fits alone, even if they cannot all be selected together.
+                reachable.addAll(ids)
+                extraCapacity += c.max
+                null
+            } else ids to (c.min..c.max)
         } + optional.filter { it.lineId in constrained }.map { listOf(it.lineId) to (0..1) }
-        val reachable = independent.toMutableSet()
         var bare = false
         var budget = 100000
         fun visit(group: Int, start: Int, selected: Int, extras: Boolean) {
@@ -191,7 +196,7 @@ class RecipeResolver(private val variant: Variant) {
             if (variant.rules.any { it.type=="EXCLUDES" && it.left in fixed && it.right in fixed }) return
             if (group==ranges.size) {
                 if (!compatible(fixed)) return
-                require(fixed.isNotEmpty() && fixed.size + independent.size <= 100 && variant.steps.any { fixed.containsAll(it.requiresAll) })
+                require(fixed.isNotEmpty() && fixed.size + extraCapacity <= 100 && variant.steps.any { fixed.containsAll(it.requiresAll) })
                 reachable.addAll(fixed)
                 if (!extras) bare=true
                 return

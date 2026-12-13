@@ -115,9 +115,10 @@ class DraftStore(private val editors: Editors, private val schema: EditorialSche
             UUID::class.java,id).singleOrNull()?.let { bumpBatch(operator,it) }
     }
 
-    internal fun bumpRequirement(operator: UUID, id: UUID) {
-        val after = jdbc.queryForObject("UPDATE import_requirements SET version=version+1 WHERE id=? RETURNING version",
-            Long::class.java,id)!!
+    private fun bumpRequirement(operator: UUID, id: UUID, stale: Boolean = false) {
+        val after = jdbc.queryForObject("""UPDATE import_requirements SET version=version+1,
+            status=CASE WHEN ? THEN 'STALE_MAPPING' ELSE status END WHERE id=? RETURNING version""",
+            Long::class.java,stale,id)!!
         editors.audit(operator,"requirement",id,after-1,after,mapper.digest(listOf(id,after)))
     }
 
@@ -137,15 +138,30 @@ class DraftStore(private val editors: Editors, private val schema: EditorialSche
             ingredient,spec.text("state"),spec.text("baseUnit"),profile,profile).singleOrNull()
             ?: throw RecipeFailure("INCOMPATIBLE_PROFILE")
 
-    private fun directBinding(id: UUID, variantKey: String, line: JsonNode) {
-        val spec = line.path("ingredient")
-        if (spec.text("baseUnit") != line.path("input").text("unit") || candidates(spec).second.size != 1)
-            throw RecipeFailure("INCOMPATIBLE_PROFILE")
-        val row = selectedProfile(spec,spec.text("ingredientKey"),spec.text("profileKey"))
-        jdbc.update("""INSERT INTO draft_ingredient_bindings(recipe_id,variant_key,line_key,ingredient_id,
-            ingredient_version,profile_id,profile_version,binding_mode,confirmed)
-            VALUES(?,?,?,?,?,?,?,'DIRECT',true)""",
-            id,variantKey,line.text("key"),row["id"],row["version"],row["pid"],row["pv"])
+    // Keep repeated line IDs separate while matching each distinct reference once.
+    private fun bindDirect(id: UUID, lines: List<Map<String,String>>) {
+        val inserted = jdbc.update("""
+            WITH requested AS (
+                SELECT * FROM jsonb_to_recordset(?::jsonb) AS x(
+                    variant_key text,line_key text,ingredient_key text,profile_key text,
+                    name text,state text,unit text)
+            ), matches AS (
+                SELECT ref.*,i.id AS ingredient_id,i.version AS ingredient_version,
+                    p.id AS profile_id,p.version AS profile_version
+                FROM (SELECT DISTINCT ingredient_key,profile_key,name,state,unit FROM requested) ref
+                JOIN ingredients i ON i.editorial_key=ref.ingredient_key AND i.active
+                    AND i.state=ref.state AND i.base_unit=ref.unit
+                JOIN ingredient_profiles p ON p.ingredient_id=i.id AND p.active AND p.editorial_key=ref.profile_key
+                WHERE i.normalized_name=ref.name OR EXISTS (
+                    SELECT FROM ingredient_aliases a WHERE a.ingredient_id=i.id AND a.normalized_alias=ref.name)
+            )
+            INSERT INTO draft_ingredient_bindings(recipe_id,variant_key,line_key,ingredient_id,
+                ingredient_version,profile_id,profile_version,binding_mode,confirmed)
+            SELECT ?,variant_key,line_key,ingredient_id,ingredient_version,profile_id,profile_version,'DIRECT',true
+            FROM requested JOIN matches USING (ingredient_key,profile_key,name,state,unit)
+        """,mapper.writeValueAsString(lines),id)
+        // The enclosing editorial transaction rolls back every row if any reference failed.
+        if (inserted != lines.size) throw RecipeFailure("INCOMPATIBLE_PROFILE")
     }
 
     fun save(importBatch: UUID?, operator: UUID, doc: JsonNode, expected: Long, restore: Boolean = false): UUID {
@@ -162,13 +178,13 @@ class DraftStore(private val editors: Editors, private val schema: EditorialSche
             ingredient.has("ingredientKey") && ingredient.has("profileKey")
         }
         if (old?.get("document_hash") == hash && !restore) {
-            // A conditional PUT can pin the explicit keys of an unresolved import or refresh stale direct links.
+            // An explicit PUT pins live keys even when the JSON came from a frozen restoration.
             val needsBinding = direct && jdbc.queryForObject("""SELECT EXISTS(
                 SELECT FROM draft_ingredient_bindings b WHERE b.recipe_id=? AND (
-                    b.binding_mode IN ('BATCH','OVERRIDE') OR NOT b.confirmed OR (b.binding_mode='DIRECT' AND NOT EXISTS (
+                    b.binding_mode <> 'DIRECT' OR NOT b.confirmed OR NOT EXISTS (
                         SELECT FROM ingredients i JOIN ingredient_profiles p ON p.ingredient_id=i.id
                         WHERE i.id=b.ingredient_id AND p.id=b.profile_id AND i.active AND p.active
-                            AND i.version=b.ingredient_version AND p.version=b.profile_version))))""",
+                            AND i.version=b.ingredient_version AND p.version=b.profile_version)))""",
                 Boolean::class.java,id) == true
             if (!needsBinding) return id
         }
@@ -183,20 +199,29 @@ class DraftStore(private val editors: Editors, private val schema: EditorialSche
         if (old?.get("document_hash") != null) removeDraft(id,operator)
         jdbc.update("""INSERT INTO recipe_drafts(recipe_id,based_on_version,document,document_hash,validation_state,updated_by,source_batch_id)
             SELECT id,current_version,?::jsonb,?,'INCOMPLETE',?,? FROM recipes WHERE id=?""",doc.toString(),hash,operator,source,id)
+        val directLines = mutableListOf<Map<String,String>>()
         val variants = mutableSetOf<String>()
         for (variant in doc.rows("variants")) {
             require(variants.add(variant.text("key")))
             val lines = mutableSetOf<String>()
             for (line in variant.rows("lines")) {
                 require(lines.add(line.text("key")))
-                if (source == null) directBinding(id,variant.text("key"),line)
-                else {
+                if (source == null) {
+                    val spec = line.path("ingredient")
+                    if (spec.text("baseUnit") != line.path("input").text("unit")) throw RecipeFailure("INCOMPATIBLE_PROFILE")
+                    directLines += mapOf(
+                        "variant_key" to variant.text("key"), "line_key" to line.text("key"),
+                        "ingredient_key" to spec.text("ingredientKey"), "profile_key" to spec.text("profileKey"),
+                        "name" to normalize(spec.text("name")), "state" to spec.text("state"), "unit" to spec.text("baseUnit"),
+                    )
+                } else {
                     val requirement = requirement(source,line.path("ingredient"))
                     jdbc.update("""INSERT INTO draft_ingredient_bindings(recipe_id,variant_key,line_key,requirement_id)
                         VALUES(?,?,?,?)""",id,variant.text("key"),line.text("key"),requirement)
                 }
             }
         }
+        if (directLines.isNotEmpty()) bindDirect(id,directLines)
         if (previous != null) {
             // Identical editorial JSON may now point to a different profile or revised nutrient values.
             val same = try {
@@ -207,20 +232,42 @@ class DraftStore(private val editors: Editors, private val schema: EditorialSche
             }
             if (same) throw RecipeFailure("UNCHANGED_PUBLICATION",409)
         }
-        refresh(id,operator)
+        // This draft has only unconfirmed rows or live keys verified by the insert above.
+        refreshDraft(id,operator)
         if (importBatch == null && source != null) recordItem(source,0,key,id,"SAVED",null)
         return id
     }
 
-    internal fun refresh(id: UUID, operator: UUID, revalidating: Boolean = false) {
-        // Persist exactly which checked rows went stale, including overrides. Report reads must
-        // not observe dictionary changes until revalidation has also advanced the batch version.
-        val changed = jdbc.update("""UPDATE draft_ingredient_bindings b SET confirmed=false
-            WHERE b.recipe_id=? AND b.confirmed AND b.frozen IS NULL AND NOT EXISTS (
-                SELECT FROM ingredients i JOIN ingredient_profiles p ON p.ingredient_id=i.id
-                WHERE i.id=b.ingredient_id AND p.id=b.profile_id AND i.active AND p.active
-                    AND i.version=b.ingredient_version AND p.version=b.profile_version)""",id)
-        if (revalidating && changed == 0) return
+    internal fun refresh(
+        ids: Collection<UUID>, operator: UUID, revalidating: Boolean = false, departed: UUID? = null,
+    ) {
+        if (ids.isEmpty()) return
+        // Several cards may share A while only one of them also uses the changed B.
+        // Invalidate stale A on all its batch members without overriding individual choices.
+        val changed = jdbc.queryForList("""
+            WITH touched AS (SELECT value::uuid AS id FROM jsonb_array_elements_text(?::jsonb)),
+            shared AS (SELECT DISTINCT requirement_id FROM draft_ingredient_bindings
+                WHERE recipe_id IN (SELECT id FROM touched) AND binding_mode='BATCH')
+            UPDATE draft_ingredient_bindings b SET confirmed=false
+            WHERE (b.recipe_id IN (SELECT id FROM touched) OR
+                (b.binding_mode='BATCH' AND b.requirement_id IN (SELECT requirement_id FROM shared)))
+                AND b.confirmed AND b.frozen IS NULL AND NOT EXISTS (
+                    SELECT FROM ingredients i JOIN ingredient_profiles p ON p.ingredient_id=i.id
+                    WHERE i.id=b.ingredient_id AND p.id=b.profile_id AND i.active AND p.active
+                        AND i.version=b.ingredient_version AND p.version=b.profile_version)
+            RETURNING b.recipe_id,b.binding_mode,b.requirement_id
+        """,mapper.writeValueAsString(ids))
+        val affected = changed.mapTo(mutableSetOf()) { it["recipe_id"] as UUID }
+        if (!revalidating) affected.addAll(ids)
+        affected.forEach { refreshDraft(it,operator) }
+        // Explicit revalidation refreshes candidates, status, version and audit together below.
+        if (revalidating) return
+        val stale = changed.filter { it["binding_mode"] == "BATCH" }.map { it["requirement_id"] as UUID }.toSet()
+        if (departed != null && departed !in stale) bumpRequirement(operator,departed)
+        for (requirement in stale) bumpRequirement(operator,requirement,stale=true)
+    }
+
+    private fun refreshDraft(id: UUID, operator: UUID) {
         val doc = mapper.readTree(jdbc.queryForObject("SELECT document::text FROM recipe_drafts WHERE recipe_id=?",String::class.java,id)!!)
         val missing = schema.missing(doc)
         val unresolved = jdbc.queryForObject("""SELECT count(*) FROM draft_ingredient_bindings
@@ -253,11 +300,12 @@ class DraftStore(private val editors: Editors, private val schema: EditorialSche
             throw RecipeFailure("STALE_MAPPING",409)
         jdbc.update("""UPDATE import_requirements SET selected_profile_id=?,status='CONFIRMED',version=version+1
             WHERE id=?""",row["pid"],requirement)
-        jdbc.queryForList("""UPDATE draft_ingredient_bindings SET ingredient_id=?,ingredient_version=?,profile_id=?,
+        val changed = jdbc.queryForList("""UPDATE draft_ingredient_bindings SET ingredient_id=?,ingredient_version=?,profile_id=?,
             profile_version=?,confirmed=true WHERE requirement_id=? AND binding_mode='BATCH'
             AND (NOT confirmed OR (ingredient_id,ingredient_version,profile_id,profile_version) IS DISTINCT FROM (?,?,?,?))
             RETURNING recipe_id""",UUID::class.java,row["id"],row["version"],row["pid"],row["pv"],requirement,
-            row["id"],row["version"],row["pid"],row["pv"]).distinct().forEach { refresh(requireNotNull(it),operator) }
+            row["id"],row["version"],row["pid"],row["pv"])
+        refresh(changed.filterNotNull(),operator)
         return row["pid"] as UUID
     }
 }
@@ -358,12 +406,12 @@ class Drafts(
                 JOIN import_requirements r ON b.requirement_id=r.id WHERE b.recipe_id=? AND b.variant_key=? AND b.line_key=?""",
                 id,variantKey,lineKey).singleOrNull() ?: throw RecipeFailure("NOT_FOUND",404)
             val chosen = store.selectedProfile(mapper.readTree(row["requirement"] as String),binding.ingredientKey,binding.profileKey)
-            if (row["binding_mode"] == "BATCH") store.bumpRequirement(operator,row["id"] as UUID)
+            val departed = if (row["binding_mode"] == "BATCH") row["id"] as UUID else null
             jdbc.update("""UPDATE draft_ingredient_bindings SET ingredient_id=?,ingredient_version=?,profile_id=?,
                 profile_version=?,confirmed=true,frozen=NULL,binding_mode='OVERRIDE'
                 WHERE recipe_id=? AND variant_key=? AND line_key=?""",
                 chosen["id"],chosen["version"],chosen["pid"],chosen["pv"],id,variantKey,lineKey)
-            store.refresh(id,operator)
+            store.refresh(listOf(id),operator,departed=departed)
             store.touchReport(operator,id)
             store.draft(editorialKey)
         }
@@ -403,8 +451,8 @@ class Drafts(
     override fun revalidateRecipeImport(batchId: UUID, idempotencyKey: UUID, ifMatch: String) =
         editors.run(idempotencyKey,expected=version(ifMatch)) { operator ->
             expect(store.batchVersion(batchId),version(ifMatch))
-            jdbc.queryForList("SELECT recipe_id FROM recipe_drafts WHERE source_batch_id=?",UUID::class.java,batchId)
-                .forEach { store.refresh(requireNotNull(it),operator,revalidating=true) }
+            val ids = jdbc.queryForList("SELECT recipe_id FROM recipe_drafts WHERE source_batch_id=?",UUID::class.java,batchId)
+            store.refresh(ids.filterNotNull(),operator,revalidating=true)
             jdbc.queryForList("SELECT id,version,requirement::text FROM import_requirements WHERE batch_id=?",batchId).forEach {
                 val (status,choices) = store.candidates(mapper.readTree(it["requirement"] as String))
                 val id = it["id"] as UUID

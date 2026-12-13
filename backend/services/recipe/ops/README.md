@@ -38,10 +38,15 @@ For an ambiguous transport failure, retain the original command key and body.
 A requirement PUT returns its own version and ETag. Fetch the batch again to see changes to other
 requirements. A historical item keeps its original `draft_version`. Use only items with `current=true`
 to initiate review. Revalidate after dictionary changes and inspect `stale_bindings` for individual overrides.
+Resolving another requirement can expose a stale mapping. Its version advances once even when several
+cards use it. After 412, reload the report and check the profile before issuing a new command.
 
 When each line specifies `ingredientKey` and `profileKey`, use PUT `recipes/CARD_KEY/draft` to bind
 directly without an import batch. Supply `If-None-Match: *` on creation. A later conditional PUT can
-replace previous batch mappings or update changed nutrient values. Recheck the new review digest
+replace previous batch mappings or update changed nutrient values. A restored draft keeps the original
+nutrients until explicitly rebound. A PUT with keys on every line selects live profiles even if the
+document itself did not change. If any reference is invalid the restored draft keeps its review.
+After successful rebinding, review again and check the new digest
 before publishing. For a known ingredient, mapping.json contains {"ingredientKey":"rice-dry","profileKey":"standard"}.
 For a missing ingredient wrap the document illustrated in ../examples/rice.json under newIngredient.
 Set the correct name, state, unit and measured nutrients. Confirm each shared requirement.

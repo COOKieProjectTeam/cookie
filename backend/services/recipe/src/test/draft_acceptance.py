@@ -134,6 +134,46 @@ def run(request, get, review, publish):
         ]
         assert result["items"][1]["stale_bindings"] == [] and get("recipes/override-two/draft") == second
 
+    def stale_neighbor():
+        source = ingredient("draft-neighbor", "Для соседнего требования")
+        request("PUT", "ingredients/draft-neighbor", source, 0)
+        # Repeated A rows on two cards must invalidate their shared requirement only once.
+        report = send(
+            document("neighbor-both", source["name"], name, source["name"]),
+            document("neighbor-only-a", source["name"]),
+        )
+        path = "imports/" + report["batchId"]
+        by_name = {r["requirement"]["name"]: r["id"] for r in report["requirements"]}
+        a, b = by_name[source["name"]], by_name[name]
+        target = path + "/requirements/" + a
+        choice = dict(ingredientKey="draft-neighbor", profileKey="standard")
+        _, tag = request("PUT", target, choice, 1, with_etag=True)
+        assert tag == '"2"'
+        prior = review("neighbor-only-a")
+        source["profiles"][0]["nutritionPer100"]["calories"] = "311"
+        request("PUT", "ingredients/draft-neighbor", source, 1, login="editor-b")
+        request("PUT", path + "/requirements/" + b, left, 1, login="editor-b")
+        stale = get(path)
+        requirement = next(r for r in stale["requirements"] if r["id"] == a)
+        states = [(item["validation_state"], len(item["stale_bindings"])) for item in stale["items"]]
+        assert states == [("NEEDS_MAPPING", 2), ("NEEDS_MAPPING", 1)], states
+        sibling = get("recipes/neighbor-only-a/draft")
+        assert "reviewDigest" not in sibling and sibling["editVersion"] == prior["editVersion"] + 1
+        status = request("PUT", target, choice, int(tag.strip('"')), expected=None)
+        assert (requirement["status"], requirement["version"], status) == ("STALE_MAPPING", 3, 412), (
+            requirement["status"], requirement["version"], status
+        )
+        assert get(path) == stale and changes(a).count((2, 3)) == 1
+        request("PUT", target, choice, requirement["version"])
+        ready = get(path)
+        assert all(i["validation_state"] == "READY_FOR_REVIEW" for i in ready["items"])
+        source["profiles"][0]["nutritionPer100"]["calories"] = "312"
+        request("PUT", "ingredients/draft-neighbor", source, 2)
+        refreshed = request("POST", path + "/revalidate", ver=ready["version"])
+        again = next(r for r in refreshed["requirements"] if r["id"] == a)
+        assert (again["status"], again["version"]) == ("STALE_MAPPING", 5)
+        assert changes(a).count((4, 5)) == 1
+
     def resolution(create):
         added = ingredient("draft-added", "Добавление из требования")
         profile = dict(copy.deepcopy(rice["profiles"][0]), editorialKey="light", label="Лёгкий")
@@ -160,6 +200,32 @@ def run(request, get, review, publish):
         assert get(draft)["bindings"][0]["profile_id"] == result["selected_profile_id"]
         checked = review(doc["editorialKey"])
         assert checked["variants"][0]["original"]["nutritionTotal"]["calories"] == "333.000"
+
+    def direct_aliases_and_rollback():
+        source = ingredient("draft-alias", "Крупа для сопоставления")
+        source["aliases"] = ["Сухая крупа для проверки"]
+        request("PUT", "ingredients/draft-alias", source, 0)
+        doc = document("explicit-alias", source["name"], "СУХАЯ  крупа для проверки")
+        lines = doc["variants"][0]["lines"]
+        for line in lines:
+            line["ingredient"].update(ingredientKey="draft-alias", profileKey="standard")
+        path = "recipes/explicit-alias/draft"
+        saved = request("PUT", path, doc, 0)
+        assert len(saved["bindings"]) == 2 and len({b["profile_id"] for b in saved["bindings"]}) == 1
+        checked = review("explicit-alias")
+        before = get(path)
+        # A bad final row must undo replacement of the earlier reviewed draft.
+        for change in (dict(name="Другой ингредиент"), dict(state="RAW"), dict(baseUnit="ML")):
+            invalid = copy.deepcopy(doc)
+            last = invalid["variants"][0]["lines"][-1]
+            last["ingredient"].update(change)
+            if "baseUnit" in change:
+                last["input"]["unit"] = change["baseUnit"]
+            assert request("PUT", path, invalid, checked["editVersion"], expected=(400,))["code"] == "INCOMPATIBLE_PROFILE"
+            assert get(path) == before
+        request("PUT", "ingredients/draft-alias", dict(source, active=False), 1)
+        request("PUT", path, doc, checked["editVersion"], expected=(400,))
+        assert get(path) == before
 
     def direct():
         source = ingredient("draft-direct", "Прямая привязка")
@@ -203,6 +269,25 @@ def run(request, get, review, publish):
         assert review("explicit-draft")["variants"][0]["original"]["nutritionTotal"]["calories"] == "933.000"
         frozen = get("recipes/explicit-draft/versions/1")
         assert frozen["variants"][0]["original"]["nutritionTotal"]["calories"] == "909.000"
+        # Restoring is a frozen copy until a conditional PUT explicitly chooses live keys.
+        restored = request("POST", "recipes/explicit-draft/versions/1/restore", ver=get(path)["editVersion"])
+        assert restored["bindings"][0]["binding_mode"] == "RESTORED"
+        pinned = review("explicit-draft")
+        assert pinned["variants"][0]["original"]["nutritionTotal"]["calories"] == "909.000"
+        invalid = copy.deepcopy(doc)
+        invalid["variants"][0]["lines"][0]["ingredient"]["profileKey"] = "missing"
+        request("PUT", path, invalid, pinned["editVersion"], expected=(400,))
+        assert get(path)["reviewDigest"] == pinned["reviewDigest"]
+        rebound = request("PUT", path, doc, pinned["editVersion"])
+        assert rebound["editVersion"] == pinned["editVersion"] + 1, (pinned["editVersion"], rebound["editVersion"],
+                                                                    rebound["bindings"][0]["binding_mode"])
+        assert "reviewDigest" not in rebound and "batchId" not in rebound
+        assert rebound["bindings"][0]["binding_mode"] == "DIRECT"
+        publish([pinned], (412,))
+        assert publish([dict(pinned, editVersion=rebound["editVersion"])], (409,))["code"] == "REVIEW_REQUIRED"
+        current = review("explicit-draft")
+        assert current["variants"][0]["original"]["nutritionTotal"]["calories"] == "933.000"
+        assert get("recipes/explicit-draft/versions/1") == frozen
         audit = get("audit?entityId=" + draft["recipeId"])["items"]
         assert any(e["entity_type"] == "recipe" and e["after_version"] == 2 for e in audit)
         assert any(e["entity_type"] == "publication" and e["after_version"] == 1 for e in audit)
@@ -212,7 +297,9 @@ def run(request, get, review, publish):
     replaced()
     revalidate()
     override()
+    stale_neighbor()
     resolution(True)
     resolution(False)
     direct()
+    direct_aliases_and_rollback()
     print("requirement ETags, history, retained review, override, resolution choices and direct draft OK", flush=True)

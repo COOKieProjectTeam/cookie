@@ -172,7 +172,7 @@
     },
     {
       "id": "recipe-import",
-      "title": "Пакетный импорт черновиков",
+      "title": "Черновики и пакетный импорт",
       "description": "Проверка структуры и версии каждого документа. Закрытый HTTPS с сертификатом и паролем. Изменения, аудит и подтверждение команды фиксируются вместе. Несовпадение версии даёт 412. Таймаут транзакции 30 с.",
       "operationIds": [
         "recipe:importRecipeBatch",
@@ -198,7 +198,16 @@
           "detail": "Точка сохранения на элемент. Ошибка БД откатывает пакет.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/operator/Drafts.kt",
-            "line": 299
+            "line": 347
+          }
+        },
+        {
+          "node": "recipe_db",
+          "label": "Явные ключи привязываются одним запросом.",
+          "detail": "Для прямого PUT сверяем название или синоним, состояние, единицу и профиль. Ошибка в одной строке откатывает замену черновика.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/operator/Drafts.kt",
+            "line": 142
           }
         }
       ],
@@ -230,7 +239,16 @@
           "detail": "ETag относится к требованию. Индивидуальная привязка меняет версии требования и партии.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/operator/Drafts.kt",
-            "line": 371
+            "line": 419
+          }
+        },
+        {
+          "node": "recipe_db",
+          "label": "Общее требование меняет версию один раз.",
+          "detail": "Если профиль устарел, все связанные строки пакета теряют подтверждение. Прежний ETag даёт 412. Индивидуальные замены проверяются отдельно.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/operator/Drafts.kt",
+            "line": 241
           }
         }
       ],
@@ -339,6 +357,15 @@
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/operator/Publications.kt",
             "line": 69
           }
+        },
+        {
+          "node": "recipe_db",
+          "label": "Явный PUT переключает восстановленный черновик на текущие профили.",
+          "detail": "Пока редактор не выбрал действующие ключи, восстановленный состав сохраняет исходные значения. Перепривязка сбрасывает проверку.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/operator/Drafts.kt",
+            "line": 182
+          }
         }
       ],
       "nextFlows": [
@@ -366,7 +393,7 @@
         {
           "node": "recipe_db",
           "label": "Один вариант на карточку. Явная сортировка по времени или нутриенту имеет приоритет над числом совпадений.",
-          "detail": "Один вариант на карточку. Явная сортировка по времени или нутриенту имеет приоритет над числом совпадений.",
+          "detail": "Один вариант на карточку. Явная сортировка по времени или нутриенту имеет приоритет над числом совпадений. Достаточно совпадения с одним продуктом. Две подходящие добавки могут занимать одно и то же свободное место.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Catalog.kt",
             "line": 167
@@ -415,7 +442,7 @@
           "detail": "Одна запись на аккаунт и карточку. Повтор возвращает квитанцию после проверки удаления.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Commands.kt",
-            "line": 43
+            "line": 48
           }
         }
       ],
@@ -447,7 +474,7 @@
           "detail": "Начало или быстрая готовка. Проверка принадлежности и версии внутри транзакции. При 409 ACTIVE_SESSION_EXISTS клиент получает идентификатор своей готовки и список разрешённых действий.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Cooking.kt",
-            "line": 20
+            "line": 26
           }
         }
       ],
@@ -480,7 +507,7 @@
           "detail": "Завершение закреплённой сессии проверяет владельца и версию. Без замера применяется ожидаемый выход.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Cooking.kt",
-            "line": 96
+            "line": 101
           }
         }
       ],
@@ -512,7 +539,7 @@
           "detail": "Отмена активной сессии. Проверка принадлежности и версии внутри транзакции.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Cooking.kt",
-            "line": 91
+            "line": 96
           }
         }
       ],
@@ -544,7 +571,7 @@
           "detail": "Один запрос страницы по аккаунту, времени и ID возвращает закреплённые шаги и сохранённую позицию.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Cooking.kt",
-            "line": 103
+            "line": 108
           }
         }
       ],
@@ -576,7 +603,7 @@
           "detail": "Исправление выхода без изменения состава. Проверка принадлежности и версии внутри транзакции.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Cooking.kt",
-            "line": 82
+            "line": 87
           }
         }
       ],
@@ -647,7 +674,16 @@
           "detail": "Только владелец активной сессии. Индекс с нуля проверяется по закреплённым шагам. При конфликте версии перечитать сессию.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Cooking.kt",
-            "line": 85
+            "line": 90
+          }
+        },
+        {
+          "node": "recipe_db",
+          "label": "Квитанция сохраняет исходный номер шага без копии состава.",
+          "detail": "При повторе сервер сверяет аккаунт и хеш команды, восстанавливает состав из снимка сессии. После отмены состав недоступен.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Commands.kt",
+            "line": 26
           }
         }
       ],

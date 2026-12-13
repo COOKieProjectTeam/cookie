@@ -26,7 +26,16 @@ state, unit and any explicit editorial keys. The editor confirms profile binding
 over a batch decision. Review resolves choices and calculates each version using the selected profiles.
 Publication repeats the checks and verifies the digest, inserts a frozen document, builds its projection
 in a database trigger and switches the card to the new revision. Restoring a prior revision creates
-a draft with frozen profile values. Archive blocks new cooks and keeps prior sessions readable.
+a draft with frozen profile values. An explicit conditional PUT with ingredient and profile keys on
+all lines binds live values in one set-based insert. The operation matches normalized names or aliases,
+state, unit and active profiles. It rolls back if any row fails. Rebinding a restored draft advances its
+version and clears review, including when its JSON is unchanged. Archive blocks new cooks and keeps
+prior sessions readable.
+
+When editing B exposes stale batch binding A, all batch members of A lose confirmation in the same
+transaction. A card using only A also loses its obsolete review. Repeated lines share one requirement
+version increment and audit entry per command. Explicit revalidation refreshes the candidate list and
+records the change once. A line with its own override stays independent.
 
 ## Serving and discovery
 
@@ -35,6 +44,11 @@ The initial card uses a default variant. Catalog search reads current visible pr
 Each filter is evaluated on one eligible variant. Standard recipes search all variants. Builders use
 the original default. Ingredient suggestions include a legal addition only when a free slot remains
 and adding the line preserves all existing choices. Title tokens can also match the variant label.
+
+`ingredientIds` means **any** of the requested ingredients. The UI can show “already included” and
+“can be added” separately. With one free fruit slot, apple and banana may both match as alternatives.
+Neither result promises both fruits fit together. A preview validates the actual selection and access.
+
 A specified metric comes first. RELEVANCE prioritizes included matches, then available additions.
 Without terms or ingredient IDs it orders by publication time, newest first. Title relevance and IDs
 break ties. The per-card winner, final ordering and signed seek tuple use the same ranking.
@@ -56,7 +70,12 @@ their frozen composition after expiration. Demo is editorial access to one card.
 to Free pending a trusted entitlement service.
 
 The session owns a zero-based index into the already filtered steps. Resuming leaves the snapshot
-intact even if a new edition appears. Completion can leave the measurement unknown. Catalog and
+intact even if a new edition appears. For start and step, the command stores only the session ID,
+original version, status and index. After verifying account ownership and the request hash, a retry
+uses the pinned composition and start time, never a later index, measurement or completion time.
+Cancellation returns only the cancelled status, ID and version. Deletion removes the session and receipts.
+
+Completion can leave the measurement unknown. Catalog and
 unmeasured completed sessions use expected yield. A correction changes the denominator for future
 diary snapshots. Batch nutrients remain pinned. A repeat on the same algorithm and edition reuses
 the batch after access checks and calculates a serving separately with line-level rounding.
@@ -67,9 +86,15 @@ Roughly 300 cards justify both a direct draft and a batch workflow. The direct P
 keys. A report links only to its own current draft. Unchanged revalidation retains the review. Actual
 changes to a selected binding invalidate it. Multiple measured profiles allow a single culinary item
 such as ready-to-eat Greek yogurt 2% to have a 73 or 76 kcal per 100 g profile. These are illustrative
-values. State and base unit must agree. Profiles do not identify retail products. Unknown fiber blocks
+values. The launch brief includes overnight oats with 150 g of Greek yogurt. It provides no verified
+pair of nutrient labels for that ingredient in the same state and fat percentage. Validate the need
+for multiple profiles with a measured pair before treating the example as catalog evidence.
+State and base unit must agree. Profiles do not identify retail products. Unknown fiber blocks
 publication, while measured zero is valid. REQUIRES and EXCLUDES are the complete rule language.
 Independent OPTIONAL lines start enabled. Use a choice with min zero for an initially disabled line.
+If no rule refers to the group, every member can be added alone. The empty extension has the fewest
+steps and the full extension contributes at most the group maximum. These checks cover independent
+additions without enumerating all subsets. Rule-linked choices retain the search budget.
 
 Operators need import results and receipts to trace the source of a draft, review conflicts and replay
 a lost response. They are retained for the catalog lifetime, including archived editions. No timed

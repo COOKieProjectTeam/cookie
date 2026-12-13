@@ -5,8 +5,14 @@ import com.cookie.recipe.domain.*
 import com.cookie.recipe.security.Cursors
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.stereotype.Component
+import tools.jackson.databind.ObjectMapper
 import java.time.OffsetDateTime
 import java.util.UUID
+
+/** These fields are pinned at start. Never borrow later progress, completion or yield on replay. */
+internal fun ObjectMapper.pinnedSession(row: Map<String,Any?>): Document =
+    (document(readTree(row["snapshot"] as String)) - "algorithm") +
+        ("startedAt" to (row["started_at"] as java.sql.Timestamp).toInstant().toString())
 
 @Component
 @ConditionalOnProperty(name=["cookie.recipe.mode"],havingValue="api",matchIfMissing=true)
@@ -66,9 +72,8 @@ class Cooking(
             put("version",row.getValue("version")!!)
             put("status",row.getValue("status")!!)
             if (row["status"]!="CANCELLED") {
-                putAll(mapper.document(mapper.readTree(row["snapshot"] as String)) - "algorithm")
+                putAll(mapper.pinnedSession(row))
                 put("currentStepIndex",row.getValue("current_step_index")!!)
-                put("startedAt",(row["started_at"] as java.sql.Timestamp).toInstant().toString())
                 row["completed_at"]?.let { put("completedAt",(it as java.sql.Timestamp).toInstant().toString()) }
                 row["actual_yield"]?.let { put("actualYield",Output((it as java.math.BigDecimal).toPlainString(),row["yield_unit"] as String)) }
             }

@@ -46,6 +46,47 @@ class SelectionCalculatorTest {
         assertThrows<IllegalArgumentException> { RecipeResolver(v).validate(v.selection()) }
     }
 
+    @Test fun disabledChoiceAdditionsOnlyUseTheirCapacity() {
+        val base = line("100","80")
+        fun disabled(size: Int, separate: Boolean, capacity: Int = size): Variant {
+            val groups = List(if (separate) size else 1) {
+                Choice(UUID.randomUUID(),"Toppings",0,if (separate) 1 else capacity,emptyList())
+            }
+            val additions = List(size) { line("1","1").copy(mode="CHOICE",choiceId=groups[it % groups.size].choiceId) }
+            return variant(base,*additions.toTypedArray()).copy(choices=groups,steps=listOf(Step("Cook",listOf(base.lineId))))
+        }
+        for (separate in listOf(false,true)) {
+            for (size in listOf(15,16,99)) {
+                val v = disabled(size,separate)
+                val resolver = RecipeResolver(v)
+                val original = resolver.validate(v.selection())
+                check(original.lines.single().lineId == base.lineId && resolver.availableExtras(original).size == size)
+            }
+            val tooMany = disabled(100,separate)
+            val failure = assertThrows<IllegalArgumentException> { RecipeResolver(tooMany).validate(tooMany.selection()) }
+            check(failure !is ChoiceBudgetExceeded)
+        }
+        val singleSlot = disabled(100,false,1)
+        val resolver = RecipeResolver(singleSlot)
+        val original = resolver.validate(singleSlot.selection())
+        // Search matches alternatives individually. A single slot still rejects a combined choice.
+        check(resolver.availableExtras(original).size == 100)
+        val both = ChoiceSelection(singleSlot.choices.single().choiceId,singleSlot.lines.drop(1).take(2).map { it.lineId })
+        assertThrows<IllegalArgumentException> { resolver.resolve(original.selection.copy(choiceSelections=listOf(both))) }
+    }
+
+    @Test fun constraintsStillApplyToDisabledGroups() {
+        val base = line("100","80")
+        val choice = Choice(UUID.randomUUID(),"Fruit",0,1,emptyList())
+        val fruit = line("10","40").copy(mode="CHOICE",choiceId=choice.choiceId)
+        val v = variant(base,fruit).copy(choices=listOf(choice),rules=listOf(Rule("EXCLUDES",base.lineId,fruit.lineId)))
+        assertThrows<IllegalArgumentException> { RecipeResolver(v).validate(v.selection()) }
+        val missingStep = v.copy(rules=emptyList(),choices=listOf(choice.copy(defaultLineIds=listOf(fruit.lineId))),
+            steps=listOf(Step("Mix",listOf(fruit.lineId))))
+        check(RecipeResolver(missingStep).resolve(missingStep.selection()).steps == listOf("Mix"))
+        assertThrows<IllegalArgumentException> { RecipeResolver(missingStep).validate(missingStep.selection()) }
+    }
+
     @Test fun exactScaleAndPreparedAmount() {
         val pepper = line("180","0").copy(groupId=extra.groupId,mode="OPTIONAL",control=Control("5","60","5"))
         val rice = line("300","350").copy(prepared="700")

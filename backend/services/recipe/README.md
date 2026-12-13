@@ -28,11 +28,15 @@ for the base revision, verification runs and dependencies.
 
 - R20 A report can authorize review only for its own live draft. Every change to batch membership,
   eligibility or binding advances the relevant concurrency tokens. Replays retain the original token.
+  A stale shared requirement invalidates every affected draft and advances once per command.
+  A direct PUT of live keys replaces restored values and requires a new review even for identical JSON.
 - R21 An authenticated reader can inspect the selected author's shopping quantities without a subscription.
   Cooking, customization and diary authorization are independently enforced on the server.
 - R22 Progress addresses the filtered steps in the owner's pinned session. Completion without a measurement
   uses the expected yield and leaves actual yield unknown. Corrections never rewrite the composition.
+  A replay restores original progress from its receipt and the pinned session. Cancellation hides the snapshot.
 - R23 Explicit catalog sorting takes priority over match counts. A cursor resumes the exact same total order.
+  Ingredient filtering matches any requested ingredient. Available alternatives need only fit individually.
 
 ## Local development
 

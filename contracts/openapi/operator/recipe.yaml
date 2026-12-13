@@ -452,6 +452,10 @@ paths:
   /imports/{batchId}/requirements/{requirementId}:
     put:
       operationId: resolveRecipeImportRequirement
+      description: >-
+        If updating one requirement exposes stale batch bindings for another, the affected
+        requirement becomes STALE_MAPPING and its ETag changes in the same transaction.
+        Read the report again before confirming with a new command key.
       tags:
       - imports
       security:
@@ -694,6 +698,10 @@ paths:
           $ref: '#/components/responses/RecipeThrottled'
     put:
       operationId: putRecipeDraft
+      description: >-
+        Supplying ingredientKey and profileKey on every line selects current dictionary values.
+        This replaces frozen bindings after restoration even for identical JSON, advances the
+        draft version and clears the previous review. A failed selection leaves the draft intact.
       tags:
       - drafts
       security:

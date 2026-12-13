@@ -866,6 +866,7 @@ class AccountDeletionIntegrationTest {
         assertThrows<RecipeFailure> { commands.preference(user,recipeId,commandId,"FAVORITE") }
         check(first == publisher.getRecipeVersion("published",1).body)
         val rice = owner.queryForObject("SELECT editorial_key FROM ingredients WHERE editorial_key LIKE 'profile-%' AND state='DRY'",String::class.java)!!
+        val bindingQueries = mutableListOf<Pair<Int,Int>>()
         for (count in listOf(1,100)) {
             val name = "long-$count"
             val long = doc.deepCopy().put("editorialKey",name).put("catalogVisible",false)
@@ -875,7 +876,26 @@ class AccountDeletionIntegrationTest {
             val lines = variant.putArray("lines")
             for (n in 1..count) lines.add(line.deepCopy().put("key","rice-$n").put("position",n))
             variant.putArray("steps").addObject().put("key","mix").put("position",1).put("text","Mix").putArray("requiresAll")
-            drafts.putRecipeDraft(name,UUID.randomUUID(),mapper.treeToValue(long,RecipeDocument::class.java),null,"*")
+            val last = lines.path(count-1).path("ingredient") as ObjectNode
+            last.put("profileKey","absent")
+            assertThrows<RecipeFailure> {
+                drafts.putRecipeDraft(name,UUID.randomUUID(),mapper.treeToValue(long,RecipeDocument::class.java),null,"*")
+            }
+            check(owner.queryForObject("SELECT count(*) FROM recipes WHERE editorial_key=?",Int::class.java,name)==0)
+            last.put("profileKey","standard")
+            Mockito.clearInvocations(editor.jdbc)
+            val saved = drafts.putRecipeDraft(name,UUID.randomUUID(),mapper.treeToValue(long,RecipeDocument::class.java),null,"*")
+            check(mapper.node(saved.body!!).rows("bindings").map { it.text("line_key") }.distinct().size==count)
+            // JdbcTemplate delegates to additional overloads. Count the SQL entry points only.
+            val calls = Mockito.mockingDetails(editor.jdbc).invocations
+            val reads = calls.count {
+                it.method.name=="queryForList" && it.arguments.first().toString().contains("ingredient_profiles")
+            }
+            val inserts = calls.count {
+                it.method.name=="update" && it.method.isVarArgs &&
+                    it.arguments.first().toString().contains("INSERT INTO draft_ingredient_bindings")
+            }
+            bindingQueries += reads to inserts
             Mockito.clearInvocations(editor.jdbc)
             val reviewed = mapper.node(review.reviewRecipeDraft(name,UUID.randomUUID(),"\"1\"").body!!)
             Assertions.assertEquals(1,profileReads())
@@ -886,6 +906,7 @@ class AccountDeletionIntegrationTest {
             val frozen = mapper.node(publisher.getRecipeVersion(name,1).body!!).rows("variants").single()
             check(frozen==reviewed.rows("variants").single() && frozen.path("original").rows("lines").size==count)
         }
+        Assertions.assertEquals(listOf(0 to 1,0 to 1),bindingQueries,"One set-based binding INSERT per direct PUT")
     }
 
     private fun verifyCatalogPages(

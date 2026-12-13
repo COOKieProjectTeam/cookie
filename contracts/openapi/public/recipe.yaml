@@ -78,6 +78,9 @@ paths:
           maxLength: 160
       - name: ingredientIds
         in: query
+        description: >-
+          Match any requested ingredient. A match can be present in the selected author variant
+          or individually addable to the default builder. Results never change the selection.
         required: false
         schema:
           type: array
@@ -1203,6 +1206,9 @@ components:
             type: string
             format: uuid
         availableExtraIngredientIds:
+          description: >-
+            Requested ingredients that fit individually as additions. They can compete for the
+            same slot. Preview validates the combined selection and the caller's access.
           type: array
           maxItems: 100
           items:

@@ -109,7 +109,8 @@ class RecipeHttpScenarios(
         check(call(user,start,400,input+("servings" to 1.5)).text("code")=="INVALID_SERVINGS")
         val key = UUID.randomUUID()
         val active = call(user,start,201,custom,key).id("sessionId")
-        check(call(user,start,200,custom,key).id("sessionId")==active)
+        val started = call(user,start,200,custom,key)
+        check(started.id("sessionId")==active)
         call(user,quick,409,input+actual)
         call(other,"$sessions/$active",404)
         call(other,"$sessions/$active/complete",404,change)
@@ -154,8 +155,17 @@ class RecipeHttpScenarios(
         paid(user)
         val repeated = call(user,"$path?repeatFromSessionId=$active")
         check(repeated.path("summary").path("selection")==preview.path("selection"))
-        val cancelled = call(user,start,201,input).id("sessionId")
-        call(user,"$sessions/$cancelled/cancel",body=mapOf("version" to 1))
+        check(call(user,start,200,custom,key)==started)
+        val cancelledStart = UUID.randomUUID()
+        val cancelled = call(user,start,201,input,cancelledStart).id("sessionId")
+        val cancelledKey = UUID.randomUUID()
+        val cancelledStep = "$sessions/$cancelled/step"
+        val move = mapOf("version" to 1,"currentStepIndex" to 1)
+        call(user,cancelledStep,200,move,cancelledKey,"PATCH")
+        val confirmation = call(user,"$sessions/$cancelled/cancel",body=mapOf("version" to 2))
+        check(call(user,start,200,input,cancelledStart)==confirmation)
+        val cancelledReplay = call(user,cancelledStep,200,move,cancelledKey,"PATCH")
+        check(cancelledReplay==confirmation && !cancelledReplay.has("composition") && cancelledReplay.text("status")=="CANCELLED")
         snapshot(user,cancelled,409)
         snapshot(other,cancelled,404)
         call(other,"$sessions/$cancelled",404)
@@ -191,8 +201,19 @@ class RecipeHttpScenarios(
         check(call(tablet,"/v1/cooking-history").rows("items").single()==progress)
         val back = mapOf("version" to 2,"currentStepIndex" to 0)
         check(call(tablet,step,200,back,method="PATCH").path("currentStepIndex").asInt(-1)==0)
+        check(call(tablet,step,200,forward,stepKey,"PATCH")==progress)
         val finished = call(tablet,"$sessions/$cooking/complete",body=mapOf("version" to 3))
         check(!finished.has("actualYield") && finished.text("status")=="COMPLETED")
+        check(call(tablet,step,200,forward,stepKey,"PATCH")==progress)
+        call(other,step,404,forward,stepKey,"PATCH")
+        check(call(tablet,"$sessions/$cooking")==finished)
+        val receipts = owner.queryForList("""SELECT result::text FROM recipe_commands
+            WHERE account_id=? AND operation=?""",String::class.java,tablet,"step/$cooking")
+        check(receipts.size==2)
+        for (stored in receipts) {
+            val fields = mapper.readTree(stored).propertyNames().toSet()
+            check(fields==setOf("sessionId","version","status","currentStepIndex")) { "Step receipt contains $fields" }
+        }
         check(snapshot(tablet,cooking).path("basisYield")==open.path("composition").path("basisYield"))
         call(tablet,step,409,back+("version" to 3),method="PATCH")
         call(tablet,step,409,back+("version" to 4),method="PATCH")
@@ -267,12 +288,16 @@ class RecipeHttpScenarios(
         val user = account()
         val selection = call(user,path).path("summary").path("selection")
         val input = mapOf("selection" to selection,"servings" to 1)
-        val operations = listOf("start","quick","cancel","complete","yield","preference","replay","history","detail","internal")
+        val operations = listOf("start","quick","cancel","complete","yield","preference","replay","stepReplay","history","detail","internal")
         java.util.concurrent.Executors.newFixedThreadPool(2).use { pool ->
             for (operation in operations) {
                 val subject = account()
                 val key = UUID.randomUUID()
+                val progress = mapOf("version" to 1,"currentStepIndex" to 1)
                 val id = when (operation) {
+                    "stepReplay" -> call(subject,start,201,input).id("sessionId").also {
+                        call(subject,"$sessions/$it/step",200,progress,key,"PATCH")
+                    }
                     "cancel","complete" -> call(subject,start,201,input).id("sessionId")
                     "yield","replay","detail","internal" -> call(subject,quick,201,input+actual,key).id("sessionId")
                     else -> UUID.randomUUID()
@@ -281,6 +306,7 @@ class RecipeHttpScenarios(
                     when (operation) {
                         "start" -> call(subject,start,404,input)
                         "quick","replay" -> call(subject,quick,404,input+actual,key)
+                        "stepReplay" -> call(subject,"$sessions/$id/step",404,progress,key,"PATCH")
                         "cancel" -> call(subject,"$sessions/$id/cancel",404,mapOf("version" to 1))
                         "complete" -> call(subject,"$sessions/$id/complete",404,change)
                         "yield" -> call(subject,"$sessions/$id/yield",404,change,method="PATCH")

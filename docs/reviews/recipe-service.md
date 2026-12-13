@@ -1,5 +1,62 @@
 # Recipe Service implementation review · 2026-12-13
 
+## Third review of PR #63
+
+[Review 6321622909](https://github.com/COOKieProjectTeam/cookie/pull/63#pullrequestreview-6321622909) covers six comments
+and three product questions on `4d988fe1243672f68da3cd38849ff453ddbf365c`. Base
+`90a2cadf565fc85c2536f4657801c1efad5861a9`. Food Catalog #61 was open at
+`50633f66a555c8963a6e82be44a9e4402c4751fa`. The two follow-up commits preserve the reviewed history.
+The CI change is `f1196c8d14f492001e2a16b19e98b4da1c09848a`. The next commit includes the service
+changes tested below. The PR description links the resulting HEAD and Linux checks.
+Earlier review sections describe earlier revisions.
+
+### Reproductions and fixes
+
+The regression tests ran first against an isolated archive of the reviewed commit. The process,
+domain, targeted integration and scope checks each exited 1 before the corresponding fix.
+The table reports observations from those runs and assertions verified on the updated tree.
+
+| Thread | Observation on 4d988fe | Fixed behavior and regression |
+| --- | --- | --- |
+| [Restored PUT](https://github.com/COOKieProjectTeam/cookie/pull/63#discussion_r4905707831) · R02, R20 | A conditional PUT kept edit version 9, RESTORED and the old approval. | `draft_acceptance.direct` verifies 909 kcal on restore, 933 after explicit live rebinding, rejection of the old approval and 909 on the immutable first publication. |
+| [Stale A](https://github.com/COOKieProjectTeam/cookie/pull/63#discussion_r4905707834) · R15, R20 | Changing B left A CONFIRMED at version 2. A stale conditional write returned 200. | `draft_acceptance.stale_neighbor` checks STALE_MAPPING, 412, fresh confirmation and one version and audit change per requirement. A second case covers a reviewed card sharing only A. It must lose approval in the same transaction. |
+| [Disabled choices](https://github.com/COOKieProjectTeam/cookie/pull/63#discussion_r4905707836) · R04, R05 | Fifteen disabled additions passed but sixteen exhausted the search budget. | `disabledChoiceAdditionsOnlyUseTheirCapacity` covers one group and separate groups at 15, 16 and 99 additions. It rejects 101 simultaneous lines. `constraintsStillApplyToDisabledGroups` rejects unreachable options and missing steps. Rule-linked choices retain bounded search. |
+| [Progress receipts](https://github.com/COOKieProjectTeam/cookie/pull/63#discussion_r4905707839) · R07, R11–R13, R22 | A step receipt repeated composition, title, start time and prompt. | `RecipeHttpScenarios.accessAndHistory` inspects stored keys and replays earlier progress after movement, completion and cancellation. The pinned session supplies immutable fields. Cancelled responses hide composition. `deletionRaces` covers eleven paths including step replay. |
+| [PUT query count](https://github.com/COOKieProjectTeam/cookie/pull/63#discussion_r4905707843) · R04, R15 | Binding 1 and 100 lines used 2 and 200 profile reads plus 1 and 100 inserts. | `atomicPublicationAndRestore` counts zero standalone profile reads and one set-based binding insert at both sizes. It checks every distinct line and rollback on an invalid final profile. The process suite checks aliases. Counts refer to binding SQL only. |
+| [Roadmap CI](https://github.com/COOKieProjectTeam/cookie/pull/63#discussion_r4905707848) | A planned.yaml-only diff skipped service contracts. | `test-detect-ci-scope.sh` selects planned OpenAPI and service contracts while keeping Recipe and public-client builds off for that single file. Replacing the general Amount units with SERVING/PIECE in the isolated copy caused three expected failures in `test_bundle_and_generated_client` (exit 1). |
+
+A separate review of the proposed fixes exposed the asymmetric A-only case. Before the follow-up
+change the second card stayed REVIEWED. Rechecking all cards sharing the stale batch requirement
+fixed it without replacing overrides. No migrations or wire field changes were needed.
+
+### Product questions
+
+- R21 keeps author shopping quantities available after sign-in. Free cooking of ordinary STANDARD
+  and changing a BUILDER ingredient remain restricted. Demo and verified Pro unlock these actions.
+  The service has no store checkout.
+- R23 uses **any** requested ingredient. Each addition must fit independently. A one-slot group can
+  match two alternatives in search but rejects selecting both. The contract now states this explicitly.
+- The launch brief mentions 150 g of Greek yogurt in overnight oats. The 73 and 76 kcal profiles
+  are synthetic. Whether two profiles for one state and fat percentage are needed at launch remains
+  unverified without two measured labels.
+
+### Verification on Windows 11
+
+JDK 25, Gradle 9.8.1, Docker Desktop, PostgreSQL 18, NATS 2.14. The following invocation returned
+0 with 89 tasks executed and 357 tests, zero skipped and zero failed. Recipe contributed 24 unit,
+44 integration and one process test. Identity contributed 262, platform starters 18 and mobile JVM 8.
+The process test uses the packaged Recipe API and TLS operator, Identity, Notification and Mailpit.
+
+```powershell
+.\gradlew.bat --offline --console=plain --max-workers=2 --no-parallel --continue validatePlannedOpenApi validateServiceDescriptors validateOpenApiGenerationConfig validateInternalAccessPolicies validateBundledPublicOpenApi compileKmpPublicClient :apps:mobile:shared:jvmTest :backend:services:recipe:check :backend:services:recipe:integrationTest :backend:services:recipe:bootJar validateOperatorAccessPolicies :backend:clients:recipe:check :backend:services:recipe:validateInternalOpenApi :backend:services:recipe:processE2e :backend:services:recipe:domain:check :backend:services:recipe:application:check :backend:services:recipe:validateEditorialSchema :backend:services:recipe:openApiValidate :backend:services:recipe:validateRuntimeOpenApi :backend:services:recipe:validateOperatorOpenApi --rerun-tasks --no-build-cache :backend:platform:starter-web:check :backend:platform:starter-postgres:check :backend:platform:starter-messaging:check :backend:platform:starter-testing:check :backend:services:identity:check :backend:services:identity:integrationTest
+```
+
+Git Bash `bash .github/scripts/test-detect-ci-scope.sh` (including 13 Python selector tests),
+`python .github/scripts/test-openapi-build.py` (three tests) and
+`make architecture-build architecture-check` (15 Python and 145 Node tests) each returned 0.
+Evidence is local to these checks. Production subscriptions, checkout and real ingredient labels
+are outside this verification.
+
 ## Second review of PR #63
 
 [Review 6315789431](https://github.com/COOKieProjectTeam/cookie/pull/63#pullrequestreview-6315789431)
