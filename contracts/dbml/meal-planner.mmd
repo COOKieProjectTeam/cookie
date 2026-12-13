@@ -251,6 +251,42 @@ erDiagram
         numeric actual_yield
         timestamptz completed_at
     }
+    diary_reservations {
+        uuid account_id
+        uuid attempt_id
+        uuid plan_id
+        uuid plan_item_id
+        text state
+        timestamptz created_at
+        jsonb decision
+    }
+    diary_fact_links {
+        uuid account_id
+        uuid plan_id
+        uuid plan_item_id
+        uuid dish_id
+        uuid meal_id
+        bigint fact_version
+        date eaten_date
+        boolean active
+        jsonb snapshot
+    }
+    diary_day_versions {
+        uuid account_id
+        date local_date
+        bigint version
+    }
+    recalculation_previews {
+        uuid account_id
+        uuid plan_id
+        bigint revision
+        uuid preview_id
+        date local_date
+        bigint facts_revision
+        text digest
+        timestamptz expires_at
+        jsonb proposal
+    }
     planner_accounts ||--o{ subscription_periods : "account_id"
     planner_accounts ||--o{ planning_cycles : "account_id"
     subscription_periods ||--o{ planning_cycles : "account_id,period_id"
@@ -295,3 +331,10 @@ erDiagram
     planned_cooks ||--o{ cook_start_reservations : "account_id,plan_id,planned_cook_id"
     planner_accounts ||--o{ cook_session_facts : "account_id"
     cook_start_reservations ||--o{ cook_session_facts : "account_id,session_id"
+    planner_accounts ||--o{ diary_reservations : "account_id"
+    plan_items ||--o{ diary_reservations : "account_id,plan_id,plan_item_id"
+    planner_accounts ||--o{ diary_fact_links : "account_id"
+    plan_items ||--o{ diary_fact_links : "account_id,plan_id,plan_item_id"
+    planner_accounts ||--o{ diary_day_versions : "account_id"
+    planner_accounts ||--o{ recalculation_previews : "account_id"
+    plan_revisions ||--o{ recalculation_previews : "account_id,plan_id,revision"

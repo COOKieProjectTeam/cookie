@@ -56,10 +56,16 @@ class MealPlannerClient(origin: URI, allowLocalHttp: Boolean = false) {
         .build()
 
 
-    fun <T> call(workloadToken: String, request: (CookingReservationsApi) -> T): T {
+    fun <T> diary(workloadToken:String, operation:(com.cookie.meal_planner.client.generated.api.DiaryReservationsApi)->T):T =
+        execute(workloadToken) { operation(com.cookie.meal_planner.client.generated.api.DiaryReservationsApi(it)) }
+
+    fun <T> call(workloadToken: String, request: (CookingReservationsApi) -> T): T =
+        execute(workloadToken) { request(CookingReservationsApi(it)) }
+
+    private fun <T> execute(workloadToken: String, request: (RestClient) -> T): T {
         val call = FutureTask {
             val client = http.mutate().defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer $workloadToken").build()
-            request(CookingReservationsApi(client))
+            request(client)
         }
         Thread.startVirtualThread(call)
         return try {

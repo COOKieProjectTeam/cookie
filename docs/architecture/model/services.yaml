@@ -276,12 +276,12 @@ services:
     kind: domain_service
     stateful: true
     purpose: 7-day plans, planned cooks and per-meal allocations
-    openapi_tags: [meal-plan, plan-changes]
+    openapi_tags: [meal-plan, plan-changes, plan-recalculation]
     dbml: contracts/dbml/meal-planner.dbml
     consumes: [account.deletion.requested]
     publishes: [meal.plan.notification.changed]
     synchronous_dependencies: [identity, user, recipe]
-    planned_synchronous_dependencies: [shopping]
+    planned_synchronous_dependencies: [shopping, nutrition]
 
 external_systems:
   - id: mobile_client

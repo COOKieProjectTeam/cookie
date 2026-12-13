@@ -109,6 +109,10 @@ internal class PlanChangeRepository(
         val busy=sql.queryForList("""SELECT planned_cook_id FROM cook_start_reservations WHERE account_id=?
             AND plan_id=? AND state='RESERVED'""",UUID::class.java,a,plan)
         if (edit.cooks.any(busy::contains)) conflict("COOK_RESERVED")
+        val protected=sql.queryForList("""SELECT plan_item_id FROM diary_reservations WHERE account_id=?
+            AND plan_id=? AND state='RESERVED' UNION SELECT plan_item_id FROM diary_fact_links
+            WHERE account_id=? AND plan_id=? AND active""",UUID::class.java,a,plan,a,plan)
+        if (edit.before.any { it.id in protected }) conflict("DIARY_PROTECTED")
     }
 
     fun save(a: UUID,state: CurrentPlan,edit: Edit,kind: String,exact: Map<UUID,Composition>,change: UUID): Long {

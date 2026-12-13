@@ -2010,6 +2010,55 @@ Table meal_planner_cook_session_facts {
   }
 }
 
+Table meal_planner_diary_reservations {
+  account_id uuid [not null]
+  attempt_id uuid [not null]
+  plan_id uuid
+  plan_item_id uuid [not null]
+  state text [not null]
+  created_at timestamptz [not null]
+  decision jsonb
+  indexes {
+    (account_id,attempt_id) [pk]
+  }
+}
+
+Table meal_planner_diary_fact_links {
+  account_id uuid [not null]
+  plan_id uuid [not null]
+  plan_item_id uuid [not null]
+  dish_id uuid [not null]
+  meal_id uuid [not null]
+  fact_version bigint [not null]
+  eaten_date date [not null]
+  active boolean [not null]
+  snapshot jsonb [not null]
+  indexes {
+    (account_id,dish_id) [pk]
+  }
+}
+
+Table meal_planner_diary_day_versions {
+  account_id uuid [not null]
+  local_date date [not null]
+  version bigint [not null]
+  indexes {
+    (account_id,local_date) [pk]
+  }
+}
+
+Table meal_planner_recalculation_previews {
+  account_id uuid [not null]
+  plan_id uuid [not null]
+  revision bigint [not null]
+  preview_id uuid [pk]
+  local_date date [not null]
+  facts_revision bigint [not null]
+  digest text [not null]
+  expires_at timestamptz [not null]
+  proposal jsonb [not null]
+}
+
 Ref: meal_planner_subscription_periods.account_id > meal_planner_planner_accounts.account_id
 Ref: meal_planner_planning_cycles.account_id > meal_planner_planner_accounts.account_id
 Ref: meal_planner_planning_cycles.(account_id,period_id) > meal_planner_subscription_periods.(account_id,period_id)
@@ -2054,6 +2103,13 @@ Ref: meal_planner_cook_start_reservations.account_id > meal_planner_planner_acco
 Ref: meal_planner_cook_start_reservations.(account_id,plan_id,planned_cook_id) > meal_planner_planned_cooks.(account_id,plan_id,planned_cook_id)
 Ref: meal_planner_cook_session_facts.account_id > meal_planner_planner_accounts.account_id
 Ref: meal_planner_cook_session_facts.(account_id,session_id) > meal_planner_cook_start_reservations.(account_id,session_id)
+Ref: meal_planner_diary_reservations.account_id > meal_planner_planner_accounts.account_id
+Ref: meal_planner_diary_reservations.(account_id,plan_id,plan_item_id) > meal_planner_plan_items.(account_id,plan_id,plan_item_id)
+Ref: meal_planner_diary_fact_links.account_id > meal_planner_planner_accounts.account_id
+Ref: meal_planner_diary_fact_links.(account_id,plan_id,plan_item_id) > meal_planner_plan_items.(account_id,plan_id,plan_item_id)
+Ref: meal_planner_diary_day_versions.account_id > meal_planner_planner_accounts.account_id
+Ref: meal_planner_recalculation_previews.account_id > meal_planner_planner_accounts.account_id
+Ref: meal_planner_recalculation_previews.(account_id,plan_id,revision) > meal_planner_plan_revisions.(account_id,plan_id,revision)
 
 // Physical lifecycle schema (V001). No product or query storage.
 Table food_catalog_inbox_events as CatalogInbox {

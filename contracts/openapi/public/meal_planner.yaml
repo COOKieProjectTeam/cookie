@@ -5,6 +5,8 @@ info:
 servers:
   - url: /v1
 tags:
+  - name: plan-recalculation
+    description: Versioned remaining-day changes
   - name: plan-changes
     description: Confirmed changes to weekly assignments.
   - name: meal-plan
@@ -449,6 +451,94 @@ paths:
           $ref: '#/components/responses/Planner500'
         '503':
           $ref: '#/components/responses/Planner503'
+  /meal-plans/{planId}/days/{date}/recalculation:
+    post:
+      operationId: previewMealPlanDayRecalculation
+      tags: [plan-recalculation]
+      security:
+        - accessToken: []
+      parameters:
+        - name: planId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - name: date
+          in: path
+          required: true
+          schema: {type: string, format: date}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RecalculationInput'}
+      responses:
+        '200':
+          description: Successful result.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RecalculationPreview'}
+        '400':
+          $ref: '#/components/responses/Planner400'
+        '401':
+          $ref: '#/components/responses/Planner401'
+        '403':
+          $ref: '#/components/responses/Planner403'
+        '404':
+          $ref: '#/components/responses/Planner404'
+        '409':
+          $ref: '#/components/responses/Planner409'
+        '413':
+          $ref: '#/components/responses/Planner413'
+        '500':
+          $ref: '#/components/responses/Planner500'
+        '503':
+          $ref: '#/components/responses/Planner503'
+  /meal-plans/{planId}/days/{date}/recalculation/confirm:
+    post:
+      operationId: confirmMealPlanDayRecalculation
+      tags: [plan-recalculation]
+      security:
+        - accessToken: []
+      parameters:
+        - name: planId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - name: date
+          in: path
+          required: true
+          schema: {type: string, format: date}
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RecalculationConfirmation'}
+      responses:
+        '200':
+          description: Successful result.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ChangeResult'}
+        '400':
+          $ref: '#/components/responses/Planner400'
+        '401':
+          $ref: '#/components/responses/Planner401'
+        '403':
+          $ref: '#/components/responses/Planner403'
+        '404':
+          $ref: '#/components/responses/Planner404'
+        '409':
+          $ref: '#/components/responses/Planner409'
+        '413':
+          $ref: '#/components/responses/Planner413'
+        '500':
+          $ref: '#/components/responses/Planner500'
+        '503':
+          $ref: '#/components/responses/Planner503'
 components:
   securitySchemes:
     accessToken:
@@ -600,6 +690,7 @@ components:
         nutrition: {$ref: './recipe.yaml#/components/schemas/RecipeNutrition'}
         completion: {type: string}
         availability: {type: string}
+        confirmedLinkCount: {type: integer, minimum: 0}
     PlannedCook:
       type: object
       additionalProperties: false
@@ -755,3 +846,29 @@ components:
         changeId: {type: string, format: uuid}
         confirmationDigest: {type: string}
         corrections: {type: array, items: {$ref: '#/components/schemas/AllocationAdjustment'}}
+    RecalculationInput:
+      type: object
+      additionalProperties: false
+      required: [expectedRevision]
+      properties:
+        expectedRevision: {type: integer, format: int64}
+    RecalculationConfirmation:
+      type: object
+      additionalProperties: false
+      required: [expectedRevision, previewId, digest]
+      properties:
+        expectedRevision: {type: integer, format: int64}
+        previewId: {type: string, format: uuid}
+        digest: {type: string}
+    RecalculationPreview:
+      type: object
+      additionalProperties: false
+      required: [previewId, revision, factsRevision, digest, expiresAt, allocations, warnings]
+      properties:
+        previewId: {type: string, format: uuid}
+        revision: {type: integer, format: int64}
+        factsRevision: {type: integer, format: int64}
+        digest: {type: string}
+        expiresAt: {type: string, format: date-time}
+        allocations: {type: array, items: {$ref: '#/components/schemas/PlanAdjustmentDetail'}}
+        warnings: {type: array, items: {type: string}}

@@ -31,6 +31,27 @@ access:
     exposure: internal
     authentication: {workload_identity: required, user_context: forbidden}
     callers: [{service: recipe}]
+  - id: diary-reserve
+    contract: internal
+    operations: [reserveDiaryAssignment]
+    permission: meal_planner.diary.reserve
+    exposure: internal
+    authentication: {workload_identity: required, user_context: required}
+    callers: [{service: nutrition}]
+  - id: diary-settle
+    contract: internal
+    operations: [settleDiaryAssignment]
+    permission: meal_planner.diary.settle
+    exposure: internal
+    authentication: {workload_identity: required, user_context: forbidden}
+    callers: [{service: nutrition}]
+  - id: diary-link
+    contract: internal
+    operations: [updateDiaryFactLink]
+    permission: meal_planner.diary.link
+    exposure: internal
+    authentication: {workload_identity: required, user_context: forbidden}
+    callers: [{service: nutrition}]
 messaging:
   publishes:
     - {type: meal.plan.notification.changed, version: 1}

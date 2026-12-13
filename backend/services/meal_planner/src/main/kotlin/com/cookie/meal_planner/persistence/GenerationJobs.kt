@@ -144,6 +144,8 @@ class GenerationJobs(
             conflict("REGENERATION_FORBIDDEN")
         if (sql.queryForObject("""SELECT EXISTS(SELECT FROM cook_start_reservations
             WHERE account_id=? AND plan_id=? AND state='RESERVED')""",Boolean::class.java,a,plan)==true) conflict("COOK_RESERVED")
+        if (sql.queryForObject("""SELECT EXISTS(SELECT FROM diary_reservations WHERE account_id=?
+            AND plan_id=? AND state='RESERVED')""",Boolean::class.java,a,plan)==true) conflict("DIARY_PROTECTED")
         return row
     }
 

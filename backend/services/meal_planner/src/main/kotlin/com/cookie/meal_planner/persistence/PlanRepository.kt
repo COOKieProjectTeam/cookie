@@ -63,13 +63,16 @@ class PlanRepository(private val db: MealPlannerDatabase, private val clock: Clo
                     (row.getBigDecimal("allocated")-it).max(java.math.BigDecimal.ZERO).toPlainString()
                 },
                 releasedAmount=(row.getBigDecimal("expected_yield")-row.getBigDecimal("allocated")).toPlainString()) },account,id)
-        val items=db.jdbc.query("""SELECT * FROM plan_items WHERE account_id=? AND plan_id=? AND active
+        val items=db.jdbc.query("""SELECT i.*,EXISTS(SELECT FROM diary_reservations d WHERE d.account_id=i.account_id
+                AND d.plan_item_id=i.plan_item_id AND d.state='RESERVED') AS pending,
+                (SELECT count(*) FROM diary_fact_links f WHERE f.account_id=i.account_id AND f.plan_item_id=i.plan_item_id
+                    AND f.active) AS links FROM plan_items i WHERE i.account_id=? AND i.plan_id=? AND i.active
             ORDER BY day_id,position""", { row,_ ->
             row.getObject("day_id") to MealPlanItem(row.getObject("plan_item_id",java.util.UUID::class.java),
                 row.getObject("planned_cook_id",java.util.UUID::class.java),row.getString("meal_type"),row.getInt("position"),
                 row.getBigDecimal("serving_count").toPlainString(),row.getBigDecimal("planned_amount").toPlainString(),
                 row.getString("planned_unit"),mapper.readValue(row.getString("nutrition"),RecipeNutrition::class.java),
-                "UNKNOWN","UNKNOWN")
+                if(row.getBoolean("pending")) "PENDING" else "UNKNOWN","UNKNOWN",row.getInt("links"))
         },account,id).groupBy({it.first},{it.second})
         val days=db.jdbc.query("SELECT * FROM plan_days WHERE account_id=? AND plan_id=? ORDER BY local_date",
             { row,_ -> MealPlanDay(row.getObject("local_date",LocalDate::class.java),row.getString("kind"),

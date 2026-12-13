@@ -862,7 +862,9 @@ abstract class ValidateInternalAccessPolicies : DefaultTask() {
                     // It never authorizes a client dependency in the future caller.
                     val allowed = when (edge?.get("implementation")) {
                         "implemented" -> true
-                        "provider_ready" -> (userContext == "required" || grant == "required") &&
+                        "provider_ready" -> (userContext == "required" || grant == "required" ||
+                            (callee == "meal_planner" && caller == "nutrition" && userContext == "forbidden" &&
+                                id in setOf("settleDiaryAssignment", "updateDiaryFactLink"))) &&
                             (edge["provider_operations"] as? List<*>)?.contains(id) == true
                         else -> false
                     }

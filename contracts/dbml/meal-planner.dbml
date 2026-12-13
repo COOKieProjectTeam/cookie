@@ -350,6 +350,55 @@ Table cook_session_facts {
   }
 }
 
+Table diary_reservations {
+  account_id uuid [not null]
+  attempt_id uuid [not null]
+  plan_id uuid
+  plan_item_id uuid [not null]
+  state text [not null]
+  created_at timestamptz [not null]
+  decision jsonb
+  indexes {
+    (account_id,attempt_id) [pk]
+  }
+}
+
+Table diary_fact_links {
+  account_id uuid [not null]
+  plan_id uuid [not null]
+  plan_item_id uuid [not null]
+  dish_id uuid [not null]
+  meal_id uuid [not null]
+  fact_version bigint [not null]
+  eaten_date date [not null]
+  active boolean [not null]
+  snapshot jsonb [not null]
+  indexes {
+    (account_id,dish_id) [pk]
+  }
+}
+
+Table diary_day_versions {
+  account_id uuid [not null]
+  local_date date [not null]
+  version bigint [not null]
+  indexes {
+    (account_id,local_date) [pk]
+  }
+}
+
+Table recalculation_previews {
+  account_id uuid [not null]
+  plan_id uuid [not null]
+  revision bigint [not null]
+  preview_id uuid [pk]
+  local_date date [not null]
+  facts_revision bigint [not null]
+  digest text [not null]
+  expires_at timestamptz [not null]
+  proposal jsonb [not null]
+}
+
 Ref: subscription_periods.account_id > planner_accounts.account_id
 Ref: planning_cycles.account_id > planner_accounts.account_id
 Ref: planning_cycles.(account_id,period_id) > subscription_periods.(account_id,period_id)
@@ -394,3 +443,10 @@ Ref: cook_start_reservations.account_id > planner_accounts.account_id
 Ref: cook_start_reservations.(account_id,plan_id,planned_cook_id) > planned_cooks.(account_id,plan_id,planned_cook_id)
 Ref: cook_session_facts.account_id > planner_accounts.account_id
 Ref: cook_session_facts.(account_id,session_id) > cook_start_reservations.(account_id,session_id)
+Ref: diary_reservations.account_id > planner_accounts.account_id
+Ref: diary_reservations.(account_id,plan_id,plan_item_id) > plan_items.(account_id,plan_id,plan_item_id)
+Ref: diary_fact_links.account_id > planner_accounts.account_id
+Ref: diary_fact_links.(account_id,plan_id,plan_item_id) > plan_items.(account_id,plan_id,plan_item_id)
+Ref: diary_day_versions.account_id > planner_accounts.account_id
+Ref: recalculation_previews.account_id > planner_accounts.account_id
+Ref: recalculation_previews.(account_id,plan_id,revision) > plan_revisions.(account_id,plan_id,revision)

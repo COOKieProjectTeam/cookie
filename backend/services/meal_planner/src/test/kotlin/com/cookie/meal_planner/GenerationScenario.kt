@@ -202,6 +202,7 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
             "confirmDiscardChanges" to true),409)
         edits(planId)
         reserves(planId)
+        diary(planId)
         fun renew(revision:Int,from:Instant) {
             Files.write(manifest,mapper.writeValueAsBytes(listOf(mapOf("accountId" to account,
                 "subscriptionPeriodId" to UUID.randomUUID(),"revision" to revision,"validFrom" to from.toString(),
@@ -315,5 +316,54 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
         val second=call(uri).path("days").first().path("items").last().path("plannedCookId").asString()
         call("$uri/settings",mapOf("expectedRevision" to 9,"excludedIngredientIds" to listOf(ingredient)),method="PATCH")
         internal("planned-cooks/$second/start-reservations",body(UUID.randomUUID()),true,409)
+    }
+
+    private fun diary(plan:String) {
+        val uri="/meal-plans/$plan"
+        fun current()=call(uri)
+        fun first()=current().path("days").first().path("items").last()
+        fun version()=current().path("week").path("revision").longValue()
+        val item=first().path("planItemId").asString()
+        val path="plan-items/$item/diary-reservations"
+        val change=mapOf("changes" to listOf(mapOf("action" to "REMOVE","itemId" to item)))
+        fun remove(code:Int)=call("$uri/changes",change+("expectedRevision" to version()),code)
+        fun reserve(id:UUID,code:Int=200)=internal(path,mapOf("accountId" to account,"attemptId" to id),true,code,"nutrition")
+        fun settle(id:UUID,body:Any,code:Int=200)=internal("diary-attempts/$id/decision",body,false,code,"nutrition")
+        val early=UUID.randomUUID()
+        val base=mapOf("accountId" to account,"planItemId" to item)
+        val abort=base+("outcome" to "ABORTED")
+        settle(early,abort)
+        reserve(early,409)
+        val dishes=List(2) { UUID.randomUUID() }
+        val meal=UUID.randomUUID()
+        dishes.forEachIndexed { index,dish ->
+            val id=UUID.randomUUID()
+            val assignment=reserve(id)
+            check(assignment.path("planItemId").asString()==item)
+            check(first().path("completion").asString()=="PENDING")
+            remove(409)
+            val commit=base+mapOf("outcome" to "COMMITTED","mealId" to meal,"dishId" to dish,"eatenDate" to start,
+                "dayVersion" to index+1,"factVersion" to 1)
+            repeat(2) { settle(id,commit) }
+            settle(id,abort,409)
+            check(first().path("confirmedLinkCount").intValue()==index+1)
+        }
+        fun fact(dish:UUID,input:Any,code:Int=200)=internal("diary-fact-links/$dish",input,false,code,"nutrition")
+        val moved=base+mapOf("mealId" to meal,"factVersion" to 2,"active" to true,"eatenDate" to start.plusDays(1),
+            "dayVersion" to 1,"previousDate" to start,"previousDayVersion" to 3)
+        fact(dishes[0],moved)
+        fact(dishes[0],moved+("active" to false),409)
+        fact(dishes[0],base+mapOf("mealId" to meal,"factVersion" to 3,"active" to false,"eatenDate" to start.plusDays(1),"dayVersion" to 2))
+        fact(dishes[0],moved)
+        check(first().path("confirmedLinkCount").intValue()==1)
+        remove(409)
+        fact(dishes[1],base+mapOf("mealId" to meal,"factVersion" to 2,"active" to false,"eatenDate" to start,"dayVersion" to 4))
+        check(first().path("confirmedLinkCount").intValue()==0)
+        check(current().path("week").path("status").asString()=="APPROVED")
+        check(remove(200).path("status").asString()=="PROPOSAL")
+        check(call("$uri/days/$start/recalculation",mapOf("expectedRevision" to version()),503)
+            .path("code").asString()=="NUTRITION_UNAVAILABLE")
+        call("$uri/days/$start/recalculation/confirm",mapOf("expectedRevision" to version(),"previewId" to UUID.randomUUID(),
+            "digest" to "none"),503)
     }
 }

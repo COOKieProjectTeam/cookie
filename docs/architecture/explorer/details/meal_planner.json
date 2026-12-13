@@ -263,7 +263,7 @@
           "detail": "Записать ревизию и отменить напоминание.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/persistence/GenerationJobs.kt",
-            "line": 163
+            "line": 165
           }
         }
       ]
@@ -347,7 +347,7 @@
           "detail": "Закрыть прежние назначения и записать новые в одной ревизии.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/persistence/PlanChangeRepository.kt",
-            "line": 162
+            "line": 166
           }
         }
       ]
@@ -474,6 +474,92 @@
           }
         }
       ]
+    },
+    {
+      "id": "planner-diary",
+      "title": "Защитить назначение при записи еды",
+      "description": "Planner готов принять решения Nutrition. Интеграция дневника запланирована.",
+      "operationIds": [
+        "meal_planner:reserveDiaryAssignment",
+        "meal_planner:settleDiaryAssignment",
+        "meal_planner:updateDiaryFactLink"
+      ],
+      "steps": [
+        {
+          "node": "meal_planner",
+          "label": "Проверить назначение",
+          "detail": "Сопоставить пользователя и вызывающий сервис. Вернуть закреплённый состав и доступную ссылку на готовку.",
+          "source": {
+            "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/internalapi/DiaryReservationsController.kt",
+            "line": 26
+          }
+        },
+        {
+          "node": "meal_planner_db",
+          "label": "Сохранить решение",
+          "detail": "Подтверждённая запись одобряет неделю. Ранний отказ запрещает поздний резерв.",
+          "source": {
+            "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/internalapi/DiaryReservationsController.kt",
+            "line": 61
+          }
+        },
+        {
+          "node": "meal_planner_db",
+          "label": "Обновить связь",
+          "detail": "Перенос меняет обе даты. Действующие записи защищают назначение до удаления последней связи.",
+          "source": {
+            "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/internalapi/DiaryReservationsController.kt",
+            "line": 98
+          }
+        }
+      ]
+    },
+    {
+      "id": "planner-recalculate",
+      "title": "Пересчитать оставшиеся приёмы",
+      "description": "До подключения пакета фактов Nutrition точный пересчёт недоступен.",
+      "operationIds": [
+        "previewMealPlanDayRecalculation",
+        "confirmMealPlanDayRecalculation"
+      ],
+      "steps": [
+        {
+          "node": "meal_planner",
+          "label": "Получить факты дня",
+          "detail": "Проверить дату и полноту показателей. Без снимка вернуть 503.",
+          "source": {
+            "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/transport/DayRecalculationController.kt",
+            "line": 46
+          }
+        },
+        {
+          "node": "meal_planner",
+          "label": "Сравнить варианты",
+          "detail": "Учесть защищённые назначения, доступный выход и количество новых готовок.",
+          "source": {
+            "path": "backend/services/meal_planner/domain/src/main/kotlin/com/cookie/meal_planner/domain/DayRecalculation.kt",
+            "line": 44
+          }
+        },
+        {
+          "node": "meal_planner_db",
+          "label": "Сохранить предложение",
+          "detail": "Связать результат с владельцем, ревизией, датой и сроком.",
+          "source": {
+            "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/transport/DayRecalculationController.kt",
+            "line": 144
+          }
+        },
+        {
+          "node": "meal_planner_db",
+          "label": "Перепроверить версии",
+          "detail": "Повторить расчёт перед изменением одного дня.",
+          "source": {
+            "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/transport/DayRecalculationController.kt",
+            "line": 150
+          }
+        }
+      ]
     }
   ],
   "operationNotes": {
@@ -539,6 +625,26 @@
     },
     "meal_planner:updatePlannedCookSession": {
       "flowId": "planner-cooking",
+      "factIds": []
+    },
+    "meal_planner:reserveDiaryAssignment": {
+      "flowId": "planner-diary",
+      "factIds": []
+    },
+    "meal_planner:settleDiaryAssignment": {
+      "flowId": "planner-diary",
+      "factIds": []
+    },
+    "meal_planner:updateDiaryFactLink": {
+      "flowId": "planner-diary",
+      "factIds": []
+    },
+    "previewMealPlanDayRecalculation": {
+      "flowId": "planner-recalculate",
+      "factIds": []
+    },
+    "confirmMealPlanDayRecalculation": {
+      "flowId": "planner-recalculate",
       "factIds": []
     }
   }
