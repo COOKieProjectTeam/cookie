@@ -51,11 +51,30 @@ class GenerationJobs(
     fun active(account: UUID) = sql.queryForList("""SELECT c.*,s.valid_until,s.revision AS period_revision FROM planning_cycles c
         JOIN subscription_periods s USING(account_id,period_id) WHERE c.account_id=? AND c.status<>'CLOSED'""",account).singleOrNull()
 
+    /** Called under the account lock, including the final commit after remote checks. */
+    fun checkCurrent(period: PlanningPeriod) {
+        if (!period.covers(clock.instant())) throw MealPlannerFailure("ENTITLEMENT_EXPIRED",403)
+        if (sql.queryForObject("""SELECT EXISTS(SELECT FROM subscription_periods WHERE account_id=?
+                AND (revision>? OR (revision=? AND (period_id<>? OR status='CLOSED'))))""",
+                Boolean::class.java,period.accountId,period.revision,period.revision,period.subscriptionPeriodId)==true)
+            conflict("INPUT_CHANGED")
+    }
+
+    /** Persist an explicit withdrawal before returning an error to the worker or caller. */
+    fun requireCoverage(period: PlanningPeriod?): PlanningPeriod {
+        if (period==null) conflict("ENTITLEMENT_EXPIRED")
+        if (!period.covers(clock.instant())) {
+            withdraw(period)
+            conflict("ENTITLEMENT_EXPIRED")
+        }
+        return period
+    }
+
     // Execute before User/Recipe requests. A broken dependency must not preserve old access.
     fun synchronize(period: PlanningPeriod, waiting: Boolean=false) {
         val account=period.accountId
         db.forAccount(account,true) {
-            if (!period.covers(clock.instant())) throw MealPlannerFailure("ENTITLEMENT_EXPIRED",403)
+            checkCurrent(period)
             val previous=active(account)
             if (previous!=null) {
                 val revision=previous["period_revision"] as Long
@@ -80,6 +99,7 @@ class GenerationJobs(
     }
 
     fun reschedule(period: PlanningPeriod,zone: ZoneId,today: LocalDate) {
+        checkCurrent(period)
         val a=period.accountId
         val current=active(a) ?: return
         if (current["status"]!="ACTIVE") return
@@ -149,6 +169,22 @@ class GenerationJobs(
         return row
     }
 
+    fun withdraw(period: PlanningPeriod) {
+        val account=period.accountId
+        db.forAccount(account,true) {
+            val current=active(account)
+            if (period.covers(clock.instant()) || current==null) return@forAccount
+            val known=current["period_revision"] as Long
+            if (period.revision<known || (period.revision==known && current["period_id"]!=period.subscriptionPeriodId))
+                return@forAccount
+            close(account,true)
+            sql.update("""INSERT INTO subscription_periods AS s VALUES(?,?,?,?,?,'CLOSED')
+                ON CONFLICT(account_id,period_id) DO UPDATE SET revision=excluded.revision,status='CLOSED'
+                WHERE s.revision<=excluded.revision""",account,period.subscriptionPeriodId,
+                Timestamp.from(period.validFrom),Timestamp.from(period.validUntil),period.revision)
+        }
+    }
+
     fun close(account: UUID,gap: Boolean) {
         sql.update("""UPDATE generation_jobs SET state='FAILED',lease_until=NULL,error_code=?,completed_at=clock_timestamp()
             WHERE account_id=? AND state IN ('PENDING','RUNNING')""",if(gap) "ENTITLEMENT_EXPIRED" else "MISSED_WEEK",account)
@@ -184,8 +220,7 @@ class GenerationJobs(
 
     fun period(period: PlanningPeriod,window: RequestWindow,ready: Boolean) {
         val account=period.accountId
-        val now=clock.instant()
-        if (!period.covers(now)) throw MealPlannerFailure("ENTITLEMENT_EXPIRED",403)
+        checkCurrent(period)
         sql.update("INSERT INTO planner_accounts(account_id) VALUES(?) ON CONFLICT DO NOTHING",account)
         val previous=active(account)
         if (previous!=null && previous["cycle_id"]!=window.duty.cycleId) {

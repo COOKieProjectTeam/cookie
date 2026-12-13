@@ -43,7 +43,8 @@ fun PlanningContext.week(): WeekInput {
         safety.restrictions.toSet(),safety.allergies.toSet(),safety.excludedIngredientIds.toSet(),dietPreferences.toSet(),
         BatchPreference.valueOf(preferences.batchCookingPreference.value),
         preferences.preferredDifficulty?.let { Difficulty.valueOf(it.value) },
-        preferences.weekdayActiveMinutes,preferences.weekendActiveMinutes)
+        preferences.weekdayActiveMinutes,preferences.weekendActiveMinutes,
+        open=OpenWindow(calendar.openDay,ZoneId.of(calendar.timezone),calendar.openedAt.toInstant(),calendar.closesAt.toInstant()))
 }
 
 fun RecipeCandidate.domain(): Candidate {
@@ -80,6 +81,7 @@ class AttemptBudget {
 @Component
 class PlanningSources(
     private val settings: MealPlannerProperties, private val grants: PlanningGrantProvider,
+    private val jobs: com.cookie.meal_planner.persistence.GenerationJobs,
     private val provider: PlanningEntitlementProvider, private val clock: Clock, environment: Environment,
 ) {
     private val local = environment.activeProfiles.isNotEmpty() && environment.activeProfiles.all { it in setOf("dev","test") }
@@ -199,8 +201,7 @@ class PlanningSources(
     }
 
     fun publication(period: PlanningPeriod,duty: Duty): Instant = remote {
-        val current=provider.period(period.accountId)
-        if (current==null || !current.covers(clock.instant())) throw MealPlannerFailure("ENTITLEMENT_EXPIRED",403)
+        val current=jobs.requireCoverage(provider.period(period.accountId))
         if (current.revision!=period.revision || current.subscriptionPeriodId!=period.subscriptionPeriodId ||
             duty !in current.assignments) changed()
         val token = grants.grant(period,duty.jobId,"meal_planner.publish")

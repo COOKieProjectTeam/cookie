@@ -14,11 +14,20 @@ import java.util.UUID
 internal data class Entry(
     val id: UUID, val day: Int, val position: Int, val meal: Meal, val halves: Int,
     val cook: UUID, val family: UUID, val status: String, val ordered: Int, val raw: RecipeCandidate,
-    val actual: java.math.BigDecimal?=null, val completed: java.time.Instant?=null,
+    val actual: java.math.BigDecimal?=null, val completed: java.time.Instant?=null, val total: RecipeNutrition?=null,
 ) {
     val card get()=raw.domain()
     val serving get()=ServingChange(id,Slot(day,meal),card,halves)
     val started get()=status=="IN_PROGRESS" || status=="COMPLETED"
+
+    fun estimate(size: Int=halves): Nutrition {
+        if (actual==null) return card.nutrition.getValue(size)
+        val amount=card.amount(size)
+        fun scaled(value:String)=DayRecalculation.energy(value.toBigDecimal(),amount,actual)
+        return with(requireNotNull(total)) {
+            Nutrition(scaled(calories),scaled(proteinG),scaled(fatG),scaled(carbsG),scaled(fiberG))
+        }
+    }
 }
 
 internal data class DayRow(val id: UUID,val date: LocalDate,val kind: String)
@@ -33,7 +42,7 @@ internal data class CurrentPlan(
 
 internal data class Edit(
     val before: List<Entry>,val after: List<Entry>,val days: Map<Int,String> = emptyMap(),
-    val predecessors: Map<UUID,UUID> = emptyMap(), val shuffle: Pair<Entry,UUID>? = null,
+    val predecessors: Map<UUID,UUID> = emptyMap(), val shuffle: Pair<Entry,UUID>? = null, val targets: Map<Int,String?> = emptyMap(),
 ) {
     val cooks=(before+after).map { it.cook }.distinct()
 }
@@ -53,7 +62,8 @@ internal class PlanChangeRepository(
     }
 
     private fun entries(a: UUID,plan: UUID,prior: UUID?=null): List<Entry> =
-        sql.query("""SELECT i.*,d.day_index,c.snapshot->'candidate' AS card,c.status,c.purchase_family_id,c.requested_servings,f.actual_yield,f.completed_at
+        sql.query("""SELECT i.*,d.day_index,c.snapshot->'candidate' AS card,
+            CASE WHEN f.actual_yield IS NOT NULL THEN c.snapshot#>>'{composition,nutritionTotal}' END AS batch_total,c.status,c.purchase_family_id,c.requested_servings,f.actual_yield,f.completed_at
             FROM plan_items i JOIN planned_cooks c USING(account_id,plan_id,planned_cook_id)
             JOIN plan_days d USING(account_id,plan_id,day_id)
             LEFT JOIN cook_start_reservations r ON r.account_id=c.account_id AND r.planned_cook_id=c.planned_cook_id
@@ -67,7 +77,8 @@ internal class PlanChangeRepository(
                 rs.getObject("planned_cook_id",UUID::class.java),rs.getObject("purchase_family_id",UUID::class.java),
                 rs.getString("status"),rs.getBigDecimal("requested_servings").intValueExact(),
                 mapper.readValue(rs.getString("card"),RecipeCandidate::class.java),
-                rs.getBigDecimal("actual_yield"),rs.getTimestamp("completed_at")?.toInstant())
+                rs.getBigDecimal("actual_yield"),rs.getTimestamp("completed_at")?.toInstant(),
+                rs.getString("batch_total")?.let { mapper.readValue(it,RecipeNutrition::class.java) })
         },a,plan,prior,prior)
 
     fun load(caller: Access,plan: UUID,expected: Long,undoId: UUID?=null): CurrentPlan {
@@ -100,8 +111,8 @@ internal class PlanChangeRepository(
         if (sql.queryForObject("""SELECT EXISTS(SELECT FROM cook_start_reservations
             WHERE account_id=? AND plan_id=? AND state='RESERVED')""",Boolean::class.java,a,plan)==true) conflict("COOK_RESERVED")
         val revision=jobs.revise(a,plan,status,"SETTINGS")
-        sql.update("""INSERT INTO plan_week_settings AS w VALUES(?,?,?,?::jsonb) ON CONFLICT(account_id,plan_id)
-            DO UPDATE SET version=excluded.version,settings=excluded.settings""",a,plan,revision,json(patch))
+        sql.update("""INSERT INTO plan_week_settings AS w VALUES(?,?,?,jsonb_strip_nulls(?::jsonb)) ON CONFLICT(account_id,plan_id)
+            DO UPDATE SET version=excluded.version,settings=w.settings || jsonb_strip_nulls(excluded.settings)""",a,plan,revision,json(patch))
         return MealPlanMutationResult(plan,revision,status)
     }
 
@@ -123,8 +134,8 @@ internal class PlanChangeRepository(
         sql.update("""INSERT INTO plan_changes(account_id,plan_id,change_id,revision,operation,before_days)
             VALUES(?,?,?,?,?,?::jsonb)""",a,plan,change,next,kind,json(edit.days.mapValues { state.days[it.key].kind }))
         edit.days.forEach { (index,dayType) ->
-            sql.update("UPDATE plan_days SET kind=? WHERE account_id=? AND plan_id=? AND day_id=?",
-                dayType,a,plan,state.days[index].id)
+            sql.update("UPDATE plan_days SET kind=?,targets=?::jsonb WHERE account_id=? AND plan_id=? AND day_id=?",
+                dayType,edit.targets[index],a,plan,state.days[index].id)
         }
         edit.before.forEach { old ->
             if (sql.update("""UPDATE plan_items SET active=false,version=version+1

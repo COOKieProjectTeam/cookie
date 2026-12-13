@@ -23,8 +23,11 @@ class PlannerCommands(private val db: MealPlannerDatabase, private val mapper: O
             FROM planner_commands JOIN planner_accounts USING(account_id)
             WHERE account_id=? AND idempotency_key=?""",cmd.account,cmd.key).singleOrNull() ?: return null
         if(row["current_access"]!=true) conflict("SUBSCRIPTION_CHANGED")
-        if (row["operation"] != cmd.operation || row["request_hash"] != cmd.hash)
+        if (row["operation"] != cmd.operation || row["request_hash"] != cmd.hash) {
+            db.metrics.counter("cookie.meal_planner.commands.conflicts").increment()
             throw MealPlannerFailure("IDEMPOTENCY_CONFLICT",409)
+        }
+        db.metrics.counter("cookie.meal_planner.commands.replayed").increment()
         return mapper.readValue(row["result"] as String,type)
     }
 

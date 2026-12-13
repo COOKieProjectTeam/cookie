@@ -302,6 +302,9 @@ while IFS= read -r -d '' path; do
     backend/tools/notification-sink/*)
       notification_sink=true
       ;;
+    backend/tools/planning-fixture/*)
+      # Selected by the Planner descriptor. It runs both fixture tests and the deployment checks.
+      ;;
     backend/tools/process-fixtures/*)
       # Both process suites declare the shared fixture in descriptor test_inputs.
       ;;

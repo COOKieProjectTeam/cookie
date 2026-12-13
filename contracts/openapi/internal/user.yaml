@@ -298,12 +298,13 @@ components:
         subscriptionPeriodId: {type: string, format: uuid}
     PlanningCalendar:
       type: object
-      required: [accountId, calendarRevision, timezone, openDay, closesAt, nextTimezone, awaitingOpening]
+      required: [accountId, calendarRevision, timezone, openDay, openedAt, closesAt, nextTimezone, awaitingOpening]
       properties:
         accountId: {type: string, format: uuid}
         calendarRevision: {type: integer, format: int64}
         timezone: {type: string}
         openDay: {type: string, format: date}
+        openedAt: {type: string, format: date-time}
         closesAt: {type: string, format: date-time}
         nextTimezone: {type: string}
         awaitingOpening: {type: boolean}

@@ -2033,6 +2033,7 @@ Table meal_planner_diary_reservations {
   state text [not null]
   created_at timestamptz [not null]
   decision jsonb
+  reserved_session_id uuid
   indexes {
     (account_id,attempt_id) [pk]
   }

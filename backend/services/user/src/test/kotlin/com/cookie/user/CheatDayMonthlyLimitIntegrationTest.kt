@@ -31,7 +31,7 @@ import com.cookie.user.persistence.verifiedDay
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class CheatDayMonthlyLimitIntegrationTest {
     companion object {
-        @Container @JvmStatic val postgres = PostgreSQLContainer("postgres:18-alpine")
+        @Container @JvmStatic val postgres = PostgreSQLContainer("postgres:18.7-alpine")
             .withCommand("postgres", "-c", "wal_level=logical")
     }
 

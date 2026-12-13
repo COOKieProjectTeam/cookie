@@ -84,12 +84,17 @@ internal class CheatMonthSlots(
         val change = store.newId()
         val months = listOfNotNull(date, target).map { it.withDayOfMonth(1) }.distinct().sorted()
         for (month in months) {
-            val changed = db.update("""INSERT INTO cheat_month_slots AS s
+            // A spent or pending row is deliberately invisible to UPDATE under RLS.
+            // Avoid ON CONFLICT DO UPDATE, which can fail its policy check before the WHERE filter.
+            val reserved = db.update("""UPDATE cheat_month_slots
+                SET state='PENDING_CHANGE',version=version+1,pending_change_id=?
+                WHERE user_id=? AND calendar_month=?
+                AND (state='AVAILABLE' OR (state='RESERVED' AND override_date=?))""",
+                change, user, month, date)
+            if (reserved == 1) continue
+            val changed = db.update("""INSERT INTO cheat_month_slots
                 (user_id,calendar_month,state,version,pending_change_id) VALUES (?,?,'PENDING_CHANGE',1,?)
-                ON CONFLICT (user_id,calendar_month) DO UPDATE SET state='PENDING_CHANGE',
-                    version=s.version+1,pending_change_id=EXCLUDED.pending_change_id
-                WHERE s.state='AVAILABLE' OR (s.state='RESERVED' AND s.override_date=?)""",
-                user, month, change, date)
+                ON CONFLICT (user_id,calendar_month) DO NOTHING""", user, month, change)
             if (changed != 1) throw UserFailure("CHEAT_DAY_LIMIT_REACHED", 409)
         }
         val id = old?.id ?: store.newId()

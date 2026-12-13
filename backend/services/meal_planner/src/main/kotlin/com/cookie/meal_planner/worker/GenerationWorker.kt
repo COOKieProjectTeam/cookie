@@ -1,6 +1,7 @@
 package com.cookie.meal_planner.worker
 
 import com.cookie.meal_planner.MealPlannerFailure
+import com.cookie.meal_planner.transport.constrain
 import com.cookie.meal_planner.application.*
 import com.cookie.meal_planner.config.MealPlannerProperties
 import com.cookie.meal_planner.domain.*
@@ -42,7 +43,7 @@ class GenerationWorker(
     fun claim(): Job? {
         // Discover candidates without holding a row lock. After the account lock, repeat the predicate
         // inside SKIP LOCKED. A race or deletion simply loses this attempt.
-        val entries=sql.queryForList("""SELECT account_id,job_id FROM generation_jobs WHERE
+        val entries=sql.queryForList("""SELECT account_id,job_id,state FROM generation_jobs WHERE
             (state='PENDING' AND next_attempt_at<=clock_timestamp()) OR (state='RUNNING' AND lease_until<=clock_timestamp())
             ORDER BY next_attempt_at,created_at LIMIT 64""")
         for (row in entries) {
@@ -62,7 +63,12 @@ class GenerationWorker(
                       (state='RUNNING' AND lease_until<=clock_timestamp())) FOR UPDATE SKIP LOCKED)""",a,id)
                 if(affected==1) listOf(jobs.job(a,id)) else emptyList()
             }
-            if (claimed.isNotEmpty()) return claimed.single()
+            if (claimed.isNotEmpty()) {
+                val job=claimed.single()
+                if (job.attempt>1 && job.fence>1 && row["state"]=="RUNNING")
+                    db.metrics.counter("cookie.meal_planner.jobs.lease.expired").increment()
+                return job
+            }
         }
         return null
     }
@@ -84,14 +90,13 @@ class GenerationWorker(
         val pulse=timers.scheduleAtFixedRate({ if (System.nanoTime()-start<60_000_000_000L) heartbeat(job) },10,10,TimeUnit.SECONDS)
         try {
             if (job.attempt>3) conflict("DEPENDENCY_UNAVAILABLE")
-            val period=provider.period(job.account)?.takeIf { it.covers(clock.instant()) }
-                ?: conflict("ENTITLEMENT_EXPIRED")
+            val period=jobs.requireCoverage(provider.period(job.account))
             jobs.synchronize(period)
             until=period.validUntil
             if (job.duty !in period.assignments) conflict("INPUT_CHANGED")
             val context=sources.context(period,job.duty)
             if (context.calendar.openDay>=job.duty.weekStart) conflict("MISSED_WEEK")
-            val week=context.week()
+            val week=context.week().constrain(publisher.settings(job))
             phase("CANDIDATES")
             val candidates=sources.candidates(period,job.duty,week,budget)
             db.metrics.summary("cookie.meal_planner.candidates.accepted").record(candidates.cards.size.toDouble())
@@ -109,6 +114,7 @@ class GenerationWorker(
             result.pruned.forEach { (reason,count) ->
                 db.metrics.counter("cookie.meal_planner.solver.pruned","reason",reason).increment(count.toDouble())
             }
+            if (result.error=="SEARCH_BUDGET_EXHAUSTED") db.metrics.counter("cookie.meal_planner.solver.budget.exhausted").increment()
             result.error?.let { conflict(it) }
             phase("VALIDATE")
             val fresh=sources.context(period,job.duty)

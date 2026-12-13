@@ -44,4 +44,46 @@ class SolverBenchmark {
             }
         }
     }
+
+    @Test fun heterogeneousAndSparsePools() {
+        val restrictions=listOf("VEGAN","VEGETARIAN","GLUTEN_FREE","LACTOSE_FREE","PESCATARIAN")
+        val macros=mapOf("BALANCED" to listOf(100,70,250),"HIGH_PROTEIN" to listOf(145,60,220),
+            "LOW_CARB" to listOf(130,100,120),"KETO" to listOf(100,160,40))
+        for ((profile,values) in macros) for (stress in listOf(false,true)) {
+            val (protein,fat,carbs)=values
+            val targets=listOf(2000,protein,fat,carbs).mapIndexed { i,v ->
+                if (i==3 && profile in setOf("LOW_CARB","KETO")) Target(null,v.toBigDecimal())
+                else Target((v-12).toBigDecimal(),(v+12).toBigDecimal(),v.toBigDecimal())
+            }
+            val excluded=java.util.UUID.nameUUIDFromBytes("excluded".toByteArray())
+            val safety=if(stress) restrictions.toSet() else setOf(restrictions[profile.length%5])
+            val week=WeekInput(ZoneOffset.UTC,(0..6).map { GoalDay(start.plusDays(it.toLong()),targets) },
+                Meal.entries.toList(),restrictions=safety,allergies=setOf("MILK","SOY","FISH"),excluded=setOf(excluded))
+            val cards=(0 until 300).map { index ->
+                val meal=Meal.entries[index%4]
+                val known=index<32
+                val change=if (known) 0 else index%41-20
+                val w=meal.weight
+                val n=nutrients(20*w+change*3,protein*w/100,fat*w/100,carbs*w/100)
+                candidate("varied-$profile-$index",n,24*(index%4+1),1+index%4).copy(
+                    meals=setOf(meal),restrictions=if (known || !stress) safety else setOf(restrictions[index%5]),
+                    allergens=if(!known && index%7==0) setOf("MILK") else emptySet(),
+                    ingredients=if(!known && index%13==0) setOf(excluded) else emptySet(),
+                    favorite=known,difficulty=Difficulty.entries[index%3],activeSeconds=if(known) 60 else 1800+index*10,
+                    totalSeconds=5000+index*20,verified=known || index%17!=0,mealPrep=index%3==0)
+            }
+            val digest=java.security.MessageDigest.getInstance("SHA-256").digest(cards.joinToString().toByteArray())
+            val solver=WeeklySolver()
+            val times=(1L..30L).map { seed ->
+                val before=System.nanoTime()
+                val found=solver.solve(week,cards,seed)
+                check(found.menus.isNotEmpty() && found.menus.all { PlanValidator.valid(week,it) }) {
+                    "$profile stress=$stress seed=$seed error="+found.error
+                }
+                (System.nanoTime()-before)/1_000_000L
+            }.sorted()
+            println("profile=$profile sparse=$stress n=30 p50Ms="+times[14]+" p95Ms="+times[28]+
+                " maxMs="+times.last()+" sha256="+java.util.HexFormat.of().formatHex(digest))
+        }
+    }
 }

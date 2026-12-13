@@ -31,6 +31,7 @@ class PlanningAccess(
         val principal = tokens.authenticate(jwt)
         val entitlement = provider.period(principal.accountId) ?: throw MealPlannerFailure("PRO_REQUIRED",403)
         return Access(entitlement,jwt,principal.validUntil).also {
+            if (!entitlement.covers(clock.instant())) jobs.withdraw(entitlement)
             it.check(clock.instant())
             jobs.synchronize(entitlement)
         }
@@ -39,6 +40,7 @@ class PlanningAccess(
     fun <T : Any> transact(access: Access, write: Boolean = false, action: () -> T) =
         db.forAccount(access.account, write) {
             access.check(clock.instant())
+            jobs.checkCurrent(access.period)
             action()
         }
 }

@@ -4,6 +4,24 @@ import org.junit.jupiter.api.Test
 import java.time.*
 
 class PlanningCalendarTest {
+    @Test fun elapsedStorageUsesFrozenDayAndActualStart() {
+        val today=LocalDate.parse("2026-12-16")
+        val days=List(7) { GoalDay(today.plusDays(it.toLong()), emptyList(), skip=true) }
+        val utc=ZoneOffset.UTC
+        val open=OpenWindow(today,utc,today.atStartOfDay(utc).toInstant(),Instant.parse("2026-12-17T00:00:00Z"))
+        val week=WeekInput(utc,days,listOf(Meal.LUNCH,Meal.DINNER),open=open)
+        val policy=Distribution(36,"REFRIGERATED",listOf("sealed"),true)
+        val tomorrow=today.plusDays(1)
+        check(!policy.permits(today,tomorrow,week))
+        check(week.usableAt(Instant.parse("2026-12-16T20:00:00Z"),tomorrow,policy))
+        check(week.usableAt(Instant.parse("2026-12-16T12:00:00Z"),tomorrow,policy))
+        check(!week.usableAt(Instant.parse("2026-12-16T11:59:59Z"),tomorrow,policy))
+        val moved=week.copy(zone=ZoneId.of("Asia/Yekaterinburg"))
+        check(!moved.usableAt(Instant.parse("2026-12-15T20:00:00Z"),today,null))
+        check(!moved.usableAt(Instant.parse("2026-12-16T20:00:00Z"),tomorrow,null))
+        check(moved.usableAt(Instant.parse("2026-12-16T20:00:00Z"),today,null))
+    }
+
     @Test fun scheduleAndRecovery() {
         val zone = ZoneId.of("Europe/Moscow")
         val activation = Instant.parse("2026-12-13T10:00:00Z")

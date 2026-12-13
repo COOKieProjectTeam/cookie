@@ -29,7 +29,7 @@ KMP_PHOTO_CLIENT = "apps/mobile/shared/src/commonMain/kotlin/com/cookie/mobile/P
 SOURCE_SUFFIXES = {".kt", ".kts", ".yaml", ".yml", ".json", ".md", ".sql", ".dbml", ".mmd", ".sh", ".tf", ".tftpl", ".conf", ".py"}
 NODE_ALIASES = {"mobile_client", "gateway", "identity_db", "notification_db", "user_db", "nutrition_db", "health_db", "health_gateway", "nutrition_client", "nutrition_jwks", "nats", "redis", "smtp", "apns", "fcm", "object_storage"}
 NODE_ALIASES.update({"catalog_gateway", "catalog_db", "catalog_redis", "progress_db", "progress_gateway", "media_db", "media_jwks", "media_client"})
-NODE_ALIASES.update({"recipe_db", "recipe_operator", "recipe_client", "meal_planner_db", "planner_worker"})
+NODE_ALIASES.update({"recipe_db", "recipe_operator", "recipe_client", "meal_planner_db", "planner_worker", "planner_gateway", "planner_publisher"})
 
 
 class BuildError(ValueError):
@@ -101,7 +101,7 @@ class Repository:
     def read_source(self, relative: str | Path) -> str:
         path = self.path(relative)
         name = self.relative(path)
-        local_gateways = {"deploy/docker/food-catalog.Caddyfile", "deploy/docker/health.Caddyfile", "deploy/docker/progress.Caddyfile"}
+        local_gateways = {"deploy/docker/meal-planner.Caddyfile", "deploy/docker/food-catalog.Caddyfile", "deploy/docker/health.Caddyfile", "deploy/docker/progress.Caddyfile"}
         supported_type = path.suffix in SOURCE_SUFFIXES or name in local_gateways
         client_food = name.startswith("apps/mobile/shared/src/commonMain/kotlin/com/cookie/mobile/food/") and path.suffix == ".kt"
         if not (name.startswith(SOURCE_ROOTS) or name == KMP_PHOTO_CLIENT or client_food) or not supported_type:

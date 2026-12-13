@@ -59,6 +59,28 @@ class Fixture(private val manifest: Path, private val key: ECKey, private val cl
 fun main() {
     check(System.getenv("SPRING_PROFILES_ACTIVE") in setOf("dev","test"))
     fun path(name: String) = Path.of(requireNotNull(System.getenv(name)))
+    if (System.getenv("FIXTURE_MODE")=="workloads") {
+        val key=ECKey.parse(Files.readString(path("FIXTURE_SIGNING_JWK")))
+        check(key.isPrivate && !key.keyID.isNullOrBlank())
+        val root=path("FIXTURE_OUTPUT")
+        while(true) {
+            for ((subject,targets) in mapOf("meal_planner" to listOf("user","recipe"),"recipe" to listOf("user","meal_planner"))) {
+                val dir=root.resolve(subject)
+                val now=Instant.now()
+                for(target in targets) {
+                    val header=JWSHeader.Builder(JWSAlgorithm.ES256).keyID(key.keyID).type(JOSEObjectType("workload+jwt")).build()
+                    val claims=JWTClaimsSet.Builder().subject(subject).audience(target).issuer("https://workloads.fixture.test")
+                        .issueTime(Date.from(now)).expirationTime(Date.from(now.plusSeconds(240)))
+                        .jwtID(UUID.randomUUID().toString()).build()
+                    val temp=Files.createTempFile(dir,"rotation-",null)
+                    Files.writeString(temp,SignedJWT(header,claims).also { it.sign(ECDSASigner(key)) }.serialize())
+                    Files.move(temp,dir.resolve(target),java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+                }
+            }
+            Thread.sleep(120_000L)
+        }
+    }
     val credential = Files.readString(path("FIXTURE_CREDENTIAL")).trim().also { require(it.length >= 32) }
     val recipeCredential=System.getenv("FIXTURE_RECIPE_CREDENTIAL")?.let {
         Files.readString(Path.of(it)).trim().also { secret -> require(secret.length>=32 && secret!=credential) }

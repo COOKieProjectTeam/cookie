@@ -410,9 +410,19 @@ for path in .github/workflows/ci.yml settings.gradle.kts apps/mobile/shared/buil
   expect_flag media true
 done
 
-classify backend/services/meal_planner/domain/src/main/kotlin/Solver.kt
+classify backend/tools/planning-fixture/src/main/kotlin/com/cookie/planning/fixture/Main.kt
 expect_flag meal_planner true
-expect_flag recipe false
+for path in backend/services/meal_planner/domain/src/main/kotlin/Solver.kt \
+  backend/services/meal_planner/application/src/main/kotlin/PlanningPorts.kt; do
+  classify "$path"
+  expect_flag meal_planner true
+  expect_flag recipe true
+done
+for path in deploy/docker/meal_planner.Dockerfile deploy/docker/planning-user.init.sql \
+  contracts/tests/shopping-import.sql contracts/dbml/shopping.dbml contracts/openapi/public/notification.yaml; do
+  classify "$path"
+  expect_flag meal_planner true
+done
 classify contracts/openapi/internal/meal_planner.yaml
 expect_flag meal_planner true
 expect_flag recipe true

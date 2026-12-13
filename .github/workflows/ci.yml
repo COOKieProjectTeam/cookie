@@ -326,7 +326,18 @@ jobs:
           :backend:services:meal_planner:check
           :backend:services:meal_planner:integrationTest
           :backend:services:meal_planner:bootJar
+          :backend:services:meal_planner:processE2e
           :backend:services:meal_planner:solverBenchmark
+          :backend:clients:meal_planner:check :backend:clients:user:check
+          :backend:contracts:planning-access:check :backend:contracts:calendar-policy:check
+          :backend:tools:planning-fixture:check
+      - name: Validate isolated local stack and image
+        run: |
+          make meal-planner-dev-credentials
+          python3 backend/services/meal_planner/ops/verify-compose.py
+          docker build --file deploy/docker/meal_planner.Dockerfile --tag cookie-meal-planner:ci .
+      - name: Exercise cross-week purchase SQL
+        run: make recipe-dbml-test
 
   recipe:
     name: Recipe service
@@ -348,7 +359,9 @@ jobs:
         run: docker info
       - name: Run Recipe unit and integration tests
         run: >-
-          ./gradlew
+          ./gradlew --max-workers=2
+          -Dorg.gradle.jvmargs="-Xmx2g -XX:MaxMetaspaceSize=1g -XX:+ExitOnOutOfMemoryError"
+          -Pkotlin.compiler.execution.strategy=in-process
           :backend:services:recipe:check
           :backend:services:recipe:integrationTest
           :backend:services:recipe:bootJar

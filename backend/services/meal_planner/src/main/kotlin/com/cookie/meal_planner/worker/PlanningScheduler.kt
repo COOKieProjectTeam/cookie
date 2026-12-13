@@ -40,7 +40,12 @@ class PlanningScheduler(
         val zone=ZoneId.of(calendar.timezone)
         db.forAccount(a,true) { jobs.reschedule(period,zone,calendar.openDay) }
         fun window()=jobs.window(period,calendar.openDay,zone,source,expected)
-        val selected=db.forAccount(a) { listOfNotNull(window()) }.firstOrNull() ?: return null
+        val (prior,selected)=db.forAccount(a) {
+            val saved=receipt()
+            saved to if (saved==null) window() else null
+        }
+        if (prior!=null) return prior
+        if (selected==null) return null
         val duty=selected.duty
         try {
             sources.context(period,duty,caller?.jwt).week()
@@ -55,8 +60,22 @@ class PlanningScheduler(
         return db.forAccount(a,true) {
             receipt()?.let { return@forAccount it }
             if (clock.instant()>=until || clock.instant()>=calendar.closesAt.toInstant()) conflict("INPUT_CHANGED")
-            if (window()!=selected) conflict("PLAN_CHANGED")
-            val result=jobs.enqueue(period,selected).dto()
+            jobs.checkCurrent(period)
+            val current = window()
+            val result = when {
+                current == selected -> jobs.enqueue(period,selected)
+                current == null && source == null -> {
+                    // The scheduler may publish this exact job while the caller waits for the grant.
+                    val finished = jobs.job(a,duty.jobId)
+                    val active = jobs.active(a)
+                    if (finished.duty != duty || finished.kind != selected.kind || finished.week != selected.week ||
+                        finished.state != "COMPLETED" || active?.get("cycle_id") != duty.cycleId ||
+                        active["period_revision"] != period.revision || active["period_id"] != period.subscriptionPeriodId)
+                        conflict("PLAN_CHANGED")
+                    finished
+                }
+                else -> conflict("PLAN_CHANGED")
+            }.dto()
             command?.let { commands.save(it,result) } ?: result
         }
     }
@@ -69,13 +88,7 @@ class PlanningScheduler(
             return
         }
         for (period in periods) runCatching {
-            val a=period.accountId
-            if (period.covers(clock.instant())) request(period)
-            else db.forAccount(a,true) {
-                val current=jobs.active(a)
-                if (current!=null && current["period_id"]==period.subscriptionPeriodId &&
-                    (current["period_revision"] as Long)<=period.revision) jobs.close(a,true)
-            }
+            if (period.covers(clock.instant())) request(period) else jobs.withdraw(period)
         }.onFailure { db.metrics.counter("cookie.meal_planner.scheduler.failures").increment() }
     }
 }

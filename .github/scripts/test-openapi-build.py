@@ -27,7 +27,7 @@ class OpenApiBuildTests(unittest.TestCase):
         # Keep the real task implementations, contracts and generator. Only the
         # project graph is minimal, so no Kotlin service needs compiling here.
         for file in ("gradle/libs.versions.toml", "docs/architecture/model/services.yaml",
-                     "backend/services/recipe/service.yaml", "contracts/recipe/recipe-document-v1.schema.json",
+                     "backend/services/recipe/service.yaml", "contracts/recipe/recipe-document-v2.schema.json",
                      API / "planned.yaml", API / "internal/recipe.yaml", API / "operator/recipe.yaml"):
             (cls.root / file).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / file, cls.root / file)
@@ -95,8 +95,24 @@ tasks.register("inspectContracts") {
                     edge["implementation"] = status
                 if operations:
                     edge["provider_operations"] = operations
-                graph.write_text(json.dumps({"calls": [edge]}), encoding="utf-8")
+                # Exercise the Nutrition edge independently of the real Planner grants on Recipe.
+                planner = {"caller": "meal_planner", "callee": "recipe", "implementation": "implemented"}
+                graph.write_text(json.dumps({"calls": [planner, edge]}), encoding="utf-8")
                 self.gradle("validateInternalAccessPolicies", dependency, error=denied)
+
+    def test_public_references_are_confined_to_owned_schemas(self):
+        planner = self.root / API / "public/meal_planner.yaml"
+        source = planner.read_text(encoding="utf-8")
+        self.addCleanup(planner.write_text, source, encoding="utf-8")
+        selection = "./recipe.yaml#/components/schemas/RecipeSelection"
+        self.assertIn(selection, source)
+        for ref, reason in (
+            ("../internal/recipe.yaml#/components/schemas/RecipeSelection", "Unsupported public contract reference"),
+            ("./user.yaml#/components/schemas/RecipeSelection", "Unknown public schema owner"),
+        ):
+            with self.subTest(reference=ref):
+                planner.write_text(source.replace(selection, ref, 1), encoding="utf-8")
+                self.gradle("bundlePublicOpenApi", error=reason)
 
     def test_bundle_and_generated_client(self):
         # Nutrition already declares the inherited accessToken security.
@@ -115,6 +131,9 @@ tasks.register("inspectContracts") {
         diary_method = client.partition("fun getDiaryDay(")[2].partition("localVariableBody")[0]
         self.assertIn('"accessToken"', diary_method, "Diary API lost inherited security")
         bundle_text = json.dumps(bundle)
+        self.assertIn("fun getMealPlan(", client)
+        self.assertIn("#/components/schemas/RecipeSelection", bundle_text)
+        self.assertNotIn("./recipe.yaml#", bundle_text)
         private_ids = {op["operationId"] for spec in (operator, internal) for route in spec["paths"].values()
                        for op in route.values() if isinstance(op, dict) and "operationId" in op}
         self.assertIn(OPERATION, private_ids)
@@ -158,8 +177,10 @@ tasks.register("inspectContracts") {
         for path, before, after, error in (
             ("contracts/openapi/operator/recipe.yaml", "    RecipeQuantityStep:\n      type: object",
              "    RecipeQuantityStep:\n      type: string", "RecipeQuantityStep"),
-            ("contracts/recipe/recipe-document-v1.schema.json", '"RecipeVariant": {',
+            ("contracts/recipe/recipe-document-v2.schema.json", '"RecipeVariant": {',
              '"RecipeVariant": {"description":"drift",', "RecipeVariant"),
+            ("contracts/recipe/recipe-document-v2.schema.json", '"PlanningProfile": {',
+             '"PlanningProfile": {"description":"drift",', "PlanningProfile"),
         ):
             with self.subTest(path=path):
                 file = self.root / path

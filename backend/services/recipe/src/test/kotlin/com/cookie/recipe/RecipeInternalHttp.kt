@@ -67,11 +67,11 @@ class RecipeInternalHttp {
                 val access = token(user)
                 val workload = workloadToken("nutrition")
                 val http = HttpClient.newHttpClient()
-                fun send(path: String, auth: String, delegated: String? = null): Int {
+                fun send(path: String, auth: String, delegated: String? = null, selection:String? = null): Int {
                     val request = HttpRequest.newBuilder(origin.resolve(path)).header("Authorization","Bearer $auth")
                     if (delegated!=null) request.header("X-Cookie-User-Token",delegated)
                     if (path.startsWith("/internal/")) request.POST(HttpRequest.BodyPublishers.ofString(
-                        """{"cookingSessionId":"$session"}""")).header("Content-Type","application/json")
+                        selection ?: """{"cookingSessionId":"$session"}""")).header("Content-Type","application/json")
                     val response = http.send(request.build(), HttpResponse.BodyHandlers.ofString())
                     if (response.statusCode() == 401) {
                         check(response.headers().allValues("WWW-Authenticate") == listOf("Bearer"))
@@ -139,6 +139,27 @@ class RecipeInternalHttp {
                     counter.id.tags.none { tag -> tag.value.contains(user.toString()) || tag.value.contains(session.toString()) }
                 })
                 check(result.lines.size==3 && result.nutritionTotal.calories.toBigDecimal().signum()>0)
+                val db=context.getBean(com.cookie.recipe.persistence.RecipeDatabase::class.java)
+                for (catalogLock in listOf(false,true)) {
+                    val response=db.transact {
+                        if (catalogLock) db.jdbc.execute("SELECT pg_advisory_xact_lock(91,1)") else db.lock(user)
+                        val input = if(catalogLock) tools.jackson.databind.json.JsonMapper.builder().findAndAddModules()
+                            .build().writeValueAsString(mapOf("selection" to result.selection)) else null
+                        val short=workloadToken("nutrition",lifetime=3)
+                        val waiting=java.util.concurrent.CompletableFuture.supplyAsync { send(path,short,access,input) }
+                        val end=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(8)
+                        while (owner.queryForObject("""SELECT EXISTS(SELECT 1 FROM pg_locks waiter JOIN pg_locks holder
+                            USING(database,classid,objid,objsubid) WHERE waiter.locktype='advisory'
+                            AND NOT waiter.granted AND holder.granted AND holder.pid=?)""",Boolean::class.java,
+                                db.jdbc.queryForObject("SELECT pg_backend_pid()",Int::class.java))!=true) {
+                            check(System.nanoTime()<end && !waiting.isDone) { "request did not wait for account" }
+                            Thread.sleep(15)
+                        }
+                        clock.advance(4)
+                        waiting
+                    }
+                    check(response.get(10,java.util.concurrent.TimeUnit.SECONDS)==401) { "workload expired during lock, catalog=$catalogLock" }
+                }
                 val scenarios = RecipeHttpScenarios(origin,http,owner,context.getBean(ScenarioRights::class.java),clock,
                     context.getBean(com.cookie.recipe.persistence.RecipeDatabase::class.java),
                     context.getBean(com.cookie.recipe.messaging.RecipeDeletion::class.java),event,

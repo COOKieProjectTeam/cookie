@@ -23,13 +23,13 @@ notification-run:
 test:
 	$(GO_ENV) go test ./apps/api/...
 	$(GO_ENV) go vet ./apps/api/...
-	$(GRADLEW) :backend:services:food_catalog:check :backend:services:recipe:check validatePlannedOpenApi validateServiceDescriptors :backend:platform:starter-web:check :backend:platform:starter-postgres:check :backend:platform:starter-messaging:check :backend:platform:starter-testing:check :backend:services:identity:check :backend:services:notification:check :backend:services:user:check :backend:services:nutrition:check :backend:tools:notification-sink:check compileKmpPublicClient :backend:services:media:check :backend:clients:media:check
+	$(GRADLEW) :backend:services:meal_planner:check :backend:services:food_catalog:check :backend:services:recipe:check validatePlannedOpenApi validateServiceDescriptors :backend:platform:starter-web:check :backend:platform:starter-postgres:check :backend:platform:starter-messaging:check :backend:platform:starter-testing:check :backend:services:identity:check :backend:services:notification:check :backend:services:user:check :backend:services:nutrition:check :backend:tools:notification-sink:check compileKmpPublicClient :backend:services:media:check :backend:clients:media:check
 
 fmt:
 	gofmt -w $$(find apps/api -name '*.go' -type f)
 
 openapi-generate:
-	$(GRADLEW) :backend:services:food_catalog:openApiGenerate :backend:services:food_catalog:generateRuntimeOpenApi :backend:services:recipe:generateOperatorOpenApi :backend:services:recipe:generateInternalOpenApi :backend:clients:recipe:openApiGenerate :backend:services:recipe:openApiGenerate :backend:services:recipe:generateRuntimeOpenApi :backend:services:identity:openApiGenerate :backend:services:identity:generateRuntimeOpenApi :backend:services:notification:openApiGenerate :backend:services:notification:generateRuntimeOpenApi :backend:services:user:openApiGenerate :backend:services:user:generateRuntimeOpenApi bundlePublicOpenApi validateBundledPublicOpenApi validatePlannedOpenApi validateServiceDescriptors compileKmpPublicClient :backend:services:media:openApiGenerate :backend:services:media:generateRuntimeOpenApi :backend:services:media:generateInternalOpenApi :backend:clients:media:openApiGenerate
+	$(GRADLEW) :backend:services:meal_planner:openApiGenerate :backend:services:meal_planner:generateRuntimeOpenApi :backend:services:meal_planner:generateInternalOpenApi :backend:clients:meal_planner:openApiGenerate :backend:clients:user:openApiGenerate :backend:services:user:generateInternalOpenApi :backend:services:food_catalog:openApiGenerate :backend:services:food_catalog:generateRuntimeOpenApi :backend:services:recipe:generateOperatorOpenApi :backend:services:recipe:generateInternalOpenApi :backend:clients:recipe:openApiGenerate :backend:services:recipe:openApiGenerate :backend:services:recipe:generateRuntimeOpenApi :backend:services:identity:openApiGenerate :backend:services:identity:generateRuntimeOpenApi :backend:services:notification:openApiGenerate :backend:services:notification:generateRuntimeOpenApi :backend:services:user:openApiGenerate :backend:services:user:generateRuntimeOpenApi bundlePublicOpenApi validateBundledPublicOpenApi validatePlannedOpenApi validateServiceDescriptors compileKmpPublicClient :backend:services:media:openApiGenerate :backend:services:media:generateRuntimeOpenApi :backend:services:media:generateInternalOpenApi :backend:clients:media:openApiGenerate
 
 dev-build: dev-build-identity dev-build-notification
 
@@ -113,14 +113,26 @@ food-catalog-build:
 food-catalog-up:
 	$(COMPOSE) -f deploy/docker/compose.yaml -f deploy/docker/food-catalog.compose.yaml up -d --build food-catalog nutrition
 
-.PHONY: meal-planner-benchmark
+ifneq ($(OS),Windows_NT)
+export PLANNER_DEV_UID ?= $(shell id -u)
+endif
+PLANNER_COMPOSE = docker compose -p cookie-planner -f deploy/docker/compose.yaml -f deploy/docker/recipe.compose.yaml -f deploy/docker/progress.compose.yaml -f deploy/docker/meal-planner.compose.yaml
+.PHONY: meal-planner-benchmark meal-planner-dev-credentials meal-planner-process-test meal-planner-up meal-planner-down
+meal-planner-dev-credentials: recipe-db-credentials
+	$(PYTHON) backend/services/meal_planner/ops/dev-credentials.py
+meal-planner-up: meal-planner-dev-credentials
+	$(PLANNER_COMPOSE) up --build -d meal-planner-api meal-planner-worker meal-planner-publisher notification progress
+meal-planner-down:
+	$(PLANNER_COMPOSE) down
+meal-planner-process-test:
+	$(GRADLEW) :backend:services:meal_planner:processE2e
 meal-planner-benchmark:
-	./gradlew :backend:services:meal_planner:solverBenchmark
+	$(GRADLEW) :backend:services:meal_planner:solverBenchmark
 
 .PHONY: meal-planner-build meal-planner-test meal-planner-contracts
 meal-planner-build:
-	./gradlew :backend:services:meal_planner:bootJar
+	$(GRADLEW) :backend:services:meal_planner:bootJar
 meal-planner-test:
-	./gradlew :backend:services:meal_planner:check :backend:services:meal_planner:integrationTest
+	$(GRADLEW) :backend:services:meal_planner:check :backend:services:meal_planner:integrationTest
 meal-planner-contracts:
-	./gradlew validateBundledPublicOpenApi validateServiceDescriptors validateInternalAccessPolicies compileKmpPublicClient
+	$(GRADLEW) validateBundledPublicOpenApi validateServiceDescriptors validateInternalAccessPolicies compileKmpPublicClient

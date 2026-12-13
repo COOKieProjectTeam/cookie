@@ -23,6 +23,17 @@ class CalendarPolicyCompatibilityTest {
         assertFalse(CalendarPolicy.current(history, day.closesAt.plusSeconds(28800))!!.awaitingOpening)
     }
 
+    @Test fun eastwardChangeDoesNotBackdateDayOpening() {
+        val east=ZoneRevision(ZoneId.of("Asia/Yekaterinburg"),2,Instant.parse("2026-12-10T21:00:00Z"))
+        val history=listOf(base,east)
+        val before=CalendarPolicy.current(history,east.at)!!
+        val after=CalendarPolicy.current(history,before.closesAt.plusSeconds(60))!!
+        assertEquals(before.closesAt,after.openedAt)
+        assertTrue(after.openedAt>after.date.atStartOfDay(east.zone).toInstant())
+        assertEquals(Instant.parse("2026-12-11T19:00:00Z"),after.closesAt)
+        assertEquals(after.closesAt, CalendarPolicy.current(history,after.closesAt)!!.openedAt)
+    }
+
     @Test fun dstAndSkippedDate() {
         val zone = ZoneId.of("Europe/Berlin")
         for ((date,hours) in listOf("2026-03-29" to 23L, "2026-10-25" to 25L)) {

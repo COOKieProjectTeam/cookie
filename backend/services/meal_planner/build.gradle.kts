@@ -22,6 +22,8 @@ dependencies {
     implementation(project(":backend:clients:user"))
     implementation(project(":backend:contracts:calendar-policy"))
     implementation("tools.jackson.module:jackson-module-kotlin")
+    testImplementation(project(":apps:mobile:shared"))
+    testImplementation(libs.ktor.client.cio.jvm)
     testImplementation(project(":backend:clients:meal_planner"))
     testImplementation(libs.nimbus.jose.jwt)
     testImplementation(project(":backend:tools:planning-fixture"))
@@ -127,7 +129,7 @@ tasks.named("check") {
 
 tasks.named<Test>("test") {
     useJUnitPlatform {
-        excludeTags("integration")
+        excludeTags("integration","process-e2e")
     }
 }
 
@@ -178,3 +180,16 @@ tasks.register<ValidateTask>("validateInternalOpenApi") {
 }
 tasks.named("compileKotlin") { dependsOn("generateInternalOpenApi") }
 tasks.named("check") { dependsOn("validateInternalOpenApi") }
+
+tasks.register<Test>("processE2e") {
+    description = "Runs independent API, worker and publisher JVMs with PostgreSQL and JetStream."
+    group = "verification"
+    dependsOn(tasks.named("bootJar"))
+    val jar = layout.buildDirectory.file("libs/meal_planner.jar")
+    inputs.file(jar)
+    systemProperty("planner.jar", jar.get().asFile.absolutePath)
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    useJUnitPlatform { includeTags("process-e2e") }
+    shouldRunAfter(integrationTest)
+}

@@ -1,0 +1,55 @@
+{
+    admin off
+    auto_https disable_redirects
+}
+
+(local_tls) {
+    tls /tls/server.pem /tls/server.key
+}
+
+https://planning-tls:8443 {
+    import local_tls
+    reverse_proxy /v1/auth/jwks identity:8080
+}
+
+https://planning-tls:8444 {
+    import local_tls
+    reverse_proxy /internal/v1/* planning-user:8080
+}
+
+https://planning-tls:8445 {
+    import local_tls
+    reverse_proxy /internal/v1/* recipe-api:8088
+}
+
+https://planning-tls:8446 {
+    import local_tls
+    reverse_proxy /internal/v1/* meal-planner-api:8090
+}
+
+https://planning-tls:8447 {
+    import local_tls
+    reverse_proxy 127.0.0.1:8099
+}
+
+https://localhost:8091 {
+    import local_tls
+    @planner path /v1/meal-plans/* /v1/meal-plan-generations /v1/meal-plan-generations/* /v1/meal-plan-ingredients/preview
+    handle @planner {
+        reverse_proxy meal-planner-api:8090
+    }
+    @health path /v1/health /v1/health/*
+    handle @health {
+        reverse_proxy planning-health:8084
+    }
+    handle /v1/me/* {
+        reverse_proxy planning-user:8080
+    }
+    @recipes path /v1/recipes /v1/recipes/* /v1/cooking-sessions /v1/cooking-sessions/*
+    handle @recipes {
+        reverse_proxy recipe-api:8088
+    }
+    handle {
+        respond 404
+    }
+}

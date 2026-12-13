@@ -636,7 +636,7 @@
           "detail": "Workload Nutrition и отдельный токен пользователя. Ошибка проверки запрещает доступ.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/internalapi/RecipeInternalController.kt",
-            "line": 40
+            "line": 41
           }
         },
         {
@@ -645,7 +645,7 @@
           "detail": "Закреплённая завершённая сессия владельца или доступный состав текущей редакции. Превышение лимита тела запроса даёт 413. Превышение лимита сформированного снимка даёт 500 SNAPSHOT_TOO_LARGE.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/internalapi/RecipeInternalController.kt",
-            "line": 79
+            "line": 88
           }
         }
       ],
@@ -840,7 +840,7 @@
           "detail": "Проверить состояние аккаунта перед повтором.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/PlannedStarts.kt",
-            "line": 70
+            "line": 73
           }
         },
         {
@@ -849,7 +849,7 @@
           "detail": "Получить проверенный выбор и объём.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/PlannedStarts.kt",
-            "line": 100
+            "line": 103
           }
         },
         {
@@ -858,7 +858,7 @@
           "detail": "Загрузить действующие обязательные ограничения до транзакции.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/PlannedStarts.kt",
-            "line": 106
+            "line": 109
           }
         },
         {
@@ -876,7 +876,7 @@
           "detail": "При потере ответа транзакции сверить результат под блокировкой.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/PlannedStarts.kt",
-            "line": 119
+            "line": 122
           }
         },
         {
@@ -885,7 +885,7 @@
           "detail": "Перезапуск повторяет то же решение и актуальный факт сессии.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/PlannedStarts.kt",
-            "line": 135
+            "line": 138
           }
         }
       ],

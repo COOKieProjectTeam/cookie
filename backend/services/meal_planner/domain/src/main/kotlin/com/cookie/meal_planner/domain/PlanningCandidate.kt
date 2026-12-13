@@ -2,6 +2,7 @@ package com.cookie.meal_planner.domain
 
 import java.math.BigDecimal
 import java.time.Duration
+import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
@@ -54,10 +55,13 @@ data class Distribution(
 ) {
     fun permits(first: LocalDate, last: LocalDate, input: WeekInput): Boolean {
         if (first == last) return true
+        return permits(input.start(first),input.end(last),input)
+    }
+
+    fun permits(from: Instant, until: Instant, input: WeekInput): Boolean {
         if (!reviewed || hours <= 0 || storage !in input.storage || conditions.isEmpty() || conditions.any(String::isBlank))
             return false
-        val elapsed = Duration.between(first.atStartOfDay(input.zone).toInstant(),
-            last.plusDays(1).atStartOfDay(input.zone).toInstant())
+        val elapsed = Duration.between(from,until)
         return !elapsed.isNegative && !elapsed.isZero && elapsed <= Duration.ofHours(hours.toLong())
     }
 }
@@ -87,6 +91,8 @@ data class Candidate(
             allergens.none(input.allergies::contains) && ingredients.none(input.excluded::contains)
 }
 
+data class OpenWindow(val day: LocalDate, val zone: ZoneId, val openedAt: Instant, val closesAt: Instant)
+
 data class WeekInput(
     val zone: ZoneId, val days: List<GoalDay>, val template: List<Meal>,
     val restrictions: Set<String> = emptySet(), val allergies: Set<String> = emptySet(),
@@ -94,11 +100,29 @@ data class WeekInput(
     val batch: BatchPreference = BatchPreference.SOMETIMES, val difficulty: Difficulty? = null,
     val weekdayMinutes: Int? = null, val weekendMinutes: Int? = null,
     val storage: Set<String> = setOf("REFRIGERATED","FROZEN","AMBIENT"),
+    val open: OpenWindow? = null,
 ) {
     init {
         require(days.size==7 && days.indices.all { days[it].date == days.first().date.plusDays(it.toLong()) })
         require(template.size in 2..4 && template.distinct()==template && days.all { template.containsAll(it.filled) })
     }
+    fun start(day: LocalDate): Instant {
+        val window=open
+        if (window==null) return day.atStartOfDay(zone).toInstant()
+        if (day==window.day) return window.openedAt
+        if (day<window.day) return day.atStartOfDay(window.zone).toInstant()
+        return maxOf(window.closesAt,day.atStartOfDay(zone).toInstant())
+    }
+    fun end(day: LocalDate): Instant = if(open!=null && day==open.day) open.closesAt
+        else day.plusDays(1).atStartOfDay(if(open!=null && day<open.day) open.zone else zone).toInstant()
+
+    /** Actual completion and a possible start now use elapsed time, not the solver's midnight estimate. */
+    fun usableAt(completed: Instant, day: LocalDate, policy: Distribution?): Boolean {
+        val end=end(day)
+        if (completed>=end) return false
+        return completed>=start(day) || policy?.permits(completed,end,this)==true
+    }
+
     val slots = days.indices.flatMap { day ->
         if (days[day].skip) emptyList() else template.filterNot(days[day].filled::contains).map { Slot(day,it) }
     }

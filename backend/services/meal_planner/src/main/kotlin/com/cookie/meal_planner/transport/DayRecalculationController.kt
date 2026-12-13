@@ -63,25 +63,13 @@ internal class DayRecalculationController(
             val used=group.sumOf { it.card.amount(it.halves) }
             val expected=old.ordered.toBigDecimal()*pinned.servingSize.toBigDecimal()
             available[old.cook]=(old.actual ?: expected)-used
-            val validStorage=old.completed?.let { time ->
-                time.atZone(week.zone).toLocalDate()==date || pinned.policy?.let {
-                    time.plusSeconds(3600L*it.hours)>=date.plusDays(1).atStartOfDay(week.zone).toInstant()
-                }==true
-            } ?: true
+            val validStorage=old.completed?.let { week.usableAt(it,date,pinned.policy) } ?: true
             if (old.status!="CANCELLED" && validStorage && pinned.eligible(week,true) &&
                 pool.cards[pinned.digest]?.reviewDigest==pinned.review) {
                 val sizes=if(old.status=="COMPLETED") (1..4).toList() else listOf(old.halves)
                 for(h in sizes.filter(pinned::permits)) {
                     val portion=pinned.amount(h)
-                    val nutrition=if(old.actual!=null) {
-                        val total=access.transact(a) {
-                            val raw=sql.queryForObject("""SELECT snapshot#>>'{composition,nutritionTotal}' FROM planned_cooks
-                                WHERE account_id=? AND plan_id=? AND planned_cook_id=?""",String::class.java,a.account,plan,old.cook)
-                            mapper.readValue(requireNotNull(raw),RecipeNutrition::class.java)
-                        }
-                        fun scaled(value:String)=DayRecalculation.energy(value.toBigDecimal(),portion,old.actual)
-                        Nutrition(scaled(total.calories),scaled(total.proteinG),scaled(total.fatG),scaled(total.carbsG),scaled(total.fiberG))
-                    } else pinned.nutrition.getValue(h)
+                    val nutrition=old.estimate(h)
                     candidates+=DayOption(old.id,pinned.recipeId,old.cook,pinned.digest,h,portion,nutrition,
                         false,false,if(h==old.halves) 0.0 else 1.0)
                 }

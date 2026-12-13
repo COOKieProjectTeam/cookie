@@ -64,7 +64,7 @@ class PlanningContextRepository(private val store: JdbcUserStore) {
 
     private fun calendar(user: UUID, revision: Long, day: OpenDay = store.verifiedDay(user)): Map<String, Any> {
         return mapOf("accountId" to user, "calendarRevision" to revision, "timezone" to day.zone.id,
-            "openDay" to day.date, "closesAt" to day.closesAt, "nextTimezone" to day.nextZone.id,
+            "openDay" to day.date, "openedAt" to day.openedAt, "closesAt" to day.closesAt, "nextTimezone" to day.nextZone.id,
             "awaitingOpening" to day.awaitingOpening)
     }
 

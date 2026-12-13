@@ -9,6 +9,7 @@ data class ZoneRevision(val zone: ZoneId, val seq: Long, val at: Instant)
 data class OpenDay(
     val date: LocalDate, val zone: ZoneId, val closesAt: Instant, val nextZone: ZoneId = zone,
     val awaitingOpening: Boolean = false,
+    val openedAt: Instant = date.atStartOfDay(zone).toInstant(),
 ) {
     // The account lock serializes changes to nextZone until this transaction commits.
     fun deadline(firstAffected: LocalDate): Instant {
@@ -44,10 +45,11 @@ object CalendarPolicy {
         val latest = revisions.lastOrNull { it.at <= now } ?: return null
         if (profile.at > now) return null
         var date = profile.at.atZone(profile.zone).toLocalDate()
+        var openedAt = profile.at
         var index = 1
         while (true) {
             val close = date.plusDays(1).atStartOfDay(profile.zone).toInstant()
-            if (now < close) return OpenDay(date, profile.zone, close, latest.zone)
+            if (now < close) return OpenDay(date, profile.zone, close, latest.zone, openedAt=openedAt)
             // Skip long spans in a constant timezone. A change at midnight belongs to the opening.
             val next = revisions.getOrNull(index)
             if (next == null || next.at > now) {
@@ -56,6 +58,7 @@ object CalendarPolicy {
             }
             if (next.at > close) {
                 date = next.at.minusNanos(1).atZone(profile.zone).toLocalDate()
+                openedAt = date.atStartOfDay(profile.zone).toInstant()
                 continue
             }
             while (index < revisions.size && revisions[index].at <= close) profile = revisions[index++]
@@ -63,6 +66,7 @@ object CalendarPolicy {
                 ?: return OpenDay(date.plusDays(1), latest.zone,
                     date.plusDays(2).atStartOfDay(latest.zone).toInstant(), awaitingOpening = true)
             profile = effective
+            openedAt = opened
             date = opened.atZone(profile.zone).toLocalDate()
             while (index < revisions.size && revisions[index].at <= opened) index++
         }

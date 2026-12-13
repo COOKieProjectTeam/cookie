@@ -95,10 +95,28 @@ class PlannerMigrationIntegrationTest {
         owner.execute("GRANT UPDATE ON planner_commands TO meal_planner_app")
         try { check(!db.ready()) } finally { owner.execute("REVOKE UPDATE ON planner_commands FROM meal_planner_app") }
         val account = UUID.randomUUID()
+        val monitor=com.cookie.meal_planner.observability.PlannerMetrics(db)
         owner.execute("UPDATE meal_planner_delivery_guard SET blocked=true")
         try {
+            monitor.sample()
+            check(db.metrics.get("cookie.meal_planner.delivery.blocked").gauge().value()==1.0)
             check(assertThrows<MealPlannerFailure> { db.forAccount(account) {} }.status==503)
         } finally { owner.execute("UPDATE meal_planner_delivery_guard SET blocked=false") }
+        check(db.ready())
+        monitor.sample()
+        check(db.metrics.get("cookie.meal_planner.delivery.blocked").gauge().value()==0.0)
+    }
+
+    @Test fun hiddenAccountIsNotProofOfErasure() {
+        val account=UUID.randomUUID()
+        seed(account,UUID.randomUUID())
+        owner.execute("ALTER POLICY planner_account_read ON planner_accounts USING (false)")
+        try {
+            check(sql.queryForObject("SELECT meal_planner_erased(?)",Boolean::class.java,account)==false) {
+                "RLS hid an account from the erasure check"
+            }
+            check(!db.ready())
+        } finally { owner.execute("ALTER POLICY planner_account_read ON planner_accounts USING (true)") }
         check(db.ready())
     }
 
@@ -142,6 +160,7 @@ class PlannerMigrationIntegrationTest {
         val other = UUID.fromString("019a0000-0000-7000-8000-000000000033")
         val plan = UUID.randomUUID()
         seed(account,plan)
+        val seededPeriod=sql.queryForObject("SELECT period_id FROM subscription_periods WHERE account_id=?",UUID::class.java,account)
         val secret = UUID.randomUUID().toString()
         val key = ECKeyGenerator(Curve.P_256).keyID("identity").keyUse(KeyUse.SIGNATURE).algorithm(JWSAlgorithm.ES256).generate()
         fun token(subject: UUID): String {
@@ -160,7 +179,7 @@ class PlannerMigrationIntegrationTest {
                 "/periods" -> {
                     check(exchange.requestHeaders.getFirst("Authorization") == "Bearer $secret")
                     mapper.writeValueAsBytes(listOf(account,other).map { who ->
-                        mapOf("accountId" to who,"subscriptionPeriodId" to who,"active" to allowed.get(),
+                        mapOf("accountId" to who,"subscriptionPeriodId" to (if(who==account) seededPeriod else who),"active" to allowed.get(),
                             "revision" to 1,"assignments" to emptyList<String>(),
                             "validFrom" to Instant.now().minusSeconds(10).toString(),
                             "validUntil" to Instant.now().plusSeconds(120).toString())
@@ -203,6 +222,13 @@ class PlannerMigrationIntegrationTest {
                 get(owned,code=404)
             }
         } finally { server.stop(0) }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings=["CONTEXT","PUBLISH","ROLLOVER","STORAGE","EXCLUSIONS","ZONE"])
+    fun periodFencing(checkpoint:String, @org.junit.jupiter.api.io.TempDir dir: java.nio.file.Path) {
+        owner.update("UPDATE meal_planner_delivery_guard SET checked_at=clock_timestamp()")
+        GenerationScenario(pg.jdbcUrl,sql,dir,checkpoint).run()
     }
 
     @Test fun firstWeekThroughHttpAndLeaseRecovery(@org.junit.jupiter.api.io.TempDir dir: java.nio.file.Path) {

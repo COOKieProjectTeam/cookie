@@ -1,6 +1,8 @@
 package com.cookie.meal_planner.persistence
 
 import com.cookie.meal_planner.application.PlanningPeriod
+import com.cookie.meal_planner.generated.model.WeekSettingsPatch
+import com.cookie.meal_planner.transport.constrain
 import com.cookie.meal_planner.domain.*
 import com.cookie.meal_planner.integration.*
 import com.cookie.meal_planner.messaging.PlannerNotifications
@@ -19,10 +21,20 @@ class PlanPublisher(
     private val sql get()=db.jdbc
     private fun json(value: Any) = mapper.writeValueAsString(value)
 
+    fun settings(job: Job): WeekSettingsPatch? {
+        val source=job.source ?: return null
+        return db.forAccount(job.account) {
+            sql.queryForList("""SELECT settings::text FROM plan_week_settings JOIN plans USING(account_id,plan_id)
+                WHERE account_id=? AND plan_id=? AND revision=?""",String::class.java,job.account,source,job.sourceRevision)
+                .map { mapper.readValue(requireNotNull(it),WeekSettingsPatch::class.java) }
+        }.singleOrNull()
+    }
+
     fun publish(claim: Job, context: PlanningContext, pool: Pool, exact: VerifiedWeek,
                 period: PlanningPeriod, validUntil: Instant): UUID {
         val a = claim.account
-        val week = context.week()
+        val patch = settings(claim)
+        val week = context.week().constrain(patch)
         val start = claim.duty.weekStart
         val menu = exact.menu
         require(context.accountId==a && period.accountId==a && context.days.first().localDate==start &&
@@ -51,6 +63,8 @@ class PlanPublisher(
                     context_digest,recipe_revision) VALUES(?,?,?,?,?,?,'DRAFT',1,?,?)""",
                 a,plan,claim.duty.cycleId,claim.week,start,claim.duty.weekEnd,context.contextDigest,pool.revision)
             sql.update("INSERT INTO plan_revisions VALUES(?,?,1,?,?)",a,plan,claim.kind,WeeklySolver.VERSION)
+            if (patch!=null) sql.update("""INSERT INTO plan_week_settings VALUES(?,?,1,?::jsonb)""",
+                a,plan,json(patch.copy(expectedRevision=1)))
             val days = context.days.mapIndexed { i, day ->
                 val id=UUID.randomUUID()
                 val kind=when {

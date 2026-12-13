@@ -38,12 +38,13 @@ class DiaryReservationsController(
                 WHERE i.account_id=? AND i.plan_item_id=? AND i.active AND p.status<>'ARCHIVED'
                 AND s.status='ACTIVE' AND s.valid_until>clock_timestamp() AND y.status='ACTIVE'""",accountId,planItemId)
                 .singleOrNull() ?: missing()
-            if(existing==null) sql.update("""INSERT INTO diary_reservations(account_id,attempt_id,plan_id,plan_item_id,state)
-                VALUES(?,?,?,?,'RESERVED')""",accountId,attemptId,row["plan_id"],planItemId)
+            if(existing==null) sql.update("""INSERT INTO diary_reservations(account_id,attempt_id,plan_id,plan_item_id,state,reserved_session_id)
+                VALUES(?,?,?,?,'RESERVED',?)""",accountId,attemptId,row["plan_id"],planItemId,row["session_id"])
+            val session=if (existing==null) row["session_id"] else existing["reserved_session_id"]
             ok(DiaryAssignment(accountId,attemptId,planItemId,row["planned_cook_id"] as UUID,
                 mapper.readValue(row["selection"].toString(),RecipeSelection::class.java),
                 row["serving_count"].toString(),row["planned_amount"].toString(),row["planned_unit"] as String,
-                (row["requested_servings"] as java.math.BigDecimal).intValueExact(),row["session_id"] as UUID?))
+                (row["requested_servings"] as java.math.BigDecimal).intValueExact(),session as UUID?))
         }
     }
 

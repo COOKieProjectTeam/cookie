@@ -65,7 +65,10 @@ class PlannedStarts(
         val operation="planned/"+selection.recipeId
         val payload=listOf(selection,count,cook)
         val hash=mapper.digest(listOf(operation,payload))
-        fun replay()=commands.execute(a,key,operation,payload) { throw RecipeFailure("ATTEMPT_CONFLICT",409) }
+        fun replay(): Receipt {
+            if (clock.instant()>=expires) throw RecipeFailure("INVALID_ACCESS_TOKEN",401)
+            return commands.execute(a,key,operation,payload) { throw RecipeFailure("ATTEMPT_CONFLICT",409) }
+        }
         val id=UUID.randomUUID()
         val completed=db.forAccount(a,true) {
             if (clock.instant()>=expires) throw RecipeFailure("INVALID_ACCESS_TOKEN",401)

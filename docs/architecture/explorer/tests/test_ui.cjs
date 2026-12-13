@@ -771,3 +771,23 @@ test("Recipe separates mobile, operator and delegated snapshot access", () => {
   assert.ok(flows.find(flow => flow.id === "recipe-cooking-step").operationIds.includes("updateCookingSessionStep"));
   for (const flow of flows) assert.ok(flow.nextFlows.length > 0);
 });
+
+test("Planner separates live operations, diary provider and future imports", () => {
+  const ui = harness();
+  const planner = ui.data.operations.filter(op => op.service === "meal_planner");
+  assert.equal(planner.filter(op => op.visibility === "public").length, 14);
+  assert.equal(planner.filter(op => op.visibility === "workload").length, 6);
+  assert.ok(!planner.some(op => op.originalOperationId === "addMealPlanToCart" && op.visibility === "public"));
+  const calls = ui.data.calls;
+  assert.equal(calls.find(edge => edge.caller === "nutrition" && edge.callee === "meal_planner").status, "provider_ready");
+  for (const service of ["user", "recipe", "identity"]) {
+    assert.equal(calls.find(edge => edge.caller === "meal_planner" && edge.callee === service).status, "implemented");
+  }
+  assert.ok(!calls.some(edge => edge.caller === "meal_planner" && ["food_catalog","media","progress"].includes(edge.callee)));
+  const flows = ui.data.details.find(d => d.serviceId === "meal_planner").flows;
+  assert.ok(flows.length >= 19);
+  for (const flow of flows) assert.ok(flow.steps.every(step => step.source.path && step.source.line > 0));
+  ui.navigate("#api?service=meal_planner&item=getMealPlanIngredients");
+  assert.match(visibleText(ui.markup()), /meal-plan-ingredients/);
+  assert.match(visibleText(ui.markup()), /Локальный TLS :8091/);
+});
