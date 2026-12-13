@@ -1,5 +1,8 @@
 package com.cookie.progress
 
+import com.cookie.contracts.calendar.CalendarPolicy
+import com.cookie.contracts.calendar.ZoneRevision as Profile
+
 import com.cookie.progress.domain.Achievement
 import com.cookie.progress.domain.DayOutcome
 import com.cookie.progress.domain.FoodFacts
@@ -59,7 +62,6 @@ internal class ProgressCalendar(
     private val publish: (UUID, CalendarDay, Long) -> Unit = { _, _, _ -> },
 ) {
     private val db get() = store.jdbc
-    private data class Profile(val zone: ZoneId, val seq: Long, val at: Instant)
 
     fun work() {
         val now = clock.instant()
@@ -242,22 +244,9 @@ internal class ProgressCalendar(
 
     private fun firstNewDate(
         previous: CalendarDay, startProfile: Profile, profiles: List<Profile>, through: Instant,
-    ): Pair<Profile, Instant>? {
-        var at = checkNotNull(previous.closesAt)
-        var profile = startProfile
-        val changes = profiles.filter { it.at > at && it.at <= through }
-        for (next in changes.map<Profile, Profile?> { it } + null) {
-            val intervalEnd = next?.at ?: through
-            val firstNewMidnight = previous.date.plusDays(1).atStartOfDay(profile.zone).toInstant()
-            val candidate = maxOf(at, firstNewMidnight)
-            if (if (next == null) candidate <= intervalEnd else candidate < intervalEnd) return profile to candidate
-            if (next != null) {
-                profile = next
-                at = next.at
-            }
-        }
-        return null
-    }
+    ): Pair<Profile, Instant>? = CalendarPolicy.nextOpening(
+        previous.date, checkNotNull(previous.closesAt), startProfile, profiles, through,
+    )
 
     private fun profiles(user: UUID, through: Long = store.cursor(user, "user")) =
         store.history(user, "user.profile.updated", through).map { (fact, at) ->

@@ -35,6 +35,7 @@ Table source_cursors {
 }
 
 Table source_facts {
+  Note: 'Keep original v2/v3 facts. Resolve conditional overrides using the complete source group commit timestamp.'
   user_id uuid [not null]
   owner text [not null]
   kind text [not null]

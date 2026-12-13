@@ -16,6 +16,8 @@ messaging:
       version: 2
     - type: user.goal_override.changed
       version: 2
+    - type: user.goal_override.changed
+      version: 3
     - type: user.hydration_goal.changed
       version: 1
     - type: user.progress_commit.recorded
@@ -44,6 +46,7 @@ ci: {
   "check": "user",
   "image": null,
   "runtime_inputs": [
+    "backend/contracts/calendar-policy/**",
     "backend/contracts/health-assessment/**",
     "backend/platform/starter-web/**",
     "backend/platform/starter-postgres/**",

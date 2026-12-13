@@ -28,7 +28,7 @@
       "description": "Чтения существующего профиля разделяют блокировку аккаунта. При отсутствии профиля User отпускает её, берёт исключительную блокировку и повторно проверяет удаление.",
       "source": {
         "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/JdbcUserStore.kt",
-        "line": 29
+        "line": 33
       }
     },
     {
@@ -38,7 +38,7 @@
       "description": "User сохраняет отпечаток команды и ответ в одной транзакции. Изменённый запрос с тем же ключом получает 409. Для исключений ключ привязан к дате. При повторе учитываются и записи до V004.",
       "source": {
         "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/JdbcUserStore.kt",
-        "line": 67
+        "line": 71
       }
     },
     {
@@ -48,7 +48,7 @@
       "description": "User выбирает цель воды с последней наступившей датой в часовом поясе профиля. При совпадении дат действует старшая ревизия. Ручная цель сохраняется при онбординге и пересчёте.",
       "source": {
         "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/JdbcUserStore.kt",
-        "line": 164
+        "line": 168
       }
     },
     {
@@ -58,7 +58,7 @@
       "description": "PATCH и подтверждённый результат Health меняют версию профиля. У целей питания и воды свои счётчики. Версия доменного события и номер факта Progress учитываются отдельно.",
       "source": {
         "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/JdbcUserStore.kt",
-        "line": 131
+        "line": 135
       }
     },
     {
@@ -88,7 +88,7 @@
       "description": "Production gateway пока не маршрутизирует /v1/me/*. Production deployment не активирован.",
       "source": {
         "path": "backend/services/user/README.md",
-        "line": 89
+        "line": 92
       }
     }
   ],
@@ -129,7 +129,7 @@
           "detail": "Shared account lock and one deletion/existence query; existing profiles skip bootstrap writes. Missing profile releases shared ownership, then exclusive bootstrap rechecks deletion before owner-scoped read. Historical activation may have expired.",
           "source": {
             "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/JdbcUserStore.kt",
-            "line": 43
+            "line": 47
           }
         }
       ]
@@ -141,7 +141,8 @@
         "updateProfile",
         "setHydrationGoal",
         "setDailyGoalOverride",
-        "deleteDailyGoalOverride"
+        "deleteDailyGoalOverride",
+        "moveDailyGoalOverride"
       ],
       "nextFlows": [
         "user-publish"
@@ -160,10 +161,28 @@
         {
           "node": "user_db",
           "label": "Single commit",
-          "detail": "Под блокировкой аккаунта User проверяет ключ и версию. PostgreSQL ограничивает CHEAT_DAY одним днём в календарном месяце. Изменение, ответ, outbox и журнал Progress фиксируются вместе.",
+          "detail": "После блокировки аккаунта проверяются квитанция и ревизия. Для изменения Cheat day квитанция остаётся предварительной до подтверждения WAL.",
           "source": {
             "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/JdbcUserStore.kt",
-            "line": 59
+            "line": 63
+          }
+        },
+        {
+          "node": "user",
+          "label": "Резерв месяца",
+          "detail": "Одна или две даты. Перенос резервирует оба месяца и записывает оба события v3 под общим changeId.",
+          "source": {
+            "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/CheatMonthSlots.kt",
+            "line": 72
+          }
+        },
+        {
+          "node": "user_db",
+          "label": "Решение по WAL",
+          "detail": "Изменение применяется только строго до закрытия открытого дня. При ожидании клиент повторяет исходный ключ.",
+          "source": {
+            "path": "backend/services/user/src/main/resources/db/migration/V007__cheat_month_slots.sql",
+            "line": 53
           }
         }
       ]
@@ -497,6 +516,19 @@
         "user-versions"
       ],
       "route": "Локальный клиент → User"
+    },
+    "moveDailyGoalOverride": {
+      "flowId": "user-write",
+      "notes": [
+        "Укажите ожидаемую версию и новую дату. При конфликте целевого месяца прежняя дата сохраняется."
+      ],
+      "factIds": [
+        "user-jwks",
+        "user-database",
+        "user-idempotency",
+        "user-ingress"
+      ],
+      "route": "Local client → User; production ingress не активирован"
     }
   }
 }

@@ -132,7 +132,8 @@ internal class ProgressStore(
     )!!
 
     fun latest(user: UUID, kind: String, key: String, through: Long? = null): SourceFact? = jdbc.query(
-        """SELECT f.* FROM source_facts f LEFT JOIN source_cursors c USING(user_id,owner)
+        """SELECT f.*,g.committed_at FROM source_facts f LEFT JOIN source_cursors c USING(user_id,owner)
+           LEFT JOIN source_groups g ON g.user_id=f.user_id AND g.owner=f.owner AND f.source_seq BETWEEN g.first_seq AND g.last_seq
            WHERE f.user_id=? AND f.kind=? AND f.entity_key=? AND
            (f.source_seq IS NULL OR f.source_seq <= COALESCE(?::bigint,c.applied_through,0))
            ORDER BY f.version DESC LIMIT 1""",
@@ -165,7 +166,9 @@ internal class ProgressStore(
     }
     internal val factRow = RowMapper { row, _ ->
         SourceFact(row.getString("owner"), row.getString("kind"), row.getString("entity_key"), row.getLong("version"),
-            row.getObject("source_seq", Long::class.javaObjectType), mapper.readTree(row.getString("payload")))
+            row.getObject("source_seq", Long::class.javaObjectType), mapper.readTree(row.getString("payload")).let {
+                if (row.getString("kind") == "user.goal_override.changed") it.effectiveOverride { row.instant("committed_at")!! } else it
+            })
     }
 }
 

@@ -29,6 +29,7 @@ class UserBodyAdvice(private val mapper:ObjectMapper):RequestBodyAdviceAdapter()
         val permitted=when(parameter.method?.name) {
             "updateProfile" -> setOf("version","heightCm","activityLevel","timezone","locale","dietPreferences","allergies")
             "completeOnboarding", "acceptNutritionAssessment" -> setOf("receipt","input")
+            "moveDailyGoalOverride" -> setOf("targetDate","expectedRevision")
             "setDailyGoalOverride" -> setOf("type","unlimitedCalories")
             "setHydrationGoal" -> setOf("targetMl")
             else -> emptySet()
@@ -38,7 +39,7 @@ class UserBodyAdvice(private val mapper:ObjectMapper):RequestBodyAdviceAdapter()
             val valid=when(name) {
                 "receipt" -> v.isString && v.stringValue().length in 1..8192
                 "input" -> AssessmentWire.validInput(v)
-                "version","targetMl" -> v.isIntegralNumber && v.canConvertToLong()
+                "version","expectedRevision","targetMl" -> v.isIntegralNumber && v.canConvertToLong()
                 "heightCm" -> v.isNumber && ProfileChange.validHeight(v.decimalValue())
                 "unlimitedCalories" -> v.isBoolean
                 "dietPreferences","allergies" -> v.isArray && v.size()<=20 && v.all { it.isString } && v.toList().map { it.stringValue() }.distinct().size==v.size()

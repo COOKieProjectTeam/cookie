@@ -43,6 +43,9 @@ Identity owns accounts and credentials; Health owns weight measurements.
    ineligible. A manual water goal survives onboarding and recalculation.
 5. A daily override belongs only to its account/date; at most one CHEAT_DAY exists
    per account/calendar month, enforced by PostgreSQL under competing requests.
+   MP14: the WAL certificate decides a conditional change at the pinned day boundary.
+   The capture worker must run before serving mutations. Retry 503 with the same key.
+   See [ADR 0023](../../../docs/adr/0023-calendar-override-commit.md).
 6. Retried commands with the same account, operation and idempotency key return
    the original response. A changed payload with that key conflicts. Evidence is
    deleted with the account. Tombstones still reject subsequent replay.

@@ -8,7 +8,7 @@
       "description": "Сводки используют только закрытые дни и считают покрытие отдельно по каждой метрике.",
       "source": {
         "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/ProgressReads.kt",
-        "line": 238
+        "line": 239
       }
     },
     {
@@ -18,7 +18,7 @@
       "description": "PostgreSQL фиксирует момент открытия и двухстороннее доказательство полноты перед необратимым зачётом.",
       "source": {
         "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/Calendar.kt",
-        "line": 109
+        "line": 111
       }
     },
     {
@@ -133,7 +133,7 @@
           "detail": "Планировщик переводит дату в CLOSING.",
           "source": {
             "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/Calendar.kt",
-            "line": 106
+            "line": 108
           }
         },
         {
@@ -142,7 +142,16 @@
           "detail": "Адресованные запросы идут в Nutrition и User, повтор доставляет нужные сохранённые факты.",
           "source": {
             "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/Calendar.kt",
-            "line": 277
+            "line": 266
+          }
+        },
+        {
+          "node": "progress",
+          "label": "Условное исключение",
+          "detail": "При позднем commit действует предыдущее значение. Учитывается вся группа User, включая обе даты переноса.",
+          "source": {
+            "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/ConditionalOverrides.kt",
+            "line": 10
           }
         },
         {
@@ -170,7 +179,7 @@
           "detail": "В nutrition.water.changed v1 поле hourlyConsumptionMl необязательно. Если оно есть, Progress сверяет порядок отметок, число часов с записями и сумму объёмов с totalMl. Одному такому часу соответствуют одна или две отметки в hourlyConsumptionTimes.",
           "source": {
             "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/ProgressInbox.kt",
-            "line": 231
+            "line": 238
           }
         },
         {

@@ -262,6 +262,86 @@ paths:
               schema:
                 type: integer
                 minimum: 1
+  /me/goals/overrides/{date}/move:
+    parameters:
+    - $ref: '#/components/parameters/DatePath'
+    post:
+      security:
+      - accessToken: []
+      tags:
+      - profile
+      operationId: moveDailyGoalOverride
+      summary: Перенести открытый или будущий CHEAT_DAY по версии
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MoveDailyGoalOverrideInput'
+      responses:
+        '200':
+          description: Перенос подтверждён журналом User
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DailyGoalOverride'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserError'
+        '401':
+          description: Invalid Identity access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserError'
+        '409':
+          description: Version/idempotency/cheat-day conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserError'
+        '403':
+          description: Account deletion received
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserError'
+        '404':
+          description: Goal or override not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserError'
+        '413':
+          description: Request body exceeds 16 KiB
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UserError'}
+        '503':
+          description: Dependency unavailable; retry with the same key
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserError'
+          headers:
+            Retry-After:
+              description: Delay in seconds before retrying a temporarily unavailable dependency
+              schema:
+                type: integer
+                minimum: 1
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        description: UUIDv4 for one logical command; keep the key across retries.
+          Changed payload with the same operation/key conflicts. Evidence retained
+          until account deletion.
+        schema:
+          type: string
+          format: uuid
   /me/goals/overrides/{date}:
     parameters:
     - $ref: '#/components/parameters/DatePath'
@@ -956,6 +1036,13 @@ components:
         fiberG: {$ref: '#/components/schemas/HealthNutritionTarget'}
         targetWeightKg: {type: number}
         weeklyChangeKg: {type: number}
+    MoveDailyGoalOverrideInput:
+      type: object
+      additionalProperties: false
+      required: [targetDate, expectedRevision]
+      properties:
+        targetDate: {$ref: '#/components/schemas/DiaryLocalDate'}
+        expectedRevision: {type: integer, format: int64, minimum: 1}
     DailyGoalOverrideInput:
       type: object
       required: [type, unlimitedCalories]
@@ -970,7 +1057,9 @@ components:
       - localDate
       - type
       - unlimitedCalories
+      - revision
       properties:
+        revision: {type: integer, format: int64, minimum: 1}
         id:
           type: string
           format: uuid

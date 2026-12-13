@@ -540,6 +540,25 @@ class ProgressPersistenceTest {
         ))
     }
 
+    @Test fun conditionalOverrideRequiresEarlierCommitInBothOrders() {
+        val deadline = Instant.parse("2026-12-10T00:00:00Z")
+        for (first in listOf(false, true)) for (delta in listOf(-1L, 0L, 1L)) {
+            val user = UUID.randomUUID()
+            fun evidence() = group(user, "user", 1, 1, deadline.plusSeconds(delta).toString(), "1/1")
+            if (first) evidence()
+            receive(user, "user.goal_override.changed", "user", wire = 3, revision = 2,
+                data = mapOf("localDate" to "2026-12-09", "changeId" to UUID.randomUUID(), "sourceSeq" to 1,
+                    "validBefore" to deadline.toString(), "previousOverride" to "CHEAT_DAY", "override" to null))
+            if (!first) {
+                assertNull(store.latest(user, "user.goal_override.changed", "2026-12-09"))
+                evidence()
+            }
+            val effective = store.latest(user, "user.goal_override.changed", "2026-12-09")!!
+            assertEquals(delta < 0, effective.payload.path("override").isNull)
+            assertEquals(1L, store.cursor(user, "user"))
+        }
+    }
+
     private fun receive(
         user: UUID, type: String, producer: String, wire: Int = 1, revision: Long? = null, id: UUID = UUID.randomUUID(),
         data: Map<String, Any?>,
@@ -550,7 +569,7 @@ class ProgressPersistenceTest {
             "nutrition.water.changed" -> "water_day" to "$user:${data.getValue("localDate")}"
             "health.weight.changed" -> "weight_measurement" to data.getValue("measurementId").toString()
             "health.connection_summary.changed" -> "health_connections" to user.toString()
-            "user.profile.updated", "user.goal.changed", "user.hydration_goal.changed" -> "user" to user.toString()
+            "user.profile.updated", "user.goal.changed", "user.goal_override.changed", "user.hydration_goal.changed" -> "user" to user.toString()
             else -> "progress_source" to user.toString()
         }
         val envelope = mapper.writeValueAsBytes(mapOf(

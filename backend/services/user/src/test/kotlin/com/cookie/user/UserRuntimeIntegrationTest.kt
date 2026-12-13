@@ -48,12 +48,14 @@ class UserRuntimeIntegrationTest {
     private lateinit var jwks:HttpServer
     private lateinit var context:ConfigurableApplicationContext
     private lateinit var jdbc:JdbcTemplate
+    private lateinit var capture: TestCommitCapture
     private var port=0
     @BeforeAll fun setup() {
         val source=DriverManagerDataSource(postgres.jdbcUrl,postgres.username,postgres.password)
         jdbc=JdbcTemplate(source)
         jdbc.execute("CREATE ROLE user_app LOGIN PASSWORD 'test-only-runtime'")
         Flyway.configure().dataSource(source).load().migrate()
+        capture = TestCommitCapture(postgres, jdbc)
         jwks=HttpServer.create(InetSocketAddress("127.0.0.1",0),0)
         jwks.createContext("/jwks") { exchange ->
             val bytes=JWKSet(key.toPublicJWK()).toString().toByteArray()
@@ -68,7 +70,7 @@ class UserRuntimeIntegrationTest {
         port=(context as WebServerApplicationContext).webServer!!.port
         context.getBean(UserBroker::class.java).connection()
     }
-    @AfterAll fun stop() { if(::context.isInitialized) context.close();if(::jwks.isInitialized) jwks.stop(0) }
+    @AfterAll fun stop() { if (::capture.isInitialized) capture.close(); if(::context.isInitialized) context.close();if(::jwks.isInitialized) jwks.stop(0) }
     private fun id():UUID { val r=UUID.randomUUID();return UUID((System.currentTimeMillis() shl 16) or 0x7000 or (r.mostSignificantBits and 0xfff),r.leastSignificantBits) }
     private fun token(user:UUID,issuer:String="https://api.cookie.app"):String = SignedJWT(
         JWSHeader.Builder(JWSAlgorithm.ES256).type(JOSEObjectType("at+jwt")).keyID(key.keyID).build(),
@@ -165,14 +167,14 @@ class UserRuntimeIntegrationTest {
         val boundaryDates = listOf("0001-01-01", "9999-12-31")
         for (date in boundaryDates) {
             val response = send("PUT", "/v1/me/goals/overrides/$date", jwt, body, UUID.randomUUID())
-            assertThat(response.statusCode()).withFailMessage(response.body()).isEqualTo(200)
+            assertThat(response.statusCode()).withFailMessage(response.body()).isEqualTo(if (date == boundaryDates.first()) 409 else 200)
         }
         val facts = jdbc.query(
             "SELECT source_seq, envelope->'payload'->>'localDate' FROM progress_source_facts WHERE user_id=? ORDER BY source_seq",
             { row, _ -> row.getLong(1) to row.getString(2) }, user,
         )
         // Account activation is the first fact.
-        assertThat(facts).containsExactly(1L to null, 2L to boundaryDates.first(), 3L to boundaryDates.last())
+        assertThat(facts).containsExactly(1L to null, 2L to boundaryDates.last())
     }
     @Test fun `consumer recovers from replaced connection and invalid event quarantine does not block healthy event`() {
         val before=jdbc.queryForObject("SELECT count(*) FROM message_quarantine",Long::class.java)!!
@@ -213,7 +215,7 @@ class UserRuntimeIntegrationTest {
             val response=send("PATCH","/v1/me/profile",token(user),"""{"version":1,"locale":"en"}""",UUID.randomUUID())
             assertThat(response.statusCode()).withFailMessage(response.body()).isEqualTo(200)
             assertThat(send("GET","/readyz").statusCode()).isEqualTo(200)
-            assertThat(jdbc.queryForObject("SELECT count(*) FROM outbox_events WHERE user_id=? AND aggregate_version=2 AND published_at IS NULL",Int::class.java,user)).isEqualTo(1)
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM outbox_events WHERE user_id=? AND aggregate_version=2 AND event_type NOT LIKE 'user.progress_%' AND published_at IS NULL",Int::class.java,user)).isEqualTo(1)
         } finally { nats.dockerClient.unpauseContainerCmd(nats.containerId).exec() }
         await().atMost(Duration.ofSeconds(30)).until { jdbc.queryForObject("SELECT count(*) FROM outbox_events WHERE user_id=? AND published_at IS NULL",Int::class.java,user)==0 }
     }
@@ -315,7 +317,7 @@ class UserRuntimeIntegrationTest {
         val user = id()
         val jwt = token(user)
         val key = UUID.randomUUID()
-        val path = "/v1/me/goals/overrides/2026-03-08"
+        val path = "/v1/me/goals/overrides/9998-03-08"
         val body = """{"type":"CHEAT_DAY","unlimitedCalories":true}"""
         val original = send("PUT", path, jwt, body, key)
         assertThat(original.statusCode()).isEqualTo(200)
@@ -323,10 +325,18 @@ class UserRuntimeIntegrationTest {
         assertThat(send("PUT", path, jwt, body, key).body()).isEqualTo(original.body())
         assertThat(send("GET", path, jwt).body()).isEqualTo(original.body())
         assertThat(jdbc.queryForObject("SELECT count(*) FROM progress_source_facts WHERE user_id=?", Int::class.java, user)).isEqualTo(2)
+        val version = mapper.readTree(original.body()).path("revision").longValue()
+        val move = """{"targetDate":"9998-04-10","expectedRevision":$version}"""
+        val moveKey = UUID.randomUUID()
+        val moved = send("POST", "$path/move", jwt, move, moveKey)
+        assertThat(moved.statusCode()).withFailMessage(moved.body()).isEqualTo(200)
+        assertThat(send("POST", "$path/move", jwt, move, moveKey).body()).isEqualTo(moved.body())
+        assertThat(send("GET", path, jwt).statusCode()).isEqualTo(404)
+        assertThat(send("GET", "/v1/me/goals/overrides/9998-04-10", jwt).body()).isEqualTo(moved.body())
     }
 
     companion object {
-        @Container @JvmStatic val postgres=PostgreSQLContainer("postgres:18-alpine")
+        @Container @JvmStatic val postgres=PostgreSQLContainer("postgres:18-alpine").withCommand("postgres", "-c", "wal_level=logical")
         @Container @JvmStatic val nats=GenericContainer("nats:2.14-alpine").withExposedPorts(4222).withCommand("-js")
     }
 }
