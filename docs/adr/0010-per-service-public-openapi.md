@@ -51,3 +51,7 @@ module на callee при появлении реального consumer.
 - Общие schemas допустимы только при идентичном определении; разные определения
   одного component name приводят к ошибке сборки.
 - Roadmap не является исполняемым контрактом и не обещает доступность API.
+
+## 2026-12-12 · provider_ready
+
+[ADR 0007](0007-synchronous-service-access.md) defines when a generated client may precede its consumer.

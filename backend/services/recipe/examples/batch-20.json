@@ -1,0 +1,4160 @@
+{
+  "formatVersion": 1,
+  "items": [
+    {
+      "expectedEditVersion": 0,
+      "document": {
+        "formatVersion": 1,
+        "editorialKey": "sample-0",
+        "title": "Блюдо 0",
+        "type": "STANDARD",
+        "description": "Синтетический пример для проверки расчётов.",
+        "mealTypes": [
+          "LUNCH",
+          "DINNER"
+        ],
+        "cuisine": "INTERNATIONAL",
+        "difficulty": "EASY",
+        "activeSeconds": 600,
+        "totalSeconds": 1800,
+        "mealPrep": true,
+        "dietTags": [
+          "VEGETARIAN"
+        ],
+        "equipment": [
+          "Кастрюля"
+        ],
+        "isDemo": false,
+        "catalogVisible": true,
+        "variants": [
+          {
+            "key": "classic",
+            "label": "Авторский",
+            "default": true,
+            "serving": {
+              "value": "1",
+              "unit": "SERVING"
+            },
+            "groups": [
+              {
+                "key": "base",
+                "label": "Основа",
+                "position": 1
+              },
+              {
+                "key": "top",
+                "label": "Добавки",
+                "position": 2
+              }
+            ],
+            "choices": [],
+            "lines": [
+              {
+                "key": "rice",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Рис",
+                  "state": "DRY",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "300",
+                  "unit": "G"
+                },
+                "mode": "FIXED",
+                "position": 1,
+                "prepared": {
+                  "value": "700",
+                  "unit": "G"
+                }
+              },
+              {
+                "key": "tomato",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Помидоры",
+                  "state": "RAW",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "360",
+                  "unit": "G"
+                },
+                "mode": "FIXED",
+                "position": 2
+              },
+              {
+                "key": "pepper",
+                "groupKey": "top",
+                "ingredient": {
+                  "name": "Халапеньо",
+                  "state": "PICKLED",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "180",
+                  "unit": "G"
+                },
+                "mode": "OPTIONAL",
+                "position": 3,
+                "quantityControl": {
+                  "stepPerServing": "5",
+                  "minPerServing": "5",
+                  "maxPerServing": "60"
+                }
+              }
+            ],
+            "rules": [],
+            "steps": [
+              {
+                "key": "rice",
+                "position": 1,
+                "text": "Приготовить рис.",
+                "requiresAll": [
+                  "rice"
+                ]
+              },
+              {
+                "key": "tomato",
+                "position": 2,
+                "text": "Добавить помидоры.",
+                "requiresAll": [
+                  "tomato"
+                ]
+              },
+              {
+                "key": "pepper",
+                "position": 3,
+                "text": "Добавить халапеньо.",
+                "requiresAll": [
+                  "pepper"
+                ]
+              }
+            ],
+            "yield": {
+              "value": "6",
+              "unit": "SERVING"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "expectedEditVersion": 0,
+      "document": {
+        "formatVersion": 1,
+        "editorialKey": "sample-1",
+        "title": "Блюдо 1",
+        "type": "STANDARD",
+        "description": "Синтетический пример для проверки расчётов.",
+        "mealTypes": [
+          "LUNCH",
+          "DINNER"
+        ],
+        "cuisine": "INTERNATIONAL",
+        "difficulty": "EASY",
+        "activeSeconds": 600,
+        "totalSeconds": 1800,
+        "mealPrep": true,
+        "dietTags": [
+          "VEGETARIAN"
+        ],
+        "equipment": [
+          "Кастрюля"
+        ],
+        "isDemo": false,
+        "catalogVisible": true,
+        "variants": [
+          {
+            "key": "classic",
+            "label": "Авторский",
+            "default": true,
+            "serving": {
+              "value": "1",
+              "unit": "SERVING"
+            },
+            "groups": [
+              {
+                "key": "base",
+                "label": "Основа",
+                "position": 1
+              },
+              {
+                "key": "top",
+                "label": "Добавки",
+                "position": 2
+              }
+            ],
+            "choices": [],
+            "lines": [
+              {
+                "key": "rice",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Рис",
+                  "state": "DRY",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "300",
+                  "unit": "G"
+                },
+                "mode": "FIXED",
+                "position": 1,
+                "prepared": {
+                  "value": "700",
+                  "unit": "G"
+                }
+              },
+              {
+                "key": "tomato",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Помидоры",
+                  "state": "RAW",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "360",
+                  "unit": "G"
+                },
+                "mode": "FIXED",
+                "position": 2
+              },
+              {
+                "key": "pepper",
+                "groupKey": "top",
+                "ingredient": {
+                  "name": "Халапеньо",
+                  "state": "PICKLED",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "180",
+                  "unit": "G"
+                },
+                "mode": "OPTIONAL",
+                "position": 3,
+                "quantityControl": {
+                  "stepPerServing": "5",
+                  "minPerServing": "5",
+                  "maxPerServing": "60"
+                }
+              }
+            ],
+            "rules": [],
+            "steps": [
+              {
+                "key": "rice",
+                "position": 1,
+                "text": "Приготовить рис.",
+                "requiresAll": [
+                  "rice"
+                ]
+              },
+              {
+                "key": "tomato",
+                "position": 2,
+                "text": "Добавить помидоры.",
+                "requiresAll": [
+                  "tomato"
+                ]
+              },
+              {
+                "key": "pepper",
+                "position": 3,
+                "text": "Добавить халапеньо.",
+                "requiresAll": [
+                  "pepper"
+                ]
+              }
+            ],
+            "yield": {
+              "value": "6",
+              "unit": "SERVING"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "expectedEditVersion": 0,
+      "document": {
+        "formatVersion": 1,
+        "editorialKey": "sample-2",
+        "title": "Блюдо 2",
+        "type": "STANDARD",
+        "description": "Синтетический пример для проверки расчётов.",
+        "mealTypes": [
+          "LUNCH",
+          "DINNER"
+        ],
+        "cuisine": "INTERNATIONAL",
+        "difficulty": "EASY",
+        "activeSeconds": 600,
+        "totalSeconds": 1800,
+        "mealPrep": true,
+        "dietTags": [
+          "VEGETARIAN"
+        ],
+        "equipment": [
+          "Кастрюля"
+        ],
+        "isDemo": false,
+        "catalogVisible": true,
+        "variants": [
+          {
+            "key": "classic",
+            "label": "Авторский",
+            "default": true,
+            "serving": {
+              "value": "1",
+              "unit": "SERVING"
+            },
+            "groups": [
+              {
+                "key": "base",
+                "label": "Основа",
+                "position": 1
+              },
+              {
+                "key": "top",
+                "label": "Добавки",
+                "position": 2
+              }
+            ],
+            "choices": [],
+            "lines": [
+              {
+                "key": "rice",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Рис",
+                  "state": "DRY",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "300",
+                  "unit": "G"
+                },
+                "mode": "FIXED",
+                "position": 1,
+                "prepared": {
+                  "value": "700",
+                  "unit": "G"
+                }
+              },
+              {
+                "key": "tomato",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Помидоры",
+                  "state": "RAW",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "360",
+                  "unit": "G"
+                },
+                "mode": "FIXED",
+                "position": 2
+              },
+              {
+                "key": "pepper",
+                "groupKey": "top",
+                "ingredient": {
+                  "name": "Халапеньо",
+                  "state": "PICKLED",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "180",
+                  "unit": "G"
+                },
+                "mode": "OPTIONAL",
+                "position": 3,
+                "quantityControl": {
+                  "stepPerServing": "5",
+                  "minPerServing": "5",
+                  "maxPerServing": "60"
+                }
+              }
+            ],
+            "rules": [],
+            "steps": [
+              {
+                "key": "rice",
+                "position": 1,
+                "text": "Приготовить рис.",
+                "requiresAll": [
+                  "rice"
+                ]
+              },
+              {
+                "key": "tomato",
+                "position": 2,
+                "text": "Добавить помидоры.",
+                "requiresAll": [
+                  "tomato"
+                ]
+              },
+              {
+                "key": "pepper",
+                "position": 3,
+                "text": "Добавить халапеньо.",
+                "requiresAll": [
+                  "pepper"
+                ]
+              }
+            ],
+            "yield": {
+              "value": "6",
+              "unit": "SERVING"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "expectedEditVersion": 0,
+      "document": {
+        "formatVersion": 1,
+        "editorialKey": "sample-3",
+        "title": "Блюдо 3",
+        "type": "STANDARD",
+        "description": "Синтетический пример для проверки расчётов.",
+        "mealTypes": [
+          "LUNCH",
+          "DINNER"
+        ],
+        "cuisine": "INTERNATIONAL",
+        "difficulty": "EASY",
+        "activeSeconds": 600,
+        "totalSeconds": 1800,
+        "mealPrep": true,
+        "dietTags": [
+          "VEGETARIAN"
+        ],
+        "equipment": [
+          "Кастрюля"
+        ],
+        "isDemo": false,
+        "catalogVisible": true,
+        "variants": [
+          {
+            "key": "classic",
+            "label": "Авторский",
+            "default": true,
+            "serving": {
+              "value": "1",
+              "unit": "SERVING"
+            },
+            "groups": [
+              {
+                "key": "base",
+                "label": "Основа",
+                "position": 1
+              },
+              {
+                "key": "top",
+                "label": "Добавки",
+                "position": 2
+              }
+            ],
+            "choices": [],
+            "lines": [
+              {
+                "key": "rice",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Рис",
+                  "state": "DRY",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "300",
+                  "unit": "G"
+                },
+                "mode": "FIXED",
+                "position": 1,
+                "prepared": {
+                  "value": "700",
+                  "unit": "G"
+                }
+              },
+              {
+                "key": "tomato",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Помидоры",
+                  "state": "RAW",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "360",
+                  "unit": "G"
+                },
+                "mode": "FIXED",
+                "position": 2
+              },
+              {
+                "key": "pepper",
+                "groupKey": "top",
+                "ingredient": {
+                  "name": "Халапеньо",
+                  "state": "PICKLED",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "180",
+                  "unit": "G"
+                },
+                "mode": "OPTIONAL",
+                "position": 3,
+                "quantityControl": {
+                  "stepPerServing": "5",
+                  "minPerServing": "5",
+                  "maxPerServing": "60"
+                }
+              }
+            ],
+            "rules": [],
+            "steps": [
+              {
+                "key": "rice",
+                "position": 1,
+                "text": "Приготовить рис.",
+                "requiresAll": [
+                  "rice"
+                ]
+              },
+              {
+                "key": "tomato",
+                "position": 2,
+                "text": "Добавить помидоры.",
+                "requiresAll": [
+                  "tomato"
+                ]
+              },
+              {
+                "key": "pepper",
+                "position": 3,
+                "text": "Добавить халапеньо.",
+                "requiresAll": [
+                  "pepper"
+                ]
+              }
+            ],
+            "yield": {
+              "value": "6",
+              "unit": "SERVING"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "expectedEditVersion": 0,
+      "document": {
+        "formatVersion": 1,
+        "editorialKey": "sample-4",
+        "title": "Блюдо 4",
+        "type": "STANDARD",
+        "description": "Синтетический пример для проверки расчётов.",
+        "mealTypes": [
+          "LUNCH",
+          "DINNER"
+        ],
+        "cuisine": "INTERNATIONAL",
+        "difficulty": "EASY",
+        "activeSeconds": 600,
+        "totalSeconds": 1800,
+        "mealPrep": true,
+        "dietTags": [
+          "VEGETARIAN"
+        ],
+        "equipment": [
+          "Кастрюля"
+        ],
+        "isDemo": false,
+        "catalogVisible": true,
+        "variants": [
+          {
+            "key": "classic",
+            "label": "Авторский",
+            "default": true,
+            "serving": {
+              "value": "1",
+              "unit": "SERVING"
+            },
+            "groups": [
+              {
+                "key": "base",
+                "label": "Основа",
+                "position": 1
+              },
+              {
+                "key": "top",
+                "label": "Добавки",
+                "position": 2
+              }
+            ],
+            "choices": [],
+            "lines": [
+              {
+                "key": "rice",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Рис",
+                  "state": "DRY",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "300",
+                  "unit": "G"
+                },
+                "mode": "FIXED",
+                "position": 1,
+                "prepared": {
+                  "value": "700",
+                  "unit": "G"
+                }
+              },
+              {
+                "key": "tomato",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Помидоры",
+                  "state": "RAW",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "360",
+                  "unit": "G"
+                },
+                "mode": "FIXED",
+                "position": 2
+              },
+              {
+                "key": "pepper",
+                "groupKey": "top",
+                "ingredient": {
+                  "name": "Халапеньо",
+                  "state": "PICKLED",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "180",
+                  "unit": "G"
+                },
+                "mode": "OPTIONAL",
+                "position": 3,
+                "quantityControl": {
+                  "stepPerServing": "5",
+                  "minPerServing": "5",
+                  "maxPerServing": "60"
+                }
+              }
+            ],
+            "rules": [],
+            "steps": [
+              {
+                "key": "rice",
+                "position": 1,
+                "text": "Приготовить рис.",
+                "requiresAll": [
+                  "rice"
+                ]
+              },
+              {
+                "key": "tomato",
+                "position": 2,
+                "text": "Добавить помидоры.",
+                "requiresAll": [
+                  "tomato"
+                ]
+              },
+              {
+                "key": "pepper",
+                "position": 3,
+                "text": "Добавить халапеньо.",
+                "requiresAll": [
+                  "pepper"
+                ]
+              }
+            ],
+            "yield": {
+              "value": "6",
+              "unit": "SERVING"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "expectedEditVersion": 0,
+      "document": {
+        "formatVersion": 1,
+        "editorialKey": "sample-5",
+        "title": "Блюдо 5",
+        "type": "BUILDER",
+        "description": "Синтетический пример для проверки расчётов.",
+        "mealTypes": [
+          "BREAKFAST"
+        ],
+        "cuisine": "INTERNATIONAL",
+        "difficulty": "EASY",
+        "activeSeconds": 600,
+        "totalSeconds": 29400,
+        "mealPrep": true,
+        "dietTags": [
+          "VEGETARIAN"
+        ],
+        "equipment": [
+          "Банка"
+        ],
+        "isDemo": true,
+        "catalogVisible": true,
+        "variants": [
+          {
+            "key": "classic",
+            "label": "Авторский",
+            "default": true,
+            "serving": {
+              "value": "1",
+              "unit": "SERVING"
+            },
+            "groups": [
+              {
+                "key": "base",
+                "label": "Основа",
+                "position": 1
+              },
+              {
+                "key": "top",
+                "label": "Добавки",
+                "position": 2
+              }
+            ],
+            "choices": [
+              {
+                "key": "liquid",
+                "label": "Жидкая основа",
+                "min": 1,
+                "max": 1,
+                "defaultLineKeys": [
+                  "milk"
+                ]
+              },
+              {
+                "key": "extras",
+                "label": "Добавки",
+                "min": 0,
+                "max": 2,
+                "defaultLineKeys": [
+                  "banana-top"
+                ]
+              }
+            ],
+            "lines": [
+              {
+                "key": "oats",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Овсяные хлопья",
+                  "state": "DRY",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "60",
+                  "unit": "G"
+                },
+                "mode": "FIXED",
+                "position": 1
+              },
+              {
+                "key": "banana-base",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Банан",
+                  "state": "RAW",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "50",
+                  "unit": "G"
+                },
+                "mode": "FIXED",
+                "position": 2
+              },
+              {
+                "key": "milk",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Молоко 2,5%",
+                  "state": "READY_TO_EAT",
+                  "baseUnit": "ML"
+                },
+                "input": {
+                  "value": "150",
+                  "unit": "ML"
+                },
+                "mode": "CHOICE",
+                "position": 3,
+                "choiceKey": "liquid"
+              },
+              {
+                "key": "oat-drink",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Овсяный напиток",
+                  "state": "READY_TO_EAT",
+                  "baseUnit": "ML"
+                },
+                "input": {
+                  "value": "150",
+                  "unit": "ML"
+                },
+                "mode": "CHOICE",
+                "position": 4,
+                "choiceKey": "liquid"
+              },
+              {
+                "key": "banana-top",
+                "groupKey": "top",
+                "ingredient": {
+                  "name": "Банан",
+                  "state": "RAW",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "30",
+                  "unit": "G"
+                },
+                "mode": "CHOICE",
+                "position": 5,
+                "choiceKey": "extras"
+              },
+              {
+                "key": "blueberry",
+                "groupKey": "top",
+                "ingredient": {
+                  "name": "Голубика",
+                  "state": "RAW",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "40",
+                  "unit": "G"
+                },
+                "mode": "CHOICE",
+                "position": 6,
+                "choiceKey": "extras",
+                "quantityControl": {
+                  "stepPerServing": "10",
+                  "minPerServing": "10",
+                  "maxPerServing": "100"
+                }
+              }
+            ],
+            "rules": [],
+            "steps": [
+              {
+                "key": "oats",
+                "position": 1,
+                "text": "Добавить овсяные хлопья.",
+                "requiresAll": [
+                  "oats"
+                ]
+              },
+              {
+                "key": "banana-base",
+                "position": 2,
+                "text": "Добавить банан.",
+                "requiresAll": [
+                  "banana-base"
+                ]
+              },
+              {
+                "key": "milk",
+                "position": 3,
+                "text": "Добавить молоко 2,5%.",
+                "requiresAll": [
+                  "milk"
+                ]
+              },
+              {
+                "key": "oat-drink",
+                "position": 4,
+                "text": "Добавить овсяный напиток.",
+                "requiresAll": [
+                  "oat-drink"
+                ]
+              },
+              {
+                "key": "banana-top",
+                "position": 5,
+                "text": "Добавить банан.",
+                "requiresAll": [
+                  "banana-top"
+                ]
+              },
+              {
+                "key": "blueberry",
+                "position": 6,
+                "text": "Добавить голубика.",
+                "requiresAll": [
+                  "blueberry"
+                ]
+              },
+              {
+                "key": "rest",
+                "position": 7,
+                "text": "Оставить в холодильнике на ночь.",
+                "requiresAll": []
+              }
+            ],
+            "yield": {
+              "value": "1",
+              "unit": "SERVING"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "expectedEditVersion": 0,
+      "document": {
+        "formatVersion": 1,
+        "editorialKey": "sample-6",
+        "title": "Блюдо 6",
+        "type": "BUILDER",
+        "description": "Синтетический пример для проверки расчётов.",
+        "mealTypes": [
+          "BREAKFAST"
+        ],
+        "cuisine": "INTERNATIONAL",
+        "difficulty": "EASY",
+        "activeSeconds": 600,
+        "totalSeconds": 29400,
+        "mealPrep": true,
+        "dietTags": [
+          "VEGETARIAN"
+        ],
+        "equipment": [
+          "Банка"
+        ],
+        "isDemo": true,
+        "catalogVisible": true,
+        "variants": [
+          {
+            "key": "classic",
+            "label": "Авторский",
+            "default": true,
+            "serving": {
+              "value": "1",
+              "unit": "SERVING"
+            },
+            "groups": [
+              {
+                "key": "base",
+                "label": "Основа",
+                "position": 1
+              },
+              {
+                "key": "top",
+                "label": "Добавки",
+                "position": 2
+              }
+            ],
+            "choices": [
+              {
+                "key": "liquid",
+                "label": "Жидкая основа",
+                "min": 1,
+                "max": 1,
+                "defaultLineKeys": [
+                  "milk"
+                ]
+              },
+              {
+                "key": "extras",
+                "label": "Добавки",
+                "min": 0,
+                "max": 2,
+                "defaultLineKeys": [
+                  "banana-top"
+                ]
+              }
+            ],
+            "lines": [
+              {
+                "key": "oats",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Овсяные хлопья",
+                  "state": "DRY",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "60",
+                  "unit": "G"
+                },
+                "mode": "FIXED",
+                "position": 1
+              },
+              {
+                "key": "banana-base",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Банан",
+                  "state": "RAW",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "50",
+                  "unit": "G"
+                },
+                "mode": "FIXED",
+                "position": 2
+              },
+              {
+                "key": "milk",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Молоко 2,5%",
+                  "state": "READY_TO_EAT",
+                  "baseUnit": "ML"
+                },
+                "input": {
+                  "value": "150",
+                  "unit": "ML"
+                },
+                "mode": "CHOICE",
+                "position": 3,
+                "choiceKey": "liquid"
+              },
+              {
+                "key": "oat-drink",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Овсяный напиток",
+                  "state": "READY_TO_EAT",
+                  "baseUnit": "ML"
+                },
+                "input": {
+                  "value": "150",
+                  "unit": "ML"
+                },
+                "mode": "CHOICE",
+                "position": 4,
+                "choiceKey": "liquid"
+              },
+              {
+                "key": "banana-top",
+                "groupKey": "top",
+                "ingredient": {
+                  "name": "Банан",
+                  "state": "RAW",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "30",
+                  "unit": "G"
+                },
+                "mode": "CHOICE",
+                "position": 5,
+                "choiceKey": "extras"
+              },
+              {
+                "key": "blueberry",
+                "groupKey": "top",
+                "ingredient": {
+                  "name": "Голубика",
+                  "state": "RAW",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "40",
+                  "unit": "G"
+                },
+                "mode": "CHOICE",
+                "position": 6,
+                "choiceKey": "extras",
+                "quantityControl": {
+                  "stepPerServing": "10",
+                  "minPerServing": "10",
+                  "maxPerServing": "100"
+                }
+              }
+            ],
+            "rules": [],
+            "steps": [
+              {
+                "key": "oats",
+                "position": 1,
+                "text": "Добавить овсяные хлопья.",
+                "requiresAll": [
+                  "oats"
+                ]
+              },
+              {
+                "key": "banana-base",
+                "position": 2,
+                "text": "Добавить банан.",
+                "requiresAll": [
+                  "banana-base"
+                ]
+              },
+              {
+                "key": "milk",
+                "position": 3,
+                "text": "Добавить молоко 2,5%.",
+                "requiresAll": [
+                  "milk"
+                ]
+              },
+              {
+                "key": "oat-drink",
+                "position": 4,
+                "text": "Добавить овсяный напиток.",
+                "requiresAll": [
+                  "oat-drink"
+                ]
+              },
+              {
+                "key": "banana-top",
+                "position": 5,
+                "text": "Добавить банан.",
+                "requiresAll": [
+                  "banana-top"
+                ]
+              },
+              {
+                "key": "blueberry",
+                "position": 6,
+                "text": "Добавить голубика.",
+                "requiresAll": [
+                  "blueberry"
+                ]
+              },
+              {
+                "key": "rest",
+                "position": 7,
+                "text": "Оставить в холодильнике на ночь.",
+                "requiresAll": []
+              }
+            ],
+            "yield": {
+              "value": "1",
+              "unit": "SERVING"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "expectedEditVersion": 0,
+      "document": {
+        "formatVersion": 1,
+        "editorialKey": "sample-7",
+        "title": "Блюдо 7",
+        "type": "BUILDER",
+        "description": "Синтетический пример для проверки расчётов.",
+        "mealTypes": [
+          "BREAKFAST"
+        ],
+        "cuisine": "INTERNATIONAL",
+        "difficulty": "EASY",
+        "activeSeconds": 600,
+        "totalSeconds": 29400,
+        "mealPrep": true,
+        "dietTags": [
+          "VEGETARIAN"
+        ],
+        "equipment": [
+          "Банка"
+        ],
+        "isDemo": true,
+        "catalogVisible": true,
+        "variants": [
+          {
+            "key": "classic",
+            "label": "Авторский",
+            "default": true,
+            "serving": {
+              "value": "1",
+              "unit": "SERVING"
+            },
+            "groups": [
+              {
+                "key": "base",
+                "label": "Основа",
+                "position": 1
+              },
+              {
+                "key": "top",
+                "label": "Добавки",
+                "position": 2
+              }
+            ],
+            "choices": [
+              {
+                "key": "liquid",
+                "label": "Жидкая основа",
+                "min": 1,
+                "max": 1,
+                "defaultLineKeys": [
+                  "milk"
+                ]
+              },
+              {
+                "key": "extras",
+                "label": "Добавки",
+                "min": 0,
+                "max": 2,
+                "defaultLineKeys": [
+                  "banana-top"
+                ]
+              }
+            ],
+            "lines": [
+              {
+                "key": "oats",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Овсяные хлопья",
+                  "state": "DRY",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "60",
+                  "unit": "G"
+                },
+                "mode": "FIXED",
+                "position": 1
+              },
+              {
+                "key": "banana-base",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Банан",
+                  "state": "RAW",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "50",
+                  "unit": "G"
+                },
+                "mode": "FIXED",
+                "position": 2
+              },
+              {
+                "key": "milk",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Молоко 2,5%",
+                  "state": "READY_TO_EAT",
+                  "baseUnit": "ML"
+                },
+                "input": {
+                  "value": "150",
+                  "unit": "ML"
+                },
+                "mode": "CHOICE",
+                "position": 3,
+                "choiceKey": "liquid"
+              },
+              {
+                "key": "oat-drink",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Овсяный напиток",
+                  "state": "READY_TO_EAT",
+                  "baseUnit": "ML"
+                },
+                "input": {
+                  "value": "150",
+                  "unit": "ML"
+                },
+                "mode": "CHOICE",
+                "position": 4,
+                "choiceKey": "liquid"
+              },
+              {
+                "key": "banana-top",
+                "groupKey": "top",
+                "ingredient": {
+                  "name": "Банан",
+                  "state": "RAW",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "30",
+                  "unit": "G"
+                },
+                "mode": "CHOICE",
+                "position": 5,
+                "choiceKey": "extras"
+              },
+              {
+                "key": "blueberry",
+                "groupKey": "top",
+                "ingredient": {
+                  "name": "Голубика",
+                  "state": "RAW",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "40",
+                  "unit": "G"
+                },
+                "mode": "CHOICE",
+                "position": 6,
+                "choiceKey": "extras",
+                "quantityControl": {
+                  "stepPerServing": "10",
+                  "minPerServing": "10",
+                  "maxPerServing": "100"
+                }
+              }
+            ],
+            "rules": [],
+            "steps": [
+              {
+                "key": "oats",
+                "position": 1,
+                "text": "Добавить овсяные хлопья.",
+                "requiresAll": [
+                  "oats"
+                ]
+              },
+              {
+                "key": "banana-base",
+                "position": 2,
+                "text": "Добавить банан.",
+                "requiresAll": [
+                  "banana-base"
+                ]
+              },
+              {
+                "key": "milk",
+                "position": 3,
+                "text": "Добавить молоко 2,5%.",
+                "requiresAll": [
+                  "milk"
+                ]
+              },
+              {
+                "key": "oat-drink",
+                "position": 4,
+                "text": "Добавить овсяный напиток.",
+                "requiresAll": [
+                  "oat-drink"
+                ]
+              },
+              {
+                "key": "banana-top",
+                "position": 5,
+                "text": "Добавить банан.",
+                "requiresAll": [
+                  "banana-top"
+                ]
+              },
+              {
+                "key": "blueberry",
+                "position": 6,
+                "text": "Добавить голубика.",
+                "requiresAll": [
+                  "blueberry"
+                ]
+              },
+              {
+                "key": "rest",
+                "position": 7,
+                "text": "Оставить в холодильнике на ночь.",
+                "requiresAll": []
+              }
+            ],
+            "yield": {
+              "value": "1",
+              "unit": "SERVING"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "expectedEditVersion": 0,
+      "document": {
+        "formatVersion": 1,
+        "editorialKey": "sample-8",
+        "title": "Блюдо 8",
+        "type": "BUILDER",
+        "description": "Синтетический пример для проверки расчётов.",
+        "mealTypes": [
+          "BREAKFAST"
+        ],
+        "cuisine": "INTERNATIONAL",
+        "difficulty": "EASY",
+        "activeSeconds": 600,
+        "totalSeconds": 29400,
+        "mealPrep": true,
+        "dietTags": [
+          "VEGETARIAN"
+        ],
+        "equipment": [
+          "Банка"
+        ],
+        "isDemo": true,
+        "catalogVisible": true,
+        "variants": [
+          {
+            "key": "classic",
+            "label": "Авторский",
+            "default": true,
+            "serving": {
+              "value": "1",
+              "unit": "SERVING"
+            },
+            "groups": [
+              {
+                "key": "base",
+                "label": "Основа",
+                "position": 1
+              },
+              {
+                "key": "top",
+                "label": "Добавки",
+                "position": 2
+              }
+            ],
+            "choices": [
+              {
+                "key": "liquid",
+                "label": "Жидкая основа",
+                "min": 1,
+                "max": 1,
+                "defaultLineKeys": [
+                  "milk"
+                ]
+              },
+              {
+                "key": "extras",
+                "label": "Добавки",
+                "min": 0,
+                "max": 2,
+                "defaultLineKeys": [
+                  "banana-top"
+                ]
+              }
+            ],
+            "lines": [
+              {
+                "key": "oats",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Овсяные хлопья",
+                  "state": "DRY",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "60",
+                  "unit": "G"
+                },
+                "mode": "FIXED",
+                "position": 1
+              },
+              {
+                "key": "banana-base",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Банан",
+                  "state": "RAW",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "50",
+                  "unit": "G"
+                },
+                "mode": "FIXED",
+                "position": 2
+              },
+              {
+                "key": "milk",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Молоко 2,5%",
+                  "state": "READY_TO_EAT",
+                  "baseUnit": "ML"
+                },
+                "input": {
+                  "value": "150",
+                  "unit": "ML"
+                },
+                "mode": "CHOICE",
+                "position": 3,
+                "choiceKey": "liquid"
+              },
+              {
+                "key": "oat-drink",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Овсяный напиток",
+                  "state": "READY_TO_EAT",
+                  "baseUnit": "ML"
+                },
+                "input": {
+                  "value": "150",
+                  "unit": "ML"
+                },
+                "mode": "CHOICE",
+                "position": 4,
+                "choiceKey": "liquid"
+              },
+              {
+                "key": "banana-top",
+                "groupKey": "top",
+                "ingredient": {
+                  "name": "Банан",
+                  "state": "RAW",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "30",
+                  "unit": "G"
+                },
+                "mode": "CHOICE",
+                "position": 5,
+                "choiceKey": "extras"
+              },
+              {
+                "key": "blueberry",
+                "groupKey": "top",
+                "ingredient": {
+                  "name": "Голубика",
+                  "state": "RAW",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "40",
+                  "unit": "G"
+                },
+                "mode": "CHOICE",
+                "position": 6,
+                "choiceKey": "extras",
+                "quantityControl": {
+                  "stepPerServing": "10",
+                  "minPerServing": "10",
+                  "maxPerServing": "100"
+                }
+              }
+            ],
+            "rules": [],
+            "steps": [
+              {
+                "key": "oats",
+                "position": 1,
+                "text": "Добавить овсяные хлопья.",
+                "requiresAll": [
+                  "oats"
+                ]
+              },
+              {
+                "key": "banana-base",
+                "position": 2,
+                "text": "Добавить банан.",
+                "requiresAll": [
+                  "banana-base"
+                ]
+              },
+              {
+                "key": "milk",
+                "position": 3,
+                "text": "Добавить молоко 2,5%.",
+                "requiresAll": [
+                  "milk"
+                ]
+              },
+              {
+                "key": "oat-drink",
+                "position": 4,
+                "text": "Добавить овсяный напиток.",
+                "requiresAll": [
+                  "oat-drink"
+                ]
+              },
+              {
+                "key": "banana-top",
+                "position": 5,
+                "text": "Добавить банан.",
+                "requiresAll": [
+                  "banana-top"
+                ]
+              },
+              {
+                "key": "blueberry",
+                "position": 6,
+                "text": "Добавить голубика.",
+                "requiresAll": [
+                  "blueberry"
+                ]
+              },
+              {
+                "key": "rest",
+                "position": 7,
+                "text": "Оставить в холодильнике на ночь.",
+                "requiresAll": []
+              }
+            ],
+            "yield": {
+              "value": "1",
+              "unit": "SERVING"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "expectedEditVersion": 0,
+      "document": {
+        "formatVersion": 1,
+        "editorialKey": "sample-9",
+        "title": "Блюдо 9",
+        "type": "BUILDER",
+        "description": "Синтетический пример для проверки расчётов.",
+        "mealTypes": [
+          "BREAKFAST"
+        ],
+        "cuisine": "INTERNATIONAL",
+        "difficulty": "EASY",
+        "activeSeconds": 600,
+        "totalSeconds": 29400,
+        "mealPrep": true,
+        "dietTags": [
+          "VEGETARIAN"
+        ],
+        "equipment": [
+          "Банка"
+        ],
+        "isDemo": true,
+        "catalogVisible": true,
+        "variants": [
+          {
+            "key": "classic",
+            "label": "Авторский",
+            "default": true,
+            "serving": {
+              "value": "1",
+              "unit": "SERVING"
+            },
+            "groups": [
+              {
+                "key": "base",
+                "label": "Основа",
+                "position": 1
+              },
+              {
+                "key": "top",
+                "label": "Добавки",
+                "position": 2
+              }
+            ],
+            "choices": [
+              {
+                "key": "liquid",
+                "label": "Жидкая основа",
+                "min": 1,
+                "max": 1,
+                "defaultLineKeys": [
+                  "milk"
+                ]
+              },
+              {
+                "key": "extras",
+                "label": "Добавки",
+                "min": 0,
+                "max": 2,
+                "defaultLineKeys": [
+                  "banana-top"
+                ]
+              }
+            ],
+            "lines": [
+              {
+                "key": "oats",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Овсяные хлопья",
+                  "state": "DRY",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "60",
+                  "unit": "G"
+                },
+                "mode": "FIXED",
+                "position": 1
+              },
+              {
+                "key": "banana-base",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Банан",
+                  "state": "RAW",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "50",
+                  "unit": "G"
+                },
+                "mode": "FIXED",
+                "position": 2
+              },
+              {
+                "key": "milk",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Молоко 2,5%",
+                  "state": "READY_TO_EAT",
+                  "baseUnit": "ML"
+                },
+                "input": {
+                  "value": "150",
+                  "unit": "ML"
+                },
+                "mode": "CHOICE",
+                "position": 3,
+                "choiceKey": "liquid"
+              },
+              {
+                "key": "oat-drink",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Овсяный напиток",
+                  "state": "READY_TO_EAT",
+                  "baseUnit": "ML"
+                },
+                "input": {
+                  "value": "150",
+                  "unit": "ML"
+                },
+                "mode": "CHOICE",
+                "position": 4,
+                "choiceKey": "liquid"
+              },
+              {
+                "key": "banana-top",
+                "groupKey": "top",
+                "ingredient": {
+                  "name": "Банан",
+                  "state": "RAW",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "30",
+                  "unit": "G"
+                },
+                "mode": "CHOICE",
+                "position": 5,
+                "choiceKey": "extras"
+              },
+              {
+                "key": "blueberry",
+                "groupKey": "top",
+                "ingredient": {
+                  "name": "Голубика",
+                  "state": "RAW",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "40",
+                  "unit": "G"
+                },
+                "mode": "CHOICE",
+                "position": 6,
+                "choiceKey": "extras",
+                "quantityControl": {
+                  "stepPerServing": "10",
+                  "minPerServing": "10",
+                  "maxPerServing": "100"
+                }
+              }
+            ],
+            "rules": [],
+            "steps": [
+              {
+                "key": "oats",
+                "position": 1,
+                "text": "Добавить овсяные хлопья.",
+                "requiresAll": [
+                  "oats"
+                ]
+              },
+              {
+                "key": "banana-base",
+                "position": 2,
+                "text": "Добавить банан.",
+                "requiresAll": [
+                  "banana-base"
+                ]
+              },
+              {
+                "key": "milk",
+                "position": 3,
+                "text": "Добавить молоко 2,5%.",
+                "requiresAll": [
+                  "milk"
+                ]
+              },
+              {
+                "key": "oat-drink",
+                "position": 4,
+                "text": "Добавить овсяный напиток.",
+                "requiresAll": [
+                  "oat-drink"
+                ]
+              },
+              {
+                "key": "banana-top",
+                "position": 5,
+                "text": "Добавить банан.",
+                "requiresAll": [
+                  "banana-top"
+                ]
+              },
+              {
+                "key": "blueberry",
+                "position": 6,
+                "text": "Добавить голубика.",
+                "requiresAll": [
+                  "blueberry"
+                ]
+              },
+              {
+                "key": "rest",
+                "position": 7,
+                "text": "Оставить в холодильнике на ночь.",
+                "requiresAll": []
+              }
+            ],
+            "yield": {
+              "value": "1",
+              "unit": "SERVING"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "expectedEditVersion": 0,
+      "document": {
+        "formatVersion": 1,
+        "editorialKey": "sample-10",
+        "title": "Блюдо 10",
+        "type": "BUILDER",
+        "description": "Синтетический пример для проверки расчётов.",
+        "mealTypes": [
+          "BREAKFAST"
+        ],
+        "cuisine": "INTERNATIONAL",
+        "difficulty": "EASY",
+        "activeSeconds": 600,
+        "totalSeconds": 29400,
+        "mealPrep": true,
+        "dietTags": [
+          "VEGETARIAN"
+        ],
+        "equipment": [
+          "Банка"
+        ],
+        "isDemo": true,
+        "catalogVisible": true,
+        "variants": [
+          {
+            "key": "classic",
+            "label": "Авторский",
+            "default": true,
+            "serving": {
+              "value": "1",
+              "unit": "SERVING"
+            },
+            "groups": [
+              {
+                "key": "base",
+                "label": "Основа",
+                "position": 1
+              },
+              {
+                "key": "top",
+                "label": "Добавки",
+                "position": 2
+              }
+            ],
+            "choices": [
+              {
+                "key": "liquid",
+                "label": "Жидкая основа",
+                "min": 1,
+                "max": 1,
+                "defaultLineKeys": [
+                  "milk"
+                ]
+              },
+              {
+                "key": "extras",
+                "label": "Добавки",
+                "min": 0,
+                "max": 2,
+                "defaultLineKeys": [
+                  "banana-top"
+                ]
+              }
+            ],
+            "lines": [
+              {
+                "key": "oats",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Овсяные хлопья",
+                  "state": "DRY",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "60",
+                  "unit": "G"
+                },
+                "mode": "FIXED",
+                "position": 1
+              },
+              {
+                "key": "banana-base",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Банан",
+                  "state": "RAW",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "50",
+                  "unit": "G"
+                },
+                "mode": "FIXED",
+                "position": 2
+              },
+              {
+                "key": "milk",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Молоко 2,5%",
+                  "state": "READY_TO_EAT",
+                  "baseUnit": "ML"
+                },
+                "input": {
+                  "value": "150",
+                  "unit": "ML"
+                },
+                "mode": "CHOICE",
+                "position": 3,
+                "choiceKey": "liquid"
+              },
+              {
+                "key": "oat-drink",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Овсяный напиток",
+                  "state": "READY_TO_EAT",
+                  "baseUnit": "ML"
+                },
+                "input": {
+                  "value": "150",
+                  "unit": "ML"
+                },
+                "mode": "CHOICE",
+                "position": 4,
+                "choiceKey": "liquid"
+              },
+              {
+                "key": "banana-top",
+                "groupKey": "top",
+                "ingredient": {
+                  "name": "Банан",
+                  "state": "RAW",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "30",
+                  "unit": "G"
+                },
+                "mode": "CHOICE",
+                "position": 5,
+                "choiceKey": "extras"
+              },
+              {
+                "key": "blueberry",
+                "groupKey": "top",
+                "ingredient": {
+                  "name": "Голубика",
+                  "state": "RAW",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "40",
+                  "unit": "G"
+                },
+                "mode": "CHOICE",
+                "position": 6,
+                "choiceKey": "extras",
+                "quantityControl": {
+                  "stepPerServing": "10",
+                  "minPerServing": "10",
+                  "maxPerServing": "100"
+                }
+              }
+            ],
+            "rules": [],
+            "steps": [
+              {
+                "key": "oats",
+                "position": 1,
+                "text": "Добавить овсяные хлопья.",
+                "requiresAll": [
+                  "oats"
+                ]
+              },
+              {
+                "key": "banana-base",
+                "position": 2,
+                "text": "Добавить банан.",
+                "requiresAll": [
+                  "banana-base"
+                ]
+              },
+              {
+                "key": "milk",
+                "position": 3,
+                "text": "Добавить молоко 2,5%.",
+                "requiresAll": [
+                  "milk"
+                ]
+              },
+              {
+                "key": "oat-drink",
+                "position": 4,
+                "text": "Добавить овсяный напиток.",
+                "requiresAll": [
+                  "oat-drink"
+                ]
+              },
+              {
+                "key": "banana-top",
+                "position": 5,
+                "text": "Добавить банан.",
+                "requiresAll": [
+                  "banana-top"
+                ]
+              },
+              {
+                "key": "blueberry",
+                "position": 6,
+                "text": "Добавить голубика.",
+                "requiresAll": [
+                  "blueberry"
+                ]
+              },
+              {
+                "key": "rest",
+                "position": 7,
+                "text": "Оставить в холодильнике на ночь.",
+                "requiresAll": []
+              }
+            ],
+            "yield": {
+              "value": "1",
+              "unit": "SERVING"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "expectedEditVersion": 0,
+      "document": {
+        "formatVersion": 1,
+        "editorialKey": "sample-11",
+        "title": "Блюдо 11",
+        "type": "BUILDER",
+        "description": "Синтетический пример для проверки расчётов.",
+        "mealTypes": [
+          "BREAKFAST"
+        ],
+        "cuisine": "INTERNATIONAL",
+        "difficulty": "EASY",
+        "activeSeconds": 600,
+        "totalSeconds": 29400,
+        "mealPrep": true,
+        "dietTags": [
+          "VEGETARIAN"
+        ],
+        "equipment": [
+          "Банка"
+        ],
+        "isDemo": true,
+        "catalogVisible": true,
+        "variants": [
+          {
+            "key": "classic",
+            "label": "Авторский",
+            "default": true,
+            "serving": {
+              "value": "1",
+              "unit": "SERVING"
+            },
+            "groups": [
+              {
+                "key": "base",
+                "label": "Основа",
+                "position": 1
+              },
+              {
+                "key": "top",
+                "label": "Добавки",
+                "position": 2
+              }
+            ],
+            "choices": [
+              {
+                "key": "liquid",
+                "label": "Жидкая основа",
+                "min": 1,
+                "max": 1,
+                "defaultLineKeys": [
+                  "milk"
+                ]
+              },
+              {
+                "key": "extras",
+                "label": "Добавки",
+                "min": 0,
+                "max": 2,
+                "defaultLineKeys": [
+                  "banana-top"
+                ]
+              }
+            ],
+            "lines": [
+              {
+                "key": "oats",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Овсяные хлопья",
+                  "state": "DRY",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "60",
+                  "unit": "G"
+                },
+                "mode": "FIXED",
+                "position": 1
+              },
+              {
+                "key": "banana-base",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Банан",
+                  "state": "RAW",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "50",
+                  "unit": "G"
+                },
+                "mode": "FIXED",
+                "position": 2
+              },
+              {
+                "key": "milk",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Молоко 2,5%",
+                  "state": "READY_TO_EAT",
+                  "baseUnit": "ML"
+                },
+                "input": {
+                  "value": "150",
+                  "unit": "ML"
+                },
+                "mode": "CHOICE",
+                "position": 3,
+                "choiceKey": "liquid"
+              },
+              {
+                "key": "oat-drink",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Овсяный напиток",
+                  "state": "READY_TO_EAT",
+                  "baseUnit": "ML"
+                },
+                "input": {
+                  "value": "150",
+                  "unit": "ML"
+                },
+                "mode": "CHOICE",
+                "position": 4,
+                "choiceKey": "liquid"
+              },
+              {
+                "key": "banana-top",
+                "groupKey": "top",
+                "ingredient": {
+                  "name": "Банан",
+                  "state": "RAW",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "30",
+                  "unit": "G"
+                },
+                "mode": "CHOICE",
+                "position": 5,
+                "choiceKey": "extras"
+              },
+              {
+                "key": "blueberry",
+                "groupKey": "top",
+                "ingredient": {
+                  "name": "Голубика",
+                  "state": "RAW",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "40",
+                  "unit": "G"
+                },
+                "mode": "CHOICE",
+                "position": 6,
+                "choiceKey": "extras",
+                "quantityControl": {
+                  "stepPerServing": "10",
+                  "minPerServing": "10",
+                  "maxPerServing": "100"
+                }
+              }
+            ],
+            "rules": [],
+            "steps": [
+              {
+                "key": "oats",
+                "position": 1,
+                "text": "Добавить овсяные хлопья.",
+                "requiresAll": [
+                  "oats"
+                ]
+              },
+              {
+                "key": "banana-base",
+                "position": 2,
+                "text": "Добавить банан.",
+                "requiresAll": [
+                  "banana-base"
+                ]
+              },
+              {
+                "key": "milk",
+                "position": 3,
+                "text": "Добавить молоко 2,5%.",
+                "requiresAll": [
+                  "milk"
+                ]
+              },
+              {
+                "key": "oat-drink",
+                "position": 4,
+                "text": "Добавить овсяный напиток.",
+                "requiresAll": [
+                  "oat-drink"
+                ]
+              },
+              {
+                "key": "banana-top",
+                "position": 5,
+                "text": "Добавить банан.",
+                "requiresAll": [
+                  "banana-top"
+                ]
+              },
+              {
+                "key": "blueberry",
+                "position": 6,
+                "text": "Добавить голубика.",
+                "requiresAll": [
+                  "blueberry"
+                ]
+              },
+              {
+                "key": "rest",
+                "position": 7,
+                "text": "Оставить в холодильнике на ночь.",
+                "requiresAll": []
+              }
+            ],
+            "yield": {
+              "value": "1",
+              "unit": "SERVING"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "expectedEditVersion": 0,
+      "document": {
+        "formatVersion": 1,
+        "editorialKey": "sample-12",
+        "title": "Блюдо 12",
+        "type": "BUILDER",
+        "description": "Синтетический пример для проверки расчётов.",
+        "mealTypes": [
+          "BREAKFAST"
+        ],
+        "cuisine": "INTERNATIONAL",
+        "difficulty": "EASY",
+        "activeSeconds": 600,
+        "totalSeconds": 29400,
+        "mealPrep": true,
+        "dietTags": [
+          "VEGETARIAN"
+        ],
+        "equipment": [
+          "Банка"
+        ],
+        "isDemo": true,
+        "catalogVisible": true,
+        "variants": [
+          {
+            "key": "classic",
+            "label": "Авторский",
+            "default": true,
+            "serving": {
+              "value": "1",
+              "unit": "SERVING"
+            },
+            "groups": [
+              {
+                "key": "base",
+                "label": "Основа",
+                "position": 1
+              },
+              {
+                "key": "top",
+                "label": "Добавки",
+                "position": 2
+              }
+            ],
+            "choices": [
+              {
+                "key": "liquid",
+                "label": "Жидкая основа",
+                "min": 1,
+                "max": 1,
+                "defaultLineKeys": [
+                  "milk"
+                ]
+              },
+              {
+                "key": "extras",
+                "label": "Добавки",
+                "min": 0,
+                "max": 2,
+                "defaultLineKeys": [
+                  "banana-top"
+                ]
+              }
+            ],
+            "lines": [
+              {
+                "key": "oats",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Овсяные хлопья",
+                  "state": "DRY",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "60",
+                  "unit": "G"
+                },
+                "mode": "FIXED",
+                "position": 1
+              },
+              {
+                "key": "banana-base",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Банан",
+                  "state": "RAW",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "50",
+                  "unit": "G"
+                },
+                "mode": "FIXED",
+                "position": 2
+              },
+              {
+                "key": "milk",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Молоко 2,5%",
+                  "state": "READY_TO_EAT",
+                  "baseUnit": "ML"
+                },
+                "input": {
+                  "value": "150",
+                  "unit": "ML"
+                },
+                "mode": "CHOICE",
+                "position": 3,
+                "choiceKey": "liquid"
+              },
+              {
+                "key": "oat-drink",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Овсяный напиток",
+                  "state": "READY_TO_EAT",
+                  "baseUnit": "ML"
+                },
+                "input": {
+                  "value": "150",
+                  "unit": "ML"
+                },
+                "mode": "CHOICE",
+                "position": 4,
+                "choiceKey": "liquid"
+              },
+              {
+                "key": "banana-top",
+                "groupKey": "top",
+                "ingredient": {
+                  "name": "Банан",
+                  "state": "RAW",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "30",
+                  "unit": "G"
+                },
+                "mode": "CHOICE",
+                "position": 5,
+                "choiceKey": "extras"
+              },
+              {
+                "key": "blueberry",
+                "groupKey": "top",
+                "ingredient": {
+                  "name": "Голубика",
+                  "state": "RAW",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "40",
+                  "unit": "G"
+                },
+                "mode": "CHOICE",
+                "position": 6,
+                "choiceKey": "extras",
+                "quantityControl": {
+                  "stepPerServing": "10",
+                  "minPerServing": "10",
+                  "maxPerServing": "100"
+                }
+              }
+            ],
+            "rules": [],
+            "steps": [
+              {
+                "key": "oats",
+                "position": 1,
+                "text": "Добавить овсяные хлопья.",
+                "requiresAll": [
+                  "oats"
+                ]
+              },
+              {
+                "key": "banana-base",
+                "position": 2,
+                "text": "Добавить банан.",
+                "requiresAll": [
+                  "banana-base"
+                ]
+              },
+              {
+                "key": "milk",
+                "position": 3,
+                "text": "Добавить молоко 2,5%.",
+                "requiresAll": [
+                  "milk"
+                ]
+              },
+              {
+                "key": "oat-drink",
+                "position": 4,
+                "text": "Добавить овсяный напиток.",
+                "requiresAll": [
+                  "oat-drink"
+                ]
+              },
+              {
+                "key": "banana-top",
+                "position": 5,
+                "text": "Добавить банан.",
+                "requiresAll": [
+                  "banana-top"
+                ]
+              },
+              {
+                "key": "blueberry",
+                "position": 6,
+                "text": "Добавить голубика.",
+                "requiresAll": [
+                  "blueberry"
+                ]
+              },
+              {
+                "key": "rest",
+                "position": 7,
+                "text": "Оставить в холодильнике на ночь.",
+                "requiresAll": []
+              }
+            ],
+            "yield": {
+              "value": "1",
+              "unit": "SERVING"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "expectedEditVersion": 0,
+      "document": {
+        "formatVersion": 1,
+        "editorialKey": "sample-13",
+        "title": "Блюдо 13",
+        "type": "BUILDER",
+        "description": "Синтетический пример для проверки расчётов.",
+        "mealTypes": [
+          "BREAKFAST"
+        ],
+        "cuisine": "INTERNATIONAL",
+        "difficulty": "EASY",
+        "activeSeconds": 600,
+        "totalSeconds": 29400,
+        "mealPrep": true,
+        "dietTags": [
+          "VEGETARIAN"
+        ],
+        "equipment": [
+          "Банка"
+        ],
+        "isDemo": true,
+        "catalogVisible": true,
+        "variants": [
+          {
+            "key": "classic",
+            "label": "Авторский",
+            "default": true,
+            "serving": {
+              "value": "1",
+              "unit": "SERVING"
+            },
+            "groups": [
+              {
+                "key": "base",
+                "label": "Основа",
+                "position": 1
+              },
+              {
+                "key": "top",
+                "label": "Добавки",
+                "position": 2
+              }
+            ],
+            "choices": [
+              {
+                "key": "liquid",
+                "label": "Жидкая основа",
+                "min": 1,
+                "max": 1,
+                "defaultLineKeys": [
+                  "milk"
+                ]
+              },
+              {
+                "key": "extras",
+                "label": "Добавки",
+                "min": 0,
+                "max": 2,
+                "defaultLineKeys": [
+                  "banana-top"
+                ]
+              }
+            ],
+            "lines": [
+              {
+                "key": "oats",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Овсяные хлопья",
+                  "state": "DRY",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "60",
+                  "unit": "G"
+                },
+                "mode": "FIXED",
+                "position": 1
+              },
+              {
+                "key": "banana-base",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Банан",
+                  "state": "RAW",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "50",
+                  "unit": "G"
+                },
+                "mode": "FIXED",
+                "position": 2
+              },
+              {
+                "key": "milk",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Молоко 2,5%",
+                  "state": "READY_TO_EAT",
+                  "baseUnit": "ML"
+                },
+                "input": {
+                  "value": "150",
+                  "unit": "ML"
+                },
+                "mode": "CHOICE",
+                "position": 3,
+                "choiceKey": "liquid"
+              },
+              {
+                "key": "oat-drink",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Овсяный напиток",
+                  "state": "READY_TO_EAT",
+                  "baseUnit": "ML"
+                },
+                "input": {
+                  "value": "150",
+                  "unit": "ML"
+                },
+                "mode": "CHOICE",
+                "position": 4,
+                "choiceKey": "liquid"
+              },
+              {
+                "key": "banana-top",
+                "groupKey": "top",
+                "ingredient": {
+                  "name": "Банан",
+                  "state": "RAW",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "30",
+                  "unit": "G"
+                },
+                "mode": "CHOICE",
+                "position": 5,
+                "choiceKey": "extras"
+              },
+              {
+                "key": "blueberry",
+                "groupKey": "top",
+                "ingredient": {
+                  "name": "Голубика",
+                  "state": "RAW",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "40",
+                  "unit": "G"
+                },
+                "mode": "CHOICE",
+                "position": 6,
+                "choiceKey": "extras",
+                "quantityControl": {
+                  "stepPerServing": "10",
+                  "minPerServing": "10",
+                  "maxPerServing": "100"
+                }
+              }
+            ],
+            "rules": [],
+            "steps": [
+              {
+                "key": "oats",
+                "position": 1,
+                "text": "Добавить овсяные хлопья.",
+                "requiresAll": [
+                  "oats"
+                ]
+              },
+              {
+                "key": "banana-base",
+                "position": 2,
+                "text": "Добавить банан.",
+                "requiresAll": [
+                  "banana-base"
+                ]
+              },
+              {
+                "key": "milk",
+                "position": 3,
+                "text": "Добавить молоко 2,5%.",
+                "requiresAll": [
+                  "milk"
+                ]
+              },
+              {
+                "key": "oat-drink",
+                "position": 4,
+                "text": "Добавить овсяный напиток.",
+                "requiresAll": [
+                  "oat-drink"
+                ]
+              },
+              {
+                "key": "banana-top",
+                "position": 5,
+                "text": "Добавить банан.",
+                "requiresAll": [
+                  "banana-top"
+                ]
+              },
+              {
+                "key": "blueberry",
+                "position": 6,
+                "text": "Добавить голубика.",
+                "requiresAll": [
+                  "blueberry"
+                ]
+              },
+              {
+                "key": "rest",
+                "position": 7,
+                "text": "Оставить в холодильнике на ночь.",
+                "requiresAll": []
+              }
+            ],
+            "yield": {
+              "value": "1",
+              "unit": "SERVING"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "expectedEditVersion": 0,
+      "document": {
+        "formatVersion": 1,
+        "editorialKey": "sample-14",
+        "title": "Блюдо 14",
+        "type": "BUILDER",
+        "description": "Синтетический пример для проверки расчётов.",
+        "mealTypes": [
+          "BREAKFAST"
+        ],
+        "cuisine": "INTERNATIONAL",
+        "difficulty": "EASY",
+        "activeSeconds": 600,
+        "totalSeconds": 29400,
+        "mealPrep": true,
+        "dietTags": [
+          "VEGETARIAN"
+        ],
+        "equipment": [
+          "Банка"
+        ],
+        "isDemo": true,
+        "catalogVisible": true,
+        "variants": [
+          {
+            "key": "classic",
+            "label": "Авторский",
+            "default": true,
+            "serving": {
+              "value": "1",
+              "unit": "SERVING"
+            },
+            "groups": [
+              {
+                "key": "base",
+                "label": "Основа",
+                "position": 1
+              },
+              {
+                "key": "top",
+                "label": "Добавки",
+                "position": 2
+              }
+            ],
+            "choices": [
+              {
+                "key": "liquid",
+                "label": "Жидкая основа",
+                "min": 1,
+                "max": 1,
+                "defaultLineKeys": [
+                  "milk"
+                ]
+              },
+              {
+                "key": "extras",
+                "label": "Добавки",
+                "min": 0,
+                "max": 2,
+                "defaultLineKeys": [
+                  "banana-top"
+                ]
+              }
+            ],
+            "lines": [
+              {
+                "key": "oats",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Овсяные хлопья",
+                  "state": "DRY",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "60",
+                  "unit": "G"
+                },
+                "mode": "FIXED",
+                "position": 1
+              },
+              {
+                "key": "banana-base",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Банан",
+                  "state": "RAW",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "50",
+                  "unit": "G"
+                },
+                "mode": "FIXED",
+                "position": 2
+              },
+              {
+                "key": "milk",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Молоко 2,5%",
+                  "state": "READY_TO_EAT",
+                  "baseUnit": "ML"
+                },
+                "input": {
+                  "value": "150",
+                  "unit": "ML"
+                },
+                "mode": "CHOICE",
+                "position": 3,
+                "choiceKey": "liquid"
+              },
+              {
+                "key": "oat-drink",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Овсяный напиток",
+                  "state": "READY_TO_EAT",
+                  "baseUnit": "ML"
+                },
+                "input": {
+                  "value": "150",
+                  "unit": "ML"
+                },
+                "mode": "CHOICE",
+                "position": 4,
+                "choiceKey": "liquid"
+              },
+              {
+                "key": "banana-top",
+                "groupKey": "top",
+                "ingredient": {
+                  "name": "Банан",
+                  "state": "RAW",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "30",
+                  "unit": "G"
+                },
+                "mode": "CHOICE",
+                "position": 5,
+                "choiceKey": "extras"
+              },
+              {
+                "key": "blueberry",
+                "groupKey": "top",
+                "ingredient": {
+                  "name": "Голубика",
+                  "state": "RAW",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "40",
+                  "unit": "G"
+                },
+                "mode": "CHOICE",
+                "position": 6,
+                "choiceKey": "extras",
+                "quantityControl": {
+                  "stepPerServing": "10",
+                  "minPerServing": "10",
+                  "maxPerServing": "100"
+                }
+              }
+            ],
+            "rules": [],
+            "steps": [
+              {
+                "key": "oats",
+                "position": 1,
+                "text": "Добавить овсяные хлопья.",
+                "requiresAll": [
+                  "oats"
+                ]
+              },
+              {
+                "key": "banana-base",
+                "position": 2,
+                "text": "Добавить банан.",
+                "requiresAll": [
+                  "banana-base"
+                ]
+              },
+              {
+                "key": "milk",
+                "position": 3,
+                "text": "Добавить молоко 2,5%.",
+                "requiresAll": [
+                  "milk"
+                ]
+              },
+              {
+                "key": "oat-drink",
+                "position": 4,
+                "text": "Добавить овсяный напиток.",
+                "requiresAll": [
+                  "oat-drink"
+                ]
+              },
+              {
+                "key": "banana-top",
+                "position": 5,
+                "text": "Добавить банан.",
+                "requiresAll": [
+                  "banana-top"
+                ]
+              },
+              {
+                "key": "blueberry",
+                "position": 6,
+                "text": "Добавить голубика.",
+                "requiresAll": [
+                  "blueberry"
+                ]
+              },
+              {
+                "key": "rest",
+                "position": 7,
+                "text": "Оставить в холодильнике на ночь.",
+                "requiresAll": []
+              }
+            ],
+            "yield": {
+              "value": "1",
+              "unit": "SERVING"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "expectedEditVersion": 0,
+      "document": {
+        "formatVersion": 1,
+        "editorialKey": "sample-15",
+        "title": "Блюдо 15",
+        "type": "BUILDER",
+        "description": "Синтетический пример для проверки расчётов.",
+        "mealTypes": [
+          "BREAKFAST"
+        ],
+        "cuisine": "INTERNATIONAL",
+        "difficulty": "EASY",
+        "activeSeconds": 600,
+        "totalSeconds": 29400,
+        "mealPrep": true,
+        "dietTags": [
+          "VEGETARIAN"
+        ],
+        "equipment": [
+          "Банка"
+        ],
+        "isDemo": true,
+        "catalogVisible": true,
+        "variants": [
+          {
+            "key": "classic",
+            "label": "Авторский",
+            "default": true,
+            "serving": {
+              "value": "1",
+              "unit": "SERVING"
+            },
+            "groups": [
+              {
+                "key": "base",
+                "label": "Основа",
+                "position": 1
+              },
+              {
+                "key": "top",
+                "label": "Добавки",
+                "position": 2
+              }
+            ],
+            "choices": [
+              {
+                "key": "liquid",
+                "label": "Жидкая основа",
+                "min": 1,
+                "max": 1,
+                "defaultLineKeys": [
+                  "milk"
+                ]
+              },
+              {
+                "key": "extras",
+                "label": "Добавки",
+                "min": 0,
+                "max": 2,
+                "defaultLineKeys": [
+                  "banana-top"
+                ]
+              }
+            ],
+            "lines": [
+              {
+                "key": "oats",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Овсяные хлопья",
+                  "state": "DRY",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "60",
+                  "unit": "G"
+                },
+                "mode": "FIXED",
+                "position": 1
+              },
+              {
+                "key": "banana-base",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Банан",
+                  "state": "RAW",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "50",
+                  "unit": "G"
+                },
+                "mode": "FIXED",
+                "position": 2
+              },
+              {
+                "key": "milk",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Молоко 2,5%",
+                  "state": "READY_TO_EAT",
+                  "baseUnit": "ML"
+                },
+                "input": {
+                  "value": "150",
+                  "unit": "ML"
+                },
+                "mode": "CHOICE",
+                "position": 3,
+                "choiceKey": "liquid"
+              },
+              {
+                "key": "oat-drink",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Овсяный напиток",
+                  "state": "READY_TO_EAT",
+                  "baseUnit": "ML"
+                },
+                "input": {
+                  "value": "150",
+                  "unit": "ML"
+                },
+                "mode": "CHOICE",
+                "position": 4,
+                "choiceKey": "liquid"
+              },
+              {
+                "key": "banana-top",
+                "groupKey": "top",
+                "ingredient": {
+                  "name": "Банан",
+                  "state": "RAW",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "30",
+                  "unit": "G"
+                },
+                "mode": "CHOICE",
+                "position": 5,
+                "choiceKey": "extras"
+              },
+              {
+                "key": "blueberry",
+                "groupKey": "top",
+                "ingredient": {
+                  "name": "Голубика",
+                  "state": "RAW",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "40",
+                  "unit": "G"
+                },
+                "mode": "CHOICE",
+                "position": 6,
+                "choiceKey": "extras",
+                "quantityControl": {
+                  "stepPerServing": "10",
+                  "minPerServing": "10",
+                  "maxPerServing": "100"
+                }
+              }
+            ],
+            "rules": [],
+            "steps": [
+              {
+                "key": "oats",
+                "position": 1,
+                "text": "Добавить овсяные хлопья.",
+                "requiresAll": [
+                  "oats"
+                ]
+              },
+              {
+                "key": "banana-base",
+                "position": 2,
+                "text": "Добавить банан.",
+                "requiresAll": [
+                  "banana-base"
+                ]
+              },
+              {
+                "key": "milk",
+                "position": 3,
+                "text": "Добавить молоко 2,5%.",
+                "requiresAll": [
+                  "milk"
+                ]
+              },
+              {
+                "key": "oat-drink",
+                "position": 4,
+                "text": "Добавить овсяный напиток.",
+                "requiresAll": [
+                  "oat-drink"
+                ]
+              },
+              {
+                "key": "banana-top",
+                "position": 5,
+                "text": "Добавить банан.",
+                "requiresAll": [
+                  "banana-top"
+                ]
+              },
+              {
+                "key": "blueberry",
+                "position": 6,
+                "text": "Добавить голубика.",
+                "requiresAll": [
+                  "blueberry"
+                ]
+              },
+              {
+                "key": "rest",
+                "position": 7,
+                "text": "Оставить в холодильнике на ночь.",
+                "requiresAll": []
+              }
+            ],
+            "yield": {
+              "value": "1",
+              "unit": "SERVING"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "expectedEditVersion": 0,
+      "document": {
+        "formatVersion": 1,
+        "editorialKey": "sample-16",
+        "title": "Блюдо 16",
+        "type": "BUILDER",
+        "description": "Синтетический пример для проверки расчётов.",
+        "mealTypes": [
+          "BREAKFAST"
+        ],
+        "cuisine": "INTERNATIONAL",
+        "difficulty": "EASY",
+        "activeSeconds": 600,
+        "totalSeconds": 29400,
+        "mealPrep": true,
+        "dietTags": [
+          "VEGETARIAN"
+        ],
+        "equipment": [
+          "Банка"
+        ],
+        "isDemo": true,
+        "catalogVisible": true,
+        "variants": [
+          {
+            "key": "classic",
+            "label": "Авторский",
+            "default": true,
+            "serving": {
+              "value": "1",
+              "unit": "SERVING"
+            },
+            "groups": [
+              {
+                "key": "base",
+                "label": "Основа",
+                "position": 1
+              },
+              {
+                "key": "top",
+                "label": "Добавки",
+                "position": 2
+              }
+            ],
+            "choices": [
+              {
+                "key": "liquid",
+                "label": "Жидкая основа",
+                "min": 1,
+                "max": 1,
+                "defaultLineKeys": [
+                  "milk"
+                ]
+              },
+              {
+                "key": "extras",
+                "label": "Добавки",
+                "min": 0,
+                "max": 2,
+                "defaultLineKeys": [
+                  "banana-top"
+                ]
+              }
+            ],
+            "lines": [
+              {
+                "key": "oats",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Овсяные хлопья",
+                  "state": "DRY",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "60",
+                  "unit": "G"
+                },
+                "mode": "FIXED",
+                "position": 1
+              },
+              {
+                "key": "banana-base",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Банан",
+                  "state": "RAW",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "50",
+                  "unit": "G"
+                },
+                "mode": "FIXED",
+                "position": 2
+              },
+              {
+                "key": "milk",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Молоко 2,5%",
+                  "state": "READY_TO_EAT",
+                  "baseUnit": "ML"
+                },
+                "input": {
+                  "value": "150",
+                  "unit": "ML"
+                },
+                "mode": "CHOICE",
+                "position": 3,
+                "choiceKey": "liquid"
+              },
+              {
+                "key": "oat-drink",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Овсяный напиток",
+                  "state": "READY_TO_EAT",
+                  "baseUnit": "ML"
+                },
+                "input": {
+                  "value": "150",
+                  "unit": "ML"
+                },
+                "mode": "CHOICE",
+                "position": 4,
+                "choiceKey": "liquid"
+              },
+              {
+                "key": "banana-top",
+                "groupKey": "top",
+                "ingredient": {
+                  "name": "Банан",
+                  "state": "RAW",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "30",
+                  "unit": "G"
+                },
+                "mode": "CHOICE",
+                "position": 5,
+                "choiceKey": "extras"
+              },
+              {
+                "key": "blueberry",
+                "groupKey": "top",
+                "ingredient": {
+                  "name": "Голубика",
+                  "state": "RAW",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "40",
+                  "unit": "G"
+                },
+                "mode": "CHOICE",
+                "position": 6,
+                "choiceKey": "extras",
+                "quantityControl": {
+                  "stepPerServing": "10",
+                  "minPerServing": "10",
+                  "maxPerServing": "100"
+                }
+              }
+            ],
+            "rules": [],
+            "steps": [
+              {
+                "key": "oats",
+                "position": 1,
+                "text": "Добавить овсяные хлопья.",
+                "requiresAll": [
+                  "oats"
+                ]
+              },
+              {
+                "key": "banana-base",
+                "position": 2,
+                "text": "Добавить банан.",
+                "requiresAll": [
+                  "banana-base"
+                ]
+              },
+              {
+                "key": "milk",
+                "position": 3,
+                "text": "Добавить молоко 2,5%.",
+                "requiresAll": [
+                  "milk"
+                ]
+              },
+              {
+                "key": "oat-drink",
+                "position": 4,
+                "text": "Добавить овсяный напиток.",
+                "requiresAll": [
+                  "oat-drink"
+                ]
+              },
+              {
+                "key": "banana-top",
+                "position": 5,
+                "text": "Добавить банан.",
+                "requiresAll": [
+                  "banana-top"
+                ]
+              },
+              {
+                "key": "blueberry",
+                "position": 6,
+                "text": "Добавить голубика.",
+                "requiresAll": [
+                  "blueberry"
+                ]
+              },
+              {
+                "key": "rest",
+                "position": 7,
+                "text": "Оставить в холодильнике на ночь.",
+                "requiresAll": []
+              }
+            ],
+            "yield": {
+              "value": "1",
+              "unit": "SERVING"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "expectedEditVersion": 0,
+      "document": {
+        "formatVersion": 1,
+        "editorialKey": "sample-17",
+        "title": "Блюдо 17",
+        "type": "BUILDER",
+        "description": "Синтетический пример для проверки расчётов.",
+        "mealTypes": [
+          "BREAKFAST"
+        ],
+        "cuisine": "INTERNATIONAL",
+        "difficulty": "EASY",
+        "activeSeconds": 600,
+        "totalSeconds": 29400,
+        "mealPrep": true,
+        "dietTags": [
+          "VEGETARIAN"
+        ],
+        "equipment": [
+          "Банка"
+        ],
+        "isDemo": true,
+        "catalogVisible": true,
+        "variants": [
+          {
+            "key": "classic",
+            "label": "Авторский",
+            "default": true,
+            "serving": {
+              "value": "1",
+              "unit": "SERVING"
+            },
+            "groups": [
+              {
+                "key": "base",
+                "label": "Основа",
+                "position": 1
+              },
+              {
+                "key": "top",
+                "label": "Добавки",
+                "position": 2
+              }
+            ],
+            "choices": [
+              {
+                "key": "liquid",
+                "label": "Жидкая основа",
+                "min": 1,
+                "max": 1,
+                "defaultLineKeys": [
+                  "milk"
+                ]
+              },
+              {
+                "key": "extras",
+                "label": "Добавки",
+                "min": 0,
+                "max": 2,
+                "defaultLineKeys": [
+                  "banana-top"
+                ]
+              }
+            ],
+            "lines": [
+              {
+                "key": "oats",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Овсяные хлопья",
+                  "state": "DRY",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "60",
+                  "unit": "G"
+                },
+                "mode": "FIXED",
+                "position": 1
+              },
+              {
+                "key": "banana-base",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Банан",
+                  "state": "RAW",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "50",
+                  "unit": "G"
+                },
+                "mode": "FIXED",
+                "position": 2
+              },
+              {
+                "key": "milk",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Молоко 2,5%",
+                  "state": "READY_TO_EAT",
+                  "baseUnit": "ML"
+                },
+                "input": {
+                  "value": "150",
+                  "unit": "ML"
+                },
+                "mode": "CHOICE",
+                "position": 3,
+                "choiceKey": "liquid"
+              },
+              {
+                "key": "oat-drink",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Овсяный напиток",
+                  "state": "READY_TO_EAT",
+                  "baseUnit": "ML"
+                },
+                "input": {
+                  "value": "150",
+                  "unit": "ML"
+                },
+                "mode": "CHOICE",
+                "position": 4,
+                "choiceKey": "liquid"
+              },
+              {
+                "key": "banana-top",
+                "groupKey": "top",
+                "ingredient": {
+                  "name": "Банан",
+                  "state": "RAW",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "30",
+                  "unit": "G"
+                },
+                "mode": "CHOICE",
+                "position": 5,
+                "choiceKey": "extras"
+              },
+              {
+                "key": "blueberry",
+                "groupKey": "top",
+                "ingredient": {
+                  "name": "Голубика",
+                  "state": "RAW",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "40",
+                  "unit": "G"
+                },
+                "mode": "CHOICE",
+                "position": 6,
+                "choiceKey": "extras",
+                "quantityControl": {
+                  "stepPerServing": "10",
+                  "minPerServing": "10",
+                  "maxPerServing": "100"
+                }
+              }
+            ],
+            "rules": [],
+            "steps": [
+              {
+                "key": "oats",
+                "position": 1,
+                "text": "Добавить овсяные хлопья.",
+                "requiresAll": [
+                  "oats"
+                ]
+              },
+              {
+                "key": "banana-base",
+                "position": 2,
+                "text": "Добавить банан.",
+                "requiresAll": [
+                  "banana-base"
+                ]
+              },
+              {
+                "key": "milk",
+                "position": 3,
+                "text": "Добавить молоко 2,5%.",
+                "requiresAll": [
+                  "milk"
+                ]
+              },
+              {
+                "key": "oat-drink",
+                "position": 4,
+                "text": "Добавить овсяный напиток.",
+                "requiresAll": [
+                  "oat-drink"
+                ]
+              },
+              {
+                "key": "banana-top",
+                "position": 5,
+                "text": "Добавить банан.",
+                "requiresAll": [
+                  "banana-top"
+                ]
+              },
+              {
+                "key": "blueberry",
+                "position": 6,
+                "text": "Добавить голубика.",
+                "requiresAll": [
+                  "blueberry"
+                ]
+              },
+              {
+                "key": "rest",
+                "position": 7,
+                "text": "Оставить в холодильнике на ночь.",
+                "requiresAll": []
+              }
+            ],
+            "yield": {
+              "value": "1",
+              "unit": "SERVING"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "expectedEditVersion": 0,
+      "document": {
+        "formatVersion": 1,
+        "editorialKey": "sample-18",
+        "title": "Блюдо 18",
+        "type": "BUILDER",
+        "description": "Синтетический пример для проверки расчётов.",
+        "mealTypes": [
+          "BREAKFAST"
+        ],
+        "cuisine": "INTERNATIONAL",
+        "difficulty": "EASY",
+        "activeSeconds": 600,
+        "totalSeconds": 29400,
+        "mealPrep": true,
+        "dietTags": [
+          "VEGETARIAN"
+        ],
+        "equipment": [
+          "Банка"
+        ],
+        "isDemo": true,
+        "catalogVisible": true,
+        "variants": [
+          {
+            "key": "classic",
+            "label": "Авторский",
+            "default": true,
+            "serving": {
+              "value": "1",
+              "unit": "SERVING"
+            },
+            "groups": [
+              {
+                "key": "base",
+                "label": "Основа",
+                "position": 1
+              },
+              {
+                "key": "top",
+                "label": "Добавки",
+                "position": 2
+              }
+            ],
+            "choices": [
+              {
+                "key": "liquid",
+                "label": "Жидкая основа",
+                "min": 1,
+                "max": 1,
+                "defaultLineKeys": [
+                  "milk"
+                ]
+              },
+              {
+                "key": "extras",
+                "label": "Добавки",
+                "min": 0,
+                "max": 2,
+                "defaultLineKeys": [
+                  "banana-top"
+                ]
+              }
+            ],
+            "lines": [
+              {
+                "key": "oats",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Овсяные хлопья",
+                  "state": "DRY",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "60",
+                  "unit": "G"
+                },
+                "mode": "FIXED",
+                "position": 1
+              },
+              {
+                "key": "banana-base",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Банан",
+                  "state": "RAW",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "50",
+                  "unit": "G"
+                },
+                "mode": "FIXED",
+                "position": 2
+              },
+              {
+                "key": "milk",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Молоко 2,5%",
+                  "state": "READY_TO_EAT",
+                  "baseUnit": "ML"
+                },
+                "input": {
+                  "value": "150",
+                  "unit": "ML"
+                },
+                "mode": "CHOICE",
+                "position": 3,
+                "choiceKey": "liquid"
+              },
+              {
+                "key": "oat-drink",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Овсяный напиток",
+                  "state": "READY_TO_EAT",
+                  "baseUnit": "ML"
+                },
+                "input": {
+                  "value": "150",
+                  "unit": "ML"
+                },
+                "mode": "CHOICE",
+                "position": 4,
+                "choiceKey": "liquid"
+              },
+              {
+                "key": "banana-top",
+                "groupKey": "top",
+                "ingredient": {
+                  "name": "Банан",
+                  "state": "RAW",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "30",
+                  "unit": "G"
+                },
+                "mode": "CHOICE",
+                "position": 5,
+                "choiceKey": "extras"
+              },
+              {
+                "key": "blueberry",
+                "groupKey": "top",
+                "ingredient": {
+                  "name": "Голубика",
+                  "state": "RAW",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "40",
+                  "unit": "G"
+                },
+                "mode": "CHOICE",
+                "position": 6,
+                "choiceKey": "extras",
+                "quantityControl": {
+                  "stepPerServing": "10",
+                  "minPerServing": "10",
+                  "maxPerServing": "100"
+                }
+              }
+            ],
+            "rules": [],
+            "steps": [
+              {
+                "key": "oats",
+                "position": 1,
+                "text": "Добавить овсяные хлопья.",
+                "requiresAll": [
+                  "oats"
+                ]
+              },
+              {
+                "key": "banana-base",
+                "position": 2,
+                "text": "Добавить банан.",
+                "requiresAll": [
+                  "banana-base"
+                ]
+              },
+              {
+                "key": "milk",
+                "position": 3,
+                "text": "Добавить молоко 2,5%.",
+                "requiresAll": [
+                  "milk"
+                ]
+              },
+              {
+                "key": "oat-drink",
+                "position": 4,
+                "text": "Добавить овсяный напиток.",
+                "requiresAll": [
+                  "oat-drink"
+                ]
+              },
+              {
+                "key": "banana-top",
+                "position": 5,
+                "text": "Добавить банан.",
+                "requiresAll": [
+                  "banana-top"
+                ]
+              },
+              {
+                "key": "blueberry",
+                "position": 6,
+                "text": "Добавить голубика.",
+                "requiresAll": [
+                  "blueberry"
+                ]
+              },
+              {
+                "key": "rest",
+                "position": 7,
+                "text": "Оставить в холодильнике на ночь.",
+                "requiresAll": []
+              }
+            ],
+            "yield": {
+              "value": "1",
+              "unit": "SERVING"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "expectedEditVersion": 0,
+      "document": {
+        "formatVersion": 1,
+        "editorialKey": "sample-19",
+        "title": "Блюдо 19",
+        "type": "BUILDER",
+        "description": "Синтетический пример для проверки расчётов.",
+        "mealTypes": [
+          "BREAKFAST"
+        ],
+        "cuisine": "INTERNATIONAL",
+        "difficulty": "EASY",
+        "activeSeconds": 600,
+        "totalSeconds": 29400,
+        "mealPrep": true,
+        "dietTags": [
+          "VEGETARIAN"
+        ],
+        "equipment": [
+          "Банка"
+        ],
+        "isDemo": true,
+        "catalogVisible": true,
+        "variants": [
+          {
+            "key": "classic",
+            "label": "Авторский",
+            "default": true,
+            "serving": {
+              "value": "1",
+              "unit": "SERVING"
+            },
+            "groups": [
+              {
+                "key": "base",
+                "label": "Основа",
+                "position": 1
+              },
+              {
+                "key": "top",
+                "label": "Добавки",
+                "position": 2
+              }
+            ],
+            "choices": [
+              {
+                "key": "liquid",
+                "label": "Жидкая основа",
+                "min": 1,
+                "max": 1,
+                "defaultLineKeys": [
+                  "milk"
+                ]
+              },
+              {
+                "key": "extras",
+                "label": "Добавки",
+                "min": 0,
+                "max": 2,
+                "defaultLineKeys": [
+                  "banana-top"
+                ]
+              }
+            ],
+            "lines": [
+              {
+                "key": "oats",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Овсяные хлопья",
+                  "state": "DRY",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "60",
+                  "unit": "G"
+                },
+                "mode": "FIXED",
+                "position": 1
+              },
+              {
+                "key": "banana-base",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Банан",
+                  "state": "RAW",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "50",
+                  "unit": "G"
+                },
+                "mode": "FIXED",
+                "position": 2
+              },
+              {
+                "key": "milk",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Молоко 2,5%",
+                  "state": "READY_TO_EAT",
+                  "baseUnit": "ML"
+                },
+                "input": {
+                  "value": "150",
+                  "unit": "ML"
+                },
+                "mode": "CHOICE",
+                "position": 3,
+                "choiceKey": "liquid"
+              },
+              {
+                "key": "oat-drink",
+                "groupKey": "base",
+                "ingredient": {
+                  "name": "Овсяный напиток",
+                  "state": "READY_TO_EAT",
+                  "baseUnit": "ML"
+                },
+                "input": {
+                  "value": "150",
+                  "unit": "ML"
+                },
+                "mode": "CHOICE",
+                "position": 4,
+                "choiceKey": "liquid"
+              },
+              {
+                "key": "banana-top",
+                "groupKey": "top",
+                "ingredient": {
+                  "name": "Банан",
+                  "state": "RAW",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "30",
+                  "unit": "G"
+                },
+                "mode": "CHOICE",
+                "position": 5,
+                "choiceKey": "extras"
+              },
+              {
+                "key": "blueberry",
+                "groupKey": "top",
+                "ingredient": {
+                  "name": "Голубика",
+                  "state": "RAW",
+                  "baseUnit": "G"
+                },
+                "input": {
+                  "value": "40",
+                  "unit": "G"
+                },
+                "mode": "CHOICE",
+                "position": 6,
+                "choiceKey": "extras",
+                "quantityControl": {
+                  "stepPerServing": "10",
+                  "minPerServing": "10",
+                  "maxPerServing": "100"
+                }
+              }
+            ],
+            "rules": [],
+            "steps": [
+              {
+                "key": "oats",
+                "position": 1,
+                "text": "Добавить овсяные хлопья.",
+                "requiresAll": [
+                  "oats"
+                ]
+              },
+              {
+                "key": "banana-base",
+                "position": 2,
+                "text": "Добавить банан.",
+                "requiresAll": [
+                  "banana-base"
+                ]
+              },
+              {
+                "key": "milk",
+                "position": 3,
+                "text": "Добавить молоко 2,5%.",
+                "requiresAll": [
+                  "milk"
+                ]
+              },
+              {
+                "key": "oat-drink",
+                "position": 4,
+                "text": "Добавить овсяный напиток.",
+                "requiresAll": [
+                  "oat-drink"
+                ]
+              },
+              {
+                "key": "banana-top",
+                "position": 5,
+                "text": "Добавить банан.",
+                "requiresAll": [
+                  "banana-top"
+                ]
+              },
+              {
+                "key": "blueberry",
+                "position": 6,
+                "text": "Добавить голубика.",
+                "requiresAll": [
+                  "blueberry"
+                ]
+              },
+              {
+                "key": "rest",
+                "position": 7,
+                "text": "Оставить в холодильнике на ночь.",
+                "requiresAll": []
+              }
+            ],
+            "yield": {
+              "value": "1",
+              "unit": "SERVING"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

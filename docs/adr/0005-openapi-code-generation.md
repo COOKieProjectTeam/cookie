@@ -55,3 +55,7 @@ Operational endpoints отделены от домена:
   контрактный контур.
 - Владение internal contracts, per-callee client modules и caller authorization
   уточнены в ADR 0007.
+
+## 2026-12-12 · Recipe
+
+[ADR 0021](0021-recipe-service.md#operator-transport) defines the isolated operator transport and its authentication requirements.

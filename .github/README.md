@@ -44,6 +44,7 @@ check is available in GitHub's selector.
 | `contracts/openapi/public/identity.yaml` | Contracts, Identity, Notification integration, generated-client compatibility smoke |
 | `contracts/openapi/runtime.yaml` | Contracts, Identity and Notification |
 | `contracts/openapi/generation.yaml` | Generation configuration validation, Identity, Notification, generated-client compatibility and both image builds |
+| `contracts/openapi/planned.yaml` | Planned OpenAPI and service contracts, including ingredient units and the diary yield basis. No public client regeneration from the roadmap. |
 | Deleted legacy `contracts/openapi/openapi.yaml` | Contracts, planned OpenAPI and generated-client compatibility; deletion must be confirmed against the Git base/head trees |
 | `apps/mobile/shared/src/commonMain/**`, `commonTest/**`, `jvmMain/**`, `jvmTest/**`, mobile build files | Configured Mobile JVM/shared checks. Shared commonMain, jvmMain and build inputs also select Media integration |
 | Supported `deploy/docker/**`, `deploy/production/**`, `.dockerignore`, `Makefile` | Compose/deployment bundle |
@@ -129,3 +130,23 @@ also select Nutrition. The integration task fingerprints the Notification JAR
 and runtime-grants script, so dependency changes invalidate cached test results.
 `CI required` incorporates its selected result. This registration does not
 modify GitHub branch-protection settings.
+
+## Recipe Service
+
+[Recipe](../backend/services/recipe/README.md) consumes account deletion through recipe-lifecycle-v1.
+Run make recipe-test for local checks. See [ADR 0021](../docs/adr/0021-recipe-service.md).
+
+The recipe check runs Gradle tests including the generated internal client and isolated JVM processes,
+CLI publication and Identity deletion. It also checks the three DBML models and Docker build.
+An operator or internal contract change selects the service contract checks without adding public
+operations to the KMP bundle. The aggregate CI required job checks the expected flag and recipe result.
+No release image is configured.
+
+
+### Media test storage
+
+The Media job builds MinIO from Go module revision 07c3a429bfed (2025-09-07T16:13:09Z).
+It provides the temporary binary through the existing COOKIE_TEST_MINIO_BINARY option
+so a registry pull cannot stall Spring context startup. Media still uses real MinIO,
+PostgreSQL and JetStream. Docker is required for the other containers and the image build.
+The binary lives in the runner's temporary directory and is excluded from the build context.

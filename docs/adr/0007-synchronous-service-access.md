@@ -92,3 +92,15 @@ User identity не используется как service identity. Опера�
   operations с явно определённой idempotency и ограниченной retry policy.
 - Компрометация workload credential остаётся частью threat model; short lifetime,
   audience restriction, rotation и least privilege ограничивают blast radius.
+
+## 2026-12-12 · provider_ready
+
+A provider may ship a callee-owned contract and JVM client before the caller connects. Require
+a working endpoint, workload allowlist, delegated user checks and HTTP tests with that client.
+The provider may depend on its own client through testImplementation only. Runtime use requires
+an implemented call and an explicit caller permission.
+
+2026-12-13 clarification. Declare each call as planned, provider_ready or implemented. For
+provider_ready, `provider_operations` must list exactly the allowed internal operation IDs for this
+caller and callee. Unknown and absent statuses fail the build. See the Recipe and Progress cases in
+[the call inventory](../architecture/model/sync-calls.yaml).

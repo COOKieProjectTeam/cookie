@@ -5,6 +5,7 @@ source_contracts:
   public_bundle: build/generated/openapi/bundled/public.yaml
   public_roadmap: contracts/openapi/planned.yaml
   runtime: contracts/openapi/runtime.yaml
+  operator_service_contracts: contracts/openapi/operator/{service-id}.yaml
   internal_service_contracts: contracts/openapi/internal/{service-id}.yaml
 
 generator:
@@ -31,6 +32,22 @@ targets:
   - id: kotlin_server_transport
     status: active
     source: public_services
+    language: kotlin
+    runtime: jvm
+    output: server_interfaces_routing_and_transport_models
+    partition: service_contract
+    generator_name: kotlin-spring
+    options:
+      interfaceOnly: true
+      skipDefaultInterface: true
+      useTags: true
+      useSpringBoot4: true
+      useJackson3: true
+      useBeanValidation: false
+
+  - id: kotlin_operator_transport
+    status: active
+    source: operator_service_contracts
     language: kotlin
     runtime: jvm
     output: server_interfaces_routing_and_transport_models

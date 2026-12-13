@@ -85,3 +85,8 @@ Recipe import remains planned. [Media](../adr/0018-media-service.md) supports pr
 topology, with local implementation distinguished from production wiring. A separate test now runs real Nutrition HTTP,
 PostgreSQL/outbox, JetStream and the Notification JAR consumer through persisted
 projections. This ingestion E2E does not establish scheduler/provider delivery.
+
+## [Recipe Service](recipe-service.md)
+
+[Recipe](../../backend/services/recipe/README.md) consumes account deletion through recipe-lifecycle-v1.
+Run make recipe-test for local checks. See [ADR 0021](../../docs/adr/0021-recipe-service.md).

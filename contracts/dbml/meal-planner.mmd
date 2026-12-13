@@ -37,8 +37,9 @@ erDiagram
     uuid recipe_id
     integer recipe_version
     uuid variant_id
-    jsonb excluded_line_ids
-    decimal ingredient_scale
+    jsonb selection
+    integer base_servings
+    integer requested_servings
     decimal planned_yield_amount
     varchar planned_yield_unit
   }

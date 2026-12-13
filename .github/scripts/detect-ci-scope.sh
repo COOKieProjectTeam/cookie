@@ -134,7 +134,7 @@ while IFS= read -r -d '' path; do
   ((ci_path_count += 1))
 
   case "$path" in
-    .github/workflows/* | .github/actions/* | .github/scripts/*)
+    .gitattributes | .github/workflows/* | .github/actions/* | .github/scripts/*)
       # CI implementation changes exercise every gate so a broken selector cannot
       # silently turn required checks into no-ops.
       enable_all_checks
@@ -309,6 +309,7 @@ while IFS= read -r -d '' path; do
 
   case "$path" in
     contracts/openapi/public/*)
+      if [[ "$path" == contracts/openapi/public/recipe.yaml ]]; then planned_openapi=true; fi
       service_contracts=true
       public_client=true
       ;;
@@ -316,6 +317,8 @@ while IFS= read -r -d '' path; do
       service_contracts=true
       ;;
     contracts/openapi/planned.yaml)
+      # Service contracts also exercises Amount and the diary's snapshot basis.
+      service_contracts=true
       planned_openapi=true
       ;;
     contracts/openapi/generation.yaml)
@@ -333,7 +336,7 @@ while IFS= read -r -d '' path; do
         unmapped_component=true
       fi
       ;;
-    contracts/openapi/internal/progress.yaml | contracts/openapi/internal/media.yaml)
+    contracts/openapi/operator/recipe.yaml | contracts/openapi/internal/recipe.yaml | contracts/openapi/internal/progress.yaml | contracts/openapi/internal/media.yaml)
       service_contracts=true
       ;;
     contracts/openapi/internal/*.yaml)
@@ -353,7 +356,7 @@ while IFS= read -r -d '' path; do
   esac
 
   case "$path" in
-    backend/clients/identity/* | backend/clients/progress/* | backend/clients/media/*)
+    backend/clients/recipe/* | backend/clients/identity/* | backend/clients/progress/* | backend/clients/media/*)
       # Consumers are selected by service descriptor inputs.
       ;;
     backend/clients/*)

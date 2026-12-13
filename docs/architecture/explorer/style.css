@@ -37,3 +37,5 @@
 
 .service-dot.nutrition{background:#668754}.diagram-node.nutrition rect{stroke:#8ca97b}
 .service-dot.media{background:#8062b0}.diagram-node.media rect{stroke:#927bbb}
+
+.pill.provider_ready { background:#fff1cf; color:#724615; }

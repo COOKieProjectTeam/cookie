@@ -1,0 +1,2348 @@
+openapi: 3.0.3
+info:
+  title: Recipe editorial operations
+  version: 1.0.0
+servers:
+- url: /operator/v1
+paths:
+  /ingredients:
+    get:
+      operationId: listRecipeIngredientsForOperator
+      tags:
+      - ingredients
+      security:
+      - operatorPassword: []
+      x-cookie-permission: recipe.operator.ingredients
+      x-cookie-client-certificate: required
+      parameters:
+      - name: q
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 160
+      - name: state
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 160
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 160
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperatorPage'
+        '400':
+          $ref: '#/components/responses/RecipeFailure'
+        '401':
+          $ref: '#/components/responses/RecipeUnauthorized'
+        '405':
+          $ref: '#/components/responses/RecipeMethodNotAllowed'
+        '403':
+          $ref: '#/components/responses/RecipeFailure'
+        '404':
+          $ref: '#/components/responses/RecipeFailure'
+        '409':
+          $ref: '#/components/responses/RecipeFailure'
+        '413':
+          $ref: '#/components/responses/RecipeFailure'
+        '500':
+          $ref: '#/components/responses/RecipeFailure'
+        '503':
+          $ref: '#/components/responses/RecipeFailure'
+        '412':
+          $ref: '#/components/responses/RecipeFailure'
+        '429':
+          $ref: '#/components/responses/RecipeThrottled'
+  /ingredients/{ingredientKey}:
+    get:
+      operationId: getRecipeIngredientForOperator
+      tags:
+      - ingredients
+      security:
+      - operatorPassword: []
+      x-cookie-permission: recipe.operator.ingredients
+      x-cookie-client-certificate: required
+      parameters:
+      - name: ingredientKey
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperatorIngredient'
+          headers:
+            ETag:
+              description: Current edit or resource version
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/RecipeFailure'
+        '401':
+          $ref: '#/components/responses/RecipeUnauthorized'
+        '405':
+          $ref: '#/components/responses/RecipeMethodNotAllowed'
+        '403':
+          $ref: '#/components/responses/RecipeFailure'
+        '404':
+          $ref: '#/components/responses/RecipeFailure'
+        '409':
+          $ref: '#/components/responses/RecipeFailure'
+        '413':
+          $ref: '#/components/responses/RecipeFailure'
+        '500':
+          $ref: '#/components/responses/RecipeFailure'
+        '503':
+          $ref: '#/components/responses/RecipeFailure'
+        '412':
+          $ref: '#/components/responses/RecipeFailure'
+        '429':
+          $ref: '#/components/responses/RecipeThrottled'
+    put:
+      operationId: putRecipeIngredient
+      tags:
+      - ingredients
+      security:
+      - operatorPassword: []
+      x-cookie-permission: recipe.operator.ingredients
+      x-cookie-client-certificate: required
+      parameters:
+      - name: ingredientKey
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: If-Match
+        in: header
+        required: false
+        schema:
+          type: string
+          maxLength: 160
+      - name: If-None-Match
+        in: header
+        required: false
+        schema:
+          type: string
+          maxLength: 160
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IngredientDocument'
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperatorIngredient'
+          headers:
+            ETag:
+              description: Current edit or resource version
+              schema:
+                type: string
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperatorIngredient'
+          headers:
+            ETag:
+              description: Current edit or resource version
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/RecipeFailure'
+        '401':
+          $ref: '#/components/responses/RecipeUnauthorized'
+        '405':
+          $ref: '#/components/responses/RecipeMethodNotAllowed'
+        '403':
+          $ref: '#/components/responses/RecipeFailure'
+        '404':
+          $ref: '#/components/responses/RecipeFailure'
+        '409':
+          $ref: '#/components/responses/RecipeFailure'
+        '413':
+          $ref: '#/components/responses/RecipeFailure'
+        '500':
+          $ref: '#/components/responses/RecipeFailure'
+        '503':
+          $ref: '#/components/responses/RecipeFailure'
+        '412':
+          $ref: '#/components/responses/RecipeFailure'
+        '429':
+          $ref: '#/components/responses/RecipeThrottled'
+  /ingredients/{ingredientKey}/profiles:
+    post:
+      operationId: addRecipeIngredientProfile
+      tags:
+      - ingredients
+      security:
+      - operatorPassword: []
+      x-cookie-permission: recipe.operator.ingredients
+      x-cookie-client-certificate: required
+      parameters:
+      - name: ingredientKey
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: If-Match
+        in: header
+        required: true
+        schema:
+          type: string
+          maxLength: 160
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Profile'
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperatorIngredient'
+          headers:
+            ETag:
+              description: Current edit or resource version
+              schema:
+                type: string
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperatorIngredient'
+          headers:
+            ETag:
+              description: Current edit or resource version
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/RecipeFailure'
+        '401':
+          $ref: '#/components/responses/RecipeUnauthorized'
+        '405':
+          $ref: '#/components/responses/RecipeMethodNotAllowed'
+        '403':
+          $ref: '#/components/responses/RecipeFailure'
+        '404':
+          $ref: '#/components/responses/RecipeFailure'
+        '409':
+          $ref: '#/components/responses/RecipeFailure'
+        '413':
+          $ref: '#/components/responses/RecipeFailure'
+        '500':
+          $ref: '#/components/responses/RecipeFailure'
+        '503':
+          $ref: '#/components/responses/RecipeFailure'
+        '412':
+          $ref: '#/components/responses/RecipeFailure'
+        '429':
+          $ref: '#/components/responses/RecipeThrottled'
+  /audit:
+    get:
+      operationId: getRecipeEditorialAudit
+      tags:
+      - audit
+      security:
+      - operatorPassword: []
+      x-cookie-permission: recipe.operator.audit
+      x-cookie-client-certificate: required
+      parameters:
+      - name: entityId
+        in: query
+        required: false
+        schema:
+          type: string
+          format: uuid
+      - name: operatorId
+        in: query
+        required: false
+        schema:
+          type: string
+          format: uuid
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 160
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperatorPage'
+        '400':
+          $ref: '#/components/responses/RecipeFailure'
+        '401':
+          $ref: '#/components/responses/RecipeUnauthorized'
+        '405':
+          $ref: '#/components/responses/RecipeMethodNotAllowed'
+        '403':
+          $ref: '#/components/responses/RecipeFailure'
+        '404':
+          $ref: '#/components/responses/RecipeFailure'
+        '409':
+          $ref: '#/components/responses/RecipeFailure'
+        '413':
+          $ref: '#/components/responses/RecipeFailure'
+        '500':
+          $ref: '#/components/responses/RecipeFailure'
+        '503':
+          $ref: '#/components/responses/RecipeFailure'
+        '412':
+          $ref: '#/components/responses/RecipeFailure'
+        '429':
+          $ref: '#/components/responses/RecipeThrottled'
+  /imports:
+    post:
+      operationId: importRecipeBatch
+      tags:
+      - imports
+      security:
+      - operatorPassword: []
+      x-cookie-permission: recipe.operator.imports
+      x-cookie-client-certificate: required
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ImportBatch'
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperatorImport'
+          headers:
+            ETag:
+              description: Current edit or resource version
+              schema:
+                type: string
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperatorImport'
+          headers:
+            ETag:
+              description: Current edit or resource version
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/RecipeFailure'
+        '401':
+          $ref: '#/components/responses/RecipeUnauthorized'
+        '405':
+          $ref: '#/components/responses/RecipeMethodNotAllowed'
+        '403':
+          $ref: '#/components/responses/RecipeFailure'
+        '404':
+          $ref: '#/components/responses/RecipeFailure'
+        '409':
+          $ref: '#/components/responses/RecipeFailure'
+        '413':
+          $ref: '#/components/responses/RecipeFailure'
+        '500':
+          $ref: '#/components/responses/RecipeFailure'
+        '503':
+          $ref: '#/components/responses/RecipeFailure'
+        '412':
+          $ref: '#/components/responses/RecipeFailure'
+        '429':
+          $ref: '#/components/responses/RecipeThrottled'
+  /imports/{batchId}:
+    get:
+      operationId: getRecipeImport
+      tags:
+      - imports
+      security:
+      - operatorPassword: []
+      x-cookie-permission: recipe.operator.imports
+      x-cookie-client-certificate: required
+      parameters:
+      - name: batchId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperatorImport'
+          headers:
+            ETag:
+              description: Current edit or resource version
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/RecipeFailure'
+        '401':
+          $ref: '#/components/responses/RecipeUnauthorized'
+        '405':
+          $ref: '#/components/responses/RecipeMethodNotAllowed'
+        '403':
+          $ref: '#/components/responses/RecipeFailure'
+        '404':
+          $ref: '#/components/responses/RecipeFailure'
+        '409':
+          $ref: '#/components/responses/RecipeFailure'
+        '413':
+          $ref: '#/components/responses/RecipeFailure'
+        '500':
+          $ref: '#/components/responses/RecipeFailure'
+        '503':
+          $ref: '#/components/responses/RecipeFailure'
+        '412':
+          $ref: '#/components/responses/RecipeFailure'
+        '429':
+          $ref: '#/components/responses/RecipeThrottled'
+  /imports/{batchId}/requirements/{requirementId}:
+    put:
+      operationId: resolveRecipeImportRequirement
+      description: >-
+        If updating one requirement exposes stale batch bindings for another, the affected
+        requirement becomes STALE_MAPPING and its ETag changes in the same transaction.
+        Read the report again before confirming with a new command key.
+      tags:
+      - imports
+      security:
+      - operatorPassword: []
+      x-cookie-permission: recipe.operator.imports
+      x-cookie-client-certificate: required
+      parameters:
+      - name: batchId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: requirementId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: If-Match
+        in: header
+        required: true
+        schema:
+          type: string
+          maxLength: 160
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Resolution'
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperatorResolution'
+          headers:
+            ETag:
+              description: Current edit or resource version
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/RecipeFailure'
+        '401':
+          $ref: '#/components/responses/RecipeUnauthorized'
+        '405':
+          $ref: '#/components/responses/RecipeMethodNotAllowed'
+        '403':
+          $ref: '#/components/responses/RecipeFailure'
+        '404':
+          $ref: '#/components/responses/RecipeFailure'
+        '409':
+          $ref: '#/components/responses/RecipeFailure'
+        '413':
+          $ref: '#/components/responses/RecipeFailure'
+        '500':
+          $ref: '#/components/responses/RecipeFailure'
+        '503':
+          $ref: '#/components/responses/RecipeFailure'
+        '412':
+          $ref: '#/components/responses/RecipeFailure'
+        '429':
+          $ref: '#/components/responses/RecipeThrottled'
+  /imports/{batchId}/revalidate:
+    post:
+      operationId: revalidateRecipeImport
+      tags:
+      - imports
+      security:
+      - operatorPassword: []
+      x-cookie-permission: recipe.operator.imports
+      x-cookie-client-certificate: required
+      parameters:
+      - name: batchId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: If-Match
+        in: header
+        required: true
+        schema:
+          type: string
+          maxLength: 160
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperatorImport'
+          headers:
+            ETag:
+              description: Current edit or resource version
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/RecipeFailure'
+        '401':
+          $ref: '#/components/responses/RecipeUnauthorized'
+        '405':
+          $ref: '#/components/responses/RecipeMethodNotAllowed'
+        '403':
+          $ref: '#/components/responses/RecipeFailure'
+        '404':
+          $ref: '#/components/responses/RecipeFailure'
+        '409':
+          $ref: '#/components/responses/RecipeFailure'
+        '413':
+          $ref: '#/components/responses/RecipeFailure'
+        '500':
+          $ref: '#/components/responses/RecipeFailure'
+        '503':
+          $ref: '#/components/responses/RecipeFailure'
+        '412':
+          $ref: '#/components/responses/RecipeFailure'
+        '429':
+          $ref: '#/components/responses/RecipeThrottled'
+  /recipes:
+    get:
+      operationId: listRecipesForOperator
+      tags:
+      - drafts
+      security:
+      - operatorPassword: []
+      x-cookie-permission: recipe.operator.drafts
+      x-cookie-client-certificate: required
+      parameters:
+      - name: q
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 160
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 160
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 160
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperatorPage'
+        '400':
+          $ref: '#/components/responses/RecipeFailure'
+        '401':
+          $ref: '#/components/responses/RecipeUnauthorized'
+        '405':
+          $ref: '#/components/responses/RecipeMethodNotAllowed'
+        '403':
+          $ref: '#/components/responses/RecipeFailure'
+        '404':
+          $ref: '#/components/responses/RecipeFailure'
+        '409':
+          $ref: '#/components/responses/RecipeFailure'
+        '413':
+          $ref: '#/components/responses/RecipeFailure'
+        '500':
+          $ref: '#/components/responses/RecipeFailure'
+        '503':
+          $ref: '#/components/responses/RecipeFailure'
+        '412':
+          $ref: '#/components/responses/RecipeFailure'
+        '429':
+          $ref: '#/components/responses/RecipeThrottled'
+  /recipes/{editorialKey}/draft:
+    get:
+      operationId: getRecipeDraft
+      tags:
+      - drafts
+      security:
+      - operatorPassword: []
+      x-cookie-permission: recipe.operator.drafts
+      x-cookie-client-certificate: required
+      parameters:
+      - name: editorialKey
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperatorDraft'
+          headers:
+            ETag:
+              description: Current edit or resource version
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/RecipeFailure'
+        '401':
+          $ref: '#/components/responses/RecipeUnauthorized'
+        '405':
+          $ref: '#/components/responses/RecipeMethodNotAllowed'
+        '403':
+          $ref: '#/components/responses/RecipeFailure'
+        '404':
+          $ref: '#/components/responses/RecipeFailure'
+        '409':
+          $ref: '#/components/responses/RecipeFailure'
+        '413':
+          $ref: '#/components/responses/RecipeFailure'
+        '500':
+          $ref: '#/components/responses/RecipeFailure'
+        '503':
+          $ref: '#/components/responses/RecipeFailure'
+        '412':
+          $ref: '#/components/responses/RecipeFailure'
+        '429':
+          $ref: '#/components/responses/RecipeThrottled'
+    put:
+      operationId: putRecipeDraft
+      description: >-
+        Supplying ingredientKey and profileKey on every line selects current dictionary values.
+        This replaces frozen bindings after restoration even for identical JSON, advances the
+        draft version and clears the previous review. A failed selection leaves the draft intact.
+      tags:
+      - drafts
+      security:
+      - operatorPassword: []
+      x-cookie-permission: recipe.operator.drafts
+      x-cookie-client-certificate: required
+      parameters:
+      - name: editorialKey
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: If-Match
+        in: header
+        required: false
+        schema:
+          type: string
+          maxLength: 160
+      - name: If-None-Match
+        in: header
+        required: false
+        schema:
+          type: string
+          maxLength: 160
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecipeDocument'
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperatorDraft'
+          headers:
+            ETag:
+              description: Current edit or resource version
+              schema:
+                type: string
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperatorDraft'
+          headers:
+            ETag:
+              description: Current edit or resource version
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/RecipeFailure'
+        '401':
+          $ref: '#/components/responses/RecipeUnauthorized'
+        '405':
+          $ref: '#/components/responses/RecipeMethodNotAllowed'
+        '403':
+          $ref: '#/components/responses/RecipeFailure'
+        '404':
+          $ref: '#/components/responses/RecipeFailure'
+        '409':
+          $ref: '#/components/responses/RecipeFailure'
+        '413':
+          $ref: '#/components/responses/RecipeFailure'
+        '500':
+          $ref: '#/components/responses/RecipeFailure'
+        '503':
+          $ref: '#/components/responses/RecipeFailure'
+        '412':
+          $ref: '#/components/responses/RecipeFailure'
+        '429':
+          $ref: '#/components/responses/RecipeThrottled'
+  /recipes/{editorialKey}/draft/bindings/{variantKey}/{lineKey}:
+    put:
+      operationId: overrideRecipeDraftIngredient
+      tags:
+      - drafts
+      security:
+      - operatorPassword: []
+      x-cookie-permission: recipe.operator.drafts
+      x-cookie-client-certificate: required
+      parameters:
+      - name: editorialKey
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+      - name: variantKey
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+      - name: lineKey
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: If-Match
+        in: header
+        required: true
+        schema:
+          type: string
+          maxLength: 160
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Binding'
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperatorDraft'
+          headers:
+            ETag:
+              description: Current edit or resource version
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/RecipeFailure'
+        '401':
+          $ref: '#/components/responses/RecipeUnauthorized'
+        '405':
+          $ref: '#/components/responses/RecipeMethodNotAllowed'
+        '403':
+          $ref: '#/components/responses/RecipeFailure'
+        '404':
+          $ref: '#/components/responses/RecipeFailure'
+        '409':
+          $ref: '#/components/responses/RecipeFailure'
+        '413':
+          $ref: '#/components/responses/RecipeFailure'
+        '500':
+          $ref: '#/components/responses/RecipeFailure'
+        '503':
+          $ref: '#/components/responses/RecipeFailure'
+        '412':
+          $ref: '#/components/responses/RecipeFailure'
+        '429':
+          $ref: '#/components/responses/RecipeThrottled'
+  /recipes/{editorialKey}/draft/review:
+    post:
+      operationId: reviewRecipeDraft
+      tags:
+      - review
+      security:
+      - operatorPassword: []
+      x-cookie-permission: recipe.operator.review
+      x-cookie-client-certificate: required
+      parameters:
+      - name: editorialKey
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: If-Match
+        in: header
+        required: true
+        schema:
+          type: string
+          maxLength: 160
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperatorReview'
+          headers:
+            ETag:
+              description: Current edit or resource version
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/RecipeFailure'
+        '401':
+          $ref: '#/components/responses/RecipeUnauthorized'
+        '405':
+          $ref: '#/components/responses/RecipeMethodNotAllowed'
+        '403':
+          $ref: '#/components/responses/RecipeFailure'
+        '404':
+          $ref: '#/components/responses/RecipeFailure'
+        '409':
+          $ref: '#/components/responses/RecipeFailure'
+        '413':
+          $ref: '#/components/responses/RecipeFailure'
+        '500':
+          $ref: '#/components/responses/RecipeFailure'
+        '503':
+          $ref: '#/components/responses/RecipeFailure'
+        '412':
+          $ref: '#/components/responses/RecipeFailure'
+        '429':
+          $ref: '#/components/responses/RecipeThrottled'
+  /recipes/{editorialKey}/draft/preview:
+    post:
+      operationId: previewRecipeDraft
+      tags:
+      - review
+      security:
+      - operatorPassword: []
+      x-cookie-permission: recipe.operator.review
+      x-cookie-client-certificate: required
+      parameters:
+      - name: editorialKey
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DraftPreview'
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperatorPreview'
+        '400':
+          $ref: '#/components/responses/RecipeFailure'
+        '401':
+          $ref: '#/components/responses/RecipeUnauthorized'
+        '405':
+          $ref: '#/components/responses/RecipeMethodNotAllowed'
+        '403':
+          $ref: '#/components/responses/RecipeFailure'
+        '404':
+          $ref: '#/components/responses/RecipeFailure'
+        '409':
+          $ref: '#/components/responses/RecipeFailure'
+        '413':
+          $ref: '#/components/responses/RecipeFailure'
+        '500':
+          $ref: '#/components/responses/RecipeFailure'
+        '503':
+          $ref: '#/components/responses/RecipeFailure'
+        '412':
+          $ref: '#/components/responses/RecipeFailure'
+        '429':
+          $ref: '#/components/responses/RecipeThrottled'
+  /publications:
+    post:
+      operationId: publishRecipeDrafts
+      tags:
+      - publish
+      security:
+      - operatorPassword: []
+      x-cookie-permission: recipe.operator.publish
+      x-cookie-client-certificate: required
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublishGroup'
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperatorPublications'
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperatorPublications'
+        '400':
+          $ref: '#/components/responses/RecipeFailure'
+        '401':
+          $ref: '#/components/responses/RecipeUnauthorized'
+        '405':
+          $ref: '#/components/responses/RecipeMethodNotAllowed'
+        '403':
+          $ref: '#/components/responses/RecipeFailure'
+        '404':
+          $ref: '#/components/responses/RecipeFailure'
+        '409':
+          $ref: '#/components/responses/RecipeFailure'
+        '413':
+          $ref: '#/components/responses/RecipeFailure'
+        '500':
+          $ref: '#/components/responses/RecipeFailure'
+        '503':
+          $ref: '#/components/responses/RecipeFailure'
+        '412':
+          $ref: '#/components/responses/RecipeFailure'
+        '429':
+          $ref: '#/components/responses/RecipeThrottled'
+  /recipes/{editorialKey}/versions:
+    get:
+      operationId: listRecipeVersions
+      tags:
+      - publish
+      security:
+      - operatorPassword: []
+      x-cookie-permission: recipe.operator.publish
+      x-cookie-client-certificate: required
+      parameters:
+      - name: editorialKey
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 160
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperatorPage'
+        '400':
+          $ref: '#/components/responses/RecipeFailure'
+        '401':
+          $ref: '#/components/responses/RecipeUnauthorized'
+        '405':
+          $ref: '#/components/responses/RecipeMethodNotAllowed'
+        '403':
+          $ref: '#/components/responses/RecipeFailure'
+        '404':
+          $ref: '#/components/responses/RecipeFailure'
+        '409':
+          $ref: '#/components/responses/RecipeFailure'
+        '413':
+          $ref: '#/components/responses/RecipeFailure'
+        '500':
+          $ref: '#/components/responses/RecipeFailure'
+        '503':
+          $ref: '#/components/responses/RecipeFailure'
+        '412':
+          $ref: '#/components/responses/RecipeFailure'
+        '429':
+          $ref: '#/components/responses/RecipeThrottled'
+  /recipes/{editorialKey}/versions/{version}:
+    get:
+      operationId: getRecipeVersion
+      tags:
+      - publish
+      security:
+      - operatorPassword: []
+      x-cookie-permission: recipe.operator.publish
+      x-cookie-client-certificate: required
+      parameters:
+      - name: editorialKey
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+      - name: version
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperatorVersion'
+        '400':
+          $ref: '#/components/responses/RecipeFailure'
+        '401':
+          $ref: '#/components/responses/RecipeUnauthorized'
+        '405':
+          $ref: '#/components/responses/RecipeMethodNotAllowed'
+        '403':
+          $ref: '#/components/responses/RecipeFailure'
+        '404':
+          $ref: '#/components/responses/RecipeFailure'
+        '409':
+          $ref: '#/components/responses/RecipeFailure'
+        '413':
+          $ref: '#/components/responses/RecipeFailure'
+        '500':
+          $ref: '#/components/responses/RecipeFailure'
+        '503':
+          $ref: '#/components/responses/RecipeFailure'
+        '412':
+          $ref: '#/components/responses/RecipeFailure'
+        '429':
+          $ref: '#/components/responses/RecipeThrottled'
+  /recipes/{editorialKey}/archive:
+    post:
+      operationId: archiveRecipe
+      tags:
+      - archive
+      security:
+      - operatorPassword: []
+      x-cookie-permission: recipe.operator.archive
+      x-cookie-client-certificate: required
+      parameters:
+      - name: editorialKey
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: If-Match
+        in: header
+        required: true
+        schema:
+          type: string
+          maxLength: 160
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperatorArchive'
+          headers:
+            ETag:
+              description: Current edit or resource version
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/RecipeFailure'
+        '401':
+          $ref: '#/components/responses/RecipeUnauthorized'
+        '405':
+          $ref: '#/components/responses/RecipeMethodNotAllowed'
+        '403':
+          $ref: '#/components/responses/RecipeFailure'
+        '404':
+          $ref: '#/components/responses/RecipeFailure'
+        '409':
+          $ref: '#/components/responses/RecipeFailure'
+        '413':
+          $ref: '#/components/responses/RecipeFailure'
+        '500':
+          $ref: '#/components/responses/RecipeFailure'
+        '503':
+          $ref: '#/components/responses/RecipeFailure'
+        '412':
+          $ref: '#/components/responses/RecipeFailure'
+        '429':
+          $ref: '#/components/responses/RecipeThrottled'
+  /recipes/{editorialKey}/versions/{version}/restore:
+    post:
+      operationId: restoreRecipeDraft
+      tags:
+      - archive
+      security:
+      - operatorPassword: []
+      x-cookie-permission: recipe.operator.archive
+      x-cookie-client-certificate: required
+      parameters:
+      - name: editorialKey
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+      - name: version
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: If-Match
+        in: header
+        required: true
+        schema:
+          type: string
+          maxLength: 160
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperatorDraft'
+          headers:
+            ETag:
+              description: Current edit or resource version
+              schema:
+                type: string
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperatorDraft'
+          headers:
+            ETag:
+              description: Current edit or resource version
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/RecipeFailure'
+        '401':
+          $ref: '#/components/responses/RecipeUnauthorized'
+        '405':
+          $ref: '#/components/responses/RecipeMethodNotAllowed'
+        '403':
+          $ref: '#/components/responses/RecipeFailure'
+        '404':
+          $ref: '#/components/responses/RecipeFailure'
+        '409':
+          $ref: '#/components/responses/RecipeFailure'
+        '413':
+          $ref: '#/components/responses/RecipeFailure'
+        '500':
+          $ref: '#/components/responses/RecipeFailure'
+        '503':
+          $ref: '#/components/responses/RecipeFailure'
+        '412':
+          $ref: '#/components/responses/RecipeFailure'
+        '429':
+          $ref: '#/components/responses/RecipeThrottled'
+components:
+  securitySchemes:
+    operatorPassword:
+      type: http
+      scheme: basic
+  responses:
+    RecipeFailure:
+      description: Recipe request failed. Codes and details are machine-readable. HTTP 413 indicates an oversized request body or document.
+      headers:
+        X-Request-Id:
+          required: true
+          schema: {type: string, format: uuid}
+      content:
+        application/json:
+          schema:
+            $ref: '../public/recipe.yaml#/components/schemas/RecipeError'
+    RecipeUnauthorized:
+      description: INVALID_OPERATOR. Missing or invalid operator credentials.
+      headers:
+        X-Request-Id:
+          required: true
+          schema: {type: string, format: uuid}
+        WWW-Authenticate:
+          required: true
+          schema: {type: string, example: 'Basic realm="Recipe operator", charset="UTF-8"'}
+      content:
+        application/json:
+          schema:
+            $ref: '../public/recipe.yaml#/components/schemas/RecipeError'
+    RecipeMethodNotAllowed:
+      description: Method not allowed for this resource.
+      headers:
+        X-Request-Id:
+          required: true
+          schema: {type: string, format: uuid}
+        Allow:
+          required: true
+          description: Methods supported by the target resource.
+          schema: {type: string}
+      content:
+        application/json:
+          schema:
+            $ref: '../public/recipe.yaml#/components/schemas/RecipeError'
+    RecipeThrottled:
+      description: TOO_MANY_ATTEMPTS. No automatic replay.
+      headers:
+        X-Request-Id:
+          required: true
+          schema: {type: string, format: uuid}
+        Retry-After:
+          description: Whole seconds until a timed lockout expires, rounded up. Absent when all password verification slots are busy.
+          schema: {type: integer, format: int64, minimum: 1}
+      content:
+        application/json:
+          schema:
+            $ref: '../public/recipe.yaml#/components/schemas/RecipeError'
+  schemas:
+    IngredientDocument:
+      type: object
+      additionalProperties: false
+      required:
+      - editorialKey
+      - name
+      - state
+      - baseUnit
+      - aliases
+      - allergens
+      - measures
+      - active
+      - discoverable
+      - primaryProfileKey
+      - profiles
+      properties:
+        editorialKey:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+        name:
+          type: string
+          maxLength: 160
+        state:
+          type: string
+          maxLength: 160
+        baseUnit:
+          type: string
+          enum:
+          - G
+          - ML
+        aliases:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+            maxLength: 160
+        allergens:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+            maxLength: 160
+        measures:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/Measure'
+        active:
+          type: boolean
+        discoverable:
+          type: boolean
+        primaryProfileKey:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+        profiles:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/Profile'
+    Measure:
+      type: object
+      additionalProperties: false
+      required:
+      - label
+      - baseAmount
+      properties:
+        label:
+          type: string
+          maxLength: 160
+        baseAmount:
+          type: string
+          pattern: ^[0-9]{1,7}(\.[0-9]{1,20})?$
+    Profile:
+      type: object
+      additionalProperties: false
+      required:
+      - editorialKey
+      - label
+      - nutritionPer100
+      properties:
+        editorialKey:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+        label:
+          type: string
+          maxLength: 160
+        nutritionPer100:
+          $ref: '#/components/schemas/Nutrients'
+    Nutrients:
+      type: object
+      additionalProperties: false
+      properties:
+        calories:
+          type: string
+          pattern: ^[0-9]{1,7}(\.[0-9]{1,20})?$
+          nullable: true
+        proteinG:
+          type: string
+          pattern: ^[0-9]{1,7}(\.[0-9]{1,20})?$
+          nullable: true
+        fatG:
+          type: string
+          pattern: ^[0-9]{1,7}(\.[0-9]{1,20})?$
+          nullable: true
+        carbsG:
+          type: string
+          pattern: ^[0-9]{1,7}(\.[0-9]{1,20})?$
+          nullable: true
+        fiberG:
+          type: string
+          pattern: ^[0-9]{1,7}(\.[0-9]{1,20})?$
+          nullable: true
+        totalCarbohydrateG:
+          type: string
+          pattern: ^[0-9]{1,7}(\.[0-9]{1,20})?$
+          nullable: true
+    RecipeDocument:
+      type: object
+      additionalProperties: false
+      required:
+      - formatVersion
+      - editorialKey
+      properties:
+        formatVersion:
+          type: integer
+          enum:
+          - 1
+        editorialKey:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+        title:
+          type: string
+          maxLength: 160
+        type:
+          type: string
+          enum:
+          - STANDARD
+          - BUILDER
+        description:
+          type: string
+          maxLength: 2000
+        mealTypes:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+            maxLength: 160
+        cuisine:
+          type: string
+          maxLength: 160
+        difficulty:
+          type: string
+          enum:
+          - EASY
+          - MEDIUM
+          - HARD
+        activeSeconds:
+          type: integer
+        totalSeconds:
+          type: integer
+        mealPrep:
+          type: boolean
+        dietTags:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+            maxLength: 160
+            enum:
+            - BALANCED
+            - HIGH_PROTEIN
+            - VEGETARIAN
+            - VEGAN
+            - PESCATARIAN
+            - LOW_CARB
+            - KETO
+            - MEDITERRANEAN
+            - GLUTEN_FREE
+            - LACTOSE_FREE
+        equipment:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+            maxLength: 160
+        storage:
+          type: string
+          maxLength: 2000
+        reheating:
+          type: string
+          maxLength: 2000
+        isDemo:
+          type: boolean
+        catalogVisible:
+          type: boolean
+        variants:
+          type: array
+          maxItems: 20
+          items:
+            $ref: '#/components/schemas/RecipeVariant'
+    ImportBatch:
+      type: object
+      additionalProperties: false
+      required:
+      - formatVersion
+      - items
+      properties:
+        formatVersion:
+          type: integer
+        items:
+          type: array
+          maxItems: 100
+          items: {}
+          description: 'Each raw entry is independently validated as {expectedEditVersion, document: RecipeDocument}.'
+    RecipeVariant:
+      type: object
+      additionalProperties: false
+      required:
+      - key
+      - label
+      - default
+      - yield
+      - serving
+      - groups
+      - choices
+      - lines
+      - rules
+      - steps
+      properties:
+        key:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+        label:
+          type: string
+          maxLength: 160
+        default:
+          type: boolean
+        yield:
+          $ref: '#/components/schemas/Output'
+        serving:
+          $ref: '#/components/schemas/Output'
+        groups:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/Group'
+        choices:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/Choice'
+        lines:
+          type: array
+          maxItems: 200
+          items:
+            $ref: '#/components/schemas/RecipeLine'
+        rules:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/Rule'
+        steps:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/Step'
+        yieldPrompt:
+          type: string
+          enum:
+          - NONE
+          - COUNT
+          description: Defaults to NONE. COUNT is only valid for PIECE output.
+    Output:
+      type: object
+      additionalProperties: false
+      required:
+      - value
+      - unit
+      properties:
+        value:
+          type: string
+          pattern: ^[0-9]{1,7}(\.[0-9]{1,20})?$
+        unit:
+          type: string
+          enum:
+          - SERVING
+          - PIECE
+    Group:
+      type: object
+      additionalProperties: false
+      required:
+      - key
+      - label
+      - position
+      properties:
+        key:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+        label:
+          type: string
+          maxLength: 160
+        position:
+          type: integer
+    InputAmount:
+      type: object
+      additionalProperties: false
+      required:
+      - value
+      - unit
+      properties:
+        value:
+          type: string
+          pattern: ^[0-9]{1,7}(\.[0-9]{1,20})?$
+        unit:
+          type: string
+          enum:
+          - G
+          - ML
+    RecipeLine:
+      type: object
+      additionalProperties: false
+      required:
+      - key
+      - groupKey
+      - ingredient
+      - input
+      - mode
+      - position
+      properties:
+        key:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+        groupKey:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+        ingredient:
+          $ref: '#/components/schemas/IngredientRequirement'
+        input:
+          $ref: '#/components/schemas/InputAmount'
+        prepared:
+          $ref: '#/components/schemas/InputAmount'
+        mode:
+          type: string
+          enum:
+          - FIXED
+          - OPTIONAL
+          - CHOICE
+        choiceKey:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+        quantityControl:
+          $ref: '#/components/schemas/QuantityControl'
+        position:
+          type: integer
+    Choice:
+      type: object
+      additionalProperties: false
+      required:
+      - key
+      - label
+      - min
+      - max
+      - defaultLineKeys
+      properties:
+        key:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+        label:
+          type: string
+          maxLength: 160
+        min:
+          type: integer
+        max:
+          type: integer
+        defaultLineKeys:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+            pattern: ^[a-z][a-z0-9_-]{0,63}$
+    Rule:
+      type: object
+      additionalProperties: false
+      required:
+      - type
+      - left
+      - right
+      properties:
+        type:
+          type: string
+          enum:
+          - REQUIRES
+          - EXCLUDES
+        left:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+        right:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+    Step:
+      type: object
+      additionalProperties: false
+      required:
+      - key
+      - position
+      - text
+      - requiresAll
+      properties:
+        key:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+        position:
+          type: integer
+        text:
+          type: string
+          maxLength: 2000
+        requiresAll:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+            pattern: ^[a-z][a-z0-9_-]{0,63}$
+    QuantityControl:
+      type: object
+      additionalProperties: false
+      required:
+      - stepPerServing
+      - minPerServing
+      - maxPerServing
+      properties:
+        stepPerServing:
+          type: string
+          pattern: ^[0-9]{1,7}(\.[0-9]{1,20})?$
+        minPerServing:
+          type: string
+          pattern: ^[0-9]{1,7}(\.[0-9]{1,20})?$
+        maxPerServing:
+          type: string
+          pattern: ^[0-9]{1,7}(\.[0-9]{1,20})?$
+    IngredientRequirement:
+      type: object
+      additionalProperties: false
+      required:
+      - name
+      - state
+      - baseUnit
+      properties:
+        name:
+          type: string
+          maxLength: 160
+        state:
+          type: string
+          maxLength: 160
+        baseUnit:
+          type: string
+          enum:
+          - G
+          - ML
+        ingredientKey:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+        profileKey:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+    Binding:
+      type: object
+      additionalProperties: false
+      required:
+      - ingredientKey
+      - profileKey
+      properties:
+        ingredientKey:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+        profileKey:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+    Resolution:
+      type: object
+      additionalProperties: false
+      properties:
+        ingredientKey:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+        profileKey:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+        newIngredient:
+          $ref: '#/components/schemas/IngredientDocument'
+        newProfile:
+          $ref: '#/components/schemas/Profile'
+      description: Choose ingredientKey or newIngredient, never both. Optional profileKey selects a profile of that ingredient.
+        Only ingredientKey permits newProfile instead of profileKey. Omitting both profile fields selects the primary profile.
+    RecipeSelection:
+      type: object
+      additionalProperties: false
+      required:
+      - recipeId
+      - recipeVersion
+      - variantId
+      - excludedLineIds
+      - choiceSelections
+      - quantitySteps
+      properties:
+        recipeId:
+          type: string
+          format: uuid
+        recipeVersion:
+          type: integer
+          format: int64
+        variantId:
+          type: string
+          format: uuid
+        excludedLineIds:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+            format: uuid
+        choiceSelections:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/RecipeChoiceSelection'
+        quantitySteps:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/RecipeQuantityStep'
+    RecipeChoiceSelection:
+      type: object
+      additionalProperties: false
+      required:
+      - choiceId
+      - lineIds
+      properties:
+        choiceId:
+          type: string
+          format: uuid
+        lineIds:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+            format: uuid
+    RecipeQuantityStep:
+      type: object
+      additionalProperties: false
+      required:
+      - lineId
+      - steps
+      properties:
+        lineId:
+          type: string
+          format: uuid
+        steps:
+          type: integer
+    DraftPreview:
+      type: object
+      additionalProperties: false
+      required:
+      - selection
+      - servings
+      properties:
+        selection:
+          $ref: '#/components/schemas/RecipeSelection'
+        servings:
+          type: integer
+          minimum: 1
+          maximum: 9999
+    PublishGroup:
+      type: object
+      additionalProperties: false
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/ReviewedDraft'
+    ReviewedDraft:
+      type: object
+      additionalProperties: false
+      required:
+      - editorialKey
+      - editVersion
+      - reviewDigest
+      properties:
+        editorialKey:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+        editVersion:
+          type: integer
+          format: int64
+        reviewDigest:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+    OperatorPage:
+      type: object
+      additionalProperties: true
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items:
+            type: object
+            additionalProperties: true
+        nextCursor:
+          type: string
+          maxLength: 160
+    OperatorIngredient:
+      type: object
+      additionalProperties: true
+      required:
+      - ingredientId
+      - version
+      - editorialKey
+      - name
+      - baseUnit
+      - profiles
+      properties:
+        ingredientId:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          format: int64
+        editorialKey:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+        name:
+          type: string
+          maxLength: 160
+        baseUnit:
+          type: string
+          enum:
+          - G
+          - ML
+        profiles:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/Profile'
+    OperatorDraft:
+      type: object
+      additionalProperties: true
+      required:
+      - recipeId
+      - editVersion
+      - validationState
+      - document
+      - bindings
+      - errors
+      properties:
+        recipeId:
+          type: string
+          format: uuid
+        editVersion:
+          type: integer
+          format: int64
+        validationState:
+          type: string
+          enum:
+          - INCOMPLETE
+          - NEEDS_MAPPING
+          - READY_FOR_REVIEW
+          - REVIEWED
+        document:
+          $ref: '#/components/schemas/RecipeDocument'
+        bindings:
+          type: array
+          maxItems: 4000
+          items:
+            type: object
+            additionalProperties: true
+        reviewDigest:
+          type: string
+        errors:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+        batchId:
+          type: string
+          format: uuid
+    OperatorImport:
+      type: object
+      additionalProperties: true
+      required:
+      - batchId
+      - version
+      - items
+      - requirements
+      properties:
+        batchId:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          format: int64
+        items:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/ImportItemResult'
+        requirements:
+          type: array
+          maxItems: 400000
+          items:
+            $ref: '#/components/schemas/MappingResult'
+    OperatorReview:
+      type: object
+      additionalProperties: true
+      required:
+      - recipeId
+      - editorialKey
+      - editVersion
+      - reviewDigest
+      - variants
+      - title
+      - type
+      - recipeVersion
+      - isDemo
+      - catalogVisible
+      properties:
+        recipeId:
+          type: string
+          format: uuid
+        editorialKey:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+        editVersion:
+          type: integer
+          format: int64
+        reviewDigest:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+        variants:
+          type: array
+          maxItems: 20
+          items:
+            type: object
+            additionalProperties: true
+        title:
+          type: string
+          maxLength: 160
+        type:
+          type: string
+          enum:
+          - STANDARD
+          - BUILDER
+        recipeVersion:
+          type: integer
+          format: int64
+        isDemo:
+          type: boolean
+        catalogVisible:
+          type: boolean
+    OperatorPreview:
+      type: object
+      additionalProperties: true
+      required:
+      - selection
+      - baseServings
+      - requestedServings
+      - lines
+      - nutritionTotal
+      - groups
+      - steps
+      - allergens
+      - basisYield
+      - serving
+      properties:
+        selection:
+          $ref: '#/components/schemas/RecipeSelection'
+        baseServings:
+          type: integer
+        requestedServings:
+          type: integer
+        lines:
+          type: array
+          maxItems: 100
+          items:
+            type: object
+            additionalProperties: true
+        nutritionTotal:
+          type: object
+          additionalProperties: true
+        groups:
+          type: array
+          maxItems: 200
+          items:
+            type: object
+            additionalProperties: true
+        steps:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+        allergens:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+        basisYield:
+          type: object
+          additionalProperties: true
+        serving:
+          type: object
+          additionalProperties: true
+    OperatorPublications:
+      type: object
+      additionalProperties: true
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/PublicationResult'
+    OperatorArchive:
+      type: object
+      additionalProperties: true
+      required:
+      - recipeId
+      - editVersion
+      - status
+      properties:
+        recipeId:
+          type: string
+          format: uuid
+        editVersion:
+          type: integer
+          format: int64
+        status:
+          type: string
+          enum:
+          - ARCHIVED
+    OperatorVersion:
+      type: object
+      additionalProperties: true
+      required:
+      - recipeId
+      - version
+      - metadata
+      - variants
+      - algorithm
+      properties:
+        recipeId:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          format: int64
+        metadata:
+          $ref: '#/components/schemas/RecipeDocument'
+        variants:
+          type: array
+          maxItems: 20
+          items:
+            type: object
+            additionalProperties: true
+        algorithm:
+          type: integer
+    PublicationResult:
+      type: object
+      additionalProperties: false
+      required:
+      - recipeId
+      - recipeVersion
+      - editVersion
+      properties:
+        recipeId:
+          type: string
+          format: uuid
+        recipeVersion:
+          type: integer
+          format: int64
+        editVersion:
+          type: integer
+          format: int64
+    ImportItemResult:
+      type: object
+      additionalProperties: true
+      required:
+      - position
+      - editorial_key
+      - status
+      - errors
+      - current
+      properties:
+        position:
+          type: integer
+        editorial_key:
+          type: string
+          maxLength: 160
+        status:
+          type: string
+          enum:
+          - SAVED
+          - UNCHANGED
+          - ERROR
+        recipe_id:
+          type: string
+          format: uuid
+        source_batch_id:
+          type: string
+          format: uuid
+        draft_version:
+          type: integer
+          format: int64
+        edit_version:
+          type: integer
+          format: int64
+        validation_state:
+          type: string
+          maxLength: 160
+        errors:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+        current:
+          type: boolean
+          description: Only a current SAVED item has a reviewable edit_version.
+        stale_bindings:
+          type: array
+          maxItems: 4000
+          items:
+            type: object
+            additionalProperties: false
+            required:
+            - variant_key
+            - line_key
+            - binding_mode
+            properties:
+              variant_key:
+                type: string
+                pattern: ^[a-z][a-z0-9_-]{0,63}$
+              line_key:
+                type: string
+                pattern: ^[a-z][a-z0-9_-]{0,63}$
+              binding_mode:
+                type: string
+                maxLength: 160
+    MappingResult:
+      type: object
+      additionalProperties: true
+      required:
+      - id
+      - version
+      - status
+      - requirement
+      - candidates
+      properties:
+        id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          format: int64
+        status:
+          type: string
+          enum:
+          - MISSING
+          - SINGLE_MATCH
+          - MULTIPLE_PROFILES
+          - AMBIGUOUS
+          - INCOMPATIBLE_UNIT
+          - CONFIRMED
+          - STALE_MAPPING
+        requirement:
+          $ref: '#/components/schemas/IngredientRequirement'
+        candidates:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        selected_profile_id:
+          type: string
+          format: uuid
+    OperatorResolution:
+      type: object
+      additionalProperties: false
+      required:
+      - batchId
+      - requirementId
+      - version
+      - status
+      - selected_profile_id
+      properties:
+        batchId:
+          type: string
+          format: uuid
+        requirementId:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          format: int64
+        status:
+          type: string
+          enum:
+          - CONFIRMED
+        selected_profile_id:
+          type: string
+          format: uuid
+      description: ETag is the requirement version, including on replay. GET the batch for its current report.
