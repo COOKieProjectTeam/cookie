@@ -2,7 +2,13 @@ package com.cookie.food_catalog
 
 import com.cookie.food_catalog.infrastructure.messaging.AccountDeletionConsumer
 import com.cookie.food_catalog.application.Lookup
-import com.cookie.food_catalog.infrastructure.off.product
+import com.cookie.food_catalog.configuration.FoodCatalogProperties
+import com.cookie.food_catalog.infrastructure.off.OffHttp
+import com.cookie.food_catalog.infrastructure.off.OffProductClient
+import org.springframework.mock.env.MockEnvironment
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
+import java.util.concurrent.CopyOnWriteArrayList
 import com.cookie.food_catalog.infrastructure.off.OffRequestBudget
 import com.cookie.food_catalog.infrastructure.redis.OffCache
 import com.cookie.food_catalog.domain.*
@@ -162,27 +168,48 @@ class AccountDeletionIntegrationTest {
             assertThatThrownBy { jdbc.execute(sql) }.isInstanceOf(org.springframework.dao.DataAccessException::class.java)
     }
 
-    @Test fun anUnspecifiedProductDoesNotPauseOtherBarcodes() {
-        val calls = mutableListOf<String>()
-        val lookup = Lookup({ code ->
+    private fun localOff(server: HttpServer): OffHttp {
+        val env = MockEnvironment().withProperty("cookie.catalog.test-port", server.address.port.toString())
+        env.setActiveProfiles("test")
+        return OffHttp(FoodCatalogProperties(), mapper, SimpleMeterRegistry(), env)
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun anUnspecifiedProductDoesNotPauseOtherBarcodes(withAggregate: Boolean) {
+        redis.delete(listOf("751", "752").map { "off:v2:card:" + Barcode.key(it) })
+        val calls = CopyOnWriteArrayList<String>()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/api/v3.6/product/") { exchange ->
+            val code = exchange.requestURI.path.substringAfterLast("/").substringBefore(".")
             calls.add(code)
-            val fields = if (code == "751") """"unspecified_nutrients":["fiber"]"""
-                else """"nutrients":{"energy-kcal":{"value":64}}"""
-            product(mapper.readTree("""{"status":"success","result":{"id":"product_found"},"errors":[],
-                "product":{"code":"$code","product_name":"Йогурт","nutrition":{"input_sets":[
-                {"preparation":"as_sold","per":"100g",$fields}]}}}"""), code)
-        }, cache, budget)
-        val rejected = catchThrowable { lookup.card("751") }
-        val next = runCatching { lookup.card("752") }
-        assertThat(calls).describedAs("rejected=%s, next=%s", rejected, next.exceptionOrNull())
-            .containsExactly("751", "752")
-        assertThat(rejected).isInstanceOfSatisfying(CatalogFailure::class.java) {
-            assertThat(it.status).isEqualTo(422)
-            assertThat(it.code).isEqualTo("FOOD_NOT_USABLE")
+            val aggregate = if (withAggregate && code == "751")
+                """"aggregated_set":{"preparation":"as_sold","per":"100g"},""" else ""
+            val input = if (code == "751") """{"source":"packaging","preparation":"as_sold","per":"100g",
+                "per_quantity":100,"per_unit":"g","unspecified_nutrients":["fiber"]}"""
+                else """{"preparation":"as_sold","per":"serving","per_quantity":50,"per_unit":"g",
+                "nutrients":{"energy-kcal":{"value":100,"unit":"kcal"}}}"""
+            val body = """{"status":"success","result":{"id":"product_found"},"errors":[],
+                "product":{"code":"$code","product_name":"Йогурт","nutrition":{$aggregate"input_sets":[$input]}}}"""
+                .toByteArray()
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
         }
-        assertThat(next.getOrThrow().code).isEqualTo("752")
-        assertThat(lookup.card("752").code).isEqualTo("752")
-        assertThat(calls).containsExactly("751", "752")
+        server.start()
+        try {
+            val lookup = Lookup(OffProductClient(localOff(server)), cache, budget)
+            val rejected = catchThrowable { lookup.card("751") }
+            val next = runCatching { lookup.card("752") }
+            assertThat(calls).describedAs("rejected=%s, next=%s", rejected, next.exceptionOrNull())
+                .containsExactly("751", "752")
+            assertThat(rejected).isInstanceOfSatisfying(CatalogFailure::class.java) {
+                assertThat(it.status).isEqualTo(422)
+                assertThat(it.code).isEqualTo("FOOD_NOT_USABLE")
+            }
+            assertThat(next.getOrThrow().nutrients.kcal).isEqualByComparingTo("200")
+            assertThat(lookup.card("752").code).isEqualTo("752")
+            assertThat(calls).containsExactly("751", "752")
+        } finally { server.stop(0) }
     }
 
     @Test fun upstreamFailureChargesEveryAttemptAndPausesPeers() {

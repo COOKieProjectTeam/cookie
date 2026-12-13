@@ -98,7 +98,7 @@ internal fun product(root: JsonNode, code: String): Food {
     val nutrition = p.path("nutrition")
     val portion = p.portion(false)
     data class Basis(val base: Base, val nutrients: Nutrients, val serving: Portion?)
-    fun parse(set: JsonNode): Basis? {
+    fun parse(set: JsonNode, aggregate: Boolean = false): Basis? {
         if (set.path("preparation").asString() != "as_sold") return null
         val per = set.textValue("per")
         val unit = set.textValue("per_unit")?.lowercase()
@@ -118,17 +118,28 @@ internal fun product(root: JsonNode, code: String): Food {
             }
         }
         if (unit != null && unit.base() != base) return null
-        val values = set.path("nutrients").takeIf { it.isObject } ?: set.path("nutriments")
-        if (!values.isObject) {
-            // OFF omits the empty nutrients object for a set that only lists unknowns.
+        // OFF may keep the aggregate basis even when no nutrient has a value.
+        if (!set.has("nutrients") && !set.has("nutriments")) {
             val unspecified = set.path("unspecified_nutrients")
-            if (!set.has("nutrients") && !set.has("nutriments") && unspecified.isArray &&
-                !unspecified.isEmpty && unspecified.all { it.isString && it.asString().isNotBlank() }) return null
+            if (aggregate && unspecified.isMissingNode) {
+                val metadata = setOf("source", "preparation", "per", "per_quantity", "per_unit")
+                if (set.properties().all { it.key in metadata }) return null
+            }
+            if (unspecified.isArray && !unspecified.isEmpty &&
+                unspecified.all { it.isString && it.asString().isNotBlank() }) return null
             unavailable()
         }
+        val values = if (set.has("nutrients")) set.path("nutrients") else set.path("nutriments")
+        if (!values.isObject) unavailable()
         return Basis(base, normalize(values, "", amount) ?: return null, serving)
     }
-    val chosen = parse(nutrition.path("aggregated_set"))
-        ?: nutrition.path("input_sets").mapNotNull(::parse).distinct().singleOrNull()
+    val chosen = parse(nutrition.path("aggregated_set"), aggregate = true) ?: run {
+        val inputs = nutrition.path("input_sets")
+        if (!inputs.isMissingNode && !inputs.isArray) unavailable()
+        inputs.mapNotNull {
+            if (!it.isObject) unavailable()
+            parse(it)
+        }.distinct().singleOrNull()
+    }
     return chosen?.let { p.food(it.base, it.nutrients, it.serving) } ?: throw CatalogFailure("FOOD_NOT_USABLE", 422)
 }

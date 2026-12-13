@@ -236,7 +236,7 @@
         {
           "node": "open_food_facts",
           "label": "Product API",
-          "detail": "Product API v3.6. Эквивалентные коды с ведущими нулями считаются одним товаром. Для порции учитываются количество и единица набора as_sold. Набор только с unspecified_nutrients пропускается. Если пригодных данных нет, товар получает 422 без общей паузы для других кодов.",
+          "detail": "Product API v3.6. Эквивалентные коды с ведущими нулями считаются одним товаром. Для порции учитываются количество и единица набора as_sold. Если aggregated_set содержит только базу расчёта, проверяем input_sets. Набор только с unspecified_nutrients пропускается. Если пригодных данных нет, товар получает 422 без общей паузы для других кодов.",
           "source": {
             "path": "backend/services/food_catalog/src/main/kotlin/com/cookie/food_catalog/infrastructure/off/OffProductClient.kt",
             "line": 124

@@ -90,6 +90,24 @@ class BarcodeLookupTest {
         }
     }
 
+    @Test fun metadataOnlyAggregateFallsBackWithoutMaskingCorruptData() {
+        val valid = """{"preparation":"as_sold","per":"100g","nutrients":{"energy-kcal":{"value":64}}}"""
+        fun read(extra: String = "", inputs: String = "[$valid]") = product(mapper.readTree("""
+            {"status":"success","result":{"id":"product_found"},"errors":[],
+             "product":{"code":"1","product_name":"Йогурт","nutrition":{
+               "aggregated_set":{"preparation":"as_sold","per":"100g"$extra},"input_sets":$inputs}}}
+        """), "1")
+        assertThat(read().nutrients.kcal).isEqualByComparingTo("64")
+        assertThatThrownBy { read(inputs = "[]") }.hasMessage("FOOD_NOT_USABLE")
+        for (broken in listOf(""","nutrients":[]""", ""","nutriments":null""", ""","unspecified_nutrients":true""")) {
+            assertThatThrownBy { read(broken) }.hasMessage("SOURCE_UNAVAILABLE")
+        }
+        assertThatThrownBy { read(""","unknown_nutrition":{"energy":64}""") }.hasMessage("SOURCE_UNAVAILABLE")
+        for (invalid in listOf("{}", "[false]")) {
+            assertThatThrownBy { read(inputs = invalid) }.hasMessage("SOURCE_UNAVAILABLE")
+        }
+    }
+
     @Test fun computedEnergyCannotOverrideOrReplaceDeclaredEnergy() {
         fun read(energy: String) = product(mapper.readTree("""{"status":"success","result":{"id":"product_found"},
             "errors":[],"product":{"code":"1","product_name":"Йогурт","nutrition":{"input_sets":[{
