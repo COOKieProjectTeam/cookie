@@ -14,6 +14,25 @@ SPEC.loader.exec_module(scope)
 
 
 class ServiceScopeTest(unittest.TestCase):
+    def test_catalog_runtime_and_contract(self):
+        services = scope.load_services(Path(__file__).resolve().parents[2])
+        for path in ["contracts/openapi/public/food_catalog.yaml", "deploy/docker/food-catalog.compose.yaml",
+                     "backend/platform/starter-web/src/main/kotlin/Verifier.kt"]:
+            self.assertIn("food_catalog", scope.select(services, [path]))
+
+    def test_catalog_process_inputs(self):
+        services = scope.load_services(Path(__file__).resolve().parents[2])
+        for path in ["contracts/openapi/internal/progress.yaml", "backend/tools/process-fixtures/src/Fixture.kt",
+                     "backend/services/nutrition/ops/progress-capture.sql", "apps/mobile/shared/src/commonMain/kotlin/Client.kt",
+                     "backend/services/health/domain/src/main/kotlin/Facts.kt", "backend/services/user/build.gradle.kts"]:
+            with self.subTest(path=path):
+                self.assertIn("food_catalog", scope.select(services, [path]))
+        for path in ["backend/clients/progress/src/main/kotlin/Client.kt", "docs/architecture/model/sync-calls.yaml",
+                     "backend/services/health/src/test/kotlin/OnlyTest.kt", "apps/mobile/shared/src/commonTest/kotlin/Sample.kt",
+                     "backend/services/progress/domain/src/test/kotlin/Test.kt", "backend/services/user/README.md"]:
+            with self.subTest(path=path):
+                self.assertNotIn("food_catalog", scope.select(services, [path]))
+
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
@@ -94,7 +113,7 @@ class ServiceScopeTest(unittest.TestCase):
     def test_assessment_protocol_selects_both_consumers_and_progress_acceptance(self):
         services = scope.load_services(scope.ROOT)
         selected = scope.select(services, ["backend/contracts/health-assessment/src/main/kotlin/Changed.kt"])
-        self.assertEqual({"health", "user", "progress"}, selected)
+        self.assertEqual({"health", "user", "progress", "food_catalog"}, selected)
 
     def test_omitted_gradle_dependency_fails_instead_of_silently_skipping_consumer(self):
         self.descriptor.with_name("build.gradle.kts").write_text(

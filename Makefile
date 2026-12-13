@@ -23,13 +23,13 @@ notification-run:
 test:
 	$(GO_ENV) go test ./apps/api/...
 	$(GO_ENV) go vet ./apps/api/...
-	$(GRADLEW) :backend:services:recipe:check validatePlannedOpenApi validateServiceDescriptors :backend:platform:starter-web:check :backend:platform:starter-postgres:check :backend:platform:starter-messaging:check :backend:platform:starter-testing:check :backend:services:identity:check :backend:services:notification:check :backend:services:user:check :backend:services:nutrition:check :backend:tools:notification-sink:check compileKmpPublicClient :backend:services:media:check :backend:clients:media:check
+	$(GRADLEW) :backend:services:food_catalog:check :backend:services:recipe:check validatePlannedOpenApi validateServiceDescriptors :backend:platform:starter-web:check :backend:platform:starter-postgres:check :backend:platform:starter-messaging:check :backend:platform:starter-testing:check :backend:services:identity:check :backend:services:notification:check :backend:services:user:check :backend:services:nutrition:check :backend:tools:notification-sink:check compileKmpPublicClient :backend:services:media:check :backend:clients:media:check
 
 fmt:
 	gofmt -w $$(find apps/api -name '*.go' -type f)
 
 openapi-generate:
-	$(GRADLEW) :backend:services:recipe:generateOperatorOpenApi :backend:services:recipe:generateInternalOpenApi :backend:clients:recipe:openApiGenerate :backend:services:recipe:openApiGenerate :backend:services:recipe:generateRuntimeOpenApi :backend:services:identity:openApiGenerate :backend:services:identity:generateRuntimeOpenApi :backend:services:notification:openApiGenerate :backend:services:notification:generateRuntimeOpenApi :backend:services:user:openApiGenerate :backend:services:user:generateRuntimeOpenApi bundlePublicOpenApi validateBundledPublicOpenApi validatePlannedOpenApi validateServiceDescriptors compileKmpPublicClient :backend:services:media:openApiGenerate :backend:services:media:generateRuntimeOpenApi :backend:services:media:generateInternalOpenApi :backend:clients:media:openApiGenerate
+	$(GRADLEW) :backend:services:food_catalog:openApiGenerate :backend:services:food_catalog:generateRuntimeOpenApi :backend:services:recipe:generateOperatorOpenApi :backend:services:recipe:generateInternalOpenApi :backend:clients:recipe:openApiGenerate :backend:services:recipe:openApiGenerate :backend:services:recipe:generateRuntimeOpenApi :backend:services:identity:openApiGenerate :backend:services:identity:generateRuntimeOpenApi :backend:services:notification:openApiGenerate :backend:services:notification:generateRuntimeOpenApi :backend:services:user:openApiGenerate :backend:services:user:generateRuntimeOpenApi bundlePublicOpenApi validateBundledPublicOpenApi validatePlannedOpenApi validateServiceDescriptors compileKmpPublicClient :backend:services:media:openApiGenerate :backend:services:media:generateRuntimeOpenApi :backend:services:media:generateInternalOpenApi :backend:clients:media:openApiGenerate
 
 dev-build: dev-build-identity dev-build-notification
 
@@ -105,3 +105,10 @@ recipe-dbml-test:
 
 recipe-process-test:
 	$(GRADLEW) :backend:services:recipe:processE2e
+
+.PHONY: food-catalog-up food-catalog-build
+food-catalog-build:
+	$(COMPOSE) -f deploy/docker/compose.yaml -f deploy/docker/food-catalog.compose.yaml build catalog-migrate nutrition-migrate
+
+food-catalog-up:
+	$(COMPOSE) -f deploy/docker/compose.yaml -f deploy/docker/food-catalog.compose.yaml up -d --build food-catalog nutrition

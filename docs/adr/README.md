@@ -31,3 +31,4 @@ ADR фиксируют долгоживущие технические реше�
 - [0019 — Ошибки Media API](0019-media-errors.md)
 - [0020 — Восстановление пропущенных заявок на удаление](0020-deletion-reconciliation.md)
 - [0021 — Recipe Service](0021-recipe-service.md)
+- [0022 — Open Food Facts и подтверждение группы дневника](0022-food-catalog-off-and-diary-confirmation.md)

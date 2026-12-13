@@ -61,6 +61,8 @@ accepted until a separate ADR chooses them.
 snapshots data disk и проверенный restore. Локальный container healthcheck не
 заменяет внешний мониторинг отказа VM или зоны.
 
+Для Food Catalog допустимы только шаблоны маршрутов, классы ошибок, счётчики бюджета, кэша, отсева, lag и задержки. Исключить query, коды продуктов, JWT, тела, данные дневника и идентификаторы пользователей из телеметрии.
+
 ## Recipe Service
 
 [Recipe](../../backend/services/recipe/README.md) consumes account deletion through recipe-lifecycle-v1.

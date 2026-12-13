@@ -766,7 +766,8 @@
         "notification-account-deletion",
         "nutrition-deletion",
         "media-deletion",
-        "recipe-account-deletion"
+        "recipe-account-deletion",
+        "food-catalog-deletion"
       ]
     },
     {

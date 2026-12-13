@@ -189,13 +189,24 @@ paths:
       - diary
       operationId: addDishToMeal
       summary: Добавить блюдо в приём пищи
+      description: >
+        Breaking change. One clientGeneratedId per confirmation within the owner's meal.
+        Retries return the current dish. A changed request or removed result returns
+        HTTP 409 with code VERSION_OR_IDEMPOTENCY_CONFLICT. The legacy message
+        field remains required. Clients select local text by status and code.
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/DishInput'
+              $ref: '#/components/schemas/AddDishToMealInput'
       responses:
+        '200':
+          description: Повтор команды, актуальное состояние ранее добавленной группы
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Dish'
         '201':
           description: Блюдо создано
           content:
@@ -1056,6 +1067,30 @@ components:
           type: integer
           format: int64
           minimum: 1
+    AddDishToMealInput:
+      type: object
+      additionalProperties: false
+      required: [clientGeneratedId, items]
+      properties:
+        clientGeneratedId:
+          type: string
+          format: uuid
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+          pattern: '\S'
+        items:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/FoodEntryInput'
+        mediaIds:
+          type: array
+          maxItems: 5
+          description: Ordered distinct DISH_PHOTO identifiers. Preserve their order on retry.
+          items: {type: string, format: uuid}
     DishInput:
       type: object
       required:
@@ -1139,6 +1174,11 @@ components:
         brand:
           type: string
           nullable: true
+        category:
+          description: Local illustration key. Missing or unknown values use GENERIC.
+          type: string
+          pattern: '^[A-Z][A-Z0-9_]*$'
+          maxLength: 48
         baseUnit:
           type: string
           enum:
@@ -1180,6 +1220,11 @@ components:
           type: string
           nullable: true
           maxLength: 200
+        category:
+          description: Local illustration key. Missing or unknown values use GENERIC.
+          type: string
+          pattern: '^[A-Z][A-Z0-9_]*$'
+          maxLength: 48
         baseUnit:
           type: string
           enum:
@@ -1401,6 +1446,7 @@ components:
           maximum: 1000000
           multipleOf: 0.000001
     RecentFoodsResponse:
+      description: Latest live portion per product. OFF identity uses the normalized barcode regardless of the edited name. The latest stored spelling is returned.
       type: object
       required:
       - items
@@ -1414,6 +1460,9 @@ components:
             - lastUsedAt
             - previousAmount
             - source
+            - baseUnit
+            - nutritionPer100
+            - nutrition
             properties:
               name:
                 type: string
@@ -1424,6 +1473,24 @@ components:
                 $ref: '#/components/schemas/Amount'
               source:
                 $ref: '#/components/schemas/FoodRef'
+              brand:
+                type: string
+                nullable: true
+                maxLength: 200
+              category:
+                description: Local illustration key. Missing or unknown values use GENERIC.
+                type: string
+                pattern: '^[A-Z][A-Z0-9_]*$'
+                maxLength: 48
+              baseUnit:
+                type: string
+                enum: [G, ML]
+              serving:
+                $ref: '#/components/schemas/Serving'
+              nutritionPer100:
+                $ref: '#/components/schemas/Nutrition'
+              nutrition:
+                $ref: '#/components/schemas/Nutrition'
     SavedDish:
       type: object
       required:

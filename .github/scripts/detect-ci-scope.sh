@@ -302,6 +302,9 @@ while IFS= read -r -d '' path; do
     backend/tools/notification-sink/*)
       notification_sink=true
       ;;
+    backend/tools/process-fixtures/*)
+      # Both process suites declare the shared fixture in descriptor test_inputs.
+      ;;
     backend/tools/*/*)
       unmapped_component=true
       ;;

@@ -49,6 +49,7 @@ events:
       Media blocks new access and schedules object erasure.
       Progress still requires operator reconciliation after loss of stream history.
       Recipe erases its account data and retains a minimal tombstone before ACK.
+      Food Catalog blocks deleted accounts while retaining the shared OFF cache.
       No acknowledgement/finalization protocol exists. The account
       therefore remains DELETION_PENDING. event_id and
       occurred_at are mandatory envelope fields and are intentionally not

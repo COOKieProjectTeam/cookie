@@ -55,7 +55,7 @@ class Snapshots(val mapper: ObjectMapper) {
         if (timestamp(n, timeField).atZoneSameInstant(zone).toLocalDate() != date(n)) invalid()
     }
     fun entry(input: JsonNode, id: String = UUID.randomUUID().toString(), version: Long = 1): ObjectNode {
-        fields(input, setOf("source","name","brand","baseUnit","serving","amount","nutritionPer100"), setOf("source","name","baseUnit","amount","nutritionPer100"))
+        fields(input, setOf("source","name","brand","category","baseUnit","serving","amount","nutritionPer100"), setOf("source","name","baseUnit","amount","nutritionPer100"))
         val source = input.path("source")
         fields(source,setOf("type","id","barcode","recognitionId"),setOf("type"))
         when (text(source,"type")) {
@@ -110,9 +110,54 @@ class Snapshots(val mapper: ObjectMapper) {
         if(input.has("brand")) {
             if(input.path("brand").isNull) result.putNull("brand") else result.put("brand",text(input,"brand"))
         }
+        if (input.has("category")) {
+            val category = text(input, "category", 48)
+            if (!category.matches(Regex("[A-Z][A-Z0-9_]*"))) invalid()
+            result.put("category", category)
+        }
         if(serving != null) result.set("serving",serving)
         return result
     }
+    /** Decode an owned JSONB document without relabelling pre-canonical carbohydrate values. */
+    fun document(json: String): ObjectNode {
+        val root = mapper.readTree(json) as ObjectNode
+        fun normalize(node: ObjectNode): Boolean {
+            val children = node.get("dishes") ?: node.get("items")
+            if (children == null) {
+                if (!node.has("nutritionPer100") || node.path("canonicalCarbs").asBoolean(false)) return false
+                (node.path("nutritionPer100") as ObjectNode).putNull("carbsG")
+            } else {
+                var legacy = false
+                for (child in children) if (normalize(child as ObjectNode)) legacy = true
+                if (!legacy) return false
+            }
+            (node.get("nutrition") as? ObjectNode)?.putNull("carbsG")
+            return true
+        }
+        normalize(root)
+        return root
+    }
+
+    fun recent(item: JsonNode, time: JsonNode): ObjectNode {
+        val result = obj("lastUsedAt" to time, "previousAmount" to item.path("amount"))
+        for (field in listOf("name", "brand", "category", "source", "baseUnit", "serving", "nutritionPer100", "nutrition")) {
+            item.get(field)?.let { result.set(field, it) }
+        }
+        return result
+    }
+
+    fun recentKey(item: JsonNode): List<String?> {
+        val source = item.path("source")
+        val type = source.path("type").asString()
+        return if (type == "OPEN_FOOD_FACTS") {
+            val raw = source.path("barcode").asString()
+            val digits = raw.trimStart('0')
+            val key = if (raw.matches(Regex("[0-9]{1,32}"))) digits.padStart(if (digits.length <= 8) 8 else 13, '0') else raw
+            listOf(type, key)
+        }
+            else listOf(type, source.get("id")?.asString(), source.get("recognitionId")?.asString(), item.path("name").asString())
+    }
+
     fun entries(input: JsonNode): List<ObjectNode> {
         if(!input.isArray || input.size() !in 1..100) invalid()
         return input.toList().map { entry(it) }

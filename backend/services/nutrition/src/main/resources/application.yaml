@@ -41,3 +41,12 @@ cookie:
     media:
       origin: ${COOKIE_NUTRITION_MEDIA_ORIGIN:}
       workload-token-path: ${COOKIE_NUTRITION_MEDIA_WORKLOAD_TOKEN_PATH:}
+
+---
+spring:
+  config:
+    activate:
+      on-profile: test
+cookie:
+  nutrition:
+    dish-confirmations-enabled: true

@@ -340,7 +340,27 @@ for path in settings.gradle.kts backend/platform/starter-web/src/main/kotlin/exa
   expect_flag user true
 done
 
+classify contracts/openapi/internal/progress.yaml
+expect_flag food_catalog true
+classify backend/services/health/src/test/kotlin/Fixture.kt
+expect_flag health true
+expect_flag food_catalog false
+classify apps/mobile/shared/src/commonTest/kotlin/ClientTest.kt
+expect_flag food_catalog false
+classify backend/services/food_catalog/src/main/kotlin/Example.kt
+expect_flag food_catalog true
+classify backend/services/food_catalog/service.yaml
+expect_flag food_catalog true
+expect_flag service_contracts true
+expect_flag compose true
+classify contracts/openapi/public/food_catalog.yaml
+expect_flag food_catalog true
+expect_flag public_client true
+classify backend/tools/process-fixtures/src/Fixture.kt
+expect_flag progress true
+expect_flag food_catalog true
 classify backend/services/nutrition/src/main/kotlin/Example.kt
+expect_flag food_catalog true
 expect_flag nutrition true
 expect_flag media true
 expect_flag identity false
@@ -375,11 +395,13 @@ expect_flag public_client true
 expect_flag service_contracts true
 expect_flag nutrition true
 classify contracts/openapi/internal/media.yaml
+expect_flag food_catalog true
 expect_flag media true
 expect_flag nutrition true
 expect_flag service_contracts true
 expect_flag public_client false
 classify backend/clients/media/src/main/kotlin/Example.kt
+expect_flag food_catalog true
 expect_flag media true
 expect_flag nutrition true
 expect_flag public_client false
@@ -414,6 +436,7 @@ expect_flag service_contracts true
 expect_flag public_client false
 classify backend/clients/progress/src/main/kotlin/Example.kt
 expect_flag progress true
+expect_flag food_catalog false
 classify docs/architecture/model/sync-calls.yaml
 expect_flag progress true
 expect_flag service_contracts true

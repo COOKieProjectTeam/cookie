@@ -57,3 +57,63 @@ erDiagram
     varchar reason
     timestamptz rejected_at
   }
+  progress_source_accounts {
+    uuid user_id PK
+    bigint latest_seq
+    bigint captured_seq
+    timestamptz observed_at
+    timestamptz admission_boundary
+    timestamptz fenced_through
+    boolean evidence_fault
+  }
+  progress_commit_markers {
+    uuid marker_id PK
+    uuid user_id
+    bigint source_seq
+    timestamptz boundary
+    bigint expected_seq
+  }
+  progress_source_facts {
+    uuid user_id
+    bigint source_seq
+    uuid event_id
+    jsonb envelope
+  }
+  progress_source_commits {
+    uuid user_id
+    bigint first_seq
+    bigint last_seq
+    timestamptz committed_at
+    pg_lsn end_lsn
+  }
+  progress_source_faults {
+    uuid user_id
+    pg_lsn end_lsn
+    timestamptz committed_at
+    uuid[] marker_ids
+  }
+  progress_source_cuts {
+    uuid user_id
+    timestamptz boundary
+    bigint before_seq
+    bigint through_seq
+    pg_lsn end_lsn
+  }
+  progress_wal_cursor {
+    boolean singleton PK
+    pg_lsn end_lsn
+  }
+  meal_dish_confirmations {
+    uuid user_id
+    uuid meal_id
+    uuid client_generated_id
+    varchar request_hash
+    uuid dish_id
+    timestamptz created_at
+  }
+  meals ||--o{ meal_dish_confirmations : owns
+  progress_source_accounts ||--o{ progress_commit_markers : records
+  progress_source_accounts ||--o{ progress_source_facts : records
+  progress_source_accounts ||--o{ progress_source_commits : records
+  progress_source_accounts ||--o{ progress_source_faults : records
+  progress_source_accounts ||--o{ progress_source_cuts : records

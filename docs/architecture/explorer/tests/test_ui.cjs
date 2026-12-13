@@ -719,6 +719,31 @@ test("Media paths connect upload, processing, retrieval and deletion to the impl
   }
 });
 
+test("Catalog exposes OFF and private stores with plans off and no recipe call", () => {
+  const ui = harness(undefined, "#map?item=food_catalog");
+  for (const node of ["food_catalog","catalog_db","catalog_redis","open_food_facts","catalog_gateway"])
+    assert.match(ui.markup(), new RegExp(`data-node="${node}"`));
+  for (const edge of ["catalog-http","catalog-postgres","catalog-keys","catalog-off","catalog-events","catalog-cache"])
+    assert.match(ui.markup(), new RegExp(`data-edge="${edge}"`));
+  assert.ok(!ui.data.calls.some(c => [c.caller,c.callee].includes("food_catalog") &&
+    [c.caller,c.callee].some(n => ["recipe","nutrition"].includes(n))));
+  assert.ok(!ui.markup().includes('data-edge="model-food_catalog:redis:'), "Catalog never uses Notification Redis");
+  assert.match(ui.markup(), /class="catalog-status"/);
+  assert.deepEqual(ui.data.operations.filter(o => o.service === "food_catalog" && o.status === "implemented" && o.scope !== "runtime").map(o => o.id).filter(id => !/ready|health|liveness|readiness/i.test(id)).sort(), ["getFoodByBarcode","searchFoods"]);
+  const remove = ui.data.details.flatMap(d => d.flows).find(f => f.id === "identity-delete");
+  assert.ok(remove.nextFlows.includes("food-catalog-deletion"));
+});
+
+test("Both Food Catalog operations display the local Caddy route", () => {
+  const ui = harness();
+  for (const id of ["searchFoods", "getFoodByBarcode"]) {
+    ui.navigate("#api?item=" + id);
+    const strip = ui.markup().match(/<div class="flow-strip">([\s\S]*?)<\/div>/)[1];
+    assert.match(visibleText(strip), /Локальный Caddy :8090.*Food Catalog/);
+    assert.doesNotMatch(visibleText(strip), /API Gateway/);
+  }
+});
+
 test("Recipe separates mobile, operator and delegated snapshot access", () => {
   const ui = harness();
   const recipe = ui.data.operations.filter(op => op.service === "recipe");

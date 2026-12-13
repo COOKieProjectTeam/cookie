@@ -31,8 +31,9 @@ check is available in GitHub's selector.
 | Nutrition implementation | Nutrition and the Media integration flow |
 | Media implementation | Media unit and integration tests, Boot JAR, generated internal client and Docker build |
 | `contracts/openapi/public/media.yaml` | Service contracts, Media, Nutrition and generated public client |
-| `contracts/openapi/internal/media.yaml` | Service contracts, Media and Nutrition |
-| `backend/clients/media/**` | Media and Nutrition |
+| `contracts/openapi/internal/media.yaml` | Service contracts, Media, Nutrition and Food Catalog process tests |
+| `backend/clients/media/**` | Media and Nutrition. Client production sources and build also select Food Catalog |
+| `contracts/openapi/internal/progress.yaml` | Service contracts, Progress and Food Catalog process tests |
 | `backend/clients/identity/**` | Notification (JWKS consumer) |
 | `backend/tools/service-template/**` | All Gradle convention consumers and template Python syntax |
 | `backend/services/identity/service.yaml` | Service contracts |
@@ -53,6 +54,9 @@ check is available in GitHub's selector.
 
 A public OpenAPI change compiles the generated KMP client because that contract
 is its actual source. The direct Mobile job is scoped to the mobile inputs.
+The Media job builds the MinIO release used by S3TestServer from a pinned Go
+module version and sets COOKIE_TEST_MINIO_BINARY for its isolated S3 tests.
+PostgreSQL and JetStream still use Testcontainers.
 Media integration tests exercise the shared client, so changes to the public
 bundle also select Media. An ordinary backend implementation change never
 starts either client job. Shared
@@ -130,6 +134,12 @@ also select Nutrition. The integration task fingerprints the Notification JAR
 and runtime-grants script, so dependency changes invalidate cached test results.
 `CI required` incorporates its selected result. This registration does not
 modify GitHub branch-protection settings.
+
+Food Catalog runs unit, integration, processE2e, offline corpus and token-expiry
+checks, bootJar and Docker build. Its descriptor tracks main sources and build
+files of the services launched by the fixture, the shared process fixture,
+the provisioning SQL and KMP production code. Unrelated Health tests and
+mobile commonTest do not select it. No production image is published.
 
 ## Recipe Service
 
