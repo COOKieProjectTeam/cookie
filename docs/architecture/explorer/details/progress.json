@@ -18,7 +18,7 @@
       "description": "PostgreSQL фиксирует момент открытия и двухстороннее доказательство полноты перед необратимым зачётом.",
       "source": {
         "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/Calendar.kt",
-        "line": 111
+        "line": 113
       }
     },
     {
@@ -133,7 +133,7 @@
           "detail": "Планировщик переводит дату в CLOSING.",
           "source": {
             "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/Calendar.kt",
-            "line": 108
+            "line": 110
           }
         },
         {
@@ -142,7 +142,7 @@
           "detail": "Адресованные запросы идут в Nutrition и User, повтор доставляет нужные сохранённые факты.",
           "source": {
             "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/Calendar.kt",
-            "line": 266
+            "line": 263
           }
         },
         {
@@ -160,7 +160,7 @@
           "detail": "Результат, защита от повторов и рекорд записываются одной транзакцией.",
           "source": {
             "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/Calendar.kt",
-            "line": 161
+            "line": 163
           }
         }
       ],

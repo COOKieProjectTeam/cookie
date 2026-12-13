@@ -8,7 +8,7 @@ import java.time.*
 import java.util.UUID
 
 /** Caller holds the User account lock. A profile change without a commit proof cannot select a zone. */
-internal fun JdbcUserStore.verifiedDay(user: UUID): OpenDay {
+internal fun JdbcUserStore.verifiedZones(user: UUID): List<ZoneRevision> {
     val ready = jdbc.queryForObject("""SELECT EXISTS (SELECT FROM progress_source_accounts
         WHERE user_id=? AND captured_seq=latest_seq AND NOT evidence_fault)""", Boolean::class.java, user)
     if (ready != true) throw UserFailure("CALENDAR_PENDING", 503)
@@ -19,7 +19,11 @@ internal fun JdbcUserStore.verifiedDay(user: UUID): OpenDay {
         ORDER BY c.first_seq,f.source_seq DESC""", { row, _ ->
         ZoneRevision(ZoneId.of(row.getString(1)), row.getLong(2), row.getObject(3, OffsetDateTime::class.java).toInstant())
     }, user)
-    return CalendarPolicy.current(history, calendarNow()) ?: throw UserFailure("CALENDAR_PENDING", 503)
+    return history
+}
+
+internal fun JdbcUserStore.verifiedDay(user: UUID): OpenDay {
+    return CalendarPolicy.current(verifiedZones(user), calendarNow()) ?: throw UserFailure("CALENDAR_PENDING", 503)
 }
 
 internal class CheatMonthSlots(

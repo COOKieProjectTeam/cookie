@@ -33,3 +33,4 @@ ADR фиксируют долгоживущие технические реше�
 - [0021 — Recipe Service](0021-recipe-service.md)
 - [0022 — Open Food Facts и подтверждение группы дневника](0022-food-catalog-off-and-diary-confirmation.md)
 - [0023 — Месячный лимит и время фиксации CHEAT_DAY](0023-calendar-override-commit.md)
+- [0024 — Delegated planning access](0024-delegated-planning-access.md)

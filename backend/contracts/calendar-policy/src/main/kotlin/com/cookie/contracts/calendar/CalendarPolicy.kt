@@ -13,7 +13,7 @@ data class OpenDay(
     // The account lock serializes changes to nextZone until this transaction commits.
     fun deadline(firstAffected: LocalDate): Instant {
         require(firstAffected >= date)
-        return if (firstAffected == date) closesAt else firstAffected.plusDays(1).atStartOfDay(nextZone).toInstant()
+        return if (firstAffected == date) closesAt else maxOf(closesAt, firstAffected.plusDays(1).atStartOfDay(nextZone).toInstant())
     }
 }
 

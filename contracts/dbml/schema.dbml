@@ -248,6 +248,24 @@ Table user_allergies as Allergies {
   Note: 'Service: User'
 }
 
+Table user_planning_preferences as PlanningPreferences {
+  user_id uuid [pk, ref: > Profiles.user_id]
+  planning_revision bigint [not null, default: 1]
+  override_revision bigint [not null, default: 0]
+  calendar_revision bigint [not null, default: 1]
+  meal_template text[] [not null]
+  weekday_active_minutes integer
+  weekend_active_minutes integer
+  preferred_difficulty text
+  batch_cooking_preference text [not null, default: 'SOMETIMES']
+}
+
+Table user_excluded_ingredients as ExcludedIngredients {
+  user_id uuid [not null, ref: > PlanningPreferences.user_id]
+  ingredient_id uuid [not null]
+  indexes { (user_id, ingredient_id) [pk] }
+}
+
 Table user_override_changes as OverrideChanges {
   user_id uuid [not null, ref: > Profiles.user_id]
   change_id uuid [not null]

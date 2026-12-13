@@ -1,0 +1,96 @@
+package com.cookie.planning.fixture
+
+import com.nimbusds.jose.*
+import com.nimbusds.jose.crypto.ECDSASigner
+import com.nimbusds.jose.jwk.ECKey
+import com.nimbusds.jwt.JWTClaimsSet
+import com.nimbusds.jwt.SignedJWT
+import com.sun.net.httpserver.HttpServer
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.json.JsonMapper
+import java.net.InetSocketAddress
+import java.nio.file.Files
+import java.nio.file.Path
+import java.security.MessageDigest
+import java.time.*
+import java.util.Date
+import java.util.UUID
+
+/** Dev-only issuer. The operator owns the manifest, not the caller. Re-read it at every use. */
+class Fixture(private val manifest: Path, private val key: ECKey, private val clock: Clock) {
+    private val mapper = JsonMapper.builder().build()
+    private val audiences = mapOf(
+        "user.planning.calendar" to "user", "user.planning.scheduled" to "user",
+        "recipe.planning.candidates" to "recipe", "recipe.planning.resolve" to "recipe",
+        "meal_planner.publish" to "meal_planner",
+    )
+
+    fun periods(): JsonNode = mapper.readTree(Files.readAllBytes(manifest)).also { require(it.isArray) }
+
+    fun issue(request: JsonNode): String {
+        val now = clock.instant()
+        val account = request.path("accountId").asString()
+        val period = periods().single { it.path("accountId").asString() == account }
+        val end = Instant.parse(period.path("validUntil").asString())
+        require(period.path("active").booleanValue() && Instant.parse(period.path("validFrom").asString()) <= now && now < end)
+        require(period.path("revision").longValue() > 0 && period.path("revision") == request.path("revision"))
+        val scope = request.path("scope").asString()
+        val audience = audiences.getValue(scope)
+        val claims = JWTClaimsSet.Builder().subject(account).audience(audience).issuer("https://planning.fixture.test")
+            .jwtID(UUID.randomUUID().toString()).issueTime(Date.from(now))
+            .expirationTime(Date.from(minOf(now.plusSeconds(240), end)))
+            .claim("azp", "meal_planner").claim("scope", listOf(scope))
+            .claim("grantRevision", period.path("revision").longValue())
+            .claim("subscriptionPeriodId", period.path("subscriptionPeriodId").asString())
+        if (scope == "user.planning.calendar") {
+            claims.claim("grantId", period.path("subscriptionPeriodId").asString())
+        } else {
+            val duty = period.path("assignments").single { it.path("jobId") == request.path("jobId") }
+            val start = LocalDate.parse(duty.path("weekStart").asString())
+            require(start.plusDays(6) == LocalDate.parse(duty.path("weekEnd").asString()))
+            for (field in listOf("jobId","cycleId","weekStart","weekEnd","grantId"))
+                claims.claim(field, duty.path(field).asString())
+        }
+        val header = JWSHeader.Builder(JWSAlgorithm.ES256).keyID(key.keyID).type(JOSEObjectType("planning-grant+jwt")).build()
+        return SignedJWT(header, claims.build()).also { it.sign(ECDSASigner(key)) }.serialize()
+    }
+}
+
+fun main() {
+    check(System.getenv("SPRING_PROFILES_ACTIVE") in setOf("dev","test"))
+    fun path(name: String) = Path.of(requireNotNull(System.getenv(name)))
+    val credential = Files.readString(path("FIXTURE_CREDENTIAL")).trim().also { require(it.length >= 32) }
+    val key = ECKey.parse(Files.readString(path("FIXTURE_SIGNING_JWK")))
+    check(key.isPrivate && !key.keyID.isNullOrBlank())
+    val service = Fixture(path("FIXTURE_MANIFEST"), key, Clock.systemUTC())
+    val mapper = JsonMapper.builder().build()
+    val server = HttpServer.create(InetSocketAddress("127.0.0.1", System.getenv("PORT")?.toInt() ?: 8099), 16)
+    server.createContext("/") { exchange ->
+        exchange.use { http ->
+            val authorization = http.requestHeaders["Authorization"]?.singleOrNull().orEmpty()
+            if (!MessageDigest.isEqual(authorization.toByteArray(), "Bearer $credential".toByteArray())) {
+                http.sendResponseHeaders(401, -1)
+                return@use
+            }
+            val reply = runCatching {
+                val value: Any = when (http.requestMethod to http.requestURI.path) {
+                    "GET" to "/periods" -> service.periods()
+                    "POST" to "/grant" -> {
+                        val bytes = http.requestBody.readNBytes(4097)
+                        require(bytes.size <= 4096)
+                        mapOf("token" to service.issue(mapper.readTree(bytes)))
+                    }
+                    else -> error("unsupported")
+                }
+                mapper.writeValueAsBytes(value)
+            }.getOrNull()
+            if (reply == null) http.sendResponseHeaders(403, -1) else {
+                http.responseHeaders.set("Cache-Control", "no-store")
+                http.responseHeaders.set("Content-Type", "application/json")
+                http.sendResponseHeaders(200, reply.size.toLong())
+                http.responseBody.write(reply)
+            }
+        }
+    }
+    server.start()
+}

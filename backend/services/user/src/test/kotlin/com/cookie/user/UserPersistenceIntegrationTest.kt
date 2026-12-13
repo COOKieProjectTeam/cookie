@@ -161,6 +161,35 @@ class UserPersistenceIntegrationTest {
         UserProgressEvents(store).handle("cookie.events.progress.user_cut.requested.v1", request)
         assertThat(owner.queryForObject("SELECT count(*) FROM progress_source_facts", Int::class.java)).isZero()
     }
+    @Test fun expiredPlanningAccessCannotReadWriteOrReplayAfterLockWait() {
+        val user = activate()
+        val repo = com.cookie.user.persistence.PlanningContextRepository(store)
+        val patch = mapper.readTree("""{"expectedRevision":1,"weekdayActiveMinutes":42}""")
+        val key = UUID.randomUUID()
+        val saved = repo.patch(user, key, patch, java.time.Instant.MAX)
+        owner.dataSource!!.connection.use { blocker ->
+            blocker.autoCommit = false
+            blocker.prepareStatement("SELECT pg_advisory_xact_lock(?)").use {
+                it.setLong(1, user.mostSignificantBits xor user.leastSignificantBits)
+                it.execute()
+            }
+            val until = store.calendarNow().plusMillis(500)
+            val attempts = listOf(
+                CompletableFuture.supplyAsync { repo.preferences(user, until) },
+                CompletableFuture.supplyAsync { repo.patch(user, key, patch, until) },
+                CompletableFuture.supplyAsync { repo.patch(user, UUID.randomUUID(),
+                    mapper.readTree("""{"expectedRevision":2,"weekdayActiveMinutes":16}"""), until) },
+            )
+            try {
+                assertThatThrownBy { attempts.first().get(150, TimeUnit.MILLISECONDS) }.isInstanceOf(TimeoutException::class.java)
+                owner.query("SELECT pg_sleep_until(?)", { _, _ -> Unit }, until.atOffset(java.time.ZoneOffset.UTC))
+            } finally { blocker.commit() }
+            for (call in attempts) assertThatThrownBy { call.get(3, TimeUnit.SECONDS) }
+                .hasRootCauseMessage("INVALID_ACCESS_TOKEN")
+        }
+        assertThat(repo.preferences(user, java.time.Instant.MAX)).isEqualTo(saved)
+    }
+
     @Test fun `existing account reads share locks while deletion waits for readers`() {
         val user=activate()
         val source=DriverManagerDataSource(postgres.jdbcUrl,postgres.username,postgres.password)

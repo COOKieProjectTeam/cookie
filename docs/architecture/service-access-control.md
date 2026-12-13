@@ -348,3 +348,12 @@ exist. The callee may use its own client in tests. Production dependencies
 require an implemented edge and explicit permission. Recipe resolves catalog
 selections and completed sessions for Nutrition. The diary consumer remains
 planned. The same distinction applies to Mobile BFF and Progress.
+
+## Делегированное планирование
+
+[ADR 0024](../adr/0024-delegated-planning-access.md) разделяет пользовательский контекст
+и подписанное поручение. Все четыре операции User требуют workload JWT для аудитории user.
+Пользовательские операции принимают ровно один X-Cookie-User-Token, фоновые — ровно один
+X-Cookie-Planning-Grant. Одновременная передача запрещена. Проверку полномочий после ожидания
+блокировки ограничивает самый ранний срок истечения. Статус provider_ready разрешает
+контрактные тесты поставщика. Активные клиенты перечислены отдельно в модели вызовов.

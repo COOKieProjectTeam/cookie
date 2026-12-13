@@ -235,3 +235,16 @@ request/response schemas with the domain, including redundant trailing zeros.
 `GoalAcceptanceIntegrationTest` runs separate Identity, Notification, User and
 Health processes. The Progress process test covers the independent downstream
 path. See ADRs 0015 through 0017 for the ownership and delivery rules.
+
+## Настройки планирования
+
+GET и PATCH /v1/me/planning-preferences возвращают planningRevision. Передавайте expectedRevision
+и UUIDv4 Idempotency-Key при изменении. Список из 2–4 различных типов сохраняет порядок.
+Явный null снимает ограничение времени или сложности. Пропущенные поля сохраняются.
+Учитываются только идентификаторы кулинарных ингредиентов Recipe.
+
+Внутренние операции требуют COOKIE_WORKLOAD_ISSUER и COOKIE_WORKLOAD_JWKS_PATH.
+Для фонового чтения дополнительно нужны COOKIE_PLANNING_ISSUER и COOKIE_PLANNING_JWKS_PATH.
+Используйте разные HTTPS issuer и отдельные файлы открытых ключей. При отсутствии конфигурации
+соответствующее чтение закрыто. Получение снимка не создаёт профиль и не публикует событие.
+При CALENDAR_PENDING повторите чтение после подтверждения журнала WAL.

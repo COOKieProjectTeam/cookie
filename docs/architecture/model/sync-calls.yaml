@@ -41,7 +41,14 @@ calls:
     purpose: resolve versioned author variants and filter candidates for plan generation
   - caller: meal_planner
     callee: user
-    purpose: retrieve current profile, goals, diet and allergies
+    implementation: provider_ready
+    provider_operations: [getUserPlanningContext, getScheduledUserPlanningContext, getPlanningCalendarContext]
+    purpose: retrieve a consistent calendar and reviewed weekly constraints
+  - caller: recipe
+    callee: user
+    implementation: provider_ready
+    provider_operations: [getCookingRestrictions]
+    purpose: recheck current restrictions before starting a pinned cook
 
   - caller: nutrition
     callee: recipe

@@ -1,6 +1,8 @@
 package com.cookie.progress
 
 import com.cookie.contracts.calendar.CalendarPolicy
+import com.cookie.contracts.calendar.CertifiedGoal
+import com.cookie.contracts.calendar.GoalPolicy
 import com.cookie.contracts.calendar.ZoneRevision as Profile
 
 import com.cookie.progress.domain.Achievement
@@ -177,19 +179,14 @@ internal class ProgressCalendar(
         val opened = checkNotNull(day.openedAt)
         val revisions = store.history(user, "user.goal.changed", through).map { GoalRevision(it.first) to it.second }
             .filter { it.second < before }
-        val atOpen = revisions.filter { it.first.effectiveFrom <= day.date && it.second <= opened }
-            .maxByOrNull { it.first.version }?.first
         val hadGoal = db.queryForObject("SELECT first_goal_applied FROM progress_accounts WHERE user_id=?", Boolean::class.java, user)
-        if (hadGoal == true || atOpen?.calculated == true) return atOpen
-        val profiles = profiles(user, through)
-        return revisions.firstOrNull { (goal, commit) ->
-            goal.calculated && commit >= opened && (
-                goal.effectiveFrom <= day.date ||
-                    profiles.lastOrNull { it.seq <= checkNotNull(goal.source.sequence) }?.let {
-                        goal.effectiveFrom <= commit.atZone(it.zone).toLocalDate()
-                    } == true
-                )
-        }?.first ?: atOpen
+        val profiles by lazy { profiles(user, through) }
+        val goals = revisions.map { (goal, commit) ->
+            val local = if (hadGoal == true || goal.effectiveFrom <= day.date || commit < opened) null else
+                profiles.lastOrNull { it.seq <= checkNotNull(goal.source.sequence) }?.let { commit.atZone(it.zone).toLocalDate() }
+            CertifiedGoal(goal, goal.version, goal.effectiveFrom, goal.calculated, commit, local)
+        }
+        return GoalPolicy.choose(goals, day.date, opened, before, hadGoal == true)?.value
     }
 
     fun cheatDay(user: UUID, date: LocalDate, through: Long? = null): Boolean =

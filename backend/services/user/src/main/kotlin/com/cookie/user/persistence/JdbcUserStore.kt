@@ -44,9 +44,14 @@ class JdbcUserStore(val jdbc: JdbcTemplate, val transactions: TransactionTemplat
         val created=jdbc.update("INSERT INTO profiles(user_id,locale) VALUES (?,'ru') ON CONFLICT DO NOTHING",userId)
         if(created==1) profileEvent(loadProfile(userId),listOf("created"))
     }
-    internal fun <T : Any> read(userId: UUID, block: () -> T): T {
+    private fun checkAccess(until: Instant?) {
+        if (until != null && calendarNow() >= until) throw UserFailure("INVALID_ACCESS_TOKEN", 401)
+    }
+
+    internal fun <T : Any> read(userId: UUID, until: Instant? = null, block: () -> T): T {
         val result = transactions.execute {
             lock(userId, shared = true)
+            checkAccess(until)
             val exists = jdbc.query("""SELECT
                 EXISTS(SELECT 1 FROM account_tombstones WHERE user_id=?) AS deleted,
                 EXISTS(SELECT 1 FROM profiles WHERE user_id=?) AS present""", { row, _ ->
@@ -58,12 +63,12 @@ class JdbcUserStore(val jdbc: JdbcTemplate, val transactions: TransactionTemplat
         if (result != null) return result
         // Release the shared lock before acquiring exclusive ownership: concurrent
         // first reads must not deadlock while upgrading. Recheck tombstones under it.
-        return requireNotNull(transactions.execute { lock(userId); active(userId); block() })
+        return requireNotNull(transactions.execute { lock(userId); checkAccess(until); active(userId); block() })
     }
     internal fun <T : Any> command(userId: UUID, key: UUID, operation: String, input: Any, type: Class<T>,
-                                   legacyOperation: String? = null, block: () -> T): T =
+                                   legacyOperation: String? = null, until: Instant? = null, block: () -> T): T =
         requireNotNull(transactions.execute {
-            lock(userId); active(userId)
+            lock(userId); checkAccess(until); active(userId)
             ensure(key.version() == 4 && key.variant() == 2)
             val fingerprint = MessageDigest.getInstance("SHA-256").digest(canonical(mapper.valueToTree(input)).toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
             // V004 changed the command names without changing the route or the fingerprint.

@@ -48,7 +48,7 @@
       "description": "Проверяются подпись, точный issuer и единственный audience, iat/exp/nbf без clock skew; lifetime ≤24 h; sub/sid/jti — UUIDv7. Token-controlled jwk/jku/x5u и crit запрещены.",
       "source": {
         "path": "backend/platform/starter-web/src/main/kotlin/com/cookie/platform/web/security/IdentityAccessTokenVerifier.kt",
-        "line": 92
+        "line": 100
       }
     },
     {
@@ -58,7 +58,7 @@
       "description": "Неизвестный kid или истёкший cache вызывает shared platform refresh с общим cooldown. Один fetch не блокирует остальные request threads: действующие ключи работают, отсутствие нужного ключа во время refresh даёт503. Старый cache используется только до expiry; неизвестный kid после успешного refresh даёт401. Cache/refresh/cooldown фиксированы в коде.",
       "source": {
         "path": "backend/platform/starter-web/src/main/kotlin/com/cookie/platform/web/security/IdentityAccessTokenVerifier.kt",
-        "line": 55
+        "line": 59
       }
     },
     {
@@ -704,7 +704,7 @@
           "detail": "Configured JWKS origin; cache300 s, background refresh240 s, общий cooldown30 s также при unknown kid. Запрос не выполняется для каждого API call.",
           "source": {
             "path": "backend/platform/starter-web/src/main/kotlin/com/cookie/platform/web/security/IdentityAccessTokenVerifier.kt",
-            "line": 99
+            "line": 107
           }
         },
         {
@@ -796,7 +796,7 @@
           "detail": "Configured JWKS origin; cache300 s, background refresh240 s, общий cooldown30 s также при unknown kid. Запрос не выполняется для каждого API call.",
           "source": {
             "path": "backend/platform/starter-web/src/main/kotlin/com/cookie/platform/web/security/IdentityAccessTokenVerifier.kt",
-            "line": 99
+            "line": 107
           }
         },
         {
@@ -869,7 +869,7 @@
           "detail": "Configured JWKS origin; cache300 s, background refresh240 s, общий cooldown30 s также при unknown kid. Запрос не выполняется для каждого API call.",
           "source": {
             "path": "backend/platform/starter-web/src/main/kotlin/com/cookie/platform/web/security/IdentityAccessTokenVerifier.kt",
-            "line": 99
+            "line": 107
           }
         },
         {
@@ -933,7 +933,7 @@
           "detail": "Configured JWKS origin; cache300 s, background refresh240 s, общий cooldown30 s также при unknown kid. Запрос не выполняется для каждого API call.",
           "source": {
             "path": "backend/platform/starter-web/src/main/kotlin/com/cookie/platform/web/security/IdentityAccessTokenVerifier.kt",
-            "line": 99
+            "line": 107
           }
         },
         {

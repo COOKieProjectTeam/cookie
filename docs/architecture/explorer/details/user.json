@@ -8,7 +8,7 @@
       "description": "Shared platform verifier: issuer/audience/time/signature; fixed-origin JWKS only. Time is checked after discovery.",
       "source": {
         "path": "backend/platform/starter-web/src/main/kotlin/com/cookie/platform/web/security/IdentityAccessTokenVerifier.kt",
-        "line": 92
+        "line": 100
       }
     },
     {
@@ -18,7 +18,7 @@
       "description": "Обновление каждые 240 с с минимальным интервалом 30 с. Пока один запрос загружает ключи, другие используют действующий кеш или получают 503.",
       "source": {
         "path": "backend/platform/starter-web/src/main/kotlin/com/cookie/platform/web/security/IdentityAccessTokenVerifier.kt",
-        "line": 55
+        "line": 59
       }
     },
     {
@@ -38,7 +38,7 @@
       "description": "User сохраняет отпечаток команды и ответ в одной транзакции. Изменённый запрос с тем же ключом получает 409. Для исключений ключ привязан к дате. При повторе учитываются и записи до V004.",
       "source": {
         "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/JdbcUserStore.kt",
-        "line": 71
+        "line": 76
       }
     },
     {
@@ -48,7 +48,7 @@
       "description": "User выбирает цель воды с последней наступившей датой в часовом поясе профиля. При совпадении дат действует старшая ревизия. Ручная цель сохраняется при онбординге и пересчёте.",
       "source": {
         "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/JdbcUserStore.kt",
-        "line": 168
+        "line": 173
       }
     },
     {
@@ -58,7 +58,7 @@
       "description": "PATCH и подтверждённый результат Health меняют версию профиля. У целей питания и воды свои счётчики. Версия доменного события и номер факта Progress учитываются отдельно.",
       "source": {
         "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/JdbcUserStore.kt",
-        "line": 135
+        "line": 140
       }
     },
     {
@@ -120,7 +120,7 @@
           "detail": "Shared fixed-origin JWKS verifier; verified access JWT, no trusted owner headers. Refresh does not block other request threads.",
           "source": {
             "path": "backend/platform/starter-web/src/main/kotlin/com/cookie/platform/web/security/IdentityAccessTokenVerifier.kt",
-            "line": 92
+            "line": 100
           }
         },
         {
@@ -129,7 +129,7 @@
           "detail": "Shared account lock and one deletion/existence query; existing profiles skip bootstrap writes. Missing profile releases shared ownership, then exclusive bootstrap rechecks deletion before owner-scoped read. Historical activation may have expired.",
           "source": {
             "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/JdbcUserStore.kt",
-            "line": 47
+            "line": 51
           }
         }
       ]
@@ -164,7 +164,7 @@
           "detail": "После блокировки аккаунта проверяются квитанция и ревизия. Для изменения Cheat day квитанция остаётся предварительной до подтверждения WAL.",
           "source": {
             "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/JdbcUserStore.kt",
-            "line": 63
+            "line": 68
           }
         },
         {
@@ -173,7 +173,7 @@
           "detail": "Одна или две даты. Перенос резервирует оба месяца и записывает оба события v3 под общим changeId.",
           "source": {
             "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/CheatMonthSlots.kt",
-            "line": 72
+            "line": 76
           }
         },
         {
@@ -339,6 +339,84 @@
       ],
       "nextFlows": [
         "user-publish"
+      ]
+    },
+    {
+      "id": "user-planning-settings",
+      "operationIds": [
+        "getPlanningPreferences",
+        "updatePlanningPreferences"
+      ],
+      "title": "Настроить рацион",
+      "description": "Упорядоченный шаблон и предпочтения сохраняются по ожидаемой ревизии.",
+      "steps": [
+        {
+          "node": "user",
+          "label": "Настройки",
+          "detail": "Проверить пользователя и команду.",
+          "source": {
+            "path": "backend/services/user/src/main/kotlin/com/cookie/user/transport/PlanningPreferencesController.kt",
+            "line": 34
+          }
+        },
+        {
+          "node": "user_db",
+          "label": "Версия",
+          "detail": "При повторе вернуть квитанцию. Проверить и увеличить ревизию при записи.",
+          "source": {
+            "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/PlanningContextRepository.kt",
+            "line": 34
+          }
+        }
+      ]
+    },
+    {
+      "id": "user-planning-context",
+      "operationIds": [
+        "user:getPlanningCalendarContext",
+        "user:getUserPlanningContext",
+        "user:getScheduledUserPlanningContext",
+        "user:getCookingRestrictions"
+      ],
+      "title": "Проверить условия планирования",
+      "description": "Чтение для подтверждённого аккаунта без создания профиля. Поставщик готов к подключению.",
+      "steps": [
+        {
+          "node": "user",
+          "label": "Внутренний вызов",
+          "detail": "Проверить вызывающий сервис и единственный контекст.",
+          "source": {
+            "path": "backend/services/user/src/main/kotlin/com/cookie/user/internalapi/UserPlanningController.kt",
+            "line": 48
+          }
+        },
+        {
+          "node": "user_db",
+          "label": "Граница доступа",
+          "detail": "Получить общую блокировку. Проверить отметку удаления и срок доверия.",
+          "source": {
+            "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/PlanningContextRepository.kt",
+            "line": 54
+          }
+        },
+        {
+          "node": "user_db",
+          "label": "Ограничения",
+          "detail": "Для старта готовки получить только актуальные обязательные ограничения.",
+          "source": {
+            "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/PlanningContextRepository.kt",
+            "line": 85
+          }
+        },
+        {
+          "node": "user_db",
+          "label": "Семь дат",
+          "detail": "Для расчёта недели получить принятые цели, исключения и контрольную сумму.",
+          "source": {
+            "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/PlanningContextRepository.kt",
+            "line": 91
+          }
+        }
       ]
     }
   ],
@@ -529,6 +607,66 @@
         "user-ingress"
       ],
       "route": "Local client → User; production ingress не активирован"
+    },
+    "getPlanningPreferences": {
+      "flowId": "user-planning-settings",
+      "notes": [
+        "Упорядоченный шаблон и предпочтения сохраняются по ожидаемой ревизии."
+      ],
+      "factIds": [
+        "user-database"
+      ],
+      "route": "Local client → User"
+    },
+    "updatePlanningPreferences": {
+      "flowId": "user-planning-settings",
+      "notes": [
+        "Упорядоченный шаблон и предпочтения сохраняются по ожидаемой ревизии."
+      ],
+      "factIds": [
+        "user-database"
+      ],
+      "route": "Local client → User"
+    },
+    "user:getPlanningCalendarContext": {
+      "flowId": "user-planning-context",
+      "notes": [
+        "Чтение для подтверждённого аккаунта без создания профиля. Поставщик готов к подключению."
+      ],
+      "factIds": [
+        "user-database"
+      ],
+      "route": "Internal HTTP → User (provider_ready)"
+    },
+    "user:getUserPlanningContext": {
+      "flowId": "user-planning-context",
+      "notes": [
+        "Чтение для подтверждённого аккаунта без создания профиля. Поставщик готов к подключению."
+      ],
+      "factIds": [
+        "user-database"
+      ],
+      "route": "Internal HTTP → User (provider_ready)"
+    },
+    "user:getScheduledUserPlanningContext": {
+      "flowId": "user-planning-context",
+      "notes": [
+        "Чтение для подтверждённого аккаунта без создания профиля. Поставщик готов к подключению."
+      ],
+      "factIds": [
+        "user-database"
+      ],
+      "route": "Internal HTTP → User (provider_ready)"
+    },
+    "user:getCookingRestrictions": {
+      "flowId": "user-planning-context",
+      "notes": [
+        "Чтение для подтверждённого аккаунта без создания профиля. Поставщик готов к подключению."
+      ],
+      "factIds": [
+        "user-database"
+      ],
+      "route": "Internal HTTP → User (provider_ready)"
     }
   }
 }

@@ -829,7 +829,12 @@ abstract class ValidateInternalAccessPolicies : DefaultTask() {
                 val userContext = operation["x-cookie-user-context"]
                 require(authentication["workload_identity"] == "required" && userContext in setOf("required", "optional", "forbidden") &&
                     authentication["user_context"] == userContext) { "Inconsistent user context for $id" }
+                val grant = operation["x-cookie-planning-grant"] ?: "forbidden"
+                require(grant in setOf("forbidden", "required") &&
+                    (authentication["planning_grant"] ?: "forbidden") == grant &&
+                    (grant != "required" || userContext == "forbidden")) { "Invalid planning context for $id" }
                 val callers = list(policy["callers"]).map { map(it)["service"] as? String ?: error("Invalid caller for $id") }
+                if (grant == "required") require(callers == listOf("meal_planner") && callee in setOf("recipe", "user"))
                 require(callers.isNotEmpty() && callers.distinct() == callers) { "Invalid callers for $id" }
                 for (caller in callers) {
                     val edge = edges[caller to callee]
@@ -837,7 +842,7 @@ abstract class ValidateInternalAccessPolicies : DefaultTask() {
                     // It never authorizes a client dependency in the future caller.
                     val allowed = when (edge?.get("implementation")) {
                         "implemented" -> true
-                        "provider_ready" -> userContext == "required" &&
+                        "provider_ready" -> (userContext == "required" || grant == "required") &&
                             (edge["provider_operations"] as? List<*>)?.contains(id) == true
                         else -> false
                     }
