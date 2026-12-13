@@ -1,0 +1,46 @@
+{
+  "name": "ritoma-frontend",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.30.3",
+  "engines": {
+    "node": "24.x"
+  },
+  "scripts": {
+    "dev:web": "pnpm --filter @ritoma/web dev",
+    "dev:admin": "pnpm --filter @ritoma/admin dev",
+    "storybook": "pnpm --filter @ritoma/ui storybook",
+    "build": "pnpm -r run build",
+    "typecheck": "pnpm -r run typecheck && tsc -p tools/frontend",
+    "format:check": "prettier --check --end-of-line auto apps/web apps/admin packages/ui tools/frontend eslint.config.mjs steiger.config.js package.json pnpm-workspace.yaml tsconfig.base.json",
+    "lint": "eslint apps/web apps/admin packages/ui tools/frontend eslint.config.mjs steiger.config.js --max-warnings=0 && pnpm --filter @ritoma/web --filter @ritoma/admin run fsd",
+    "test": "vitest run --config tools/frontend/vitest.config.ts",
+    "test:architecture": "node --test tools/frontend/architecture.test.mjs",
+    "test:e2e": "playwright test --config tools/frontend/playwright.config.ts",
+    "check:client": "tsc -p tools/frontend/tsconfig.client.json",
+    "check": "pnpm format:check && pnpm typecheck && pnpm lint && pnpm test:architecture && pnpm test"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "@eslint/js": "10.0.1",
+    "@feature-sliced/steiger-plugin": "0.8.2",
+    "@playwright/test": "1.66.0",
+    "@testing-library/dom": "^10.4.1",
+    "@testing-library/react": "16.3.3",
+    "@types/node": "^24.0.0",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "eslint": "10.17.0",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "globals": "17.15.0",
+    "jsdom": "31.3.0",
+    "prettier": "3.10.2",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "steiger": "0.10.0",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.75.0",
+    "vite": "8.4.2",
+    "vitest": "5.1.2"
+  }
+}

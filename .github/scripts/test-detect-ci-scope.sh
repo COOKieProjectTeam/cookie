@@ -27,6 +27,31 @@ expect_flag() {
   fi
 }
 
+for path in apps/web/src/app/root.tsx apps/admin/index.html packages/ui/src/styles.css \
+  tools/frontend/smoke.spec.ts eslint.config.mjs steiger.config.js tsconfig.base.json; do
+  classify "$path"
+  expect_flag frontend true
+  expect_flag typescript_client false
+  expect_flag mobile false
+  expect_flag public_client false
+  expect_flag identity false
+done
+for path in pnpm-lock.yaml pnpm-workspace.yaml package.json tools/frontend/tsconfig.client.json .github/workflows/ci.yml; do
+  classify "$path"
+  expect_flag frontend true
+  expect_flag typescript_client true
+done
+for path in contracts/openapi/public/identity.yaml contracts/openapi/generation.yaml build.gradle.kts; do
+  classify "$path"
+  expect_flag typescript_client true
+  expect_flag frontend false
+done
+for path in contracts/openapi/planned.yaml apps/admin/AGENTS.md docs/frontend/README.md; do
+  classify "$path"
+  expect_flag typescript_client false
+  expect_flag frontend false
+done
+
 classify backend/services/identity/application/src/main/kotlin/example.kt
 expect_flag identity true
 expect_flag notification_sink false
@@ -170,6 +195,8 @@ if printf '%s\0' backend/services/new-service/src/main/kotlin/example.kt |
 fi
 
 for unmapped_path in \
+  packages/unregistered/index.ts \
+  apps/unregistered/index.ts \
   apps/mobile/shared/src/androidMain/kotlin/example.kt \
   apps/mobile/shared/src/androidUnitTest/kotlin/example.kt \
   apps/mobile/shared/src/androidDebug/kotlin/example.kt \

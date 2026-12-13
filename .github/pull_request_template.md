@@ -7,6 +7,10 @@ Describe the concrete problem and resulting behavior.
 List commands/tests actually run, results and the reviewed revision. Identify
 failed, skipped or unavailable checks; link CI for the current PR head.
 
+For frontend changes, follow the [frontend review](../.agents/skills/frontend-review/SKILL.md).
+Identify affected apps, shared UI and API boundaries. Include relevant build,
+browser, accessibility and design evidence, or explain what could not be verified.
+
 For new services or changes to behavioral guarantees, follow the repository
 workflow at `.agents/skills/service-review/SKILL.md`:
 

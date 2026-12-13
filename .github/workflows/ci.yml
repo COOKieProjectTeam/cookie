@@ -19,6 +19,8 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       go_api: ${{ steps.scope.outputs.go_api }}
+      frontend: ${{ steps.scope.outputs.frontend }}
+      typescript_client: ${{ steps.scope.outputs.typescript_client }}
       platform: ${{ steps.scope.outputs.platform }}
       platform_web: ${{ steps.scope.outputs.platform_web }}
       platform_postgres: ${{ steps.scope.outputs.platform_postgres }}
@@ -351,6 +353,46 @@ jobs:
       - name: Validate planned OpenAPI
         run: ./gradlew validatePlannedOpenApi
 
+  frontend:
+    name: Frontend and Storybook
+    if: needs.changes.outputs.frontend == 'true'
+    needs: changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      STORYBOOK_DISABLE_TELEMETRY: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-frontend
+      - run: pnpm check
+      - run: pnpm build
+      - run: pnpm exec playwright install --with-deps chromium --only-shell
+      - run: pnpm test:e2e
+
+  typescript_client:
+    name: TypeScript public client
+    if: needs.changes.outputs.typescript_client == 'true'
+    needs: changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-frontend
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: temurin
+          java-version: "25"
+      - uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
+        with:
+          cache-provider: basic
+      - run: ./gradlew generateTypeScriptPublicClient
+      - run: pnpm check:client
+      - run: git diff --exit-code
+
   mobile:
     name: Mobile shared client
     if: needs.changes.outputs.mobile == 'true'
@@ -586,6 +628,8 @@ jobs:
     needs:
       - changes
       - legacy_api
+      - frontend
+      - typescript_client
       - backend_platform
       - identity
       - nutrition
@@ -647,6 +691,10 @@ jobs:
           PUBLIC_CLIENT_RESULT: ${{ needs.public_client.result }}
           MOBILE_EXPECTED: ${{ needs.changes.outputs.mobile }}
           MOBILE_RESULT: ${{ needs.mobile.result }}
+          FRONTEND_EXPECTED: ${{ needs.changes.outputs.frontend }}
+          FRONTEND_RESULT: ${{ needs.frontend.result }}
+          TYPESCRIPT_CLIENT_EXPECTED: ${{ needs.changes.outputs.typescript_client }}
+          TYPESCRIPT_CLIENT_RESULT: ${{ needs.typescript_client.result }}
           IDENTITY_CONTAINER_EXPECTED: ${{ github.event_name == 'pull_request' && needs.changes.outputs.identity_container == 'true' }}
           IDENTITY_CONTAINER_RESULT: ${{ needs.identity_container.result }}
           COMPOSE_EXPECTED: ${{ needs.changes.outputs.compose }}
@@ -684,6 +732,8 @@ jobs:
               "planned_openapi:${PLANNED_OPENAPI_EXPECTED}" \
               "public_client:${PUBLIC_CLIENT_EXPECTED}" \
               "mobile:${MOBILE_EXPECTED}" \
+              "frontend:${FRONTEND_EXPECTED}" \
+              "typescript_client:${TYPESCRIPT_CLIENT_EXPECTED}" \
               "compose:${COMPOSE_EXPECTED}" \
               "terraform:${TERRAFORM_EXPECTED}" \
               "identity_image:${IDENTITY_IMAGE_SELECTED}" \
@@ -733,6 +783,8 @@ jobs:
             "planned_openapi:${PLANNED_OPENAPI_EXPECTED}:${PLANNED_OPENAPI_RESULT}" \
             "public_client:${PUBLIC_CLIENT_EXPECTED}:${PUBLIC_CLIENT_RESULT}" \
             "mobile:${MOBILE_EXPECTED}:${MOBILE_RESULT}" \
+            "frontend:${FRONTEND_EXPECTED}:${FRONTEND_RESULT}" \
+            "typescript_client:${TYPESCRIPT_CLIENT_EXPECTED}:${TYPESCRIPT_CLIENT_RESULT}" \
             "identity_container:${IDENTITY_CONTAINER_EXPECTED}:${IDENTITY_CONTAINER_RESULT}" \
             "compose:${COMPOSE_EXPECTED}:${COMPOSE_RESULT}" \
             "production_rehearsal:${PRODUCTION_REHEARSAL_EXPECTED}:${PRODUCTION_REHEARSAL_RESULT}" \

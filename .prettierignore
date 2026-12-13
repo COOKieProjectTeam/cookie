@@ -1,0 +1,16 @@
+**/node_modules/
+**/.react-router/
+**/build/
+**/dist/
+**/storybook-static/
+**/coverage/
+**/test-results/
+**/playwright-report/
+
+# Standalone documentation edits outside src do not select frontend CI.
+**/AGENTS.md
+**/README.md
+**/CLAUDE.md
+!**/src/**/AGENTS.md
+!**/src/**/README.md
+!**/src/**/CLAUDE.md

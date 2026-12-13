@@ -1,0 +1,4 @@
+interface:
+  display_name: "Ritoma · Ревью фронтенда"
+  short_description: "Самопроверка изменений или полное ревью frontend PR"
+  default_prompt: "Используй $frontend-review, чтобы проверить изменения и привести доказательства выявленных дефектов."

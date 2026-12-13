@@ -541,8 +541,16 @@ abstract class ValidateOpenApiGenerationConfigTask : DefaultTask() {
 
         val targets = (config["targets"] as? List<*>)?.map { mapping(it, "target") }
             ?: error("targets must be a list")
-        val targetsById = targets.associateBy { it["id"] }
-        require(targetsById.size == targets.size) { "Duplicate OpenAPI generation target id" }
+        val allTargets = targets.associateBy { it["id"] }
+        require(allTargets.size == targets.size) { "Duplicate OpenAPI generation target id" }
+        val webClient = allTargets.getValue("typescript_public_client")
+        expect(webClient, mapOf(
+            "id" to "typescript_public_client", "status" to "configured", "source" to "public_bundle",
+            "language" to "typescript", "runtime" to "browser", "generator_name" to "typescript-fetch",
+            "output" to "build/generated/openapi/typescript",
+        ), "typescript_public_client")
+
+        val targetsById = allTargets - "typescript_public_client"
         expect(targetsById.keys, setOf(
             "kotlin_server_transport", "kotlin_runtime_probes", "kmp_public_client", "kotlin_internal_clients",
         ), "target ids")
@@ -629,6 +637,8 @@ abstract class ValidateOpenApiGenerationConfigTask : DefaultTask() {
             validateTask(":backend:services:$serviceId:openApiGenerate", server, contract, "$output/public")
             validateTask(":backend:services:$serviceId:generateRuntimeOpenApi", runtime, source("runtime"), "$output/runtime")
         }
+        validateTask(":generateTypeScriptPublicClient", webClient,
+            source("public_bundle"), webClient.getValue("output").toString())
         validateTask(":generateKmpPublicClient", client,
             source("public_bundle"), client["output"]?.toString() ?: error("KMP output is required"))
         (implemented.getValue("internalContracts") as List<*>).forEach { contractValue ->
@@ -835,6 +845,16 @@ tasks.register<GenerateTask>("generateKmpPublicClient") {
         ),
     )
     importMappings.set(mapOf("JsonElement" to "kotlinx.serialization.json.JsonElement"))
+}
+
+tasks.register<GenerateTask>("generateTypeScriptPublicClient") {
+    group = "openapi tools"
+    description = "Generate the browser transport for the public contract compilation check."
+    dependsOn(validateOpenApiGenerationConfig, validateBundledPublicOpenApi)
+    generatorName.set("typescript-fetch")
+    cleanupOutput.set(true)
+    inputSpec.set(bundledPublicSpec)
+    outputDir.set(layout.buildDirectory.dir("generated/openapi/typescript"))
 }
 
 tasks.register("compileKmpPublicClient") {
