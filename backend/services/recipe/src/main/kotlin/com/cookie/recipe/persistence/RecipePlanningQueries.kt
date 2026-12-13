@@ -11,17 +11,17 @@ import org.springframework.stereotype.Component
 import tools.jackson.databind.ObjectMapper
 import java.util.UUID
 
+// Dictionary writes bump ingredients.version for all profile, state and allergen changes.
+internal const val freshPlanningConfiguration = """NOT EXISTS (SELECT FROM unnest(p.ingredient_ids) AS used(id)
+        LEFT JOIN ingredients ing ON ing.id=used.id
+        WHERE ing.active IS NOT TRUE OR (p.compact->'ingredientVersions'->>used.id::text)::bigint IS DISTINCT FROM ing.version)"""
+
 @Component
 @ConditionalOnProperty(name=["cookie.recipe.mode"], havingValue="api", matchIfMissing=true)
 class RecipePlanningQueries(
     private val db: RecipeDatabase, private val mapper: ObjectMapper, private val cursors: Cursors,
 ) {
     private val jdbc get() = db.jdbc
-
-    // Dictionary writes bump ingredients.version for all profile, state and allergen changes.
-    private val fresh = """NOT EXISTS (SELECT FROM unnest(p.ingredient_ids) AS used(id)
-        LEFT JOIN ingredients ing ON ing.id=used.id
-        WHERE ing.active IS NOT TRUE OR (p.compact->'ingredientVersions'->>used.id::text)::bigint IS DISTINCT FROM ing.version)"""
 
     /** Caller holds the account and catalog locks through both revision and data reads. */
     private fun revision(scope: RecipePlanningScope): String {
@@ -57,7 +57,7 @@ class RecipePlanningQueries(
             FROM recipe_planning_candidates p JOIN recipes r ON r.id=p.recipe_id AND r.current_version=p.version_number
             JOIN recipe_variant_index i USING (recipe_id,version_number,variant_id)
             LEFT JOIN recipe_preferences pref ON pref.recipe_id=p.recipe_id AND pref.account_id=?
-            WHERE r.status='PUBLISHED' AND i.catalog_visible AND $fresh
+            WHERE r.status='PUBLISHED' AND i.catalog_visible AND $freshPlanningConfiguration
                 AND NOT EXISTS(SELECT FROM recipe_version_revocations q WHERE q.recipe_id=p.recipe_id AND q.version_number=p.version_number)
                 AND (?::uuid IS NULL OR p.recipe_id=?)
                 AND (?::uuid IS NULL OR (p.recipe_id,p.preset_key) > (?,?))
@@ -108,7 +108,7 @@ class RecipePlanningQueries(
         val eligible = jdbc.query("""SELECT p.recipe_id,p.version_number,p.selection_digest
             FROM recipe_planning_candidates p JOIN recipes r ON r.id=p.recipe_id AND r.current_version=p.version_number
             JOIN recipe_variant_index i USING (recipe_id,version_number,variant_id)
-            WHERE p.recipe_id=ANY(?::uuid[]) AND i.catalog_visible AND $fresh""",
+            WHERE p.recipe_id=ANY(?::uuid[]) AND i.catalog_visible AND $freshPlanningConfiguration""",
             { row, _ -> Triple(row.getObject(1,UUID::class.java),row.getLong(2),row.getString(3)) },ids).toSet()
         val cards = jdbc.query("""SELECT v.recipe_id,v.document::text,v.snapshot_schema_version,
             coalesce(p.preference,'NONE') FROM recipe_versions v JOIN recipes r

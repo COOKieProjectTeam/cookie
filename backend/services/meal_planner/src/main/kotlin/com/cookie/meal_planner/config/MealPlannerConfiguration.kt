@@ -29,6 +29,8 @@ class MealPlannerProperties {
     var recipeOrigin = ""
     var userWorkloadPath = ""
     var recipeWorkloadPath = ""
+    var workloadIssuer = ""
+    var workloadJwksPath = ""
     var planningIssuer = ""
     var planningJwksPath = ""
     var combined = false

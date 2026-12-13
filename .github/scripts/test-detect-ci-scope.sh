@@ -413,6 +413,13 @@ done
 classify backend/services/meal_planner/domain/src/main/kotlin/Solver.kt
 expect_flag meal_planner true
 expect_flag recipe false
+classify contracts/openapi/internal/meal_planner.yaml
+expect_flag meal_planner true
+expect_flag recipe true
+classify contracts/openapi/internal/user.yaml
+expect_flag meal_planner true
+expect_flag recipe true
+expect_flag user true
 classify contracts/dbml/meal-planner.dbml
 expect_flag meal_planner true
 expect_flag recipe true

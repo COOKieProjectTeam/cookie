@@ -9,6 +9,8 @@ plugins {
 }
 
 dependencies {
+    implementation(project(":backend:clients:user"))
+    implementation(project(":backend:clients:meal_planner"))
     implementation(project(":backend:services:recipe:domain"))
     implementation(project(":backend:services:recipe:application"))
     implementation(project(":backend:platform:starter-web"))
@@ -130,6 +132,10 @@ tasks.named<Test>("test") {
 }
 
 val integrationTest = tasks.register<Test>("integrationTest") {
+    val plannerJar = project(":backend:services:meal_planner").layout.buildDirectory.file("libs/meal_planner.jar")
+    dependsOn(":backend:services:meal_planner:bootJar")
+    inputs.file(plannerJar)
+    systemProperty("planner.jar",plannerJar.get().asFile.absolutePath)
     inputs.files("ops/jetstream.json","ops/nats-permissions.json").withPathSensitivity(PathSensitivity.RELATIVE)
     description = "Runs Recipe HTTP and JDBC integration tests against required containers."
     inputs.files(fileTree("examples"),fileTree("ops")).withPathSensitivity(PathSensitivity.RELATIVE)

@@ -254,6 +254,16 @@ internal class PlanChangesController(
             val verified=input.pool.cards[card.digest] ?: conflict("RECIPE_UNAVAILABLE")
             if (verified.reviewDigest!=card.review || verified.selection!=row.raw.selection) conflict("RECIPE_UNAVAILABLE")
             if (row.started) {
+                val amount=group.sumOf { card.amount(it.halves) }
+                if (row.actual!=null && amount>row.actual) conflict("YIELD_EXCEEDED")
+                if (row.completed!=null) {
+                    val last=group.maxOf { input.week.days[it.day].date }
+                    if (last>row.completed.atZone(input.week.zone).toLocalDate()) {
+                        val policy=card.policy ?: conflict("STORAGE_WINDOW_EXCEEDED")
+                        if(last.plusDays(1).atStartOfDay(input.week.zone).toInstant()>row.completed.plusSeconds(3600L*policy.hours))
+                            conflict("STORAGE_WINDOW_EXCEEDED")
+                    }
+                }
                 if (batch.releasedHalves>0) warnings.add("RELEASED_PORTION")
                 continue
             }

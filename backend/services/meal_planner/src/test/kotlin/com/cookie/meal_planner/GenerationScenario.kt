@@ -37,6 +37,7 @@ import tools.jackson.databind.JsonNode
 class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTemplate,private val dir: Path) {
     private val mapper = JsonMapper.builder().findAndAddModules().build()
     private val account=UUID.fromString("019a0000-0000-7000-8000-000000000044")
+    private val internalKey=ECKeyGenerator(Curve.P_256).keyID("workload").generate()
     private val grantKey=ECKeyGenerator(Curve.P_256).keyID("planning").generate()
     private val key=ECKeyGenerator(Curve.P_256).keyID("identity").keyUse(KeyUse.SIGNATURE).algorithm(JWSAlgorithm.ES256).generate()
     private val now=Instant.now()
@@ -113,6 +114,7 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
     }
 
     fun run() {
+        Files.writeString(dir.resolve("internal.json"),JWKSet(internalKey.toPublicJWK()).toString())
         Files.writeString(dir.resolve("grant.json"),JWKSet(grantKey.toPublicJWK()).toString())
         Files.writeString(dir.resolve("workload"),"synthetic-token")
         Files.write(manifest,mapper.writeValueAsBytes(listOf(mapOf("accountId" to account,"subscriptionPeriodId" to cycle,
@@ -146,6 +148,7 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
                 prefix+"jwks-url=$origin/v1/auth/jwks",prefix+"fixture-origin=$origin",prefix+"fixture-credential=$secret",
                 prefix+"user-origin=$origin",prefix+"recipe-origin=$origin",
                 prefix+"user-workload-path="+dir.resolve("workload"),prefix+"recipe-workload-path="+dir.resolve("workload"),
+                prefix+"workload-issuer=https://workers.test",prefix+"workload-jwks-path="+dir.resolve("internal.json"),
                 prefix+"planning-jwks-path="+dir.resolve("grant.json"),prefix+"planning-issuer=https://planning.fixture.test"
             ).use { ctx ->
                 base="http://127.0.0.1:"+(ctx as WebServerApplicationContext).webServer!!.port+"/v1"
@@ -198,6 +201,7 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
         call(endpoint,mapOf("mode" to "REGENERATE","planId" to planId,"expectedRevision" to 2,
             "confirmDiscardChanges" to true),409)
         edits(planId)
+        reserves(planId)
         fun renew(revision:Int,from:Instant) {
             Files.write(manifest,mapper.writeValueAsBytes(listOf(mapOf("accountId" to account,
                 "subscriptionPeriodId" to UUID.randomUUID(),"revision" to revision,"validFrom" to from.toString(),
@@ -262,5 +266,54 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
         }
         check(pending.map { it.join() }.sorted()==listOf(200,409))
         check(call(path).path("week").path("revision").longValue()==7L)
+    }
+
+    private fun internal(path:String,body:Any,delegated:Boolean,code:Int=200,caller:String="recipe",method:String=if(delegated)"POST" else "PUT"):JsonNode {
+        val auth=SignedJWT(JWSHeader.Builder(JWSAlgorithm.ES256).type(JOSEObjectType("workload+jwt")).keyID("workload").build(),
+            JWTClaimsSet.Builder().issuer("https://workers.test").audience("meal_planner").subject(caller)
+                .issueTime(Date.from(now.minusSeconds(1))).expirationTime(Date.from(now.plusSeconds(180))).build()
+        ).apply { sign(ECDSASigner(internalKey)) }.serialize()
+        val req=HttpRequest.newBuilder(URI.create(base.removeSuffix("/v1")+"/internal/v1/"+path))
+            .header("Authorization","Bearer $auth").timeout(Duration.ofSeconds(8))
+            .header("Content-Type","application/json").method(method,HttpRequest.BodyPublishers.ofByteArray(mapper.writeValueAsBytes(body)))
+        if(delegated) req.header("X-Cookie-User-Token",token)
+        val result=client.send(req.build(),HttpResponse.BodyHandlers.ofString())
+        check(result.statusCode()==code) { path+" "+result.statusCode()+" "+result.body().take(240) }
+        return mapper.readTree(result.body())
+    }
+
+    private fun reserves(planId:String) {
+        val uri="/meal-plans/$planId"
+        fun first()=call(uri).path("days").first().path("items").first()
+        val item=first()
+        val id=item.path("plannedCookId").asString()
+        val startPath="planned-cooks/$id/start-reservations"
+        val early=UUID.randomUUID()
+        val attempt=UUID.randomUUID()
+        fun body(target:UUID)=mapOf("accountId" to account,"attemptId" to target)
+        val abort=mapOf("accountId" to account,"plannedCookId" to id,"outcome" to "ABORTED")
+        val session=UUID.randomUUID()
+        val commit=abort+mapOf("sessionId" to session,"outcome" to "COMMITTED")
+        fun decide(target:UUID,b:Any,code:Int=200)=internal("cook-start-attempts/$target/decision",b,false,code)
+        decide(early,commit,409)
+        repeat(2) { decide(early,abort) }
+        internal(startPath,body(early),true,409)
+        internal(startPath,body(attempt),true,403,"nutrition")
+        repeat(2) { internal(startPath,body(attempt),true) }
+        check(call(uri).path("cooks").any { it.path("status").asString()=="RESERVED" })
+        call("$uri/settings",mapOf("expectedRevision" to 7,"excludedIngredientIds" to listOf(ingredient)),409,method="PATCH")
+        call("$uri/items/"+item.path("planItemId").asString()+"/replace",mapOf("mode" to "SHUFFLE","expectedRevision" to 7),409)
+        repeat(2) { decide(attempt,commit) }
+        decide(attempt,abort,409)
+        val completed=mapOf("accountId" to account,"sessionId" to session,"version" to 3,"status" to "COMPLETED",
+            "actualYield" to "1","completedAt" to "2026-12-14T01:00:00Z")
+        repeat(2) { internal("planned-cooks/$id/session",completed,false) }
+        internal("planned-cooks/$id/session",completed+("actualYield" to "2"),false,409)
+        internal("planned-cooks/$id/session",completed+("version" to 2),false)
+        val cook=call(uri).path("cooks").single { it.path("plannedCookId").asString()==id }
+        check(cook.path("sessionVersion").longValue()==3L && cook.path("actualYield").asString()=="1")
+        val second=call(uri).path("days").first().path("items").last().path("plannedCookId").asString()
+        call("$uri/settings",mapOf("expectedRevision" to 9,"excludedIngredientIds" to listOf(ingredient)),method="PATCH")
+        internal("planned-cooks/$second/start-reservations",body(UUID.randomUUID()),true,409)
     }
 }

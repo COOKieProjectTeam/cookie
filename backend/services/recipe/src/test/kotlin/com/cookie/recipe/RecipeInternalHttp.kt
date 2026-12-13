@@ -163,12 +163,32 @@ class RecipeInternalHttp {
         val signer = ECKeyGenerator(Curve.P_256).keyID("planning").generate()
         val planningPath = Files.createTempFile("recipe-planning-test", ".json")
         Files.writeString(planningPath, JWKSet(signer.toPublicJWK()).toString())
+        val planner=PlannerProcess(workloadJwks,WORKLOAD_ISSUER,jwks.address.port)
+        val plannerCredential=Files.createTempFile("planner-workload", ".txt")
+        jwks.createContext("/planned-start") { exchange ->
+            val end=Instant.now().plusSeconds(30)
+            val bytes="""{"validUntil":"$end"}""".toByteArray()
+            exchange.sendResponseHeaders(200,bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        jwks.createContext("/internal/v1/planning/restrictions") { exchange ->
+            val bytes="""{"accountId":"$user","planningRevision":1,"restrictions":[],"allergies":[],"excludedIngredientIds":[]}""".toByteArray()
+            exchange.responseHeaders.set("Content-Type","application/json")
+            exchange.sendResponseHeaders(200,bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
         try {
+            planner.start()
+
             SpringApplicationBuilder(RecipeApplication::class.java,ScenarioRights::class.java).profiles("test").run(
                 "--server.port=0","--spring.datasource.url=$url","--spring.datasource.username=recipe_app",
                 "--spring.datasource.password=test-only-runtime","--cookie.recipe.messaging-enabled=false",
                 "--cookie.recipe.cursor-key="+UUID.randomUUID(),"--cookie.recipe.jwks-url=http://127.0.0.1:${jwks.address.port}/v1/auth/jwks",
                 "--cookie.recipe.workload-issuer=$WORKLOAD_ISSUER","--cookie.recipe.workload-jwks-path=$workloadJwks",
+                "--cookie.recipe.fixture-origin=http://127.0.0.1:"+jwks.address.port,
+                "--cookie.recipe.fixture-credential-path=$plannerCredential",
+                "--cookie.recipe.planner-origin="+planner.origin,"--cookie.recipe.planner-workload-path=$plannerCredential",
+                "--cookie.recipe.user-origin=http://127.0.0.1:"+jwks.address.port,"--cookie.recipe.user-workload-path=$plannerCredential",
                 "--cookie.recipe.planning-issuer=https://planning.example.test","--cookie.recipe.planning-jwks-path=$planningPath",
             ).use { context ->
                 clock = context.getBean(ScenarioClock::class.java)
@@ -203,6 +223,8 @@ class RecipeInternalHttp {
                 fails(400) { client.candidates(input.copy(allergies=listOf("milk")),workload,access,false) }
                 val page = client.candidates(input,workload,access,false)
                 val entry = page.items.single()
+                Files.writeString(plannerCredential,workloadToken("recipe","meal_planner"))
+                planner.checkStart(user,origin,entry,access,owner)
                 check(entry.selection.recipeId == recipe && entry.allocations.size == 4)
                 check(client.candidates(input.copy(excludedIngredientIds=entry.ingredientIds),workload,access,false).items.isEmpty())
                 val scheduled = client.candidates(input,workload,grant("candidates"),true)
@@ -262,6 +284,8 @@ class RecipeInternalHttp {
         } finally {
             jwks.stop(0)
             Files.deleteIfExists(workloadJwks)
+            planner.close()
+            Files.deleteIfExists(plannerCredential)
             Files.deleteIfExists(planningPath)
         }
     }

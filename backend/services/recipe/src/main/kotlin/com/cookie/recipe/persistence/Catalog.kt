@@ -56,6 +56,33 @@ class Catalog(
         return card
     }
 
+    internal fun resolveForVerifiedPlan(batch: VerifiedBatch, selection: Selection): Publication {
+        db.lockCatalog()
+        val reservation=batch.reservation
+        val constraints=batch.restrictions
+        val row=jdbc.queryForList("""SELECT v.document::text,v.snapshot_schema_version,p.profile::text,p.ingredient_ids,
+            EXISTS(SELECT FROM recipe_version_revocations q WHERE q.recipe_id=p.recipe_id
+                AND q.version_number=p.version_number) AS revoked
+            FROM recipe_planning_candidates p JOIN recipe_versions v USING(recipe_id,version_number)
+            WHERE p.recipe_id=? AND p.version_number=? AND p.variant_id=? AND p.selection_digest=? AND p.review_digest=?
+              AND p.algorithm=1 AND $freshPlanningConfiguration""",selection.recipeId,selection.recipeVersion,
+            selection.variantId,reservation.selectionDigest,reservation.reviewDigest).singleOrNull()
+            ?: throw RecipeFailure("PLANNING_UNAVAILABLE",409)
+        if (row["revoked"]==true) throw RecipeFailure("RECIPE_REVOKED",409)
+        val card=mapper.readValue(row["document"] as String,Publication::class.java)
+        if (row["snapshot_schema_version"]!=1 || card.algorithm!=1) throw RecipeFailure("UNSUPPORTED_SNAPSHOT",500)
+        val verified=card.planningProfiles(mapper).singleOrNull {
+            it.reviewDigest==reservation.reviewDigest && it.selectionDigest==reservation.selectionDigest &&
+                it.composition.selection==selection
+        } ?: throw RecipeFailure("INVALID_SELECTION",409)
+        val profile=verified.profile
+        if (!profile.verifiedRestrictions.containsAll(constraints.restrictions) ||
+            profile.confirmedAllergens.any(constraints.allergies::contains) ||
+            verified.composition.lines.any { it.ingredientId in constraints.excludedIngredientIds })
+            throw RecipeFailure("RESTRICTIONS_CHANGED",409)
+        return card
+    }
+
     private fun access(card: Publication, pro: Boolean) = RecipeAccessPolicy.forCard(
         card.metadata.text("type"),card.metadata.path("isDemo").asBoolean(),pro)
 

@@ -868,8 +868,8 @@ Table recipe_cooking_sessions {
   recipe_version bigint [not null]
   variant_id uuid [not null]
   selection jsonb [not null]
-  base_servings integer [not null]
-  requested_servings integer [not null]
+  base_servings numeric [not null, check: `base_servings BETWEEN 1 AND 9999 AND base_servings=trunc(base_servings)`]
+  requested_servings numeric [not null, check: `requested_servings BETWEEN 1 AND 9999 AND requested_servings=trunc(requested_servings)`]
   snapshot jsonb [not null]
   expected_yield numeric [not null]
   actual_yield numeric
@@ -881,11 +881,36 @@ Table recipe_cooking_sessions {
   started_at timestamptz [not null]
   completed_at timestamptz
   cancelled_at timestamptz
+  planned_cook_id uuid
   indexes {
+    (account_id, planned_cook_id) [unique]
     (id) [pk]
     (account_id, id) [unique]
   }
 }
+
+
+Table recipe_planned_start_attempts {
+  account_id uuid [not null]
+  attempt_id uuid [pk]
+  idempotency_key uuid [not null]
+  request_hash text [not null]
+  planned_cook_id uuid [not null]
+  state text [not null]
+  reason text
+  session_id uuid
+  created_at timestamptz [not null]
+  confirmed_at timestamptz
+  next_attempt_at timestamptz [not null]
+  reported_version bigint [not null]
+  indexes {
+    (account_id, idempotency_key) [unique]
+    (account_id, session_id) [unique]
+  }
+}
+
+Ref: recipe_planned_start_attempts.account_id > recipe_recipe_account_state.account_id
+Ref: recipe_planned_start_attempts.(account_id, session_id) > recipe_cooking_sessions.(account_id, id)
 
 Table recipe_cooking_yield_revisions {
   session_id uuid [not null]
@@ -1958,6 +1983,33 @@ Table meal_planner_alternative_history {
   }
 }
 
+Table meal_planner_cook_start_reservations {
+  account_id uuid [not null]
+  attempt_id uuid [not null]
+  planned_cook_id uuid [not null]
+  plan_id uuid
+  session_id uuid
+  state text [not null]
+  created_at timestamptz [not null]
+  decided_at timestamptz
+  indexes {
+    (account_id,attempt_id) [pk]
+    (account_id,session_id) [unique]
+  }
+}
+
+Table meal_planner_cook_session_facts {
+  account_id uuid [not null]
+  session_id uuid [not null]
+  version bigint [not null]
+  status text [not null]
+  actual_yield numeric [check: `actual_yield>0 AND actual_yield<10000000000`]
+  completed_at timestamptz
+  indexes {
+    (account_id,session_id) [pk]
+  }
+}
+
 Ref: meal_planner_subscription_periods.account_id > meal_planner_planner_accounts.account_id
 Ref: meal_planner_planning_cycles.account_id > meal_planner_planner_accounts.account_id
 Ref: meal_planner_planning_cycles.(account_id,period_id) > meal_planner_subscription_periods.(account_id,period_id)
@@ -1998,6 +2050,10 @@ Ref: meal_planner_planned_cook_lineage.(account_id,plan_id,predecessor) > meal_p
 Ref: meal_planner_planned_cook_lineage.(account_id,plan_id,successor) > meal_planner_planned_cooks.(account_id,plan_id,planned_cook_id)
 Ref: meal_planner_alternative_history.account_id > meal_planner_planner_accounts.account_id
 Ref: meal_planner_alternative_history.(account_id,plan_id,day_id) > meal_planner_plan_days.(account_id,plan_id,day_id)
+Ref: meal_planner_cook_start_reservations.account_id > meal_planner_planner_accounts.account_id
+Ref: meal_planner_cook_start_reservations.(account_id,plan_id,planned_cook_id) > meal_planner_planned_cooks.(account_id,plan_id,planned_cook_id)
+Ref: meal_planner_cook_session_facts.account_id > meal_planner_planner_accounts.account_id
+Ref: meal_planner_cook_session_facts.(account_id,session_id) > meal_planner_cook_start_reservations.(account_id,session_id)
 
 // Physical lifecycle schema (V001). No product or query storage.
 Table food_catalog_inbox_events as CatalogInbox {

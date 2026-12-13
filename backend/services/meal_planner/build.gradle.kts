@@ -22,6 +22,7 @@ dependencies {
     implementation(project(":backend:clients:user"))
     implementation(project(":backend:contracts:calendar-policy"))
     implementation("tools.jackson.module:jackson-module-kotlin")
+    testImplementation(project(":backend:clients:meal_planner"))
     testImplementation(libs.nimbus.jose.jwt)
     testImplementation(project(":backend:tools:planning-fixture"))
     implementation("org.jetbrains.kotlin:kotlin-reflect")
@@ -35,6 +36,7 @@ dependencies {
     testImplementation("org.testcontainers:testcontainers-postgresql")
 }
 
+val generatedInternal = layout.buildDirectory.dir("generated/openapi/internal")
 val generatedPublic = layout.buildDirectory.dir("generated/openapi/public")
 val generatedRuntime = layout.buildDirectory.dir("generated/openapi/runtime")
 
@@ -104,6 +106,7 @@ tasks.register<GenerateTask>("generateRuntimeOpenApi") {
 
 sourceSets {
     main {
+        kotlin.srcDir(generatedInternal.map { it.dir("src/main/kotlin") })
         kotlin.srcDir(generatedPublic.map { it.dir("src/main/kotlin") })
         kotlin.srcDir(generatedRuntime.map { it.dir("src/main/kotlin") })
     }
@@ -151,3 +154,27 @@ tasks.register("solverBenchmark") {
     group = "verification"
     dependsOn(":backend:services:meal_planner:domain:solverBenchmark")
 }
+
+tasks.register<GenerateTask>("generateInternalOpenApi") {
+    generatorName.set("kotlin-spring")
+    cleanupOutput.set(true)
+    inputSpec.set(rootProject.layout.projectDirectory.file("contracts/openapi/internal/meal_planner.yaml").asFile.absolutePath)
+    inputs.files(rootProject.fileTree("contracts/openapi/public") { include("*.yaml") })
+    outputDir.set(generatedInternal.get().asFile.absolutePath)
+    packageName.set("com.cookie.meal_planner.generated.internalapi")
+    apiPackage.set("com.cookie.meal_planner.generated.internalapi.api")
+    modelPackage.set("com.cookie.meal_planner.generated.internalapi.model")
+    globalProperties.set(mapOf("apis" to "", "models" to "", "supportingFiles" to "ApiUtil.kt"))
+    configOptions.set(mapOf(
+        "interfaceOnly" to "true", "skipDefaultInterface" to "true", "useTags" to "true",
+        "useSpringBoot4" to "true", "useJackson3" to "true", "useBeanValidation" to "false",
+        "requestMappingMode" to "api_interface", "dateLibrary" to "java8", "enumPropertyNaming" to "UPPERCASE",
+    ))
+}
+
+tasks.register<ValidateTask>("validateInternalOpenApi") {
+    inputSpec.set(rootProject.layout.projectDirectory.file("contracts/openapi/internal/meal_planner.yaml").asFile.absolutePath)
+    inputs.files(rootProject.fileTree("contracts/openapi/public") { include("*.yaml") })
+}
+tasks.named("compileKotlin") { dependsOn("generateInternalOpenApi") }
+tasks.named("check") { dependsOn("validateInternalOpenApi") }

@@ -41,13 +41,28 @@ class PlanRepository(private val db: MealPlannerDatabase, private val clock: Clo
             WHERE account_id=? AND plan_id=? AND status<>'ARCHIVED'""",LocalDate::class.java,account,id)
             .singleOrNull() ?: missing()
         val week=calendar(period,date).weeks.single { it.planId==id }
-        val cooks=db.jdbc.query("""SELECT c.*,snapshot->>'title' AS title FROM planned_cooks c
-            WHERE account_id=? AND plan_id=? AND status NOT IN ('SUPERSEDED','REMOVED') ORDER BY planned_cook_id""",
+        val cooks=db.jdbc.query("""SELECT c.*,snapshot->>'title' AS title,r.session_id,r.state AS reservation,
+            f.version AS session_version,f.actual_yield,f.completed_at,
+            (SELECT coalesce(sum(i.planned_amount),0) FROM plan_items i
+                WHERE i.account_id=c.account_id AND i.planned_cook_id=c.planned_cook_id AND i.active) AS allocated
+            FROM planned_cooks c LEFT JOIN cook_start_reservations r
+              ON c.account_id=r.account_id AND c.planned_cook_id=r.planned_cook_id AND r.state<>'ABORTED'
+            LEFT JOIN cook_session_facts f ON r.account_id=f.account_id AND r.session_id=f.session_id
+            WHERE c.account_id=? AND c.plan_id=? AND c.status NOT IN ('SUPERSEDED','REMOVED') ORDER BY c.planned_cook_id""",
             { row,_ -> PlannedCook(row.getObject("planned_cook_id",java.util.UUID::class.java),
                 mapper.readValue(row.getString("selection"),RecipeSelection::class.java),
                 row.getBigDecimal("base_servings").intValueExact(),row.getBigDecimal("requested_servings").intValueExact(),
-                row.getBigDecimal("expected_yield").toPlainString(),row.getString("planned_unit"),row.getString("status"),
-                row.getLong("version"),row.getString("title") ?: "") },account,id)
+                row.getBigDecimal("expected_yield").toPlainString(),row.getString("planned_unit"),
+                if(row.getString("reservation")=="RESERVED") "RESERVED" else row.getString("status"),
+                row.getLong("version"),row.getString("title") ?: "",
+                sessionId=row.getObject("session_id",java.util.UUID::class.java),
+                sessionVersion=row.getObject("session_version") as? Long,
+                completedAt=row.getTimestamp("completed_at")?.toInstant()?.atOffset(ZoneOffset.UTC),
+                actualYield=row.getBigDecimal("actual_yield")?.toPlainString(),
+                shortfall=row.getBigDecimal("actual_yield")?.let {
+                    (row.getBigDecimal("allocated")-it).max(java.math.BigDecimal.ZERO).toPlainString()
+                },
+                releasedAmount=(row.getBigDecimal("expected_yield")-row.getBigDecimal("allocated")).toPlainString()) },account,id)
         val items=db.jdbc.query("""SELECT * FROM plan_items WHERE account_id=? AND plan_id=? AND active
             ORDER BY day_id,position""", { row,_ ->
             row.getObject("day_id") to MealPlanItem(row.getObject("plan_item_id",java.util.UUID::class.java),

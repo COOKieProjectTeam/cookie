@@ -142,6 +142,8 @@ class GenerationJobs(
         if (row["revision"]!=expected) conflict("PLAN_VERSION_CONFLICT")
         if (row["status"]!="DRAFT" || (row["start_date"] as java.sql.Date).toLocalDate()<=today)
             conflict("REGENERATION_FORBIDDEN")
+        if (sql.queryForObject("""SELECT EXISTS(SELECT FROM cook_start_reservations
+            WHERE account_id=? AND plan_id=? AND state='RESERVED')""",Boolean::class.java,a,plan)==true) conflict("COOK_RESERVED")
         return row
     }
 

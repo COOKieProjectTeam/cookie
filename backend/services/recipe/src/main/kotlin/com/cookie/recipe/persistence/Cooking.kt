@@ -60,6 +60,38 @@ class Cooking(
         }
     }
 
+    internal fun startPinned(user: UUID,key: UUID,batch: VerifiedBatch,selection: Selection,count: Int,
+                             pro: ()->Boolean,stillValid: ()->Boolean): Receipt {
+        val recipe=selection.recipeId
+        val attempt=batch.reservation.attemptId
+        val cook=batch.reservation.plannedCookId
+        return commands.execute(user,key,"planned/$recipe",listOf(selection,count,cook),attempt) {
+            val active=jdbc.queryForList("""SELECT id FROM cooking_sessions WHERE account_id=? AND
+                (planned_cook_id=? OR (recipe_id=? AND status='IN_PROGRESS')) LIMIT 1""",UUID::class.java,user,cook,recipe)
+            if(active.isNotEmpty()) throw RecipeFailure("ACTIVE_SESSION_EXISTS",409,mapOf("sessionId" to active.first().toString()))
+            val card=catalog.resolveForVerifiedPlan(batch,selection)
+            if (!pro()) throw RecipeFailure("PRO_REQUIRED",403)
+            val composition=catalog.resolve(card,true,selection,count)
+            val variant=card.variants.single { it.variant.variantId==selection.variantId }.variant
+            val snapshot=mapOf("algorithm" to card.algorithm,"yieldPrompt" to variant.yieldPrompt,
+                "title" to card.metadata.text("title"),"composition" to composition,"plannedCookId" to cook)
+            val expected=composition.basisYield
+            val id=UUID.randomUUID()
+            if (!stillValid()) throw RecipeFailure("PLANNING_DENIED",403)
+            jdbc.update("""INSERT INTO cooking_sessions(id,account_id,recipe_id,recipe_version,variant_id,selection,
+                base_servings,requested_servings,snapshot,expected_yield,yield_unit,serving_size,status,planned_cook_id)
+                VALUES(?,?,?,?,?,?::jsonb,?,?,?::jsonb,?,?,?,'IN_PROGRESS',?)""",
+                id,user,recipe,card.version,selection.variantId,mapper.writeValueAsString(composition.selection),
+                composition.baseServings.toBigDecimal(),count.toBigDecimal(),mapper.writeValueAsString(snapshot),
+                expected.value.toBigDecimal(),expected.unit,composition.serving.amount(),cook)
+            if (jdbc.update("""UPDATE planned_start_attempts SET state='COMMITTED',session_id=?
+                WHERE account_id=? AND attempt_id=? AND state='PENDING'""",id,user,attempt)!=1)
+                throw RecipeFailure("ATTEMPT_CONFLICT",409)
+            changed(user,id,1,null)
+            get(user,id)
+        }
+    }
+
     private fun changed(user: UUID, id: UUID, version: Long, actual: Output?) {
         if (actual!=null) jdbc.update("""INSERT INTO cooking_yield_revisions(session_id,account_id,version,actual_yield)
             VALUES(?,?,?,?)""",id,user,version,actual.actualAmount())

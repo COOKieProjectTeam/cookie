@@ -6,6 +6,31 @@ database: meal_planner
 public_openapi:
   source: contracts/openapi/public/meal_planner.yaml
 runtime_openapi: contracts/openapi/runtime.yaml
+internal_openapi:
+  source: contracts/openapi/internal/meal_planner.yaml
+access:
+  http:
+  - id: cooking-reserve
+    contract: internal
+    operations: [reservePlannedCook]
+    permission: meal_planner.cooking.reserve
+    exposure: internal
+    authentication: {workload_identity: required, user_context: required}
+    callers: [{service: recipe}]
+  - id: cooking-settle
+    contract: internal
+    operations: [settlePlannedCook]
+    permission: meal_planner.cooking.settle
+    exposure: internal
+    authentication: {workload_identity: required, user_context: forbidden}
+    callers: [{service: recipe}]
+  - id: cooking-session
+    contract: internal
+    operations: [updatePlannedCookSession]
+    permission: meal_planner.cooking.session
+    exposure: internal
+    authentication: {workload_identity: required, user_context: forbidden}
+    callers: [{service: recipe}]
 messaging:
   publishes:
     - {type: meal.plan.notification.changed, version: 1}
@@ -25,6 +50,8 @@ ci: {
     "backend/platform/starter-postgres/**",
     "backend/platform/starter-messaging/**",
     "contracts/openapi/public/meal_planner.yaml",
+    "contracts/openapi/internal/meal_planner.yaml",
+    "backend/clients/meal_planner/**",
     "contracts/openapi/runtime.yaml",
     "contracts/openapi/generation.yaml",
     "backend/contracts/calendar-policy/**",

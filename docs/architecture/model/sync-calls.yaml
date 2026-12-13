@@ -48,8 +48,8 @@ calls:
     purpose: retrieve a consistent calendar and reviewed weekly constraints
   - caller: recipe
     callee: user
-    implementation: provider_ready
-    provider_operations: [getCookingRestrictions]
+    implementation: implemented
+    operations: [getCookingRestrictions]
     purpose: recheck current restrictions before starting a pinned cook
 
   - caller: nutrition
@@ -63,8 +63,9 @@ calls:
     implementation: planned
   - caller: recipe
     callee: meal_planner
-    purpose: validate owned planned cook and pinned selection when starting a linked cooking session
-    implementation: planned
+    purpose: reserve the pinned batch, confirm the local decision and project session corrections
+    implementation: implemented
+    operations: [reservePlannedCook, settlePlannedCook, updatePlannedCookSession]
   - caller: nutrition
     callee: media
     implementation: implemented

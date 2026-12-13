@@ -614,6 +614,12 @@ components:
         status: {type: string}
         version: {type: integer, format: int64}
         title: {type: string}
+        sessionId: {type: string, format: uuid}
+        sessionVersion: {type: integer, format: int64}
+        completedAt: {type: string, format: date-time}
+        actualYield: {type: string}
+        shortfall: {type: string}
+        releasedAmount: {type: string}
     MealPlanDay:
       type: object
       additionalProperties: false

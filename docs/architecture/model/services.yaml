@@ -173,8 +173,8 @@ services:
     dbml: contracts/dbml/recipe.dbml
     consumes: [account.deletion.requested]
     publishes: []
-    synchronous_dependencies: [identity]
-    planned_synchronous_dependencies: [media, meal_planner]
+    synchronous_dependencies: [identity, user, meal_planner]
+    planned_synchronous_dependencies: [media]
 
   - id: shopping
     name: Shopping Service

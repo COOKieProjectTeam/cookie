@@ -133,7 +133,7 @@ messaging:
   publishes: []
   consumes:
     - {type: account.deletion.requested, version: 1}
-synchronous_dependencies: [identity]
+synchronous_dependencies: [identity, user, meal_planner]
 infrastructure_dependencies: [postgresql, nats_jetstream, identity_jwks]
 probes:
   liveness: /healthz
@@ -142,6 +142,10 @@ ci: {
   "check": "recipe",
   "image": null,
   "runtime_inputs": [
+    "backend/clients/meal_planner/**",
+    "backend/clients/user/**",
+    "contracts/openapi/internal/user.yaml",
+    "contracts/openapi/internal/meal_planner.yaml",
     "backend/platform/starter-web/**",
     "backend/contracts/planning-access/**",
     "backend/platform/starter-postgres/**",
@@ -155,6 +159,8 @@ ci: {
   "test_inputs": [
     "backend/platform/starter-testing/**",
     "backend/clients/recipe/**",
+    "backend/services/meal_planner/src/main/**",
+    "backend/services/meal_planner/build.gradle.kts",
     "backend/services/identity/**",
     "backend/services/notification/**",
     "contracts/openapi/public/*.yaml",

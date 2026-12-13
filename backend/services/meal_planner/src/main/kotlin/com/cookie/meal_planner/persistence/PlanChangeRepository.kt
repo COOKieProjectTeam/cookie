@@ -14,6 +14,7 @@ import java.util.UUID
 internal data class Entry(
     val id: UUID, val day: Int, val position: Int, val meal: Meal, val halves: Int,
     val cook: UUID, val family: UUID, val status: String, val ordered: Int, val raw: RecipeCandidate,
+    val actual: java.math.BigDecimal?=null, val completed: java.time.Instant?=null,
 ) {
     val card get()=raw.domain()
     val serving get()=ServingChange(id,Slot(day,meal),card,halves)
@@ -52,9 +53,12 @@ internal class PlanChangeRepository(
     }
 
     private fun entries(a: UUID,plan: UUID,prior: UUID?=null): List<Entry> =
-        sql.query("""SELECT i.*,d.day_index,c.snapshot->'candidate' AS card,c.status,c.purchase_family_id,c.requested_servings
+        sql.query("""SELECT i.*,d.day_index,c.snapshot->'candidate' AS card,c.status,c.purchase_family_id,c.requested_servings,f.actual_yield,f.completed_at
             FROM plan_items i JOIN planned_cooks c USING(account_id,plan_id,planned_cook_id)
             JOIN plan_days d USING(account_id,plan_id,day_id)
+            LEFT JOIN cook_start_reservations r ON r.account_id=c.account_id AND r.planned_cook_id=c.planned_cook_id
+                AND r.state='COMMITTED'
+            LEFT JOIN cook_session_facts f ON r.account_id=f.account_id AND r.session_id=f.session_id
             WHERE i.account_id=? AND i.plan_id=? AND ((?::uuid IS NULL AND i.active) OR
                 i.plan_item_id IN (SELECT h.before_id FROM plan_item_history h WHERE h.account_id=i.account_id
                 AND h.plan_id=i.plan_id AND h.change_id=?)) ORDER BY d.day_index,i.position""", { rs,_ ->
@@ -62,7 +66,8 @@ internal class PlanChangeRepository(
                 Meal.valueOf(rs.getString("meal_type")),PlanChanges.halves(rs.getBigDecimal("serving_count").toPlainString()),
                 rs.getObject("planned_cook_id",UUID::class.java),rs.getObject("purchase_family_id",UUID::class.java),
                 rs.getString("status"),rs.getBigDecimal("requested_servings").intValueExact(),
-                mapper.readValue(rs.getString("card"),RecipeCandidate::class.java))
+                mapper.readValue(rs.getString("card"),RecipeCandidate::class.java),
+                rs.getBigDecimal("actual_yield"),rs.getTimestamp("completed_at")?.toInstant())
         },a,plan,prior,prior)
 
     fun load(caller: Access,plan: UUID,expected: Long,undoId: UUID?=null): CurrentPlan {
@@ -92,6 +97,8 @@ internal class PlanChangeRepository(
 
     fun settings(a: UUID,plan: UUID,patch: WeekSettingsPatch): MealPlanMutationResult {
         val status=version(a,plan,patch.expectedRevision)
+        if (sql.queryForObject("""SELECT EXISTS(SELECT FROM cook_start_reservations
+            WHERE account_id=? AND plan_id=? AND state='RESERVED')""",Boolean::class.java,a,plan)==true) conflict("COOK_RESERVED")
         val revision=jobs.revise(a,plan,status,"SETTINGS")
         sql.update("""INSERT INTO plan_week_settings AS w VALUES(?,?,?,?::jsonb) ON CONFLICT(account_id,plan_id)
             DO UPDATE SET version=excluded.version,settings=excluded.settings""",a,plan,revision,json(patch))
@@ -99,7 +106,9 @@ internal class PlanChangeRepository(
     }
 
     fun checkProtection(a: UUID,plan: UUID,edit: Edit) {
-        if (edit.before.any { it.status=="RESERVED" }) conflict("COOK_RESERVED")
+        val busy=sql.queryForList("""SELECT planned_cook_id FROM cook_start_reservations WHERE account_id=?
+            AND plan_id=? AND state='RESERVED'""",UUID::class.java,a,plan)
+        if (edit.cooks.any(busy::contains)) conflict("COOK_RESERVED")
     }
 
     fun save(a: UUID,state: CurrentPlan,edit: Edit,kind: String,exact: Map<UUID,Composition>,change: UUID): Long {

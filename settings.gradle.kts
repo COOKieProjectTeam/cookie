@@ -39,6 +39,7 @@ include(
     "backend:contracts:calendar-policy",
     "backend:contracts:planning-access",
     "backend:clients:user",
+    "backend:clients:meal_planner",
     "backend:tools:planning-fixture",
     "backend:contracts:health-assessment",
     "backend:services:health",

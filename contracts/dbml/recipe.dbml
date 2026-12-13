@@ -376,8 +376,8 @@ Table cooking_sessions {
   recipe_version bigint [not null]
   variant_id uuid [not null]
   selection jsonb [not null]
-  base_servings integer [not null]
-  requested_servings integer [not null]
+  base_servings numeric [not null, check: `base_servings BETWEEN 1 AND 9999 AND base_servings=trunc(base_servings)`]
+  requested_servings numeric [not null, check: `requested_servings BETWEEN 1 AND 9999 AND requested_servings=trunc(requested_servings)`]
   snapshot jsonb [not null]
   expected_yield numeric [not null]
   actual_yield numeric
@@ -389,11 +389,36 @@ Table cooking_sessions {
   started_at timestamptz [not null]
   completed_at timestamptz
   cancelled_at timestamptz
+  planned_cook_id uuid
   indexes {
+    (account_id, planned_cook_id) [unique]
     (id) [pk]
     (account_id, id) [unique]
   }
 }
+
+
+Table planned_start_attempts {
+  account_id uuid [not null]
+  attempt_id uuid [pk]
+  idempotency_key uuid [not null]
+  request_hash text [not null]
+  planned_cook_id uuid [not null]
+  state text [not null]
+  reason text
+  session_id uuid
+  created_at timestamptz [not null]
+  confirmed_at timestamptz
+  next_attempt_at timestamptz [not null]
+  reported_version bigint [not null]
+  indexes {
+    (account_id, idempotency_key) [unique]
+    (account_id, session_id) [unique]
+  }
+}
+
+Ref: planned_start_attempts.account_id > recipe_account_state.account_id
+Ref: planned_start_attempts.(account_id, session_id) > cooking_sessions.(account_id, id)
 
 Table cooking_yield_revisions {
   session_id uuid [not null]

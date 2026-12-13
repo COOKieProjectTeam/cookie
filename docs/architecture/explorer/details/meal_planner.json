@@ -89,7 +89,7 @@
           "detail": "Liveness не зависит от БД и сети.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/transport/SystemController.kt",
-            "line": 12
+            "line": 13
           }
         },
         {
@@ -263,7 +263,7 @@
           "detail": "Записать ревизию и отменить напоминание.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/persistence/GenerationJobs.kt",
-            "line": 161
+            "line": 163
           }
         }
       ]
@@ -347,7 +347,7 @@
           "detail": "Закрыть прежние назначения и записать новые в одной ревизии.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/persistence/PlanChangeRepository.kt",
-            "line": 153
+            "line": 162
           }
         }
       ]
@@ -385,7 +385,7 @@
           "detail": "Сверить версию, исходные данные и состав изменений.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/transport/PlanChangesController.kt",
-            "line": 291
+            "line": 301
           }
         }
       ]
@@ -404,7 +404,7 @@
           "detail": "Использовать неизменяемые назначения до последней операции.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/persistence/PlanChangeRepository.kt",
-            "line": 82
+            "line": 87
           }
         },
         {
@@ -414,6 +414,63 @@
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/transport/PlanChangesController.kt",
             "line": 195
+          }
+        }
+      ]
+    },
+    {
+      "id": "planner-cooking",
+      "title": "Защитить плановую готовку",
+      "description": "Резерв блокирует замену и полную перегенерацию до решения Recipe.",
+      "operationIds": [
+        "meal_planner:reservePlannedCook",
+        "meal_planner:settlePlannedCook",
+        "meal_planner:updatePlannedCookSession"
+      ],
+      "steps": [
+        {
+          "node": "meal_planner",
+          "label": "Проверить отправителя",
+          "detail": "Только Recipe. Начало дополнительно требует Identity пользователя.",
+          "source": {
+            "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/internalapi/ReservationAccess.kt",
+            "line": 43
+          }
+        },
+        {
+          "node": "meal_planner_db",
+          "label": "Зафиксировать резерв",
+          "detail": "Проверить статус, ограничения недели и доступность готовки.",
+          "source": {
+            "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/internalapi/CookingReservationsController.kt",
+            "line": 28
+          }
+        },
+        {
+          "node": "recipe",
+          "label": "Подтвердить сессию",
+          "detail": "Commit сессии, попытки и квитанции проходит в БД Recipe.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Cooking.kt",
+            "line": 63
+          }
+        },
+        {
+          "node": "meal_planner_db",
+          "label": "Принять решение",
+          "detail": "Разрешить ранний ABORTED. COMMITTED требует существующего резерва.",
+          "source": {
+            "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/internalapi/CookingReservationsController.kt",
+            "line": 62
+          }
+        },
+        {
+          "node": "meal_planner",
+          "label": "Принять факт",
+          "detail": "Применить только новую версию сессии, сохранить исходный выход.",
+          "source": {
+            "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/internalapi/CookingReservationsController.kt",
+            "line": 95
           }
         }
       ]
@@ -470,6 +527,18 @@
     },
     "undoMealPlanChange": {
       "flowId": "planner-undo",
+      "factIds": []
+    },
+    "meal_planner:reservePlannedCook": {
+      "flowId": "planner-cooking",
+      "factIds": []
+    },
+    "meal_planner:settlePlannedCook": {
+      "flowId": "planner-cooking",
+      "factIds": []
+    },
+    "meal_planner:updatePlannedCookSession": {
+      "flowId": "planner-cooking",
       "factIds": []
     }
   }

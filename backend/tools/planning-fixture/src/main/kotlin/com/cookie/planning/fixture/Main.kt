@@ -60,6 +60,9 @@ fun main() {
     check(System.getenv("SPRING_PROFILES_ACTIVE") in setOf("dev","test"))
     fun path(name: String) = Path.of(requireNotNull(System.getenv(name)))
     val credential = Files.readString(path("FIXTURE_CREDENTIAL")).trim().also { require(it.length >= 32) }
+    val recipeCredential=System.getenv("FIXTURE_RECIPE_CREDENTIAL")?.let {
+        Files.readString(Path.of(it)).trim().also { secret -> require(secret.length>=32 && secret!=credential) }
+    }
     val key = ECKey.parse(Files.readString(path("FIXTURE_SIGNING_JWK")))
     check(key.isPrivate && !key.keyID.isNullOrBlank())
     val service = Fixture(path("FIXTURE_MANIFEST"), key, Clock.systemUTC())
@@ -68,12 +71,24 @@ fun main() {
     server.createContext("/") { exchange ->
         exchange.use { http ->
             val authorization = http.requestHeaders["Authorization"]?.singleOrNull().orEmpty()
-            if (!MessageDigest.isEqual(authorization.toByteArray(), "Bearer $credential".toByteArray())) {
+            val expected=if (http.requestURI.path=="/planned-start") recipeCredential else credential
+            if (expected==null || !MessageDigest.isEqual(authorization.toByteArray(), "Bearer $expected".toByteArray())) {
                 http.sendResponseHeaders(401, -1)
                 return@use
             }
             val reply = runCatching {
                 val value: Any = when (http.requestMethod to http.requestURI.path) {
+                    "POST" to "/planned-start" -> {
+                        val body=http.requestBody.readNBytes(2049)
+                        require(body.size<=2048)
+                        val input=mapper.readTree(body)
+                        val period=service.periods().single { it.path("accountId")==input.path("accountId") }
+                        val until=Instant.parse(period.path("validUntil").asString())
+                        val now=Instant.now()
+                        require(period.path("subscriptionPeriodId")==input.path("periodId") && period.path("active").booleanValue()
+                            && Instant.parse(period.path("validFrom").asString())<=now && now<until)
+                        mapOf("validUntil" to minOf(until,now.plusSeconds(30)).toString())
+                    }
                     "GET" to "/periods" -> service.periods()
                     "POST" to "/grant" -> {
                         val bytes = http.requestBody.readNBytes(4097)

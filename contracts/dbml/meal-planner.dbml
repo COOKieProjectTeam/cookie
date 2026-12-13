@@ -323,6 +323,33 @@ Table alternative_history {
   }
 }
 
+Table cook_start_reservations {
+  account_id uuid [not null]
+  attempt_id uuid [not null]
+  planned_cook_id uuid [not null]
+  plan_id uuid
+  session_id uuid
+  state text [not null]
+  created_at timestamptz [not null]
+  decided_at timestamptz
+  indexes {
+    (account_id,attempt_id) [pk]
+    (account_id,session_id) [unique]
+  }
+}
+
+Table cook_session_facts {
+  account_id uuid [not null]
+  session_id uuid [not null]
+  version bigint [not null]
+  status text [not null]
+  actual_yield numeric [check: `actual_yield>0 AND actual_yield<10000000000`]
+  completed_at timestamptz
+  indexes {
+    (account_id,session_id) [pk]
+  }
+}
+
 Ref: subscription_periods.account_id > planner_accounts.account_id
 Ref: planning_cycles.account_id > planner_accounts.account_id
 Ref: planning_cycles.(account_id,period_id) > subscription_periods.(account_id,period_id)
@@ -363,3 +390,7 @@ Ref: planned_cook_lineage.(account_id,plan_id,predecessor) > planned_cooks.(acco
 Ref: planned_cook_lineage.(account_id,plan_id,successor) > planned_cooks.(account_id,plan_id,planned_cook_id)
 Ref: alternative_history.account_id > planner_accounts.account_id
 Ref: alternative_history.(account_id,plan_id,day_id) > plan_days.(account_id,plan_id,day_id)
+Ref: cook_start_reservations.account_id > planner_accounts.account_id
+Ref: cook_start_reservations.(account_id,plan_id,planned_cook_id) > planned_cooks.(account_id,plan_id,planned_cook_id)
+Ref: cook_session_facts.account_id > planner_accounts.account_id
+Ref: cook_session_facts.(account_id,session_id) > cook_start_reservations.(account_id,session_id)

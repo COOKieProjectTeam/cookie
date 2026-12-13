@@ -191,7 +191,7 @@ class PlannerMigrationIntegrationTest {
                 }
                 val owned = token(account)
                 get(owned,"/healthz")
-                get(owned,"/readyz")
+                get(owned,"/readyz",503) // Workload trust is deliberately absent in this fixture.
                 get("invalid",code=401)
                 check(mapper.readTree(get(owned)).path("planId").asString()==plan.toString())
                 val empty = get(token(other))

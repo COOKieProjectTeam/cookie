@@ -233,6 +233,24 @@ erDiagram
         integer position
         uuid_array recipes
     }
+    cook_start_reservations {
+        uuid account_id
+        uuid attempt_id
+        uuid planned_cook_id
+        uuid plan_id
+        uuid session_id
+        text state
+        timestamptz created_at
+        timestamptz decided_at
+    }
+    cook_session_facts {
+        uuid account_id
+        uuid session_id
+        bigint version
+        text status
+        numeric actual_yield
+        timestamptz completed_at
+    }
     planner_accounts ||--o{ subscription_periods : "account_id"
     planner_accounts ||--o{ planning_cycles : "account_id"
     subscription_periods ||--o{ planning_cycles : "account_id,period_id"
@@ -273,3 +291,7 @@ erDiagram
     planned_cooks ||--o{ planned_cook_lineage : "account_id,plan_id,successor"
     planner_accounts ||--o{ alternative_history : "account_id"
     plan_days ||--o{ alternative_history : "account_id,plan_id,day_id"
+    planner_accounts ||--o{ cook_start_reservations : "account_id"
+    planned_cooks ||--o{ cook_start_reservations : "account_id,plan_id,planned_cook_id"
+    planner_accounts ||--o{ cook_session_facts : "account_id"
+    cook_start_reservations ||--o{ cook_session_facts : "account_id,session_id"

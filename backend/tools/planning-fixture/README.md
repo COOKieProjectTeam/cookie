@@ -16,3 +16,8 @@ Authenticated GET /periods returns that manifest. POST /grant accepts accountId,
 and an approved jobId (omitted for the initial calendar read). The issuer derives the dates,
 cycle and period from the manifest. Each response is bound to a single audience. The fixture
 does not represent a production subscription service.
+
+For linked cooking, provision a separate secret file in FIXTURE_RECIPE_CREDENTIAL.
+Recipe uses only POST /planned-start with the verified account and period ID.
+The fixture rechecks the manifest and caps the answer at 30 seconds. This credential cannot
+list periods or issue job grants. Never use these fixture routes outside dev/test.

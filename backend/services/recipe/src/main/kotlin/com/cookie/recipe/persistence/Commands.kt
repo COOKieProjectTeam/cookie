@@ -14,7 +14,7 @@ class Commands(private val db: RecipeDatabase, private val mapper: ObjectMapper,
     private val jdbc get() = db.jdbc
     private val progressFields = setOf("sessionId","version","status","currentStepIndex")
 
-    fun execute(user: UUID, key: UUID, operation: String, payload: Any, action: () -> Document): Receipt {
+    fun execute(user: UUID, key: UUID, operation: String, payload: Any, plannedAttempt: UUID?=null, action: () -> Document): Receipt {
         val hash = mapper.digest(listOf(operation,payload))
         return db.forAccount(user,true) {
             val row = jdbc.queryForList("""SELECT request_hash,result::text FROM recipe_commands
@@ -39,6 +39,11 @@ class Commands(private val db: RecipeDatabase, private val mapper: ObjectMapper,
                 }
                 return@forAccount Receipt(previous.safeSession(revoked, mapper),true)
             }
+            val found=jdbc.queryForList("""SELECT attempt_id,state FROM planned_start_attempts
+                WHERE account_id=? AND idempotency_key=?""",user,key).singleOrNull()
+            if (found!=null && (plannedAttempt!=found["attempt_id"] || found["state"]!="PENDING"))
+                throw RecipeFailure("IDEMPOTENCY_CONFLICT",409)
+            if (found==null && plannedAttempt!=null) throw RecipeFailure("ATTEMPT_MISSING",409)
             jdbc.update("INSERT INTO recipe_account_state(account_id) VALUES(?) ON CONFLICT DO NOTHING",user)
             val result = action()
             // Start and step share the same immutable session. Record only the original progress.

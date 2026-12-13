@@ -24,6 +24,7 @@ class RecipesController(
     private val db: RecipeDatabase,
     private val tokens: IdentityTokens,
     private val commands: com.cookie.recipe.persistence.Commands,
+    private val planned: com.cookie.recipe.persistence.PlannedStarts,
     private val cooking: com.cookie.recipe.persistence.Cooking,
     private val catalog: Catalog,
     private val request: HttpServletRequest,
@@ -84,6 +85,16 @@ class RecipesController(
             .body(catalog.mapper.convertValue(receipt.result,RecipeCookingSession::class.java))
 
     override fun startCookingSession(recipeId: UUID, idempotencyKey: UUID, recipeStartInput: RecipeStartInput): ResponseEntity<RecipeCookingSession> {
+        recipeStartInput.plannedCookId?.let { cook ->
+            val header=request.getHeaders("Authorization").toList().singleOrNull()
+            if(header==null || !header.startsWith("Bearer ")) throw RecipeFailure("INVALID_ACCESS_TOKEN",401)
+            val jwt=header.drop(7)
+            val principal=tokens.authenticate(jwt)
+            val selected=catalog.mapper.convertValue(recipeStartInput.selection,Selection::class.java)
+            require(recipeId==selected.recipeId)
+            return created(planned.start(principal.accountId,jwt,principal.validUntil,idempotencyKey,cook,selected,
+                recipeStartInput.servings,request.getHeader("traceparent")))
+        }
         val user = account()
         return created(cooking.start(user,idempotencyKey,recipeId,
             catalog.mapper.convertValue(recipeStartInput.selection,Selection::class.java),recipeStartInput.servings,null))

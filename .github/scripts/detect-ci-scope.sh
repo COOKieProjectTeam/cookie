@@ -339,7 +339,7 @@ while IFS= read -r -d '' path; do
         unmapped_component=true
       fi
       ;;
-    contracts/openapi/operator/recipe.yaml | contracts/openapi/internal/user.yaml | contracts/openapi/internal/recipe.yaml | contracts/openapi/internal/progress.yaml | contracts/openapi/internal/media.yaml)
+    contracts/openapi/operator/recipe.yaml | contracts/openapi/internal/meal_planner.yaml | contracts/openapi/internal/user.yaml | contracts/openapi/internal/recipe.yaml | contracts/openapi/internal/progress.yaml | contracts/openapi/internal/media.yaml)
       service_contracts=true
       ;;
     contracts/openapi/internal/*.yaml)
@@ -359,7 +359,7 @@ while IFS= read -r -d '' path; do
   esac
 
   case "$path" in
-    backend/clients/user/* | backend/clients/recipe/* | backend/clients/identity/* | backend/clients/progress/* | backend/clients/media/*)
+    backend/clients/meal_planner/* | backend/clients/user/* | backend/clients/recipe/* | backend/clients/identity/* | backend/clients/progress/* | backend/clients/media/*)
       # Consumers are selected by service descriptor inputs.
       ;;
     backend/clients/*)
