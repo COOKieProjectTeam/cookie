@@ -9,6 +9,16 @@ const lint = new ESLint();
 for (const [filePath, code, rule] of [
   [
     "apps/admin/src/app/main.tsx",
+    "export const lazy = () => import(`../../../web/src/app/query-cache`);",
+    "ritoma/workspace-imports",
+  ],
+  [
+    "apps/admin/src/app/main.tsx",
+    'export type Props = typeof import("../../../web/src/app/query-cache").QueryCacheProvider;',
+    "ritoma/workspace-imports",
+  ],
+  [
+    "apps/admin/src/app/main.tsx",
     'import "../../../web/src/app/root";',
     "ritoma/workspace-imports",
   ],

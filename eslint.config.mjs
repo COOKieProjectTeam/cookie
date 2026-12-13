@@ -24,7 +24,11 @@ const workspaceImports = {
     );
     const ui = root === path.join(import.meta.dirname, "packages/ui");
     function check(node) {
-      const specifier = node.source.value;
+      const source = node.source;
+      const specifier =
+        source.type === "TemplateLiteral" && source.expressions.length === 0
+          ? source.quasis[0].value.cooked
+          : source.value;
       if (typeof specifier !== "string") return;
       if (
         specifier.startsWith(".") ||
@@ -62,6 +66,7 @@ const workspaceImports = {
         if (node.source) check(node);
       },
       ImportExpression: check,
+      TSImportType: check,
     };
   },
 };

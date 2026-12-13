@@ -8,6 +8,10 @@ for (const [title, port] of [
   test(title, async ({ page }) => {
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
+    page.on("requestfailed", (request) => errors.push(request.url()));
+    page.on("console", (message) => {
+      if (message.type() === "error") errors.push(message.text());
+    });
     page.on("response", (response) => {
       if (response.status() >= 400) errors.push(response.url());
     });
