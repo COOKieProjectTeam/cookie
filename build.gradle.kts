@@ -541,10 +541,17 @@ abstract class ValidateOpenApiGenerationConfigTask : DefaultTask() {
 
         val targets = (config["targets"] as? List<*>)?.map { mapping(it, "target") }
             ?: error("targets must be a list")
-        val targetsById = targets.associateBy { it["id"] }
-        require(targetsById.size == targets.size) { "Duplicate OpenAPI generation target id" }
+        val allTargets = targets.associateBy { it["id"] }
+        require(allTargets.size == targets.size) { "Duplicate OpenAPI generation target id" }
+        val webClient = allTargets.getValue("typescript_public_client")
+        expect(webClient, mapOf(
+            "id" to "typescript_public_client", "status" to "configured", "source" to "public_bundle",
+            "language" to "typescript", "runtime" to "browser", "generator_name" to "typescript-fetch",
+            "output" to "build/generated/openapi/typescript",
+        ), "typescript_public_client")
+
+        val targetsById = allTargets - "typescript_public_client"
         expect(targetsById.keys, setOf(
-            "typescript_public_client",
             "kotlin_server_transport", "kotlin_runtime_probes", "kmp_public_client", "kotlin_internal_clients",
         ), "target ids")
         val server = targetsById.getValue("kotlin_server_transport")
@@ -562,12 +569,6 @@ abstract class ValidateOpenApiGenerationConfigTask : DefaultTask() {
             "status" to "configured", "source" to "public_bundle", "language" to "kotlin",
             "runtime" to "kotlin_multiplatform",
         ), "kmp_public_client")
-        val webClient = targetsById.getValue("typescript_public_client")
-        expect(webClient, mapOf(
-            "id" to "typescript_public_client", "status" to "configured", "source" to "public_bundle",
-            "language" to "typescript", "runtime" to "browser", "generator_name" to "typescript-fetch",
-            "output" to "build/generated/openapi/typescript",
-        ), "typescript_public_client")
         val internalClient = targetsById.getValue("kotlin_internal_clients")
         expect(internalClient - setOf("options"), mapOf(
             "id" to "kotlin_internal_clients", "status" to "active", "source" to "internal_service_contracts",
@@ -636,10 +637,10 @@ abstract class ValidateOpenApiGenerationConfigTask : DefaultTask() {
             validateTask(":backend:services:$serviceId:openApiGenerate", server, contract, "$output/public")
             validateTask(":backend:services:$serviceId:generateRuntimeOpenApi", runtime, source("runtime"), "$output/runtime")
         }
-        validateTask(":generateKmpPublicClient", client,
-            source("public_bundle"), client["output"]?.toString() ?: error("KMP output is required"))
         validateTask(":generateTypeScriptPublicClient", webClient,
             source("public_bundle"), webClient.getValue("output").toString())
+        validateTask(":generateKmpPublicClient", client,
+            source("public_bundle"), client["output"]?.toString() ?: error("KMP output is required"))
         (implemented.getValue("internalContracts") as List<*>).forEach { contractValue ->
             val contract = requireNotNull(contractValue as? String)
             val serviceId = java.io.File(contract).nameWithoutExtension

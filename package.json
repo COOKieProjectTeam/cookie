@@ -12,7 +12,7 @@
     "storybook": "pnpm --filter @ritoma/ui storybook",
     "build": "pnpm -r run build",
     "typecheck": "pnpm -r run typecheck && tsc -p tools/frontend",
-    "format:check": "prettier --check apps/web apps/admin packages/ui tools/frontend eslint.config.mjs steiger.config.js package.json pnpm-workspace.yaml tsconfig.base.json",
+    "format:check": "prettier --check --end-of-line auto apps/web apps/admin packages/ui tools/frontend eslint.config.mjs steiger.config.js package.json pnpm-workspace.yaml tsconfig.base.json",
     "lint": "eslint apps/web apps/admin packages/ui tools/frontend eslint.config.mjs steiger.config.js --max-warnings=0 && pnpm --filter @ritoma/web --filter @ritoma/admin run fsd",
     "test": "vitest run --config tools/frontend/vitest.config.ts",
     "test:architecture": "node --test tools/frontend/architecture.test.mjs",
