@@ -121,10 +121,7 @@ internal fun product(root: JsonNode, code: String): Food {
         // OFF may keep the aggregate basis even when no nutrient has a value.
         if (!set.has("nutrients") && !set.has("nutriments")) {
             val unspecified = set.path("unspecified_nutrients")
-            if (aggregate && unspecified.isMissingNode) {
-                val metadata = setOf("source", "preparation", "per", "per_quantity", "per_unit")
-                if (set.properties().all { it.key in metadata }) return null
-            }
+            if (aggregate && unspecified.isMissingNode && set.hasOnlyAggregateMetadata()) return null
             if (unspecified.isArray && !unspecified.isEmpty &&
                 unspecified.all { it.isString && it.asString().isNotBlank() }) return null
             unavailable()
@@ -142,4 +139,15 @@ internal fun product(root: JsonNode, code: String): Food {
         }.distinct().singleOrNull()
     }
     return chosen?.let { p.food(it.base, it.nutrients, it.serving) } ?: throw CatalogFailure("FOOD_NOT_USABLE", 422)
+}
+
+// The basis and preparation have already been checked. Extra payloads must not
+// turn a malformed provider response into a normal "no nutritional data" result.
+private fun JsonNode.hasOnlyAggregateMetadata() = properties().all { (field, value) ->
+    when (field) {
+        "preparation", "per" -> true
+        "source", "per_unit" -> value.isString && value.asString().isNotBlank()
+        "per_quantity" -> value.number()?.let { it.signum() > 0 && it.inRange() } == true
+        else -> false
+    }
 }

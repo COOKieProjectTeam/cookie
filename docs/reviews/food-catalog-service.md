@@ -129,7 +129,10 @@ Redis и локальным HTTP-сервером воспроизвёл два 
 обе формы дают 422 для 751, затем 200 ккал на 100 г для 752. До сервера доходят
 ровно 751 и 752. Повторное чтение 752 обслуживает кэш.
 Тест metadataOnlyAggregateFallsBackWithoutMaskingCorruptData проверяет выбор
-пригодного input_set и отказ 503 при повреждении структуры.
+пригодного input_set и отказ 503 при повреждении структуры. В копии
+29f2c6dd массив вместо строки per_unit пропускался при наличии пригодного
+соседнего набора. Примеры с неверными типами per_unit, per_quantity и source
+теперь требуют 503.
 
 [Объём MVP](https://github.com/COOKieProjectTeam/cookie/pull/61#discussion_r4901140159).
 В [ADR 0021](../adr/0021-food-catalog-off-and-diary-confirmation.md) закреплён

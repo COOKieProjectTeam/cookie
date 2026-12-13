@@ -102,6 +102,11 @@ class BarcodeLookupTest {
         for (broken in listOf(""","nutrients":[]""", ""","nutriments":null""", ""","unspecified_nutrients":true""")) {
             assertThatThrownBy { read(broken) }.hasMessage("SOURCE_UNAVAILABLE")
         }
+        assertThat(read(""","source":"packaging","per_quantity":100,"per_unit":"g"""").nutrients.kcal)
+            .isEqualByComparingTo("64")
+        for (invalid in listOf(""","per_unit":[]""", ""","per_quantity":{}""", ""","source":false""")) {
+            assertThatThrownBy { read(invalid) }.hasMessage("SOURCE_UNAVAILABLE")
+        }
         assertThatThrownBy { read(""","unknown_nutrition":{"energy":64}""") }.hasMessage("SOURCE_UNAVAILABLE")
         for (invalid in listOf("{}", "[false]")) {
             assertThatThrownBy { read(inputs = invalid) }.hasMessage("SOURCE_UNAVAILABLE")
