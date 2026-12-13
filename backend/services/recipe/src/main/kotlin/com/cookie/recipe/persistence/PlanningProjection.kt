@@ -11,6 +11,13 @@ data class ReviewedConfiguration(
     val profile: PlanningProfile, val composition: Composition, val selectionDigest: String, val reviewDigest: String,
 )
 
+// Digest must be identical for operator and runtime regardless of mapper null-inclusion settings.
+private fun tools.jackson.databind.JsonNode.canonicalPlanning(): Any = when {
+    isObject -> propertyNames().filterNot { path(it).isNull }.sorted().associateWith { path(it).canonicalPlanning() }
+    isArray -> toList().map { it.canonicalPlanning() }
+    else -> this
+}
+
 fun Publication.planningProfiles(mapper: ObjectMapper): List<ReviewedConfiguration> {
     if (!metadata.has("planningProfiles")) return emptyList()
     require(metadata.path("formatVersion").asInt() == 2 && algorithm == 1)
@@ -31,7 +38,7 @@ fun Publication.planningProfiles(mapper: ObjectMapper): List<ReviewedConfigurati
             data.rows("quantitySteps").map { QuantityStep(id("line",it.text("lineKey")), it.path("steps").intValue()) })
         val result = RecipeResolver(variant).resolve(selection)
         profile.verify(result)
-        ReviewedConfiguration(profile, result, mapper.digest(result.selection), mapper.digest(listOf(algorithm, profile, result)))
+        ReviewedConfiguration(profile, result, mapper.digest(result.selection), mapper.digest(mapper.node(listOf(algorithm, profile, result)).canonicalPlanning()))
     }
     require(reviewed.count { candidate ->
         variants.none { it.original.selection == candidate.composition.selection }
@@ -42,6 +49,11 @@ fun Publication.planningProfiles(mapper: ObjectMapper): List<ReviewedConfigurati
 
 fun Publication.projectPlanning(mapper: ObjectMapper, jdbc: JdbcTemplate) {
     val entries = planningProfiles(mapper)
+    if (entries.isEmpty()) return
+    val versions = jdbc.queryForList("""SELECT ingredient_id,ingredient_version FROM draft_ingredient_bindings
+        WHERE recipe_id=? AND confirmed AND frozen IS NULL""", recipeId).associate {
+        it["ingredient_id"] as UUID to (it["ingredient_version"] as Long)
+    }
     jdbc.batchUpdate("""INSERT INTO recipe_planning_candidates(recipe_id,version_number,variant_id,preset_key,
         selection_digest,canonical_selection,profile,compact,review_digest,ingredient_ids,algorithm)
         VALUES (?,?,?,?,?,?::jsonb,?::jsonb,?::jsonb,?,?::uuid[],?)""", entries.map { entry ->
@@ -49,6 +61,7 @@ fun Publication.projectPlanning(mapper: ObjectMapper, jdbc: JdbcTemplate) {
         arrayOf<Any>(recipeId, version, composition.selection.variantId, entry.profile.profileKey,
             entry.selectionDigest, mapper.writeValueAsString(composition.selection),
             mapper.writeValueAsString(entry.profile), mapper.writeValueAsString(mapOf(
+                "ingredientVersions" to composition.lines.associate { it.ingredientId to versions.getValue(it.ingredientId) },
                 "title" to metadata.text("title"), "serving" to composition.serving,
                 "baseServings" to composition.baseServings, "allocations" to composition.allocationNutrition())),
             entry.reviewDigest,

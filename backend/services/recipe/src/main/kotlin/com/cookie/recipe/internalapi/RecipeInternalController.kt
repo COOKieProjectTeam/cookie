@@ -45,7 +45,7 @@ class RecipeInternalController(
             throw RecipeFailure("WORKLOAD_UNAVAILABLE",503)
         }
         val delegated = request.getHeader("X-Cookie-User-Token")
-        if (caller!="nutrition" || delegated.isNullOrBlank() ||
+        if (caller!="nutrition" || request.getHeader("X-Cookie-Planning-Grant") != null || delegated.isNullOrBlank() ||
             request.getHeaders("X-Cookie-User-Token").toList().size!=1) throw RecipeFailure("RESOLVE_DENIED",403)
         return try { tokens.verify(delegated) } catch (e: RecipeFailure) {
             if (e.status==401) throw RecipeFailure("RESOLVE_DENIED",403)

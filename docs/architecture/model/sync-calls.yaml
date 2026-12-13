@@ -37,7 +37,8 @@ calls:
     purpose: look up an import by account and request key, submit pinned cooks with full servings, and poll job status
   - caller: meal_planner
     callee: recipe
-    implementation: planned
+    implementation: provider_ready
+    provider_operations: [listRecipePlanningCandidates, resolveRecipePlanningBatch, listScheduledRecipeCandidates, resolveScheduledRecipeBatch]
     purpose: resolve versioned author variants and filter candidates for plan generation
   - caller: meal_planner
     callee: user

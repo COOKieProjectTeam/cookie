@@ -762,7 +762,10 @@ test("Recipe separates mobile, operator and delegated snapshot access", () => {
   ui.navigate("#api?service=recipe&item=listRecipes");
   assert.match(visibleText(ui.markup()), /Локальный HTTP :8088/);
   const flows = ui.data.details.find(d => d.serviceId === "recipe").flows;
-  assert.equal(flows.length, 21);
+  assert.equal(flows.length, 23);
+  const scheduled = recipe.find(op => op.originalOperationId === "listScheduledRecipeCandidates");
+  ui.navigate("#api?service=recipe&item=" + encodeURIComponent(scheduled.id));
+  assert.match(visibleText(ui.markup()), /X-Cookie-Planning-Grant/);
   assert.ok(flows.find(flow => flow.id === "recipe-cooking-step").operationIds.includes("updateCookingSessionStep"));
   for (const flow of flows) assert.ok(flow.nextFlows.length > 0);
 });

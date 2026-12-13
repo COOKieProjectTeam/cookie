@@ -108,6 +108,8 @@ class RecipeRevocationIntegrationTest {
         val commands = com.cookie.recipe.persistence.Commands(db, mapper, paid)
         val cooking = com.cookie.recipe.persistence.Cooking(db, paid, commands, Cursors(properties, clock))
         val user = UUID.fromString("019a0000-0000-7000-8000-000000000022")
+        RecipeInternalHttp().planning(postgres.jdbcUrl, user, recipe, owner)
+        owner.update("UPDATE recipe_delivery_guard SET checked_at=clock_timestamp()")
         val start = UUID.randomUUID()
         fun startOnce() = mapper.node(cooking.start(user, start, recipe, pinned, 1, null).result)
         val session = startOnce()

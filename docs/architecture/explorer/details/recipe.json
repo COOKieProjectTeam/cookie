@@ -117,7 +117,7 @@
           "detail": "Фиксированный origin. Соединение до 2 с, полный обмен до 3 с, без переходов.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/config/RecipeConfiguration.kt",
-            "line": 73
+            "line": 75
           }
         },
         {
@@ -734,6 +734,88 @@
         "recipe-catalog",
         "recipe-cooking-step"
       ]
+    },
+    {
+      "id": "recipe-planning-candidates",
+      "title": "Выбрать проверенные конфигурации",
+      "description": "Сверить ревизию, курсор, ограничения и актуальность ингредиентов.",
+      "operationIds": [
+        "recipe:listRecipePlanningCandidates",
+        "recipe:listScheduledRecipeCandidates"
+      ],
+      "nextFlows": [
+        "recipe-publication"
+      ],
+      "steps": [
+        {
+          "node": "recipe",
+          "label": "Проверить полномочия",
+          "detail": "Выбрать только один контекст после проверки вызывающего сервиса.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/internalapi/RecipePlanningController.kt",
+            "line": 53
+          }
+        },
+        {
+          "node": "recipe",
+          "label": "Проверить сроки",
+          "detail": "После блокировки повторно проверить право и срок действия.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/internalapi/RecipePlanningController.kt",
+            "line": 122
+          }
+        },
+        {
+          "node": "recipe",
+          "label": "Выбрать проверенные конфигурации",
+          "detail": "Сверить ревизию, курсор, ограничения и актуальность ингредиентов.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/RecipePlanningQueries.kt",
+            "line": 36
+          }
+        }
+      ]
+    },
+    {
+      "id": "recipe-planning-resolve",
+      "title": "Рассчитать партии и назначения",
+      "description": "Разрешить точный состав до десяти готовок в одной согласованной выборке.",
+      "operationIds": [
+        "recipe:resolveRecipePlanningBatch",
+        "recipe:resolveScheduledRecipeBatch"
+      ],
+      "nextFlows": [
+        "recipe-publication"
+      ],
+      "steps": [
+        {
+          "node": "recipe",
+          "label": "Проверить полномочия",
+          "detail": "Выбрать только один контекст после проверки вызывающего сервиса.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/internalapi/RecipePlanningController.kt",
+            "line": 53
+          }
+        },
+        {
+          "node": "recipe",
+          "label": "Проверить сроки",
+          "detail": "После блокировки повторно проверить право и срок действия.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/internalapi/RecipePlanningController.kt",
+            "line": 122
+          }
+        },
+        {
+          "node": "recipe",
+          "label": "Рассчитать партии и назначения",
+          "detail": "Разрешить точный состав до десяти готовок в одной согласованной выборке.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/RecipePlanningQueries.kt",
+            "line": 104
+          }
+        }
+      ]
     }
   ],
   "operationNotes": {
@@ -883,6 +965,22 @@
     },
     "recipe:revokeRecipeVersion": {
       "flowId": "recipe-revoke",
+      "factIds": []
+    },
+    "recipe:listRecipePlanningCandidates": {
+      "flowId": "recipe-planning-candidates",
+      "factIds": []
+    },
+    "recipe:listScheduledRecipeCandidates": {
+      "flowId": "recipe-planning-candidates",
+      "factIds": []
+    },
+    "recipe:resolveRecipePlanningBatch": {
+      "flowId": "recipe-planning-resolve",
+      "factIds": []
+    },
+    "recipe:resolveScheduledRecipeBatch": {
+      "flowId": "recipe-planning-resolve",
       "factIds": []
     }
   }

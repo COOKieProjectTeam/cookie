@@ -22,7 +22,7 @@ for the base revision, verification runs and dependencies.
 - R15 Editorial mutations require independent operator credentials and atomic audit.
 - R16 Failure to publish one reviewed draft rolls back the selected group.
 - R17 History and immutable revisions resolve without mutable dictionary data.
-- R18 Internal resolution requires verified workload and delegated user.
+- R18 Internal resolution requires verified workload and exactly one matching credential. Scheduled planning uses a signed planning grant. User requests require delegated access.
 - R19 Every Recipe application error and early body rejection carries a stable code and correlated
   request ID. Clients select messages locally and never retry writes implicitly.
 
@@ -82,6 +82,8 @@ correction. The editor sets `yieldPrompt` to `COUNT` only for comparable pieces.
 ordinary dishes and pieces that vary in size. Both STANDARD and BUILDER support the same rules.
 
 Production provides Free only. A local list in cookie.recipe.local-pro works only with explicit dev or test profiles.
+Planning requires meal_planner workload and either current user Pro or a job-specific grant. Configure cookie.recipe.planning-issuer and cookie.recipe.planning-jwks-path separately from workload keys. See [planning batches](../../../docs/architecture/recipe-service.md).
+
 The Nutrition edge is provider_ready. To enable the internal verifier set cookie.recipe.workload-issuer and
 cookie.recipe.workload-jwks-path together. Without these keys resolution returns 503.
 The Nutrition consumer, diary writes, gateway, shopping, planner and production infrastructure remain out of scope.

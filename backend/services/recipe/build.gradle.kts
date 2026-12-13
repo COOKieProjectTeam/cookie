@@ -12,6 +12,7 @@ dependencies {
     implementation(project(":backend:services:recipe:domain"))
     implementation(project(":backend:services:recipe:application"))
     implementation(project(":backend:platform:starter-web"))
+    implementation(project(":backend:contracts:planning-access"))
     implementation(project(":backend:platform:starter-postgres"))
     implementation(project(":backend:platform:starter-messaging"))
 

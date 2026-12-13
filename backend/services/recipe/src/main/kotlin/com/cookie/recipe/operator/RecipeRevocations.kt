@@ -22,6 +22,7 @@ class RecipeRevocations(private val editors: Editors, private val drafts: DraftS
                 throw RecipeFailure("RECIPE_REVOKED", 409)
             }
             editors.jdbc.update("UPDATE recipes SET edit_version=edit_version+1,updated_at=now() WHERE id=?", id)
+            drafts.touchReport(operator,id)
             editors.invalidateCatalog()
             mapOf("recipeId" to id, "recipeVersion" to version, "editVersion" to expected+1, "revoked" to true)
         }

@@ -12,6 +12,34 @@ operator_openapi:
   source: contracts/openapi/operator/recipe.yaml
 access:
   http:
+  - id: recipe-planning-candidates
+    contract: internal
+    operations: [listRecipePlanningCandidates]
+    permission: recipe.planning.candidates
+    exposure: internal
+    authentication: {workload_identity: required, user_context: required, planning_grant: forbidden}
+    callers: [{service: meal_planner}]
+  - id: recipe-planning-resolve
+    contract: internal
+    operations: [resolveRecipePlanningBatch]
+    permission: recipe.planning.resolve
+    exposure: internal
+    authentication: {workload_identity: required, user_context: required, planning_grant: forbidden}
+    callers: [{service: meal_planner}]
+  - id: recipe-planning-jobs-candidates
+    contract: internal
+    operations: [listScheduledRecipeCandidates]
+    permission: recipe.planning.candidates
+    exposure: internal
+    authentication: {workload_identity: required, user_context: forbidden, planning_grant: required}
+    callers: [{service: meal_planner}]
+  - id: recipe-planning-jobs-resolve
+    contract: internal
+    operations: [resolveScheduledRecipeBatch]
+    permission: recipe.planning.resolve
+    exposure: internal
+    authentication: {workload_identity: required, user_context: forbidden, planning_grant: required}
+    callers: [{service: meal_planner}]
   - id: recipe-nutrition-resolve
     contract: internal
     operations: [resolveRecipeForNutrition]
@@ -115,6 +143,7 @@ ci: {
   "image": null,
   "runtime_inputs": [
     "backend/platform/starter-web/**",
+    "backend/contracts/planning-access/**",
     "backend/platform/starter-postgres/**",
     "backend/platform/starter-messaging/**",
     "contracts/openapi/operator/recipe.yaml",
