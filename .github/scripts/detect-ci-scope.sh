@@ -65,6 +65,8 @@ enable_service_checks() {
 }
 
 go_api=false
+frontend=false
+typescript_client=false
 platform=false
 platform_web=false
 platform_postgres=false
@@ -99,6 +101,7 @@ enable_all_gradle_checks() {
 }
 
 enable_all_checks() {
+  frontend=true
   go_api=true
   enable_all_gradle_checks
   compose=true
@@ -145,6 +148,17 @@ while IFS= read -r -d '' path; do
     .github/workflows/publish-service-image.yml)
       identity_image=true
       notification_image=true
+      ;;
+    apps/web/* | apps/admin/* | packages/ui/* | tools/frontend/* | \
+      eslint.config.mjs | steiger.config.js | .prettierignore | .prettierrc* | tsconfig.base.json)
+      frontend=true
+      ;;
+    package.json | pnpm-lock.yaml | pnpm-workspace.yaml | .npmrc)
+      frontend=true
+      typescript_client=true
+      ;;
+    packages/*)
+      unmapped_component=true
       ;;
     apps/api/* | go.work | go.work.sum)
       go_api=true
@@ -400,6 +414,10 @@ while IFS= read -r -d '' path; do
       ;;
   esac
 
+  if [[ "$path" == "tools/frontend/tsconfig.client.json" ]]; then
+    typescript_client=true
+  fi
+
   if [[ "$unmapped_component" == "true" ]]; then
     unmapped_paths+=("$path")
   fi
@@ -433,6 +451,12 @@ emit_output() {
 for service_output in "${ci_service_outputs[@]}"; do
   emit_output "$service_output" "${!service_output}"
 done
+if [[ "$public_client" == "true" ]]; then
+  typescript_client=true
+fi
+
+emit_output frontend "$frontend"
+emit_output typescript_client "$typescript_client"
 emit_output go_api "$go_api"
 emit_output platform "$platform"
 emit_output platform_web "$platform_web"
@@ -458,6 +482,8 @@ if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
     echo '| Target | Run |'
     echo '| --- | --- |'
     printf '| %s | %s |\n' go_api "$go_api"
+    printf '| %s | %s |\n' frontend "$frontend"
+    printf '| %s | %s |\n' typescript_client "$typescript_client"
     printf '| %s | %s |\n' platform "$platform"
     printf '| %s | %s |\n' identity "$identity"
     printf '| %s | %s |\n' notification "$notification"
