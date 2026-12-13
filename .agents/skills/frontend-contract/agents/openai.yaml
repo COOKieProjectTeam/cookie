@@ -1,0 +1,4 @@
+interface:
+  display_name: "Ritoma · Контракты фронтенда"
+  short_description: "Проверка API, транспорта и кеша сайта и админки"
+  default_prompt: "Используй $frontend-contract, чтобы сверить веб-сценарий с действующим API и показать пробелы в проверках."

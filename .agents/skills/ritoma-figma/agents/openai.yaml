@@ -1,0 +1,4 @@
+interface:
+  display_name: "Ritoma · Из Figma в React"
+  short_description: "Перенос готовых макетов Ritoma в адаптивный React UI"
+  default_prompt: "Используй $ritoma-figma, чтобы сопоставить указанный макет с UI kit и проверить адаптацию для разных экранов."

@@ -8,6 +8,9 @@
 |---|---|
 | `apps/api` | временный legacy Go health-check без продуктовой логики |
 | `apps/mobile` | общий iOS/Android-клиент на Kotlin Multiplatform |
+| `apps/web` | сайт Ritoma с предрендерингом публичных страниц |
+| `apps/admin` | панель управления Ritoma (SPA) |
+| `packages/ui` | стили и Storybook общей библиотеки |
 | `backend/services/identity` | Kotlin/JVM Identity Service v1 (email/password) |
 | `backend/services/notification` | Notification: SMTP email, FCM push for Android/iOS, inbox, Redis reminders, devices/settings |
 | `backend/tools/service-template` | воспроизводимый Kotlin service scaffold |
@@ -19,6 +22,13 @@
 | `deploy/production` | production Compose, bootstrap и deployment runbook |
 | `docs/adr` | технические решения |
 | `docs/architecture` | каноническое LLM-friendly описание архитектуры |
+
+## Веб-приложения
+
+Из корня с Node.js 24 и pnpm 10.30.3 выполните `pnpm install --frozen-lockfile`.
+Запускайте `pnpm dev:web`, `pnpm dev:admin` и `pnpm storybook` в отдельных
+терминалах. Пока обе страницы пустые. [Проверки, FSD и работа с API](docs/frontend/README.md)
+описаны отдельно. Решение о стеке закреплено в [ADR 0023](docs/adr/0023-frontend-architecture.md).
 
 ## Целевая архитектура
 
