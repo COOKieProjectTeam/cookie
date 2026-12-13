@@ -1,0 +1,8 @@
+**/node_modules/
+**/.react-router/
+**/build/
+**/dist/
+**/storybook-static/
+**/coverage/
+**/test-results/
+**/playwright-report/

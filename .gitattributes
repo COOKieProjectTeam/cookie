@@ -1,0 +1,10 @@
+# Keep the files checked by Prettier identical in Windows and Linux checkouts.
+/apps/web/** text=auto eol=lf
+/apps/admin/** text=auto eol=lf
+/packages/ui/** text=auto eol=lf
+/tools/frontend/** text=auto eol=lf
+/eslint.config.mjs text eol=lf
+/steiger.config.js text eol=lf
+/package.json text eol=lf
+/pnpm-*.yaml text eol=lf
+/tsconfig.base.json text eol=lf

@@ -1,0 +1,9 @@
+packages:
+  - apps/web
+  - apps/admin
+  - packages/ui
+
+strictPeerDependencies: true
+
+onlyBuiltDependencies:
+  - esbuild
