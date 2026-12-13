@@ -36,3 +36,5 @@ local.properties
 **/.terraform/
 *.tfstate
 *.tfstate.*
+
+/dbml-error.log

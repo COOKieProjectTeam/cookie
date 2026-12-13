@@ -7,7 +7,7 @@
 Данные OFF в PostgreSQL не пишутся. Redis выделен каталогу. Ключи карточек
 имеют префикс off:v2:card и TTL 3600 секунд.
 
-Локально запустить make food-catalog-up. Gateway слушает только 127.0.0.1:8089.
+Локально запустить make food-catalog-up. Gateway слушает только 127.0.0.1:8090.
 Без контакта исходящие запросы закрыты. Для разрешённого испытания нужен
 COOKIE_OFF_CONTACT и явное начальное provisioning бюджета после проверки
 исходящего адреса, простоя не менее 60 секунд и истечения прежних cooldown.
@@ -20,7 +20,7 @@ COOKIE_OFF_CONTACT и явное начальное provisioning бюджета 
 и одно значение COOKIE_OFF_EGRESS. Если Redis недоступен, карточка, поиск
 и продолжение поиска возвращают 503 без обращения к OFF. Если утрачен только
 ключ бюджета, новые запросы к OFF запрещены до восстановления состояния.
-Переключения на локальный лимитер нет. См. [ADR 0021](../../../docs/adr/0021-food-catalog-off-and-diary-confirmation.md).
+Переключения на локальный лимитер нет. См. [ADR 0022](../../../docs/adr/0022-food-catalog-off-and-diary-confirmation.md).
 
 Применить Flyway с COOKIE_CATALOG_MODE=migrate, затем ops/runtime-grants.sql
 в транзакции владельца. Роли food_catalog_runtime и food_catalog_maintenance

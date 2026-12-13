@@ -80,7 +80,7 @@ def main():
     client = urllib.request.build_opener(NoRedirect(), urllib.request.ProxyHandler({}))
     for index, group, q in rows:
         start = time.monotonic()
-        url = "http://127.0.0.1:8089/v1/foods/search?" + urllib.parse.urlencode({"q":q})
+        url = "http://127.0.0.1:8090/v1/foods/search?" + urllib.parse.urlencode({"q":q})
         req = urllib.request.Request(url, headers={"Authorization":"Bearer " + os.environ["COOKIE_CATALOG_TOKEN"]})
         row = dict(index=index, group=group, grade=None)
         try:

@@ -1,6 +1,6 @@
 # Food Catalog и дневник
 
-[ADR 0021](../adr/0021-food-catalog-off-and-diary-confirmation.md) · [Проект](../../contracts/openapi/planned.yaml)
+[ADR 0022](../adr/0022-food-catalog-off-and-diary-confirmation.md) · [Проект](../../contracts/openapi/planned.yaml)
 
 ## Инварианты и наблюдаемый результат
 

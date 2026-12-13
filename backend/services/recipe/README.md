@@ -1,0 +1,123 @@
+# Recipe Service
+
+First launch uses an empty database. See the [review record](../../../docs/reviews/recipe-service.md)
+for the base revision, verification runs and dependencies.
+
+## Invariants
+
+- R01 Culinary ingredients have no Food Catalog identifiers, lookups or events.
+- R02 A publication reproduces every amount and nutrient after dictionary edits.
+- R03 Each publication has variants and exactly one default.
+- R04 One canonical selection fixes lines, steps, quantities, allergens, nutrients and yield.
+- R05 Each included line contributes once, including repeated ingredients.
+- R06 Cooking and purchasing require whole standard servings in 1..9999.
+- R07 A committed account command replay never executes the mutation again.
+- R08 One active session per account and card, including simultaneous starts.
+- R09 Correcting yield leaves the original batch and downstream facts unchanged.
+- R10 Every new use of a protected composition checks current rights.
+- R11 Verified account owns each personal resource. Foreign sessions look absent.
+- R12 Account reads share a transaction lock. Writes and deletion take it exclusively.
+- R13 Checking the tombstone after acquiring that lock prevents resurrection, including replay.
+- R14 ACK follows committed inbox and erasure or durable metadata-only quarantine.
+- R15 Editorial mutations require independent operator credentials and atomic audit.
+- R16 Failure to publish one reviewed draft rolls back the selected group.
+- R17 History and immutable revisions resolve without mutable dictionary data.
+- R18 Internal resolution requires verified workload and delegated user.
+- R19 Every Recipe application error and early body rejection carries a stable code and correlated
+  request ID. Clients select messages locally and never retry writes implicitly.
+
+- R20 A report can authorize review only for its own live draft. Every change to batch membership,
+  eligibility or binding advances the relevant concurrency tokens. Replays retain the original token.
+  A stale shared requirement invalidates every affected draft and advances once per command.
+  A direct PUT of live keys replaces restored values and requires a new review even for identical JSON.
+- R21 An authenticated reader can inspect the selected author's shopping quantities without a subscription.
+  Cooking, customization and diary authorization are independently enforced on the server.
+- R22 Progress addresses the filtered steps in the owner's pinned session. Completion without a measurement
+  uses the expected yield and leaves actual yield unknown. Corrections never rewrite the composition.
+  A replay restores original progress from its receipt and the pinned session. Cancellation hides the snapshot.
+- R23 Explicit catalog sorting takes priority over match counts. A cursor resumes the exact same total order.
+  Ingredient filtering matches any requested ingredient. Available alternatives need only fit individually.
+
+## Local development
+
+Use JDK 25, Docker Desktop with Linux containers, Python 3.13, OpenSSL, Make and Node.js.
+Run these commands from the repository root. Start with an empty database. No recipe content is seeded.
+
+    make recipe-up
+    curl -fsS http://127.0.0.1:8088/healthz
+    curl -fsS http://127.0.0.1:8088/readyz
+    make recipe-test
+    make recipe-process-test
+    make recipe-dbml-test
+
+The overlay starts PostgreSQL, Flyway, the public/internal JVM and their local Identity and NATS dependencies.
+The first startup creates private settings under .cache/recipe-db. Keep them with the local volume.
+The separately enabled [editorial process](ops/README.md) listens on 127.0.0.1:8089 with mandatory mTLS.
+Run make recipe-down to stop Recipe containers. Shared services and volumes stay intact.
+
+## HTTP surfaces
+
+| Contract | Caller | Credentials |
+| --- | --- | --- |
+| [Public](../../../contracts/openapi/public/recipe.yaml) | Mobile, 13 operations under /v1 | Identity access JWT |
+| [Operator](../../../contracts/openapi/operator/recipe.yaml) | CLI, 20 operations under /operator/v1 | Client key and personal password |
+| [Internal](../../../contracts/openapi/internal/recipe.yaml) | Generated JVM client, POST /internal/v1/recipes/resolve | Nutrition workload plus delegated access JWT |
+| [Runtime](../../../contracts/openapi/runtime.yaml) | Operations | Restricted network, operator requires client TLS |
+
+Use a fresh UUID Idempotency-Key per mutation. Retry with the original key, path and payload after transport failure.
+Respect the current version for session transitions. A new cook requires the current published version.
+A stale catalog cursor requires restarting pagination. The start input has no `plannedCookId`. Sending an
+unknown field returns 400. A verified start from a plan needs a separate Planner contract.
+
+Card summaries expose `isDemo`. The authenticated details response includes `purchase` for every tier.
+It contains exact ingredient inputs without supplier, product or package IDs. The server checks author
+variant, revision and customization independently of any client display state. Regenerate clients after
+removing `capabilities`. The [access table](../../../docs/architecture/recipe-service.md#catalog-access)
+defines the supported actions.
+
+Use `PATCH /v1/cooking-sessions/{sessionId}/step` with `version` and zero-based `currentStepIndex`.
+A new device reads the same session and filtered steps. On 409, read it again before changing progress.
+The completion and quick commands accept an omitted `actualYield`. A measurement is required for a
+correction. The editor sets `yieldPrompt` to `COUNT` only for comparable pieces. Default `NONE` covers
+ordinary dishes and pieces that vary in size. Both STANDARD and BUILDER support the same rules.
+
+Production provides Free only. A local list in cookie.recipe.local-pro works only with explicit dev or test profiles.
+The Nutrition edge is provider_ready. To enable the internal verifier set cookie.recipe.workload-issuer and
+cookie.recipe.workload-jwks-path together. Without these keys resolution returns 503.
+The Nutrition consumer, diary writes, gateway, shopping, planner and production infrastructure remain out of scope.
+See the [design](../../../docs/architecture/recipe-service.md) and [incident procedure](ops/recovery.md).
+
+
+## HTTP failures
+
+All three application contracts use `RecipeError`. Regenerate clients after the removal of
+`message`. Responses contain `code`, `requestId` matching `X-Request-Id` and, only when useful,
+string-valued `details`. Runtime probes retain their own contract. A failed TLS handshake
+produces no HTTP response.
+
+- Invalid UUIDs, numeric parameters and idempotency keys return `400 INVALID_REQUEST`.
+  Method failures keep `Allow`. Authentication failures challenge with Bearer on the API
+  process and Basic on the mTLS operator process.
+- KMP `recipeCall { api.getRecipe(id) }` throws `RecipeRequestException`. On `409 ACTIVE_SESSION_EXISTS`
+  offer only the actions in `actions` for the returned `sessionId`. On `409 RECIPE_VERSION_CONFLICT`
+  fetch the current version and confirm the new choice with the user.
+- `RecipeSnapshotClient.resolve` throws `RecipeRemoteException` for bounded HTTP error responses.
+  `currentVersion` distinguishes a stale catalog selection from `SESSION_NOT_COMPLETED`.
+  Check `status` and `code` first. Missing or invalid JSON can yield a null code.
+  An oversized request is 413, an oversized server snapshot is `500 SNAPSHOT_TOO_LARGE`.
+  A transport timeout or oversized wire response can fail before any application code is available.
+- Operator 429 includes `Retry-After` in whole seconds for timed blocks only. The CLI writes
+  valid JSON to stdout and exits nonzero on HTTP failure. Empty, broken or non-JSON responses
+  report the HTTP status and available request ID on stderr without printing response data.
+
+## Delivery safety and acceptance
+
+Run `make recipe-process-test` to exercise the editor CLI, the mTLS HTTP suite in
+`src/test/editorial_acceptance.py` and real Identity deletion across a Recipe restart.
+The integration suite runs signed public and internal HTTP calls with an injectable clock, concurrent
+catalog readers, transaction barriers and real PostgreSQL and JetStream. Run `make recipe-dbml-test`
+for the separate Planner allocation and Shopping snapshot fixtures.
+
+A production API needs COOKIE_RECIPE_RETENTION_REPORT from a separate trusted observer. A temporary
+broker outage can reuse the previous good observation for five minutes. A proven gap requires
+[owner reconciliation](ops/recovery.md). The development overlay observes its own test stream.

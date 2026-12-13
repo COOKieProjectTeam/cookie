@@ -87,7 +87,8 @@ expect_flag planned_openapi false
 expect_flag identity_image true
 
 classify contracts/openapi/planned.yaml
-expect_flag service_contracts false
+expect_flag service_contracts true
+expect_flag recipe false
 expect_flag identity false
 expect_flag public_client false
 expect_flag mobile false
@@ -409,11 +410,26 @@ for path in .github/workflows/ci.yml settings.gradle.kts apps/mobile/shared/buil
   expect_flag media true
 done
 
+classify backend/services/recipe/domain/src/main/kotlin/Ingredient.kt
+expect_flag recipe true
+expect_flag public_client false
+classify contracts/openapi/public/recipe.yaml
+expect_flag planned_openapi true
+expect_flag recipe true
+expect_flag public_client true
 classify backend/services/progress/src/main/kotlin/Example.kt
 expect_flag progress true
 classify contracts/openapi/public/progress.yaml
 expect_flag progress true
 expect_flag public_client true
+classify contracts/openapi/operator/recipe.yaml
+expect_flag recipe true
+expect_flag public_client false
+expect_flag service_contracts true
+classify contracts/openapi/internal/recipe.yaml
+expect_flag recipe true
+expect_flag public_client false
+expect_flag service_contracts true
 classify contracts/openapi/internal/progress.yaml
 expect_flag progress true
 expect_flag service_contracts true

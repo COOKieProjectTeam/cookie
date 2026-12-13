@@ -204,7 +204,7 @@ the descriptor, including the three Nutrition evidence/replay subjects.
 Keep the slot and database position together in recovery. Creating a slot
 after writes or replacing an invalidated slot cannot prove completeness.
 
-По ADR 0021 недавние возвращают последнюю живую позицию по точному eatenAt,
+По ADR 0022 недавние возвращают последнюю живую позицию по точному eatenAt,
 при равенстве по mealId, внутри приёма с конца обеих коллекций. OFF объединяется
 по значащим цифрам кода независимо от названия. Исходная строка последней
 порции сохраняется. Для остальных источников важны название и идентификаторы

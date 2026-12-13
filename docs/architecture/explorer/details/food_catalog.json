@@ -286,14 +286,14 @@
       "notes": [
         "Код передаётся строкой. Карточка кешируется на час."
       ],
-      "route": "Клиент → Локальный Caddy :8089 → Food Catalog (ingress не подключён)"
+      "route": "Клиент → Локальный Caddy :8090 → Food Catalog (ingress не подключён)"
     },
     "searchFoods": {
       "flowId": "food-catalog-search",
       "notes": [
         "До 20 позиций. Снимок живёт 10 минут."
       ],
-      "route": "Клиент → Локальный Caddy :8089 → Food Catalog (ingress не подключён)"
+      "route": "Клиент → Локальный Caddy :8090 → Food Catalog (ingress не подключён)"
     }
   }
 }

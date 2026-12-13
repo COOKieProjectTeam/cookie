@@ -55,3 +55,5 @@
   .map-area:has(.diagram-node.selected){min-height:0}
   .map-stage:has(.diagram-node.selected){flex:none;min-height:0;height:clamp(240px,38dvh,360px)}
 }
+
+.pill.provider_ready { background:#fff1cf; color:#724615; }

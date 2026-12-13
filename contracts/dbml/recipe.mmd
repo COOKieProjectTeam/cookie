@@ -1,143 +1,290 @@
-%% recipe service schema — derived from recipe.dbml
-%% Cross-service references are intentionally omitted.
 erDiagram
-  Ingredients {
-    uuid id PK
-    varchar name
-    varchar base_unit
-    decimal calories_per_100
-    decimal protein_per_100
-    decimal fat_per_100
-    decimal carbs_per_100
-    decimal fiber_per_100
-    timestamptz created_at
-    timestamptz updated_at
-  }
-
-  IngredientAllergens {
-    uuid ingredient_id
-    varchar allergen
-  }
-
-  Recipes {
-    uuid id PK
-    varchar status
-    integer current_version
-    timestamptz created_at
-    timestamptz updated_at
-  }
-
-  Versions {
-    uuid id PK
-    uuid recipe_id
-    integer version_number
-    varchar title
-    text description
-    integer prep_seconds
-    integer cook_seconds
-    varchar difficulty
-    timestamptz published_at
-  }
-
-  Variants {
-    uuid id PK
-    uuid recipe_version_id
-    varchar label
-    boolean is_default
-    decimal yield_amount
-    varchar yield_unit
-    varchar piece_label
-    decimal serving_amount
-  }
-
-  VersionNutrition {
-    uuid variant_id PK
-    decimal calories_total
-    decimal protein_total
-    decimal fat_total
-    decimal carbs_total
-    decimal fiber_total
-    decimal calories_per_serving
-    decimal protein_per_serving
-    decimal fat_per_serving
-    decimal carbs_per_serving
-    decimal fiber_per_serving
-  }
-
-  VersionPhotos {
-    uuid recipe_version_id
-    uuid media_id
-    integer position
-  }
-
-  VariantLines {
-    uuid id PK
-    uuid variant_id
-    uuid ingredient_id
-    uuid subrecipe_variant_id
-    varchar layer
-    boolean optional
-    decimal input_amount
-    varchar input_unit
-    decimal prepared_amount
-    varchar prepared_unit
-    jsonb nutrient_basis
-    integer position
-  }
-
-  Steps {
-    uuid id PK
-    uuid variant_id
-    uuid optional_line_id
-    integer position
-    text text
-    integer duration_seconds
-  }
-
-  Tags {
-    uuid recipe_version_id
-    varchar tag_type
-    varchar tag_value
-  }
-
-  Favorites {
-    uuid user_id
-    uuid recipe_id
-    timestamptz created_at
-  }
-
-  Feedback {
-    uuid user_id
-    uuid recipe_id
-    varchar feedback
-    timestamptz updated_at
-  }
-
-  CookingSessions {
-    uuid id PK
-    uuid user_id
-    uuid variant_id
-    jsonb excluded_line_ids
-    uuid planned_cook_id
-    decimal ingredient_scale
-    decimal actual_yield_amount
-    varchar actual_yield_unit
-    varchar status
-    timestamptz started_at
-    timestamptz completed_at
-  }
-
-  Ingredients ||--o{ IngredientAllergens : "ingredient_id"
-  Recipes ||--o{ Versions : "recipe_id"
-  Versions ||--o{ Variants : "recipe_version_id"
-  Variants ||--o| VersionNutrition : "variant_id"
-  Versions ||--o{ VersionPhotos : "recipe_version_id"
-  Variants ||--o{ VariantLines : "variant_id"
-  Ingredients |o--o{ VariantLines : "ingredient_id"
-  Variants |o--o{ VariantLines : "subrecipe_variant_id"
-  Variants ||--o{ Steps : "variant_id"
-  VariantLines |o--o{ Steps : "optional_line_id"
-  Versions ||--o{ Tags : "recipe_version_id"
-  Recipes ||--o{ Favorites : "recipe_id"
-  Recipes ||--o{ Feedback : "recipe_id"
-  Variants ||--o{ CookingSessions : "variant_id"
+    ingredients {
+        uuid id PK, FK
+        text editorial_key UK
+        text name
+        text normalized_name UK
+        text state UK
+        text base_unit UK
+        boolean discoverable
+        boolean active
+        bigint version
+        timestamptz created_at
+        timestamptz updated_at
+        uuid primary_profile_id FK
+    }
+    ingredient_aliases {
+        uuid ingredient_id PK, FK
+        text alias
+        text normalized_alias PK
+    }
+    catalog_state {
+        boolean singleton PK
+        bigint revision
+        timestamptz updated_at
+    }
+    account_tombstones {
+        uuid account_id PK
+        uuid deletion_request_id
+        timestamptz deleted_at
+    }
+    inbox_events {
+        text consumer_name PK
+        uuid event_id PK
+        text event_type
+        timestamptz processed_at
+    }
+    recipe_delivery_guard {
+        boolean singleton PK
+        text generation
+        timestamptz checked_at
+        bigint verified_through
+        boolean blocked
+    }
+    message_quarantine {
+        text stream PK
+        bigint stream_sequence PK
+        text subject PK
+        text message_hash PK
+        text reason
+        timestamptz created_at
+    }
+    operator_principals {
+        uuid id PK
+        text login UK
+        text certificate_spki_sha256 UK
+        text password_hash
+        boolean enabled
+        bigint credential_epoch
+        timestamptz updated_at
+    }
+    operator_auth_attempts {
+        uuid operator_id PK, FK
+        timestamptz window_start
+        integer failures
+        timestamptz blocked_until
+    }
+    operator_commands {
+        uuid operator_id PK, FK
+        uuid idempotency_key PK
+        text operation
+        text request_hash
+        jsonb result_ref
+        timestamptz created_at
+    }
+    editorial_audit {
+        uuid id PK
+        text actor_type
+        uuid operator_id FK
+        timestamptz occurred_at
+        text action
+        text entity_type
+        uuid entity_id
+        bigint before_version
+        bigint after_version
+        uuid request_id
+        text change_digest
+    }
+    ingredient_profiles {
+        uuid id PK, UK
+        uuid ingredient_id UK, FK
+        text editorial_key UK
+        text label
+        bigint version
+        boolean active
+        numeric calories
+        numeric protein_g
+        numeric fat_g
+        numeric carbs_g
+        numeric fiber_g
+        numeric total_carbohydrate_g
+    }
+    ingredient_allergens {
+        uuid ingredient_id PK, FK
+        text allergen PK
+    }
+    ingredient_measures {
+        uuid id PK
+        uuid ingredient_id UK, FK
+        text label UK
+        numeric base_amount
+        integer position
+    }
+    recipes {
+        uuid id PK, FK
+        text editorial_key UK
+        text status
+        bigint current_version FK
+        bigint edit_version
+        timestamptz archived_at
+        timestamptz created_at
+        timestamptz updated_at
+    }
+    recipe_drafts {
+        uuid source_batch_id FK
+        uuid recipe_id PK, FK
+        bigint based_on_version
+        jsonb document
+        text document_hash
+        text validation_state
+        jsonb validation_report
+        text review_digest
+        uuid updated_by FK
+        timestamptz updated_at
+    }
+    import_batches {
+        uuid id PK
+        uuid operator_id FK
+        bigint version
+        integer format_version
+        timestamptz created_at
+    }
+    import_items {
+        uuid source_batch_id FK
+        uuid batch_id PK, FK
+        integer position
+        text editorial_key
+        uuid recipe_id FK
+        bigint draft_version
+        text status
+        jsonb errors
+    }
+    import_requirements {
+        uuid id PK
+        uuid batch_id UK, FK
+        text match_key UK
+        jsonb requirement
+        text status
+        jsonb candidates
+        uuid selected_profile_id FK
+        bigint version
+    }
+    draft_ingredient_bindings {
+        uuid recipe_id PK, FK
+        text variant_key PK
+        text line_key PK
+        uuid requirement_id FK
+        uuid ingredient_id FK
+        uuid profile_id FK
+        bigint ingredient_version
+        bigint profile_version
+        text binding_mode
+        boolean confirmed
+        jsonb frozen
+    }
+    recipe_versions {
+        uuid recipe_id PK, FK
+        bigint version_number PK
+        integer snapshot_schema_version
+        jsonb document
+        text document_hash
+        uuid default_variant_id
+        timestamptz published_at
+        uuid published_by FK
+    }
+    recipe_variant_index {
+        uuid recipe_id PK, FK
+        bigint version_number PK, FK
+        uuid variant_id PK
+        boolean is_default
+        text recipe_type
+        text title
+        text normalized_title
+        text normalized_label
+        timestamptz published_at
+        text description
+        text cuisine
+        text difficulty
+        integer active_seconds
+        integer total_seconds
+        boolean meal_prep
+        boolean is_demo
+        boolean catalog_visible
+        jsonb meal_types
+        jsonb diet_tags
+        numeric calories
+        numeric protein_g
+        numeric fat_g
+        numeric carbs_g
+        numeric fiber_g
+        jsonb allergens
+        jsonb default_ingredient_ids
+        jsonb available_ingredient_ids
+    }
+    recipe_account_state {
+        uuid account_id PK
+        bigint preference_revision
+        bigint history_revision
+    }
+    recipe_preferences {
+        uuid account_id PK, FK
+        uuid recipe_id PK, FK
+        text preference
+        timestamptz updated_at
+    }
+    recipe_commands {
+        uuid account_id PK, FK
+        uuid idempotency_key PK
+        text operation
+        text request_hash
+        jsonb result
+        timestamptz created_at
+    }
+    cooking_sessions {
+        uuid id PK, UK
+        uuid account_id UK, FK
+        uuid recipe_id FK
+        bigint recipe_version FK
+        uuid variant_id FK
+        jsonb selection
+        integer base_servings
+        integer requested_servings
+        jsonb snapshot
+        numeric expected_yield
+        numeric actual_yield
+        text yield_unit
+        numeric serving_size
+        int current_step_index
+        text status
+        bigint version
+        timestamptz started_at
+        timestamptz completed_at
+        timestamptz cancelled_at
+    }
+    cooking_yield_revisions {
+        uuid session_id PK, FK
+        uuid account_id FK
+        bigint version PK
+        numeric actual_yield
+        timestamptz changed_at
+    }
+    ingredient_profiles |o--o{ ingredients : "id, primary_profile_id"
+    ingredients ||--o{ ingredient_aliases : "ingredient_id"
+    operator_principals ||--o{ operator_auth_attempts : "operator_id"
+    operator_principals ||--o{ operator_commands : "operator_id"
+    operator_principals |o--o{ editorial_audit : "operator_id"
+    ingredients ||--o{ ingredient_profiles : "ingredient_id"
+    ingredients ||--o{ ingredient_allergens : "ingredient_id"
+    ingredients ||--o{ ingredient_measures : "ingredient_id"
+    recipe_versions |o--o{ recipes : "id, current_version"
+    recipes ||--o{ recipe_drafts : "recipe_id"
+    operator_principals ||--o{ recipe_drafts : "updated_by"
+    operator_principals |o--o{ import_batches : "operator_id"
+    import_batches |o--o{ recipe_drafts : "source_batch_id"
+    import_batches |o--o{ import_items : "source_batch_id"
+    import_batches ||--o{ import_items : "batch_id"
+    recipes |o--o{ import_items : "recipe_id"
+    import_batches |o--o{ import_requirements : "batch_id"
+    ingredient_profiles |o--o{ import_requirements : "selected_profile_id"
+    recipe_drafts ||--o{ draft_ingredient_bindings : "recipe_id"
+    import_requirements |o--o{ draft_ingredient_bindings : "requirement_id"
+    ingredient_profiles |o--o{ draft_ingredient_bindings : "ingredient_id, profile_id"
+    recipes ||--o{ recipe_versions : "recipe_id"
+    operator_principals ||--o{ recipe_versions : "published_by"
+    recipe_versions ||--o{ recipe_variant_index : "recipe_id, version_number"
+    recipe_account_state ||--o{ recipe_preferences : "account_id"
+    recipes ||--o{ recipe_preferences : "recipe_id"
+    recipe_account_state ||--o{ recipe_commands : "account_id"
+    recipe_account_state ||--o{ cooking_sessions : "account_id"
+    recipe_variant_index ||--o{ cooking_sessions : "recipe_id, recipe_version, variant_id"
+    cooking_sessions ||--o{ cooking_yield_revisions : "account_id, session_id"

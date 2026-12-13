@@ -334,7 +334,7 @@
     {
       "id": "catalog-local",
       "label": "Локальный каталог",
-      "value": "127.0.0.1:8089",
+      "value": "127.0.0.1:8090",
       "description": "Caddy, отдельные PostgreSQL и Redis. Production не подключён.",
       "source": {
         "path": "deploy/docker/food-catalog.compose.yaml",

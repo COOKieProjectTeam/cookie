@@ -29,6 +29,7 @@ KMP_PHOTO_CLIENT = "apps/mobile/shared/src/commonMain/kotlin/com/cookie/mobile/P
 SOURCE_SUFFIXES = {".kt", ".kts", ".yaml", ".yml", ".json", ".md", ".sql", ".dbml", ".mmd", ".sh", ".tf", ".tftpl", ".conf", ".py"}
 NODE_ALIASES = {"mobile_client", "gateway", "identity_db", "notification_db", "user_db", "nutrition_db", "health_db", "health_gateway", "nutrition_client", "nutrition_jwks", "nats", "redis", "smtp", "apns", "fcm", "object_storage"}
 NODE_ALIASES.update({"catalog_gateway", "catalog_db", "catalog_redis", "progress_db", "progress_gateway", "media_db", "media_jwks", "media_client"})
+NODE_ALIASES.update({"recipe_db", "recipe_operator", "recipe_client"})
 
 
 class BuildError(ValueError):
@@ -342,6 +343,8 @@ def build_data(root: Path) -> dict:
             operations.extend(operations_for(repository, service_id, public["source"], "public"))
         if descriptor.get("runtime_openapi"):
             operations.extend(operations_for(repository, service_id, descriptor["runtime_openapi"], "internal"))
+        if descriptor.get("operator_openapi"):
+            operations.extend(operations_for(repository, service_id, descriptor["operator_openapi"]["source"], "operator"))
         if descriptor.get("internal_openapi"):
             operations.extend(operations_for(repository, service_id, descriptor["internal_openapi"]["source"], "workload"))
     operation_ids = {operation["id"] for operation in operations}
@@ -370,7 +373,8 @@ def build_data(root: Path) -> dict:
                 repository.read_source(call["implementation_source"])
                 implemented = True
             calls.append({**call, "callee": callee,
-                          "status": "implemented" if implemented else "planned",
+                          "status": call["implementation"] if call.get("implementation") in ("planned", "provider_ready") else
+                                    "implemented" if implemented else "planned",
                           "source": repository.source(calls_path, "calls", str(index))})
     details = []
     for path in sorted((repository.root / EXPLORER / "details").glob("*.json")):

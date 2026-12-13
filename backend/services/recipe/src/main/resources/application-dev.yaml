@@ -1,0 +1,3 @@
+cookie:
+  recipe:
+    provision-local-broker: true
