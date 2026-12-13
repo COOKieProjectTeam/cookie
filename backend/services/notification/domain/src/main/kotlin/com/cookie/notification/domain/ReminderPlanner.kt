@@ -41,6 +41,7 @@ data class ReminderPlanningState(
     val progress: List<ProgressSnapshot> = emptyList(),
     val emitted: Set<OccurrenceKey> = emptySet(),
     val lastWaterSubmissionAt: Instant? = null,
+    val plannerIntents: List<PlannedReminder> = emptyList(),
 )
 
 data class ReminderPlan(val due: List<PlannedReminder>, val nextWakeup: Instant?)
@@ -74,6 +75,9 @@ object ReminderPlanner {
             due += PlannedReminder(kind, cycle, scheduled, expiry)
         }
 
+        if (settings.mealPlannerEnabled) state.plannerIntents.forEach { intent ->
+            candidate(intent.kind,intent.cycle,intent.scheduledAt,intent.expiresAt)
+        }
         if (settings.foodEnabled) {
             val meal = latestMeal(state, now)
             val baseline = state.foodStartedAt ?: started
@@ -128,6 +132,10 @@ object ReminderPlanner {
         val progress = progressForDay(state, now)
 
         return when (kind) {
+            ReminderKind.FIRST_PLAN_READY, ReminderKind.NEXT_PLAN_READY,
+            ReminderKind.PLAN_GENERATION_FAILED, ReminderKind.PLAN_APPROVAL_REMINDER ->
+                settings.mealPlannerEnabled && state.plannerIntents.any { it.kind==kind && it.cycle==cycle &&
+                    it.scheduledAt<=now && it.expiresAt>now }
             ReminderKind.FOOD -> {
                 val meal = latestMeal(state, now)
                 val baseline = state.foodStartedAt ?: started

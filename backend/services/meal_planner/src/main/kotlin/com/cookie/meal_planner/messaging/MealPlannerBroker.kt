@@ -11,7 +11,6 @@ import org.springframework.core.env.Environment
 import org.springframework.stereotype.Component
 
 @Component
-@org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name = ["cookie.meal-planner.mode"], havingValue = "api", matchIfMissing = true)
 class MealPlannerBroker(properties: MealPlannerProperties, environment: Environment) {
     internal val local = environment.activeProfiles.isNotEmpty() && environment.activeProfiles.all { it in setOf("dev","test") }
     private val settings = NatsConnectionSettings(properties.natsUrl, local, properties.natsCredentialsPath,
@@ -25,7 +24,7 @@ class MealPlannerBroker(properties: MealPlannerProperties, environment: Environm
     private val lifecycle = NatsConnectionLifecycle(
         options = ::connectionOptions,
         initialize = { connection ->
-            if (local && properties.provisionLocalBroker) DevelopmentJetStreamTopology.ensure(connection, STREAM, MealPlannerDeletion.CONSUMER,
+            if (local && properties.provisionLocalBroker && properties.mode=="api") DevelopmentJetStreamTopology.ensure(connection, STREAM, MealPlannerDeletion.CONSUMER,
                 listOf(MealPlannerDeletion.SUBJECT))
         },
     )

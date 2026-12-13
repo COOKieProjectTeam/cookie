@@ -38,13 +38,13 @@ calls:
     purpose: look up an import by account and request key, submit pinned cooks with full servings, and poll job status
   - caller: meal_planner
     callee: recipe
-    implementation: provider_ready
-    provider_operations: [listRecipePlanningCandidates, resolveRecipePlanningBatch, listScheduledRecipeCandidates, resolveScheduledRecipeBatch]
+    implementation: implemented
+    operations: [listRecipePlanningCandidates, resolveRecipePlanningBatch, listScheduledRecipeCandidates, resolveScheduledRecipeBatch]
     purpose: resolve versioned author variants and filter candidates for plan generation
   - caller: meal_planner
     callee: user
-    implementation: provider_ready
-    provider_operations: [getUserPlanningContext, getScheduledUserPlanningContext, getPlanningCalendarContext]
+    implementation: implemented
+    operations: [getUserPlanningContext, getScheduledUserPlanningContext, getPlanningCalendarContext]
     purpose: retrieve a consistent calendar and reviewed weekly constraints
   - caller: recipe
     callee: user

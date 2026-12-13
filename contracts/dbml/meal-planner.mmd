@@ -170,12 +170,37 @@ erDiagram
         text operation
         text request_hash
         jsonb result
+        bigint account_version
         timestamptz created_at
     }
     planner_privileges {
         name relation
         text rights
         text_array mutable
+    }
+    notification_intents {
+        uuid account_id
+        uuid intent_id
+        uuid job_id
+        text kind
+        text cycle_key
+        bigint revision
+        boolean active
+        timestamptz not_before
+        timestamptz expires_at
+    }
+    outbox_events {
+        uuid account_id
+        uuid event_id
+        uuid intent_id
+        bigint revision
+        jsonb envelope
+        timestamptz created_at
+        timestamptz next_attempt_at
+        timestamptz lease_until
+        uuid lease_token
+        timestamptz published_at
+        integer attempts
     }
     planner_accounts ||--o{ subscription_periods : "account_id"
     planner_accounts ||--o{ planning_cycles : "account_id"
@@ -202,3 +227,7 @@ erDiagram
     planner_accounts ||--o{ generation_inputs : "account_id"
     generation_jobs ||--o{ generation_inputs : "account_id,job_id"
     planner_accounts ||--o{ planner_commands : "account_id"
+    planner_accounts ||--o{ notification_intents : "account_id"
+    generation_jobs ||--o{ notification_intents : "account_id,job_id"
+    planner_accounts ||--o{ outbox_events : "account_id"
+    notification_intents ||--o{ outbox_events : "account_id,intent_id"

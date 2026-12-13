@@ -6,7 +6,7 @@ import org.springframework.stereotype.Repository
 import java.time.*
 
 @Repository
-class PlanRepository(private val db: MealPlannerDatabase, private val clock: Clock) {
+class PlanRepository(private val db: MealPlannerDatabase, private val clock: Clock, private val mapper: tools.jackson.databind.ObjectMapper) {
     fun calendar(period: PlanningPeriod, date: LocalDate): MealPlanCalendarResult {
         val account = period.accountId
         val now = clock.instant()
@@ -33,5 +33,32 @@ class PlanRepository(private val db: MealPlannerDatabase, private val clock: Clo
         return MealPlanCalendarResult(date=date, weeks=weeks, planId=found?.planId,
             jobId=job?.get("job_id") as? java.util.UUID, accessUntil=period.validUntil.atOffset(ZoneOffset.UTC),
             reason=if (found!=null) null else if (job==null) "NO_PLAN" else job["error_code"] as? String)
+    }
+
+    fun plan(period: PlanningPeriod,id: java.util.UUID): MealPlan {
+        val account=period.accountId
+        val date=db.jdbc.queryForList("""SELECT start_date FROM plans
+            WHERE account_id=? AND plan_id=? AND status<>'ARCHIVED'""",LocalDate::class.java,account,id)
+            .singleOrNull() ?: missing()
+        val week=calendar(period,date).weeks.single { it.planId==id }
+        val cooks=db.jdbc.query("""SELECT c.*,snapshot->>'title' AS title FROM planned_cooks c
+            WHERE account_id=? AND plan_id=? AND status NOT IN ('SUPERSEDED','REMOVED') ORDER BY planned_cook_id""",
+            { row,_ -> PlannedCook(row.getObject("planned_cook_id",java.util.UUID::class.java),
+                mapper.readValue(row.getString("selection"),RecipeSelection::class.java),
+                row.getBigDecimal("base_servings").intValueExact(),row.getBigDecimal("requested_servings").intValueExact(),
+                row.getBigDecimal("expected_yield").toPlainString(),row.getString("planned_unit"),row.getString("status"),
+                row.getLong("version"),row.getString("title") ?: "") },account,id)
+        val items=db.jdbc.query("""SELECT * FROM plan_items WHERE account_id=? AND plan_id=? AND active
+            ORDER BY day_id,position""", { row,_ ->
+            row.getObject("day_id") to MealPlanItem(row.getObject("plan_item_id",java.util.UUID::class.java),
+                row.getObject("planned_cook_id",java.util.UUID::class.java),row.getString("meal_type"),row.getInt("position"),
+                row.getBigDecimal("serving_count").toPlainString(),row.getBigDecimal("planned_amount").toPlainString(),
+                row.getString("planned_unit"),mapper.readValue(row.getString("nutrition"),RecipeNutrition::class.java),
+                "UNKNOWN","UNKNOWN")
+        },account,id).groupBy({it.first},{it.second})
+        val days=db.jdbc.query("SELECT * FROM plan_days WHERE account_id=? AND plan_id=? ORDER BY local_date",
+            { row,_ -> MealPlanDay(row.getObject("local_date",LocalDate::class.java),row.getString("kind"),
+                items[row.getObject("day_id")].orEmpty()) },account,id)
+        return MealPlan(week,days,cooks,"REQUIRES_REVIEW",period.validUntil.atOffset(ZoneOffset.UTC))
     }
 }

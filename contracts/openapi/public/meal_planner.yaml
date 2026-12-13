@@ -41,6 +41,194 @@ paths:
           $ref: '#/components/responses/Planner500'
         '503':
           $ref: '#/components/responses/Planner503'
+  /meal-plan-generations:
+    post:
+      operationId: startMealPlanGeneration
+      tags: [meal-plan]
+      security:
+        - accessToken: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/MealPlanGenerationInput'}
+      responses:
+        '202':
+          description: Accepted after durable commit.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MealPlanJob'}
+        '400':
+          $ref: '#/components/responses/Planner400'
+        '401':
+          $ref: '#/components/responses/Planner401'
+        '403':
+          $ref: '#/components/responses/Planner403'
+        '404':
+          $ref: '#/components/responses/Planner404'
+        '409':
+          $ref: '#/components/responses/Planner409'
+        '413':
+          $ref: '#/components/responses/Planner413'
+        '500':
+          $ref: '#/components/responses/Planner500'
+        '503':
+          $ref: '#/components/responses/Planner503'
+  /meal-plan-generations/{jobId}:
+    get:
+      operationId: getMealPlanGenerationStatus
+      tags: [meal-plan]
+      security:
+        - accessToken: []
+      parameters:
+        - name: jobId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Successful result.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MealPlanJob'}
+        '400':
+          $ref: '#/components/responses/Planner400'
+        '401':
+          $ref: '#/components/responses/Planner401'
+        '403':
+          $ref: '#/components/responses/Planner403'
+        '404':
+          $ref: '#/components/responses/Planner404'
+        '409':
+          $ref: '#/components/responses/Planner409'
+        '413':
+          $ref: '#/components/responses/Planner413'
+        '500':
+          $ref: '#/components/responses/Planner500'
+        '503':
+          $ref: '#/components/responses/Planner503'
+  /meal-plans/{planId}:
+    get:
+      operationId: getMealPlan
+      tags: [meal-plan]
+      security:
+        - accessToken: []
+      parameters:
+        - name: planId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Successful result.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MealPlan'}
+        '400':
+          $ref: '#/components/responses/Planner400'
+        '401':
+          $ref: '#/components/responses/Planner401'
+        '403':
+          $ref: '#/components/responses/Planner403'
+        '404':
+          $ref: '#/components/responses/Planner404'
+        '409':
+          $ref: '#/components/responses/Planner409'
+        '413':
+          $ref: '#/components/responses/Planner413'
+        '500':
+          $ref: '#/components/responses/Planner500'
+        '503':
+          $ref: '#/components/responses/Planner503'
+  /meal-plans/{planId}/approve:
+    post:
+      operationId: approveMealPlan
+      tags: [meal-plan]
+      security:
+        - accessToken: []
+      parameters:
+        - name: planId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PlannerApproval'}
+      responses:
+        '200':
+          description: Successful result.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MealPlanMutationResult'}
+        '400':
+          $ref: '#/components/responses/Planner400'
+        '401':
+          $ref: '#/components/responses/Planner401'
+        '403':
+          $ref: '#/components/responses/Planner403'
+        '404':
+          $ref: '#/components/responses/Planner404'
+        '409':
+          $ref: '#/components/responses/Planner409'
+        '413':
+          $ref: '#/components/responses/Planner413'
+        '500':
+          $ref: '#/components/responses/Planner500'
+        '503':
+          $ref: '#/components/responses/Planner503'
+  /meal-plan-generations/{jobId}/notification:
+    put:
+      operationId: setMealPlanGenerationNotification
+      tags: [meal-plan]
+      security:
+        - accessToken: []
+      parameters:
+        - name: jobId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/GenerationNotificationInput'}
+      responses:
+        '200':
+          description: Successful result.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PlannerNotificationPreference'}
+        '400':
+          $ref: '#/components/responses/Planner400'
+        '401':
+          $ref: '#/components/responses/Planner401'
+        '403':
+          $ref: '#/components/responses/Planner403'
+        '404':
+          $ref: '#/components/responses/Planner404'
+        '409':
+          $ref: '#/components/responses/Planner409'
+        '413':
+          $ref: '#/components/responses/Planner413'
+        '500':
+          $ref: '#/components/responses/Planner500'
+        '503':
+          $ref: '#/components/responses/Planner503'
 components:
   securitySchemes:
     accessToken:
@@ -124,3 +312,103 @@ components:
         zoneId: {type: string}
         renewalConfirmed: {type: boolean}
         coverageWarning: {type: boolean}
+    MealPlanGenerationInput:
+      type: object
+      additionalProperties: false
+      required: [mode]
+      properties:
+        mode: {type: string, enum: [INITIAL, RETRY, REGENERATE]}
+        planId: {type: string, format: uuid}
+        expectedRevision: {type: integer, format: int64}
+        confirmDiscardChanges: {type: boolean}
+    PlannerApproval:
+      type: object
+      additionalProperties: false
+      required: [expectedRevision]
+      properties:
+        expectedRevision: {type: integer, format: int64}
+    GenerationNotificationInput:
+      type: object
+      additionalProperties: false
+      required: [enabled]
+      properties:
+        enabled: {type: boolean}
+    PlannerNotificationPreference:
+      type: object
+      additionalProperties: false
+      required: [jobId, enabled]
+      properties:
+        jobId: {type: string, format: uuid}
+        enabled: {type: boolean}
+    MealPlanJob:
+      type: object
+      additionalProperties: false
+      required: [jobId, weekStart, weekEnd, kind, status, phase, attemptNumber, retryable, createdAt]
+      properties:
+        jobId: {type: string, format: uuid}
+        weekStart: {type: string, format: date}
+        weekEnd: {type: string, format: date}
+        kind: {type: string}
+        status: {type: string, enum: [PENDING, RUNNING, COMPLETED, FAILED]}
+        phase: {type: string}
+        attemptNumber: {type: integer}
+        retryable: {type: boolean}
+        createdAt: {type: string, format: date-time}
+        resultPlanId: {type: string, format: uuid}
+        resultRevision: {type: integer, format: int64}
+        errorCode: {type: string}
+    MealPlanMutationResult:
+      type: object
+      additionalProperties: false
+      required: [planId, revision, status]
+      properties:
+        planId: {type: string, format: uuid}
+        revision: {type: integer, format: int64}
+        status: {type: string}
+    MealPlanItem:
+      type: object
+      additionalProperties: false
+      required: [planItemId, plannedCookId, mealType, position, servingCount, amount, unit, nutrition, completion, availability]
+      properties:
+        planItemId: {type: string, format: uuid}
+        plannedCookId: {type: string, format: uuid}
+        mealType: {type: string}
+        position: {type: integer}
+        servingCount: {type: string, pattern: '^[0-9]+([.][0-9]+)?$'}
+        amount: {type: string, pattern: '^[0-9]+([.][0-9]+)?$'}
+        unit: {type: string}
+        nutrition: {$ref: './recipe.yaml#/components/schemas/RecipeNutrition'}
+        completion: {type: string}
+        availability: {type: string}
+    PlannedCook:
+      type: object
+      additionalProperties: false
+      required: [plannedCookId, selection, baseServings, requestedServings, expectedYield, unit, status, version, title]
+      properties:
+        plannedCookId: {type: string, format: uuid}
+        selection: {$ref: './recipe.yaml#/components/schemas/RecipeSelection'}
+        baseServings: {type: integer}
+        requestedServings: {type: integer}
+        expectedYield: {type: string, pattern: '^[0-9]+([.][0-9]+)?$'}
+        unit: {type: string}
+        status: {type: string}
+        version: {type: integer, format: int64}
+        title: {type: string}
+    MealPlanDay:
+      type: object
+      additionalProperties: false
+      required: [date, kind, items]
+      properties:
+        date: {type: string, format: date}
+        kind: {type: string}
+        items: {type: array, items: {$ref: '#/components/schemas/MealPlanItem'}}
+    MealPlan:
+      type: object
+      additionalProperties: false
+      required: [week, days, cooks, freshness, accessUntil]
+      properties:
+        week: {$ref: '#/components/schemas/PlannerWeek'}
+        days: {type: array, items: {$ref: '#/components/schemas/MealPlanDay'}}
+        cooks: {type: array, items: {$ref: '#/components/schemas/PlannedCook'}}
+        freshness: {type: string}
+        accessUntil: {type: string, format: date-time}

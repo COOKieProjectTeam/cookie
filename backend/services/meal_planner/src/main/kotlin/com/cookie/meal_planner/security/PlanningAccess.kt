@@ -21,6 +21,7 @@ class Access(val period: PlanningPeriod, val jwt: String, val until: Instant) {
 @ConditionalOnProperty(name=["cookie.meal-planner.mode"],havingValue="api",matchIfMissing=true)
 class PlanningAccess(
     private val tokens: IdentityTokens, private val provider: PlanningEntitlementProvider, private val clock: Clock,
+    private val jobs: com.cookie.meal_planner.persistence.GenerationJobs,
     private val db: MealPlannerDatabase, private val request: HttpServletRequest,
 ) {
     fun authenticate(): Access {
@@ -29,7 +30,10 @@ class PlanningAccess(
         val jwt = header.drop(7)
         val principal = tokens.authenticate(jwt)
         val entitlement = provider.period(principal.accountId) ?: throw MealPlannerFailure("PRO_REQUIRED",403)
-        return Access(entitlement,jwt,principal.validUntil).also { it.check(clock.instant()) }
+        return Access(entitlement,jwt,principal.validUntil).also {
+            it.check(clock.instant())
+            jobs.synchronize(entitlement)
+        }
     }
 
     fun <T : Any> transact(access: Access, write: Boolean = false, action: () -> T) =

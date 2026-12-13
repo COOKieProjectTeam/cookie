@@ -100,6 +100,16 @@ class NotificationEventHandler(
         if(!versionNode.isIntegralNumber || !versionNode.canConvertToLong() || versionNode.longValue() <= 0) invalid("missing_aggregate_version")
         val version = versionNode.longValue()
         return when(type) {
+            "meal.plan.notification.changed" -> {
+                val key = uuid(payload,"intentId")
+                if (uuid(event,"aggregate_id")!=key || text(event,"aggregate_type")!="notification_intent")
+                    invalid("invalid_intent")
+                val kind = runCatching { com.cookie.notification.domain.ReminderKind.valueOf(text(payload,"kind")) }
+                    .getOrNull()
+                if (kind?.planning != true || text(payload,"cycleKey").length !in 1..160 ||
+                    instant(payload,"notBefore") >= instant(payload,"expiresAt")) invalid("invalid_intent")
+                Projection("PLANNER",key.toString(),version,!boolean(payload,"active"))
+            }
             "user.profile.updated" -> {
                 // Notification settings are the sole scheduling timezone authority.
                 if(payload.has("locale") && !payload.path("locale").isNull) text(payload,"locale")
@@ -200,6 +210,7 @@ class NotificationEventHandler(
 
     private fun minimalPayload(type:String,payload:JsonNode,wireVersion:Int):JsonNode {
         val fields=when(type) {
+            "meal.plan.notification.changed" -> listOf("kind","cycleKey","notBefore","expiresAt")
             "user.profile.updated" -> listOf("userId","locale")
             "nutrition.meal.created","nutrition.meal.updated" -> listOf("mealId","userId","eatenAt")
             "nutrition.meal.deleted" -> listOf("mealId","userId")
@@ -249,6 +260,7 @@ class NotificationEventHandler(
     companion object {
         const val CONSUMER="notification-v1"
         val PRODUCERS=mapOf(
+            "meal.plan.notification.changed" to "meal_planner",
             "account.activated" to "identity","account.deletion.requested" to "identity","notification.email.requested" to "identity",
             "nutrition.meal.created" to "nutrition","nutrition.meal.updated" to "nutrition","nutrition.meal.deleted" to "nutrition","nutrition.water.changed" to "nutrition",
             "health.weight.changed" to "health","user.profile.updated" to "user","progress.day.updated" to "progress")

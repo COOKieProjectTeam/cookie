@@ -86,6 +86,26 @@ abstract class BundlePublicOpenApiTask : DefaultTask() {
         val documents = sources.map { source ->
             source to stringMap(yaml.load<Any>(source.readText()), source.path)
         }
+        // A bundled contract no longer has the source documents' relative path. Resolve only
+        // exact, named component schemas owned by another active file in this directory.
+        val owners = documents.associate { (source, document) ->
+            val components = document["components"] as? Map<*, *>
+            source.name to ((components?.get("schemas") as? Map<*, *>)?.keys.orEmpty())
+        }
+        fun normalizeRefs(value: Any?): Any? = when (value) {
+            is List<*> -> value.map(::normalizeRefs)
+            is Map<*, *> -> value.mapValues { (key, child) ->
+                if (key == "\$ref" && child is String && !child.startsWith("#/")) {
+                    val match = requireNotNull(Regex("""(?:[.]/)?([a-z0-9_]+[.]yaml)#/components/schemas/([a-zA-Z0-9_]+)""").matchEntire(child)) {
+                        "Unsupported public contract reference $child"
+                    }
+                    val (owner, schema) = match.destructured
+                    require(schema in owners[owner].orEmpty()) { "Unknown public schema owner for $child" }
+                    "#/components/schemas/$schema"
+                } else normalizeRefs(child)
+            }
+            else -> value
+        }
         val openApiVersions = documents.map { (_, document) -> document["openapi"] }.distinct()
         require(openApiVersions.size == 1) { "Public service contracts must use one OpenAPI version: $openApiVersions" }
 
@@ -118,7 +138,7 @@ abstract class BundlePublicOpenApiTask : DefaultTask() {
                     "${source.path} declares reserved runtime route $route; " +
                         "component probes must not enter the public API bundle"
                 }
-                require(paths.putIfAbsent(route, pathItem) == null) {
+                require(paths.putIfAbsent(route, normalizeRefs(pathItem)) == null) {
                     "Public route $route is owned by more than one service contract"
                 }
                 stringMap(pathItem, "${source.path} path $route")
@@ -154,7 +174,7 @@ abstract class BundlePublicOpenApiTask : DefaultTask() {
                 stringMap(componentsValue, "${source.path} components").forEach { (category, entriesValue) ->
                     val target = components.getOrPut(category) { linkedMapOf() }
                     stringMap(entriesValue, "${source.path} components.$category").forEach { (name, value) ->
-                        mergeNamed(target, name, value, "component $category")
+                        mergeNamed(target, name, normalizeRefs(value), "component $category")
                     }
                 }
             }

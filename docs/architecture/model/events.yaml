@@ -288,6 +288,13 @@ events:
     payload: [userId, localDate, timezone, connectionId, steps, activeKcal, deleted]
     aggregate_version_required: true
 
+  - type: meal.plan.notification.changed
+    version: 1
+    producer: meal_planner
+    consumers: [notification]
+    payload: [userId, intentId, kind, cycleKey, notBefore, expiresAt, active]
+    aggregate_version_required: true
+
   - type: progress.day.updated
     version: 1
     producer: progress

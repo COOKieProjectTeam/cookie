@@ -18,9 +18,12 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-jdbc")
     implementation(libs.swagger.annotations.jakarta)
     implementation(project(":backend:contracts:planning-access"))
+    implementation(project(":backend:clients:recipe"))
+    implementation(project(":backend:clients:user"))
     implementation(project(":backend:contracts:calendar-policy"))
     implementation("tools.jackson.module:jackson-module-kotlin")
     testImplementation(libs.nimbus.jose.jwt)
+    testImplementation(project(":backend:tools:planning-fixture"))
     implementation("org.jetbrains.kotlin:kotlin-reflect")
 
     runtimeOnly("org.postgresql:postgresql")
@@ -34,6 +37,10 @@ dependencies {
 
 val generatedPublic = layout.buildDirectory.dir("generated/openapi/public")
 val generatedRuntime = layout.buildDirectory.dir("generated/openapi/runtime")
+
+tasks.named("openApiGenerate") {
+    inputs.files(rootProject.fileTree("contracts/openapi/public") { include("*.yaml") })
+}
 
 openApiGenerate {
     generatorName.set("kotlin-spring")

@@ -205,6 +205,11 @@ class PlannerMigrationIntegrationTest {
         } finally { server.stop(0) }
     }
 
+    @Test fun firstWeekThroughHttpAndLeaseRecovery(@org.junit.jupiter.api.io.TempDir dir: java.nio.file.Path) {
+        owner.update("UPDATE meal_planner_delivery_guard SET checked_at=clock_timestamp()")
+        GenerationScenario(pg.jdbcUrl,sql,dir).run()
+    }
+
     companion object {
         @Container @JvmStatic val pg = PostgreSQLContainer("postgres:18.6-alpine3.24")
     }

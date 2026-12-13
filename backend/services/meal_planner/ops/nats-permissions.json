@@ -4,7 +4,8 @@
       "$JS.API.CONSUMER.INFO.COOKIE_EVENTS.meal-planner-lifecycle-v1",
       "$JS.API.CONSUMER.MSG.NEXT.COOKIE_EVENTS.meal-planner-lifecycle-v1",
       "$JS.ACK.COOKIE_EVENTS.meal-planner-lifecycle-v1.>",
-      "$JS.ACK.*.*.COOKIE_EVENTS.meal-planner-lifecycle-v1.>"
+      "$JS.ACK.*.*.COOKIE_EVENTS.meal-planner-lifecycle-v1.>",
+      "cookie.events.meal.plan.notification.changed.v1"
     ]
   },
   "subscribe": {

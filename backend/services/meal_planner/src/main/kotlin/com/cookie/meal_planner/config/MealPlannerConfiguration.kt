@@ -25,6 +25,13 @@ class MealPlannerProperties {
     var fixtureOrigin = ""
     var fixtureCredential = ""
     var mode = "api"
+    var userOrigin = ""
+    var recipeOrigin = ""
+    var userWorkloadPath = ""
+    var recipeWorkloadPath = ""
+    var planningIssuer = ""
+    var planningJwksPath = ""
+    var combined = false
     var provisionLocalBroker = true
     var natsUrl = "nats://localhost:4222"
     var natsCredentialsPath = ""

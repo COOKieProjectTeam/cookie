@@ -33,11 +33,11 @@ class JdbcNotificationRepository(
         val now = now()
         val updated = old.apply(patch, now)
         jdbc.update("""UPDATE settings SET water_enabled=?,food_enabled=?,food_inactive_minutes=?,weigh_enabled=?,weigh_time=?,
-            goal_warning_enabled=?,quiet_start=?,quiet_end=?,timezone=?,locale=?,locale_overridden=(locale_overridden OR ?),scheduling_started_at=?,
+            goal_warning_enabled=?,meal_planner_enabled=?,quiet_start=?,quiet_end=?,timezone=?,locale=?,locale_overridden=(locale_overridden OR ?),scheduling_started_at=?,
             food_started_at=CASE WHEN ? THEN ? ELSE food_started_at END,
             water_started_at=CASE WHEN ? THEN ? ELSE water_started_at END,updated_at=? WHERE user_id=?""",
             updated.waterEnabled,updated.foodEnabled,updated.foodInactiveMinutes,updated.weighEnabled,java.sql.Time.valueOf(updated.weighTime),
-            updated.goalWarningEnabled,java.sql.Time.valueOf(updated.quietStart),java.sql.Time.valueOf(updated.quietEnd),updated.timezone,updated.locale,patch.locale!=null,
+            updated.goalWarningEnabled,updated.mealPlannerEnabled,java.sql.Time.valueOf(updated.quietStart),java.sql.Time.valueOf(updated.quietEnd),updated.timezone,updated.locale,patch.locale!=null,
             updated.schedulingStartedAt?.let(Timestamp::from),
             (!old.foodEnabled && updated.foodEnabled) || (old.timezone == null && updated.timezone != null), Timestamp.from(now),
             (!old.waterEnabled && updated.waterEnabled) || (old.timezone == null && updated.timezone != null), Timestamp.from(now),Timestamp.from(now),userId)
@@ -144,5 +144,5 @@ class JdbcNotificationRepository(
     private fun mapSettings(rs: ResultSet,row: Int) = NotificationSettings(
         rs.getObject("user_id",UUID::class.java),rs.getBoolean("water_enabled"),rs.getBoolean("food_enabled"),rs.getInt("food_inactive_minutes"),
         rs.getBoolean("weigh_enabled"),rs.getObject("weigh_time",LocalTime::class.java),rs.getBoolean("goal_warning_enabled"),
-        rs.getObject("quiet_start",LocalTime::class.java),rs.getObject("quiet_end",LocalTime::class.java),rs.getString("timezone"),rs.getString("locale"),rs.getTimestamp("scheduling_started_at")?.toInstant())
+        rs.getObject("quiet_start",LocalTime::class.java),rs.getObject("quiet_end",LocalTime::class.java),rs.getString("timezone"),rs.getString("locale"),rs.getTimestamp("scheduling_started_at")?.toInstant(),rs.getBoolean("meal_planner_enabled"))
 }

@@ -1120,81 +1120,6 @@ paths:
           $ref: "#/components/responses/NotFound"
 
   # ---------------------------------------------------------------- meal-plan
-  /meal-plan-generations:
-    post:
-      tags: [meal-plan]
-      operationId: startMealPlanGeneration
-      summary: Запустить асинхронную генерацию плана питания (premium)
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/MealPlanGenerationInput"
-      responses:
-        "202":
-          description: Задача принята
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/MealPlanJob"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          description: Требуется premium-подписка
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-
-  /meal-plan-generations/{jobId}:
-    parameters:
-      - name: jobId
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-    get:
-      tags: [meal-plan]
-      operationId: getMealPlanGenerationStatus
-      summary: Получить статус генерации плана
-      responses:
-        "200":
-          description: Статус задачи
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/MealPlanJob"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "404":
-          $ref: "#/components/responses/NotFound"
-
-  /meal-plans/{planId}:
-    parameters:
-      - name: planId
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-    get:
-      tags: [meal-plan]
-      operationId: getMealPlan
-      summary: Получить план питания
-      responses:
-        "200":
-          description: План
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/MealPlan"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "404":
-          $ref: "#/components/responses/NotFound"
-
   /meal-plans/{planId}/items/{itemId}/replace:
     parameters:
       - name: planId
@@ -1225,7 +1150,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/MealPlanItem"
+                $ref: "./public/meal_planner.yaml#/components/schemas/MealPlanItem"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "404":
@@ -1555,10 +1480,6 @@ components:
           minimum: 0
           maximum: 1000000
           multipleOf: 0.000001
-
-    MealType:
-      type: string
-      enum: [BREAKFAST, LUNCH, DINNER, SNACK]
 
     TodaySummary:
       type: object
@@ -2474,115 +2395,6 @@ components:
           format: uri
 
     # ------------------------------------------------------------ meal-plan
-    MealPlanGenerationInput:
-      type: object
-      required: [from, to]
-      properties:
-        from:
-          type: string
-          format: date
-        to:
-          type: string
-          format: date
-        excludedRecipeIds:
-          type: array
-          uniqueItems: true
-          items:
-            type: string
-            format: uuid
-
-    # ------------------------------------------------------------ meal-plan
-    MealPlanJob:
-      type: object
-      required: [jobId, from, to, status, progress, mealPlanId, errorCode, createdAt, startedAt, completedAt]
-      properties:
-        jobId:
-          type: string
-          format: uuid
-        from:
-          type: string
-          format: date
-        to:
-          type: string
-          format: date
-        status:
-          type: string
-          enum: [PENDING, RUNNING, COMPLETED, FAILED]
-        progress:
-          type: number
-          nullable: true
-          format: double
-          minimum: 0
-          maximum: 1
-        mealPlanId:
-          type: string
-          nullable: true
-          format: uuid
-        errorCode:
-          type: string
-          nullable: true
-        createdAt:
-          type: string
-          format: date-time
-        startedAt:
-          type: string
-          nullable: true
-          format: date-time
-        completedAt:
-          type: string
-          nullable: true
-          format: date-time
-
-    PlannedCook:
-      type: object
-      required: [id, cookDate, selection, servings, plannedYield]
-      properties:
-        id: {type: string, format: uuid}
-        cookDate: {type: string, format: date}
-        selection: {$ref: './public/recipe.yaml#/components/schemas/RecipeSelection'}
-        servings: {$ref: '#/components/schemas/CartServings'}
-        plannedYield: {$ref: '#/components/schemas/OutputAmount'}
-
-    MealPlanItem:
-      type: object
-      required: [id, type, recipe, plannedCook, plannedAmount]
-      properties:
-        id: {type: string, format: uuid}
-        type: {$ref: '#/components/schemas/MealType'}
-        recipe: {$ref: './public/recipe.yaml#/components/schemas/RecipeSummary'}
-        plannedCook: {$ref: '#/components/schemas/PlannedCook'}
-        plannedAmount: {$ref: '#/components/schemas/OutputAmount'}
-
-    MealPlanDay:
-      type: object
-      required: [date, meals]
-      properties:
-        date:
-          type: string
-          format: date
-        meals:
-          type: array
-          items:
-            $ref: "#/components/schemas/MealPlanItem"
-
-    MealPlan:
-      type: object
-      required: [id, from, to, days]
-      properties:
-        id:
-          type: string
-          format: uuid
-        from:
-          type: string
-          format: date
-        to:
-          type: string
-          format: date
-        days:
-          type: array
-          items:
-            $ref: "#/components/schemas/MealPlanDay"
-
     PlanIngredient:
       type: object
       required: [ingredientId, name, amount, unit]

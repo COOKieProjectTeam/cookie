@@ -6,7 +6,10 @@ import java.time.ZoneId
 import java.util.UUID
 
 enum class DevicePlatform { IOS, ANDROID }
-enum class ReminderKind { FOOD, WATER, WEIGH, CALORIES_EXCEEDED, CALORIES_UNDER_TARGET }
+enum class ReminderKind { FOOD, WATER, WEIGH, CALORIES_EXCEEDED, CALORIES_UNDER_TARGET,
+    FIRST_PLAN_READY, NEXT_PLAN_READY, PLAN_GENERATION_FAILED, PLAN_APPROVAL_REMINDER;
+    val planning get() = this in setOf(FIRST_PLAN_READY, NEXT_PLAN_READY, PLAN_GENERATION_FAILED, PLAN_APPROVAL_REMINDER)
+}
 class InvalidNotificationInput(message: String) : RuntimeException(message)
 class NotificationAccountDeleted : RuntimeException("Account is deleted")
 class NotificationDeviceNotFound : RuntimeException("Device not found")
@@ -24,6 +27,7 @@ data class NotificationSettings(
     val timezone: String? = null,
     val locale: String = "ru",
     val schedulingStartedAt: Instant? = null,
+    val mealPlannerEnabled: Boolean = true,
 ) {
     fun apply(patch: SettingsPatch, now: Instant): NotificationSettings {
         patch.timezone?.let {
@@ -37,6 +41,7 @@ data class NotificationSettings(
             foodInactiveMinutes = patch.foodInactiveMinutes ?: foodInactiveMinutes,
             weighEnabled = patch.weighEnabled ?: weighEnabled,
             weighTime = patch.weighTime ?: weighTime,
+            mealPlannerEnabled = patch.mealPlannerEnabled ?: mealPlannerEnabled,
             goalWarningEnabled = patch.goalWarningEnabled ?: goalWarningEnabled,
             quietStart = patch.quietStart ?: quietStart,
             quietEnd = patch.quietEnd ?: quietEnd,
@@ -54,6 +59,7 @@ data class SettingsPatch(
     val weighEnabled: Boolean? = null,
     val weighTime: LocalTime? = null,
     val goalWarningEnabled: Boolean? = null,
+    val mealPlannerEnabled: Boolean? = null,
     val quietStart: LocalTime? = null,
     val quietEnd: LocalTime? = null,
     val timezone: String? = null,

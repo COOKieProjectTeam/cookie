@@ -1,0 +1,214 @@
+package com.cookie.meal_planner
+
+import com.cookie.meal_planner.persistence.*
+import com.cookie.meal_planner.messaging.*
+import org.flywaydb.core.Flyway
+import org.junit.jupiter.api.*
+import org.springframework.dao.DataAccessException
+import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.jdbc.datasource.DataSourceTransactionManager
+import org.springframework.jdbc.datasource.DriverManagerDataSource
+import org.springframework.transaction.support.TransactionTemplate
+import org.testcontainers.junit.jupiter.Container
+import org.testcontainers.junit.jupiter.Testcontainers
+import org.testcontainers.postgresql.PostgreSQLContainer
+import tools.jackson.databind.json.JsonMapper
+import java.time.*
+import java.util.UUID
+import java.util.Date
+import com.nimbusds.jose.*
+import com.nimbusds.jose.crypto.ECDSASigner
+import com.nimbusds.jose.jwk.*
+import com.nimbusds.jose.jwk.gen.ECKeyGenerator
+import com.nimbusds.jwt.*
+import com.sun.net.httpserver.HttpServer
+import java.net.InetSocketAddress
+import java.net.URI
+import java.net.http.*
+import org.springframework.boot.builder.SpringApplicationBuilder
+import org.springframework.boot.web.server.context.WebServerApplicationContext
+
+import com.cookie.meal_planner.worker.GenerationWorker
+import java.nio.file.Files
+import java.nio.file.Path
+import tools.jackson.databind.JsonNode
+
+/** Real Planner HTTP and PostgreSQL. Neighbor HTTP fixtures verify paging, signed grants and exact re-resolution. */
+class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTemplate,private val dir: Path) {
+    private val mapper = JsonMapper.builder().findAndAddModules().build()
+    private val account=UUID.fromString("019a0000-0000-7000-8000-000000000044")
+    private val grantKey=ECKeyGenerator(Curve.P_256).keyID("planning").generate()
+    private val key=ECKeyGenerator(Curve.P_256).keyID("identity").keyUse(KeyUse.SIGNATURE).algorithm(JWSAlgorithm.ES256).generate()
+    private val now=Instant.now()
+    private val today=now.atZone(ZoneOffset.UTC).toLocalDate()
+    private val start=today.plusDays(1)
+    private val secret=UUID.randomUUID().toString()
+    private val job=UUID.randomUUID()
+    private val cycle=UUID.randomUUID()
+    private val duty=mapOf("jobId" to job,"grantId" to UUID.randomUUID(),"cycleId" to cycle,
+        "weekStart" to start.toString(),"weekEnd" to start.plusDays(6).toString())
+    private val manifest=dir.resolve("periods.json")
+    private val fixture=com.cookie.planning.fixture.Fixture(manifest,grantKey,Clock.systemUTC())
+    private val client=HttpClient.newHttpClient()
+    private lateinit var base: String
+    private val token=SignedJWT(JWSHeader.Builder(JWSAlgorithm.ES256).type(JOSEObjectType("at+jwt")).keyID(key.keyID).build(),
+        JWTClaimsSet.Builder().issuer("https://api.cookie.app").audience("cookie-api").subject(account.toString())
+            .issueTime(Date.from(now.minusSeconds(1))).expirationTime(Date.from(now.plusSeconds(180)))
+            .jwtID(account.toString()).claim("sid",account.toString()).build()
+    ).apply { sign(ECDSASigner(key)) }.serialize()
+    private val calendar=mapOf("accountId" to account,"calendarRevision" to 3,"timezone" to "UTC",
+        "openDay" to today.toString(),"closesAt" to start.atStartOfDay(ZoneOffset.UTC).toInstant().toString(),
+        "nextTimezone" to "UTC","awaitingOpening" to false)
+    private fun context(): Any {
+        val range=mapOf("low" to 100,"center" to 100,"high" to 100,"kind" to "RANGE")
+        val upper=mapOf("high" to 100,"kind" to "UPPER_LIMIT")
+        val targets=mapOf("outcome" to "CALCULATED","effectiveFrom" to today.toString(),"revision" to 1,
+            "calories" to range,"proteinG" to upper,"fatG" to upper,"carbsG" to upper)
+        val safety=mapOf("accountId" to account,"planningRevision" to 1,"restrictions" to emptyList<String>(),
+            "allergies" to emptyList<String>(),"excludedIngredientIds" to emptyList<String>())
+        val prefs=mapOf("planningRevision" to 1,"mealTemplate" to listOf("LUNCH","DINNER"),
+            "excludedIngredientIds" to emptyList<String>(),"batchCookingPreference" to "FRESH")
+        return mapOf("accountId" to account,"profileVersion" to 1,"planningRevision" to 1,"goalRevision" to 1,
+            "overrideRevision" to 0,"contextDigest" to "v1","onboardingCompleted" to true,"calendar" to calendar,
+            "safety" to safety,"dietPreferences" to emptyList<String>(),"preferences" to prefs,
+            "days" to List(7) { i -> mapOf("localDate" to start.plusDays(i.toLong()).toString(),"targets" to targets,
+                "cheatDay" to (i==6),"overrideRevision" to 0,"calendarState" to "FUTURE") })
+    }
+
+    private val serving = mapOf("value" to "1","unit" to "PIECE")
+    private fun nutrition(kcal:Int) = mapOf("calories" to kcal.toString(),"proteinG" to "1","fatG" to "1",
+        "carbsG" to "1","fiberG" to "1")
+    private val vectors = mapOf("2" to nutrition(50),"4" to nutrition(100))
+    private val ingredient=UUID.randomUUID()
+    private val group=UUID.randomUUID()
+    private val cards=List(16) { i ->
+        val selection=mapOf("recipeId" to UUID.randomUUID(),"recipeVersion" to 1,"variantId" to UUID.randomUUID(),
+            "excludedLineIds" to emptyList<String>(),"choiceSelections" to emptyList<String>(),"quantitySteps" to emptyList<String>())
+        val policy=mapOf("allowed" to false,"maxElapsedHours" to 0,"storageMode" to "NONE",
+            "conditions" to emptyList<String>(),"reheatingRequired" to false,"policyVersion" to 1,"reviewed" to true)
+        val profile=mapOf("profileKey" to "verified","variantKey" to "standard","eligibleMealTypes" to listOf("LUNCH","DINNER"),
+            "difficulty" to "EASY","activeSeconds" to 60,"totalSeconds" to 60,"mealPrep" to false,"allergensReviewed" to true,
+            "confirmedAllergens" to emptyList<String>(),"verifiedRestrictions" to emptyList<String>(),
+            "dietStyles" to emptyList<String>(),"distributionPolicy" to policy)
+        mapOf("title" to "Test card $i","selection" to selection,"selectionDigest" to "card-$i","reviewDigest" to "review-$i",
+            "profile" to profile,"baseServings" to 1,"serving" to serving,"allocations" to vectors,
+            "ingredientIds" to listOf(ingredient),"preference" to "NONE","algorithm" to 1)
+    }
+    private fun batch(query: JsonNode): Any {
+        val result=query.path("cooks").toList().map { item ->
+            val count=item.path("requestedServings").intValue()
+            val digest=item.path("selectionDigest").asString()
+            val card=cards.single { it["selectionDigest"]==digest }
+            val line=mapOf("lineId" to ingredient,"groupId" to group,"ingredientId" to ingredient,"profileId" to ingredient,
+                "name" to "Example","state" to "RAW","input" to mapOf("numerator" to (100*count).toString(),
+                    "denominator" to 1,"unit" to "G"),"nutritionPer100" to nutrition(50),
+                "allergens" to emptyList<String>(),"sourceType" to "FIXED")
+            mapOf("selectionDigest" to digest,"allocations" to vectors,"composition" to mapOf(
+                "selection" to card["selection"],"baseServings" to 1,"requestedServings" to count,
+                "basisYield" to mapOf("value" to count.toString(),"unit" to "PIECE"),"serving" to serving,
+                "groups" to listOf(mapOf("groupId" to group,"name" to "Main")),"lines" to listOf(line),
+                "steps" to listOf("Example"),"allergens" to emptyList<String>(),"nutritionTotal" to nutrition(count*50)))
+        }
+        return mapOf("revision" to "r1","items" to result)
+    }
+
+    fun run() {
+        Files.writeString(dir.resolve("grant.json"),JWKSet(grantKey.toPublicJWK()).toString())
+        Files.writeString(dir.resolve("workload"),"synthetic-token")
+        Files.write(manifest,mapper.writeValueAsBytes(listOf(mapOf("accountId" to account,"subscriptionPeriodId" to cycle,
+            "revision" to 1,"active" to true,"validFrom" to now.toString(),"validUntil" to now.plusSeconds(345600).toString(),
+            "assignments" to listOf(duty)))))
+        val server=HttpServer.create(InetSocketAddress("127.0.0.1",0),0)
+        server.createContext("/") { exchange ->
+            val path=exchange.requestURI.path
+            val result: Any=when {
+                path=="/v1/auth/jwks" -> mapper.readTree(JWKSet(key.toPublicJWK()).toString())
+                path=="/periods" -> fixture.periods()
+                path=="/grant" -> mapOf("token" to fixture.issue(mapper.readTree(exchange.requestBody)))
+                path.endsWith("/calendar") -> calendar
+                path.endsWith("/context") -> context()
+                path.endsWith("/candidates") -> mapOf("revision" to "r1","catalogEmpty" to false,"items" to cards)
+                path.endsWith("/resolve") -> batch(mapper.readTree(exchange.requestBody))
+                else -> error("Unexpected path $path")
+            }
+            val bytes=mapper.writeValueAsBytes(result)
+            exchange.responseHeaders.set("Content-Type","application/json")
+            exchange.sendResponseHeaders(200,bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        server.start()
+        val origin="http://127.0.0.1:"+server.address.port
+        val prefix="--cookie.meal-planner."
+        try {
+            SpringApplicationBuilder(MealPlannerApplication::class.java).profiles("test").run(
+                "--server.port=0","--spring.datasource.url=$jdbcUrl","--spring.datasource.username=meal_planner_app",
+                "--spring.datasource.password=test-only-runtime",prefix+"messaging-enabled=false",
+                prefix+"jwks-url=$origin/v1/auth/jwks",prefix+"fixture-origin=$origin",prefix+"fixture-credential=$secret",
+                prefix+"user-origin=$origin",prefix+"recipe-origin=$origin",
+                prefix+"user-workload-path="+dir.resolve("workload"),prefix+"recipe-workload-path="+dir.resolve("workload"),
+                prefix+"planning-jwks-path="+dir.resolve("grant.json"),prefix+"planning-issuer=https://planning.fixture.test"
+            ).use { ctx ->
+                base="http://127.0.0.1:"+(ctx as WebServerApplicationContext).webServer!!.port+"/v1"
+                val worker=ctx.getBean(GenerationWorker::class.java)
+                verify(worker)
+            }
+        } finally { server.stop(0) }
+    }
+
+    private fun call(path:String,body:Any?=null,code:Int=200,key:UUID=UUID.randomUUID(),method:String="POST"): JsonNode {
+        val req=HttpRequest.newBuilder(URI.create(base+path)).header("Authorization","Bearer $token").timeout(Duration.ofSeconds(12))
+        if(body!=null) req.header("Idempotency-Key",key.toString()).header("Content-Type","application/json")
+            .method(method,HttpRequest.BodyPublishers.ofByteArray(mapper.writeValueAsBytes(body)))
+        val response=client.send(req.build(),HttpResponse.BodyHandlers.ofString())
+        check(response.statusCode()==code) { path+" "+response.statusCode()+" "+response.body().take(240) }
+        return mapper.readTree(response.body())
+    }
+
+    private fun verify(worker: GenerationWorker) {
+        val key=UUID.randomUUID()
+        val endpoint="/meal-plan-generations"
+        val initial=mapOf("mode" to "INITIAL")
+        val accepted=call(endpoint,initial,202,key)
+        check(accepted.path("jobId").asString()==job.toString())
+        check(call(endpoint,initial,202,key)==accepted)
+        call(endpoint,mapOf("mode" to "RETRY"),409,key)
+        val first=worker.claim()!!
+        check(worker.claim()==null)
+        sql.update("UPDATE generation_jobs SET lease_until=now()-interval '1 second' WHERE job_id=?",job)
+        val second=worker.claim()!!
+        check(second.fence>first.fence && !worker.heartbeat(first))
+        worker.process(first)
+        worker.process(second)
+        val status=call("$endpoint/$job")
+        check(status.path("status").asString()=="COMPLETED") { status.toString() }
+        val planId=status.path("resultPlanId").asString()
+        val plan=call("/meal-plans/$planId")
+        check(plan.path("days").size()==7 && plan.path("days").last().path("items").isEmpty)
+        check(plan.path("week").path("coverageWarning").asBoolean())
+        check(call("/meal-plans/by-date?date=$start").path("planId").asString()==planId)
+        fun firstIntent()=sql.queryForObject("""SELECT count(*) FROM notification_intents
+            WHERE account_id=? AND kind='FIRST_PLAN_READY' AND active""",Long::class.java,account)
+        check(firstIntent()==0L)
+        call("$endpoint/$job/notification",mapOf("enabled" to true),method="PUT")
+        check(firstIntent()==1L)
+        check(sql.queryForObject("SELECT count(*) FROM outbox_events WHERE account_id=?",Long::class.java,account)!!>=1)
+        val approved=call("/meal-plans/$planId/approve",mapOf("expectedRevision" to 1))
+        check(approved.path("revision").longValue()==2L)
+        call("/meal-plans/$planId/approve",mapOf("expectedRevision" to 1),409)
+        call(endpoint,mapOf("mode" to "REGENERATE","planId" to planId,"expectedRevision" to 2,
+            "confirmDiscardChanges" to true),409)
+        fun renew(revision:Int,from:Instant) {
+            Files.write(manifest,mapper.writeValueAsBytes(listOf(mapOf("accountId" to account,
+                "subscriptionPeriodId" to UUID.randomUUID(),"revision" to revision,"validFrom" to from.toString(),
+                "validUntil" to now.plusSeconds(864000).toString(),"active" to true,"assignments" to listOf(duty)))))
+        }
+        renew(2,now)
+        check(call("/meal-plans/$planId").path("week").path("renewalConfirmed").asBoolean())
+        check(call(endpoint,initial,202,key)==accepted)
+        sql.update("UPDATE subscription_periods SET valid_until=valid_from+interval '1 millisecond' WHERE account_id=?",account)
+        renew(3,now.plusMillis(2))
+        call("/meal-plans/$planId",code=404)
+        call(endpoint,initial,409,key)
+        check(firstIntent()==0L)
+    }
+}

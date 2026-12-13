@@ -1414,6 +1414,7 @@ Table notification_settings as NotificationSettings {
   food_inactive_minutes integer [not null, default: 240, note: 'CHECK BETWEEN 1 AND 10080']
   weigh_enabled boolean [not null, default: true]
   weigh_time time [not null, default: '08:00']
+  meal_planner_enabled boolean [not null, default: true]
   goal_warning_enabled boolean [not null, default: true]
   quiet_start time [not null, default: '23:00']
   quiet_end time [not null, default: '08:00']
@@ -1656,7 +1657,7 @@ Table meal_planner_planning_cycles {
   cycle_id uuid [pk]
   period_id uuid [not null]
   anchor_date date
-  zone_id text [not null]
+  zone_id text
   status text [not null]
   version bigint [not null]
   next_due_at timestamptz
@@ -1863,6 +1864,7 @@ Table meal_planner_planner_commands {
   operation text [not null]
   request_hash text [not null]
   result jsonb [not null]
+  account_version bigint [not null]
   created_at timestamptz [not null]
   indexes {
     (account_id,idempotency_key) [pk]
@@ -1873,6 +1875,39 @@ Table meal_planner_planner_privileges {
   relation name [pk]
   rights text [not null]
   mutable text[] [not null]
+}
+
+Table meal_planner_notification_intents {
+  account_id uuid [not null]
+  intent_id uuid [pk]
+  job_id uuid [not null]
+  kind text [not null]
+  cycle_key text [not null]
+  revision bigint [not null]
+  active boolean [not null]
+  not_before timestamptz [not null]
+  expires_at timestamptz [not null]
+  indexes {
+    (account_id,job_id,kind) [unique]
+    (account_id,intent_id) [unique]
+  }
+}
+
+Table meal_planner_outbox_events {
+  account_id uuid [not null]
+  event_id uuid [pk]
+  intent_id uuid [not null]
+  revision bigint [not null]
+  envelope jsonb [not null]
+  created_at timestamptz [not null]
+  next_attempt_at timestamptz [not null]
+  lease_until timestamptz
+  lease_token uuid
+  published_at timestamptz
+  attempts integer [not null]
+  indexes {
+    (account_id,intent_id,revision) [unique]
+  }
 }
 
 Ref: meal_planner_subscription_periods.account_id > meal_planner_planner_accounts.account_id
@@ -1900,6 +1935,10 @@ Ref: meal_planner_generation_jobs.(account_id,result_plan_id,result_revision) > 
 Ref: meal_planner_generation_inputs.account_id > meal_planner_planner_accounts.account_id
 Ref: meal_planner_generation_inputs.(account_id,job_id) > meal_planner_generation_jobs.(account_id,job_id)
 Ref: meal_planner_planner_commands.account_id > meal_planner_planner_accounts.account_id
+Ref: meal_planner_notification_intents.account_id > meal_planner_planner_accounts.account_id
+Ref: meal_planner_notification_intents.(account_id,job_id) > meal_planner_generation_jobs.(account_id,job_id)
+Ref: meal_planner_outbox_events.account_id > meal_planner_planner_accounts.account_id
+Ref: meal_planner_outbox_events.(account_id,intent_id) > meal_planner_notification_intents.(account_id,intent_id)
 
 // Physical lifecycle schema (V001). No product or query storage.
 Table food_catalog_inbox_events as CatalogInbox {

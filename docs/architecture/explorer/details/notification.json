@@ -38,7 +38,7 @@
       "description": "Контроллер требует Bearer без whitespace внутри токена и берёт userId только из результата проверки JWT sub.",
       "source": {
         "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/transport/NotificationsController.kt",
-        "line": 90
+        "line": 92
       }
     },
     {
@@ -108,7 +108,7 @@
       "description": "Для новой регистрации нужен один сегмент пути из 1–255 разрешённых символов ASCII. Значения . и .., слеши, проценты и параметры пути запрещены. Сохраните PushDevice.id из ответа, чтобы снять регистрацию по UUID, в том числе для старого deviceId со слешем.",
       "source": {
         "path": "backend/services/notification/domain/src/main/kotlin/com/cookie/notification/domain/NotificationModels.kt",
-        "line": 68
+        "line": 74
       }
     },
     {
@@ -118,7 +118,7 @@
       "description": "Все типы включены, locale=ru. timezone отсутствует; scheduled push не запускается до явного PATCH timezone.",
       "source": {
         "path": "backend/services/notification/domain/src/main/kotlin/com/cookie/notification/domain/NotificationModels.kt",
-        "line": 14
+        "line": 17
       }
     },
     {
@@ -128,7 +128,7 @@
       "description": "Поля сливаются частично; timezone нельзя очистить null. Пустой PATCH/раздел, неизвестные поля, null и coercion отвергаются. Время — HH:mm.",
       "source": {
         "path": "backend/services/notification/domain/src/main/kotlin/com/cookie/notification/domain/NotificationModels.kt",
-        "line": 28
+        "line": 32
       }
     },
     {
@@ -238,7 +238,7 @@
       "description": "Интервал настраивается. Цикл включает activation baseline и mealId. Исправление времени меняет deadline; полностью неотправленный CANCELLED/EXPIRED цикл возобновляется с прежними occurrence/job ID. last_submitted_at сохраняет факт отправки после retention jobs. Без еды используется initial cycle. TTL — 1 day от выпуска.",
       "source": {
         "path": "backend/services/notification/domain/src/main/kotlin/com/cookie/notification/domain/ReminderPlanner.kt",
-        "line": 77
+        "line": 81
       }
     },
     {
@@ -248,7 +248,7 @@
       "description": "Планировщик отсчитывает два часа от самой поздней из четырёх отметок. Это включение напоминаний, последняя запись воды к текущему моменту, резервирование напоминания и отправка. Будущая запись задаёт время пересчёта. Задание действительно два часа. Отправка на одно устройство сохраняет возможность доставить то же напоминание на остальные устройства.",
       "source": {
         "path": "backend/services/notification/domain/src/main/kotlin/com/cookie/notification/domain/ReminderPlanner.kt",
-        "line": 86
+        "line": 90
       }
     },
     {
@@ -258,7 +258,7 @@
       "description": "Для каждого часа UTC Nutrition передаёт в hourlyConsumptionTimes первую и последнюю отметки. Их двухчасовые интервалы перекрываются и покрывают все промежуточные записи. Для старого снимка без массива доступна только последняя отметка lastConsumedAt.",
       "source": {
         "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/scheduler/JdbcReminderStateLoader.kt",
-        "line": 36
+        "line": 40
       }
     },
     {
@@ -268,7 +268,7 @@
       "description": "Планировщик и исполнитель проверяют, достигнута ли цель и наступил ли указанный момент. Будущие записи воды могут увеличить дневную сумму заранее. Если момент ещё не наступил, напоминания по интервалу остаются доступны. Для старых снимков без этого поля достаточно достижения цели.",
       "source": {
         "path": "backend/services/notification/domain/src/main/kotlin/com/cookie/notification/domain/ReminderPlanner.kt",
-        "line": 176
+        "line": 184
       }
     },
     {
@@ -278,7 +278,7 @@
       "description": "Запись измерения в текущую local date подавляет reminder; учитываются только extant измерения не из будущего. В первый день время раньше schedulingStartedAt не догоняется; предыдущие даты не восстанавливаются.",
       "source": {
         "path": "backend/services/notification/domain/src/main/kotlin/com/cookie/notification/domain/ReminderPlanner.kt",
-        "line": 95
+        "line": 99
       }
     },
     {
@@ -288,7 +288,7 @@
       "description": "Два независимых occurrence за local date. Нужны consumed, positive target и unlimitedCalories=false; null не означает zero. Daily delivery истекает на следующей местной полуночи.",
       "source": {
         "path": "backend/services/notification/domain/src/main/kotlin/com/cookie/notification/domain/ReminderPlanner.kt",
-        "line": 103
+        "line": 107
       }
     },
     {
@@ -298,7 +298,7 @@
       "description": "Notification выбирает снимок по своему часовому поясу. Если снимка нет, предупреждения о калориях отключены, а напоминания о воде работают по интервалу. Наступление следующих суток меняет дату выборки.",
       "source": {
         "path": "backend/services/notification/domain/src/main/kotlin/com/cookie/notification/domain/ReminderPlanner.kt",
-        "line": 164
+        "line": 172
       }
     },
     {
@@ -318,7 +318,7 @@
       "description": "Future meal/water/weight пока не влияют на текущую eligibility, но добавляют wakeup. Пропуски не создают пачку исторических reminder occurrences; daily dedup key — date без timezone.",
       "source": {
         "path": "backend/services/notification/domain/src/main/kotlin/com/cookie/notification/domain/ReminderPlanner.kt",
-        "line": 61
+        "line": 62
       }
     },
     {
@@ -478,7 +478,7 @@
       "description": "Сервис восстанавливает до 500 заданий с истёкшей арендой и помечает до 500 просроченных заданий PENDING. Для SMTP_SUBMITTING он сохраняет UNKNOWN и удаляет шифротекст. После фиксации результата отдельная транзакция удаляет до 500 старых завершённых заданий.",
       "source": {
         "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/delivery/JdbcDeliveryRepository.kt",
-        "line": 206
+        "line": 214
       }
     },
     {
@@ -695,7 +695,7 @@
           "detail": "Ровно один Bearer; ES256 at+jwt, issuer/audience/expiry и UUIDv7 sub/sid/jti. userId=verified sub. Невалидный token401, недоступный пригодный keyset503.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/transport/NotificationsController.kt",
-            "line": 90
+            "line": 92
           }
         },
         {
@@ -713,7 +713,7 @@
           "detail": "Максимальный размер тела 16 КиБ. Допускаются только platform, deviceId и token. Для IOS и ANDROID нужен FCM-токен до 4096 символов без управляющих знаков. Новый deviceId должен помещаться в один сегмент пути. Ошибка в полях даёт 400.",
           "source": {
             "path": "backend/services/notification/domain/src/main/kotlin/com/cookie/notification/domain/NotificationModels.kt",
-            "line": 72
+            "line": 78
           }
         },
         {
@@ -749,7 +749,7 @@
           "detail": "PushDevice возвращает поля id, deviceId, platform, token и enabled. В пределах аккаунта обновление того же deviceId сохраняет UUID регистрации. Снять привязку можно по любому из двух идентификаторов.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/transport/NotificationsController.kt",
-            "line": 72
+            "line": 74
           }
         }
       ]
@@ -787,7 +787,7 @@
           "detail": "Ровно один Bearer; ES256 at+jwt, issuer/audience/expiry и UUIDv7 sub/sid/jti. userId=verified sub. Невалидный token401, недоступный пригодный keyset503.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/transport/NotificationsController.kt",
-            "line": 90
+            "line": 92
           }
         },
         {
@@ -823,7 +823,7 @@
           "detail": "После удаления сервис отвечает без тела. Повторный DELETE для той же отсутствующей регистрации вернёт 404.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/transport/NotificationsController.kt",
-            "line": 86
+            "line": 88
           }
         }
       ]
@@ -860,7 +860,7 @@
           "detail": "Ровно один Bearer; ES256 at+jwt, issuer/audience/expiry и UUIDv7 sub/sid/jti. userId=verified sub. Невалидный token401, недоступный пригодный keyset503.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/transport/NotificationsController.kt",
-            "line": 90
+            "line": 92
           }
         },
         {
@@ -924,7 +924,7 @@
           "detail": "Ровно один Bearer; ES256 at+jwt, issuer/audience/expiry и UUIDv7 sub/sid/jti. userId=verified sub. Невалидный token401, недоступный пригодный keyset503.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/transport/NotificationsController.kt",
-            "line": 90
+            "line": 92
           }
         },
         {
@@ -978,7 +978,7 @@
           "detail": "Возвращается полная актуальная форма настроек, не только patch.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/transport/NotificationsController.kt",
-            "line": 62
+            "line": 64
           }
         }
       ]
@@ -1094,7 +1094,7 @@
           "detail": "Terminal finish очищает ciphertext. Expired SMTP_SUBMITTING lease также UNKNOWN; automatic retry и operator replay его не сбрасывают.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/delivery/JdbcDeliveryRepository.kt",
-            "line": 206
+            "line": 214
           }
         }
       ]
@@ -1111,7 +1111,7 @@
           "detail": "user.profile.updated: userId, optional locale, positive aggregate_version. Обновляет default locale, timezone не задаёт.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/messaging/NotificationEventHandler.kt",
-            "line": 106
+            "line": 116
           }
         },
         {
@@ -1129,7 +1129,7 @@
           "detail": "Для действующего измерения нужны время и значение. После проверки Notification оставляет время и идентификатор измерения. При удалении сохраняется признак удаления.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/messaging/NotificationEventHandler.kt",
-            "line": 121
+            "line": 131
           }
         },
         {
@@ -1138,7 +1138,7 @@
           "detail": "Обе версии progress.day.updated передают дату, зону, калории и воду. Неизвестные consumedMl и targetMl равны null. В v2 добавлены состояние и диапазон цели по калориям. Необязательное поле water.reminderSuppressionFrom допустимо только при достигнутой цели и в пределах местного дня.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/messaging/NotificationEventHandler.kt",
-            "line": 166
+            "line": 176
           }
         },
         {
@@ -1156,7 +1156,7 @@
           "detail": "Если поле hourlyConsumptionTimes присутствует, сервис проверяет порядок, число и диапазон отметок, а также соответствие lastConsumedAt и totalMl. У пустого дня массив пуст, последняя отметка равна null.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/messaging/NotificationEventHandler.kt",
-            "line": 180
+            "line": 190
           }
         },
         {
@@ -1230,7 +1230,7 @@
           "detail": "Планировщик учитывает только наступившие отметки воды. Для будущей записи он назначает пересчёт на указанное время. Если цель из Progress достигнута, напоминания прекращаются с water.reminderSuppressionFrom. Без этого поля цель действует сразу. Исполнитель проверяет оба условия перед отправкой.",
           "source": {
             "path": "backend/services/notification/domain/src/main/kotlin/com/cookie/notification/domain/ReminderPlanner.kt",
-            "line": 137
+            "line": 145
           }
         },
         {
@@ -1239,7 +1239,7 @@
           "detail": "Minimal projections, baselines, occurrences → food/water/weigh/calorie candidates и next wakeup; quiet/DST/day rollover и текущая timezone учтены.",
           "source": {
             "path": "backend/services/notification/domain/src/main/kotlin/com/cookie/notification/domain/ReminderPlanner.kt",
-            "line": 50
+            "line": 51
           }
         },
         {
@@ -1445,6 +1445,41 @@
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/delivery/DeliveryWorker.kt",
             "line": 100
+          }
+        }
+      ]
+    },
+    {
+      "id": "notification-meal-week",
+      "title": "Проверить уведомление Planner",
+      "description": "Поздняя версия не восстанавливает отменённое уведомление.",
+      "operationIds": [],
+      "steps": [
+        {
+          "node": "notification",
+          "label": "Проверить отправителя",
+          "detail": "Разрешить события Planner только для его четырёх категорий.",
+          "source": {
+            "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/messaging/NotificationEventHandler.kt",
+            "line": 109
+          }
+        },
+        {
+          "node": "notification",
+          "label": "Пересчитать расписание",
+          "detail": "Прочитать проекции из PostgreSQL.",
+          "source": {
+            "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/scheduler/JdbcReminderStateLoader.kt",
+            "line": 33
+          }
+        },
+        {
+          "node": "notification",
+          "label": "Сверить актуальность",
+          "detail": "Проверить действующее намерение и разрешение пользователя.",
+          "source": {
+            "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/delivery/JdbcDeliveryRepository.kt",
+            "line": 153
           }
         }
       ]

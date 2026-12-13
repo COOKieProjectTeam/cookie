@@ -7,10 +7,11 @@ public_openapi:
   source: contracts/openapi/public/meal_planner.yaml
 runtime_openapi: contracts/openapi/runtime.yaml
 messaging:
-  publishes: []
+  publishes:
+    - {type: meal.plan.notification.changed, version: 1}
   consumes:
     - {type: account.deletion.requested, version: 1}
-synchronous_dependencies: [identity]
+synchronous_dependencies: [identity, user, recipe]
 infrastructure_dependencies: [postgresql, nats_jetstream, identity_jwks]
 probes:
   liveness: /healthz
@@ -26,7 +27,13 @@ ci: {
     "contracts/openapi/public/meal_planner.yaml",
     "contracts/openapi/runtime.yaml",
     "contracts/openapi/generation.yaml",
-    "backend/contracts/calendar-policy/**"
+    "backend/contracts/calendar-policy/**",
+    "backend/clients/recipe/**",
+    "backend/clients/user/**",
+    "contracts/openapi/public/recipe.yaml",
+    "contracts/openapi/public/user.yaml",
+    "contracts/openapi/internal/recipe.yaml",
+    "contracts/openapi/internal/user.yaml"
   ],
   "test_inputs": [
     "backend/platform/starter-testing/**",
@@ -36,6 +43,9 @@ ci: {
     "contracts/dbml/schema.dbml",
     "deploy/docker/meal-planner.*",
     "backend/tools/planning-fixture/**",
+    "backend/services/recipe/**",
+    "backend/services/user/**",
+    "backend/services/notification/**",
     "Makefile"
   ],
   "descriptor_outputs": [

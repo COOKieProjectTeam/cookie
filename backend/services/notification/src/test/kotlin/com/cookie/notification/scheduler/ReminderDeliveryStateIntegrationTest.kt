@@ -322,6 +322,36 @@ class ReminderDeliveryStateIntegrationTest {
         assertThat(status()).isEqualTo("CANCELLED")
     }
 
+    @Test
+    fun plannerIntentIsVersionedAndRecheckedBeforeDelivery() {
+        val user = user(false,false)
+        val now = clock.get()
+        val intent = UUID.randomUUID()
+        val type = "meal.plan.notification.changed"
+        fun change(revision: Long,active: Boolean) {
+            val payload = mapOf("userId" to user,"intentId" to intent,"kind" to "FIRST_PLAN_READY",
+                "cycleKey" to "cycle-1","notBefore" to now.minusSeconds(1).toString(),
+                "expiresAt" to now.plusSeconds(600).toString(),"active" to active)
+            val snapshot = mapper.writeValueAsBytes(mapOf("event_id" to UUID.randomUUID(),"event_type" to type,
+                "event_version" to 1,"producer" to "meal_planner","aggregate_type" to "notification_intent",
+                "aggregate_id" to intent,"aggregate_version" to revision,"occurred_at" to now.toString(),"payload" to payload))
+            repeat(2) { events.handle("cookie.events.$type.v1",snapshot) }
+            scheduler.process(user)
+        }
+        change(1,true)
+        val occurrence = jdbc.queryForObject("SELECT id FROM reminder_occurrences WHERE user_id=?",UUID::class.java,user)!!
+        fun eligible() = eligibility.isEligible(user,"FIRST_PLAN_READY",occurrence,now)
+        check(eligible())
+        repository.updateSettings(user,SettingsPatch(mealPlannerEnabled=false))
+        check(!eligible())
+        repository.updateSettings(user,SettingsPatch(mealPlannerEnabled=true))
+        check(eligible())
+        change(3,false)
+        change(2,true)
+        check(!eligible())
+        check(jdbc.queryForObject("SELECT count(*) FROM reminder_occurrences",Long::class.java)==1L)
+    }
+
     private fun status() = jdbc.queryForObject("SELECT status FROM delivery_jobs", String::class.java)
     private fun nextDay(now: Instant) = now.atZone(ZoneOffset.UTC).toLocalDate().plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant()
 

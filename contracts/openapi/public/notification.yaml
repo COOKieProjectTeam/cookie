@@ -306,7 +306,7 @@ components:
     NotificationSettings:
       type: object
       description: Scheduled push stays disabled until timezone is explicitly set.
-      required: [water, food, weighIn, goalWarning, quietHours, locale]
+      required: [water, food, weighIn, goalWarning, mealPlanner, quietHours, locale]
       properties:
         timezone:
           type: string
@@ -343,6 +343,12 @@ components:
               pattern: "^([01]\\d|2[0-3]):[0-5]\\d$"
               example: "08:00"
         goalWarning:
+          type: object
+          required: [enabled]
+          properties:
+            enabled:
+              type: boolean
+        mealPlanner:
           type: object
           required: [enabled]
           properties:
@@ -402,6 +408,13 @@ components:
               type: string
               pattern: "^([01]\\d|2[0-3]):[0-5]\\d$"
         goalWarning:
+          type: object
+          minProperties: 1
+          additionalProperties: false
+          properties:
+            enabled:
+              type: boolean
+        mealPlanner:
           type: object
           minProperties: 1
           additionalProperties: false

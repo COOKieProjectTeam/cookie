@@ -19,16 +19,19 @@ class PlannerCommands(private val db: MealPlannerDatabase, private val mapper: O
     }
 
     fun <T: Any> replay(cmd: Command, type: Class<T>): T? {
-        val row = db.jdbc.queryForList("""SELECT operation,request_hash,result::text FROM planner_commands
+        val row = db.jdbc.queryForList("""SELECT operation,request_hash,result::text,account_version=state_version AS current_access
+            FROM planner_commands JOIN planner_accounts USING(account_id)
             WHERE account_id=? AND idempotency_key=?""",cmd.account,cmd.key).singleOrNull() ?: return null
+        if(row["current_access"]!=true) conflict("SUBSCRIPTION_CHANGED")
         if (row["operation"] != cmd.operation || row["request_hash"] != cmd.hash)
             throw MealPlannerFailure("IDEMPOTENCY_CONFLICT",409)
         return mapper.readValue(row["result"] as String,type)
     }
 
     fun <T: Any> save(cmd: Command, result: T): T {
-        db.jdbc.update("""INSERT INTO planner_commands(account_id,idempotency_key,operation,request_hash,result)
-            VALUES(?,?,?,?,?::jsonb)""",cmd.account,cmd.key,cmd.operation,cmd.hash,mapper.writeValueAsString(result))
+        db.jdbc.update("""INSERT INTO planner_commands(account_id,idempotency_key,operation,request_hash,result,account_version)
+            VALUES(?,?,?,?,?::jsonb,(SELECT state_version FROM planner_accounts WHERE account_id=?))""",
+            cmd.account,cmd.key,cmd.operation,cmd.hash,mapper.writeValueAsString(result),cmd.account)
         return result
     }
 }

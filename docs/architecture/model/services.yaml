@@ -253,6 +253,7 @@ services:
       - health.weight.changed
       - user.profile.updated
       - progress.day.updated
+      - meal.plan.notification.changed
     redis:
       - keyspace: reminder_deadlines
         data: ephemeral queue/index of due reminder deadlines
@@ -278,9 +279,9 @@ services:
     openapi_tags: [meal-plan]
     dbml: contracts/dbml/meal-planner.dbml
     consumes: [account.deletion.requested]
-    publishes: []
-    synchronous_dependencies: [identity]
-    planned_synchronous_dependencies: [user, recipe, shopping]
+    publishes: [meal.plan.notification.changed]
+    synchronous_dependencies: [identity, user, recipe]
+    planned_synchronous_dependencies: [shopping]
 
 external_systems:
   - id: mobile_client
