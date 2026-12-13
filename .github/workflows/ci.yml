@@ -326,6 +326,7 @@ jobs:
           :backend:services:meal_planner:check
           :backend:services:meal_planner:integrationTest
           :backend:services:meal_planner:bootJar
+          :backend:services:meal_planner:solverBenchmark
 
   recipe:
     name: Recipe service

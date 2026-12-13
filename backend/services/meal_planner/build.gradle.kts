@@ -139,3 +139,8 @@ springBoot {
 tasks.named<BootJar>("bootJar") {
     archiveFileName.set("meal_planner.jar")
 }
+
+tasks.register("solverBenchmark") {
+    group = "verification"
+    dependsOn(":backend:services:meal_planner:domain:solverBenchmark")
+}

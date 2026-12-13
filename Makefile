@@ -113,6 +113,10 @@ food-catalog-build:
 food-catalog-up:
 	$(COMPOSE) -f deploy/docker/compose.yaml -f deploy/docker/food-catalog.compose.yaml up -d --build food-catalog nutrition
 
+.PHONY: meal-planner-benchmark
+meal-planner-benchmark:
+	./gradlew :backend:services:meal_planner:solverBenchmark
+
 .PHONY: meal-planner-build meal-planner-test meal-planner-contracts
 meal-planner-build:
 	./gradlew :backend:services:meal_planner:bootJar
