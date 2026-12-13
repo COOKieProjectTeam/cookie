@@ -313,6 +313,110 @@
           }
         }
       ]
+    },
+    {
+      "id": "planner-edits",
+      "title": "Изменить распределение",
+      "description": "Смена объёма до старта создаёт преемника. Начатая партия сохраняет заказанный объём.",
+      "operationIds": [
+        "changeMealPlanAllocations",
+        "updateMealPlanSettings"
+      ],
+      "steps": [
+        {
+          "node": "meal_planner",
+          "label": "Усилить ограничения",
+          "detail": "Объединить исключения недели с обязательными ограничениями User.",
+          "source": {
+            "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/transport/PlanChangesController.kt",
+            "line": 20
+          }
+        },
+        {
+          "node": "meal_planner",
+          "label": "Проверить порции",
+          "detail": "Обнаружить дробный остаток и отсутствие целой партии.",
+          "source": {
+            "path": "backend/services/meal_planner/domain/src/main/kotlin/com/cookie/meal_planner/domain/PlanChanges.kt",
+            "line": 16
+          }
+        },
+        {
+          "node": "meal_planner_db",
+          "label": "Сохранить историю",
+          "detail": "Закрыть прежние назначения и записать новые в одной ревизии.",
+          "source": {
+            "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/persistence/PlanChangeRepository.kt",
+            "line": 153
+          }
+        }
+      ]
+    },
+    {
+      "id": "planner-replacement",
+      "title": "Подобрать замену",
+      "description": "Предложить персональные варианты и последствия ручного выбора.",
+      "operationIds": [
+        "listMealPlanAlternatives",
+        "replaceMealPlanItem"
+      ],
+      "steps": [
+        {
+          "node": "meal_planner",
+          "label": "Проверить ограничения",
+          "detail": "Учесть остальные назначения и полное изменение нутриентов.",
+          "source": {
+            "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/transport/PlanChangesController.kt",
+            "line": 74
+          }
+        },
+        {
+          "node": "meal_planner",
+          "label": "Выбрать альтернативу",
+          "detail": "Пропустить пять недавних вариантов при наличии других.",
+          "source": {
+            "path": "backend/services/meal_planner/domain/src/main/kotlin/com/cookie/meal_planner/domain/PlanChanges.kt",
+            "line": 32
+          }
+        },
+        {
+          "node": "meal_planner_db",
+          "label": "Проверить подтверждение",
+          "detail": "Сверить версию, исходные данные и состав изменений.",
+          "source": {
+            "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/transport/PlanChangesController.kt",
+            "line": 291
+          }
+        }
+      ]
+    },
+    {
+      "id": "planner-undo",
+      "title": "Отменить последнее изменение",
+      "description": "Возврат создаёт новую ревизию и новые идентификаторы для закрытых готовок.",
+      "operationIds": [
+        "undoMealPlanChange"
+      ],
+      "steps": [
+        {
+          "node": "meal_planner_db",
+          "label": "Прочитать предыдущее распределение",
+          "detail": "Использовать неизменяемые назначения до последней операции.",
+          "source": {
+            "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/persistence/PlanChangeRepository.kt",
+            "line": 82
+          }
+        },
+        {
+          "node": "meal_planner",
+          "label": "Перепроверить допустимость",
+          "detail": "Отклонить восстановление начатой готовки или отозванной конфигурации.",
+          "source": {
+            "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/transport/PlanChangesController.kt",
+            "line": 195
+          }
+        }
+      ]
     }
   ],
   "operationNotes": {
@@ -346,6 +450,26 @@
     },
     "setMealPlanGenerationNotification": {
       "flowId": "planner-notifications",
+      "factIds": []
+    },
+    "changeMealPlanAllocations": {
+      "flowId": "planner-edits",
+      "factIds": []
+    },
+    "updateMealPlanSettings": {
+      "flowId": "planner-edits",
+      "factIds": []
+    },
+    "listMealPlanAlternatives": {
+      "flowId": "planner-replacement",
+      "factIds": []
+    },
+    "replaceMealPlanItem": {
+      "flowId": "planner-replacement",
+      "factIds": []
+    },
+    "undoMealPlanChange": {
+      "flowId": "planner-undo",
       "factIds": []
     }
   }

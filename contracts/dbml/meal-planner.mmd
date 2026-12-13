@@ -202,6 +202,37 @@ erDiagram
         timestamptz published_at
         integer attempts
     }
+    plan_changes {
+        uuid account_id
+        uuid plan_id
+        uuid change_id
+        bigint revision
+        text operation
+        timestamptz created_at
+        jsonb before_days
+    }
+    plan_item_history {
+        uuid account_id
+        uuid plan_id
+        uuid change_id
+        integer ordinal
+        uuid before_id
+        uuid after_id
+    }
+    planned_cook_lineage {
+        uuid account_id
+        uuid plan_id
+        uuid predecessor
+        uuid successor
+        text reason
+    }
+    alternative_history {
+        uuid account_id
+        uuid plan_id
+        uuid day_id
+        integer position
+        uuid_array recipes
+    }
     planner_accounts ||--o{ subscription_periods : "account_id"
     planner_accounts ||--o{ planning_cycles : "account_id"
     subscription_periods ||--o{ planning_cycles : "account_id,period_id"
@@ -231,3 +262,14 @@ erDiagram
     generation_jobs ||--o{ notification_intents : "account_id,job_id"
     planner_accounts ||--o{ outbox_events : "account_id"
     notification_intents ||--o{ outbox_events : "account_id,intent_id"
+    planner_accounts ||--o{ plan_changes : "account_id"
+    plan_revisions ||--o{ plan_changes : "account_id,plan_id,revision"
+    planner_accounts ||--o{ plan_item_history : "account_id"
+    plan_changes ||--o{ plan_item_history : "account_id,plan_id,change_id"
+    plan_items ||--o{ plan_item_history : "account_id,plan_id,before_id"
+    plan_items ||--o{ plan_item_history : "account_id,plan_id,after_id"
+    planner_accounts ||--o{ planned_cook_lineage : "account_id"
+    planned_cooks ||--o{ planned_cook_lineage : "account_id,plan_id,predecessor"
+    planned_cooks ||--o{ planned_cook_lineage : "account_id,plan_id,successor"
+    planner_accounts ||--o{ alternative_history : "account_id"
+    plan_days ||--o{ alternative_history : "account_id,plan_id,day_id"

@@ -1910,6 +1910,54 @@ Table meal_planner_outbox_events {
   }
 }
 
+Table meal_planner_plan_changes {
+  account_id uuid [not null]
+  plan_id uuid [not null]
+  change_id uuid [pk]
+  revision bigint [not null]
+  operation text [not null]
+  created_at timestamptz [not null]
+  before_days jsonb [not null]
+  indexes {
+    (account_id,plan_id,change_id) [unique]
+    (account_id,plan_id,revision) [unique]
+  }
+}
+
+Table meal_planner_plan_item_history {
+  account_id uuid [not null]
+  plan_id uuid [not null]
+  change_id uuid [not null]
+  ordinal integer [not null]
+  before_id uuid
+  after_id uuid
+  indexes {
+    (account_id,plan_id,change_id,ordinal) [pk]
+  }
+}
+
+Table meal_planner_planned_cook_lineage {
+  account_id uuid [not null]
+  plan_id uuid [not null]
+  predecessor uuid [not null]
+  successor uuid [not null]
+  reason text [not null]
+  indexes {
+    (account_id,plan_id,successor) [pk]
+  }
+}
+
+Table meal_planner_alternative_history {
+  account_id uuid [not null]
+  plan_id uuid [not null]
+  day_id uuid [not null]
+  position integer [not null]
+  recipes uuid[] [not null]
+  indexes {
+    (account_id,plan_id,day_id,position) [pk]
+  }
+}
+
 Ref: meal_planner_subscription_periods.account_id > meal_planner_planner_accounts.account_id
 Ref: meal_planner_planning_cycles.account_id > meal_planner_planner_accounts.account_id
 Ref: meal_planner_planning_cycles.(account_id,period_id) > meal_planner_subscription_periods.(account_id,period_id)
@@ -1939,6 +1987,17 @@ Ref: meal_planner_notification_intents.account_id > meal_planner_planner_account
 Ref: meal_planner_notification_intents.(account_id,job_id) > meal_planner_generation_jobs.(account_id,job_id)
 Ref: meal_planner_outbox_events.account_id > meal_planner_planner_accounts.account_id
 Ref: meal_planner_outbox_events.(account_id,intent_id) > meal_planner_notification_intents.(account_id,intent_id)
+Ref: meal_planner_plan_changes.account_id > meal_planner_planner_accounts.account_id
+Ref: meal_planner_plan_changes.(account_id,plan_id,revision) > meal_planner_plan_revisions.(account_id,plan_id,revision)
+Ref: meal_planner_plan_item_history.account_id > meal_planner_planner_accounts.account_id
+Ref: meal_planner_plan_item_history.(account_id,plan_id,change_id) > meal_planner_plan_changes.(account_id,plan_id,change_id)
+Ref: meal_planner_plan_item_history.(account_id,plan_id,before_id) > meal_planner_plan_items.(account_id,plan_id,plan_item_id)
+Ref: meal_planner_plan_item_history.(account_id,plan_id,after_id) > meal_planner_plan_items.(account_id,plan_id,plan_item_id)
+Ref: meal_planner_planned_cook_lineage.account_id > meal_planner_planner_accounts.account_id
+Ref: meal_planner_planned_cook_lineage.(account_id,plan_id,predecessor) > meal_planner_planned_cooks.(account_id,plan_id,planned_cook_id)
+Ref: meal_planner_planned_cook_lineage.(account_id,plan_id,successor) > meal_planner_planned_cooks.(account_id,plan_id,planned_cook_id)
+Ref: meal_planner_alternative_history.account_id > meal_planner_planner_accounts.account_id
+Ref: meal_planner_alternative_history.(account_id,plan_id,day_id) > meal_planner_plan_days.(account_id,plan_id,day_id)
 
 // Physical lifecycle schema (V001). No product or query storage.
 Table food_catalog_inbox_events as CatalogInbox {

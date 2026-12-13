@@ -197,6 +197,7 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
         call("/meal-plans/$planId/approve",mapOf("expectedRevision" to 1),409)
         call(endpoint,mapOf("mode" to "REGENERATE","planId" to planId,"expectedRevision" to 2,
             "confirmDiscardChanges" to true),409)
+        edits(planId)
         fun renew(revision:Int,from:Instant) {
             Files.write(manifest,mapper.writeValueAsBytes(listOf(mapOf("accountId" to account,
                 "subscriptionPeriodId" to UUID.randomUUID(),"revision" to revision,"validFrom" to from.toString(),
@@ -210,5 +211,56 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
         call("/meal-plans/$planId",code=404)
         call(endpoint,initial,409,key)
         check(firstIntent()==0L)
+    }
+
+    private fun edits(plan: String) {
+        val path="/meal-plans/$plan"
+        fun first()=call(path).path("days").first().path("items").first()
+        val old=first()
+        val id=old.path("planItemId").asString()
+        val uri="$path/items/$id"
+        val list=call("$uri/alternatives",mapOf("expectedRevision" to 2))
+        check(list.path("personal").size()>0)
+        val key=UUID.randomUUID()
+        val intent=mapOf("expectedRevision" to 2,"mode" to "SHUFFLE")
+        val shuffled=call("$uri/replace",intent,key=key)
+        check(shuffled.path("revision").longValue()==3L)
+        check(call("$uri/replace",intent,key=key)==shuffled)
+        call("$uri/replace",intent,409)
+        check(first().path("plannedCookId")!=old.path("plannedCookId"))
+        val change=shuffled.path("changeId").asString()
+        val undo=call("$path/changes/$change/undo",mapOf("expectedRevision" to 3))
+        check(undo.path("revision").longValue()==4L)
+        val restored=first()
+        check(restored.path("plannedCookId")!=old.path("plannedCookId"))
+        val item=restored.path("planItemId").asString()
+        val resize=mapOf("expectedRevision" to 4,"changes" to listOf(
+            mapOf("itemId" to item,"action" to "RESIZE","servingCount" to "2")))
+        val preview=call("$path/changes",resize)
+        check(preview.path("status").asString()=="PROPOSAL" && first()==restored)
+        call("$path/changes",resize+("confirmationDigest" to "stale"),409)
+        val applied=call("$path/changes",resize+("confirmationDigest" to preview.path("confirmationDigest").asString()))
+        check(applied.path("revision").longValue()==5L && first().path("servingCount").asString()=="2")
+        val settings=mapOf("expectedRevision" to 5,"additionalAllergies" to listOf("MILK"))
+        call("$path/settings",settings+("additionalAllergies" to listOf("UNKNOWN")),400,method="PATCH")
+        call("$path/settings",settings,method="PATCH")
+        check(call(path).path("week").path("revision").longValue()==6L)
+        val current=first().path("planItemId").asString()
+        val alt=call("$path/items/$current/alternatives",mapOf("expectedRevision" to 6)).path("personal").first()
+        val manual=mapOf("expectedRevision" to 6,"mode" to "MANUAL","selection" to alt.path("selection"),
+            "servingCount" to alt.path("servingCount").asString())
+        val barrier=java.util.concurrent.CyclicBarrier(2)
+        val pending=List(2) {
+            java.util.concurrent.CompletableFuture.supplyAsync {
+                val req=HttpRequest.newBuilder(URI.create("$base$path/items/$current/replace"))
+                    .header("Authorization","Bearer $token").header("Idempotency-Key",UUID.randomUUID().toString())
+                    .header("Content-Type","application/json").timeout(Duration.ofSeconds(15))
+                    .POST(HttpRequest.BodyPublishers.ofByteArray(mapper.writeValueAsBytes(manual))).build()
+                barrier.await(10,java.util.concurrent.TimeUnit.SECONDS)
+                client.send(req,HttpResponse.BodyHandlers.ofString()).statusCode()
+            }
+        }
+        check(pending.map { it.join() }.sorted()==listOf(200,409))
+        check(call(path).path("week").path("revision").longValue()==7L)
     }
 }

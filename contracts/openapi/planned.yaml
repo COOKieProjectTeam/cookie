@@ -1120,42 +1120,6 @@ paths:
           $ref: "#/components/responses/NotFound"
 
   # ---------------------------------------------------------------- meal-plan
-  /meal-plans/{planId}/items/{itemId}/replace:
-    parameters:
-      - name: planId
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-      - name: itemId
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-    post:
-      tags: [meal-plan]
-      operationId: replaceMealPlanItem
-      summary: Заменить рецепт в позиции плана (учитывает DO_NOT_RECOMMEND, аллергии, диету, БЖУ)
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/MealPlanItemReplacementInput"
-      responses:
-        "200":
-          description: Обновлённая позиция плана
-          content:
-            application/json:
-              schema:
-                $ref: "./public/meal_planner.yaml#/components/schemas/MealPlanItem"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "404":
-          $ref: "#/components/responses/NotFound"
-
   /meal-plans/{planId}/ingredients:
     parameters:
       - name: planId
@@ -2409,13 +2373,6 @@ components:
         unit:
           type: string
           enum: [G, ML]
-
-    MealPlanItemReplacementInput:
-      type: object
-      required: [selection, plannedAmount]
-      properties:
-        selection: {$ref: './public/recipe.yaml#/components/schemas/RecipeSelection'}
-        plannedAmount: {$ref: '#/components/schemas/OutputAmount'}
 
     CartImportJob:
       type: object

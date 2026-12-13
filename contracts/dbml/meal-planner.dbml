@@ -275,6 +275,54 @@ Table outbox_events {
   }
 }
 
+Table plan_changes {
+  account_id uuid [not null]
+  plan_id uuid [not null]
+  change_id uuid [pk]
+  revision bigint [not null]
+  operation text [not null]
+  created_at timestamptz [not null]
+  before_days jsonb [not null]
+  indexes {
+    (account_id,plan_id,change_id) [unique]
+    (account_id,plan_id,revision) [unique]
+  }
+}
+
+Table plan_item_history {
+  account_id uuid [not null]
+  plan_id uuid [not null]
+  change_id uuid [not null]
+  ordinal integer [not null]
+  before_id uuid
+  after_id uuid
+  indexes {
+    (account_id,plan_id,change_id,ordinal) [pk]
+  }
+}
+
+Table planned_cook_lineage {
+  account_id uuid [not null]
+  plan_id uuid [not null]
+  predecessor uuid [not null]
+  successor uuid [not null]
+  reason text [not null]
+  indexes {
+    (account_id,plan_id,successor) [pk]
+  }
+}
+
+Table alternative_history {
+  account_id uuid [not null]
+  plan_id uuid [not null]
+  day_id uuid [not null]
+  position integer [not null]
+  recipes uuid[] [not null]
+  indexes {
+    (account_id,plan_id,day_id,position) [pk]
+  }
+}
+
 Ref: subscription_periods.account_id > planner_accounts.account_id
 Ref: planning_cycles.account_id > planner_accounts.account_id
 Ref: planning_cycles.(account_id,period_id) > subscription_periods.(account_id,period_id)
@@ -304,3 +352,14 @@ Ref: notification_intents.account_id > planner_accounts.account_id
 Ref: notification_intents.(account_id,job_id) > generation_jobs.(account_id,job_id)
 Ref: outbox_events.account_id > planner_accounts.account_id
 Ref: outbox_events.(account_id,intent_id) > notification_intents.(account_id,intent_id)
+Ref: plan_changes.account_id > planner_accounts.account_id
+Ref: plan_changes.(account_id,plan_id,revision) > plan_revisions.(account_id,plan_id,revision)
+Ref: plan_item_history.account_id > planner_accounts.account_id
+Ref: plan_item_history.(account_id,plan_id,change_id) > plan_changes.(account_id,plan_id,change_id)
+Ref: plan_item_history.(account_id,plan_id,before_id) > plan_items.(account_id,plan_id,plan_item_id)
+Ref: plan_item_history.(account_id,plan_id,after_id) > plan_items.(account_id,plan_id,plan_item_id)
+Ref: planned_cook_lineage.account_id > planner_accounts.account_id
+Ref: planned_cook_lineage.(account_id,plan_id,predecessor) > planned_cooks.(account_id,plan_id,planned_cook_id)
+Ref: planned_cook_lineage.(account_id,plan_id,successor) > planned_cooks.(account_id,plan_id,planned_cook_id)
+Ref: alternative_history.account_id > planner_accounts.account_id
+Ref: alternative_history.(account_id,plan_id,day_id) > plan_days.(account_id,plan_id,day_id)
