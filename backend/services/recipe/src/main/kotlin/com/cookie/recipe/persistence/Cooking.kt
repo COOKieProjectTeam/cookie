@@ -14,6 +14,14 @@ internal fun ObjectMapper.pinnedSession(row: Map<String,Any?>): Document =
     (document(readTree(row["snapshot"] as String)) - "algorithm") +
         ("startedAt" to (row["started_at"] as java.sql.Timestamp).toInstant().toString())
 
+/** Keep the historical yield and calculation basis. A withdrawal suppresses all cooking instructions. */
+internal fun Document.safeSession(revoked: Boolean, mapper: ObjectMapper): Document {
+    if (!revoked) return this
+    val composition = this["composition"] ?: return this + ("recipeRevoked" to true)
+    return this + mapOf("recipeRevoked" to true, "composition" to
+        (mapper.document(composition) + ("steps" to emptyList<String>())))
+}
+
 @Component
 @ConditionalOnProperty(name=["cookie.recipe.mode"],havingValue="api",matchIfMissing=true)
 class Cooking(
@@ -58,7 +66,9 @@ class Cooking(
         jdbc.update("UPDATE recipe_account_state SET history_revision=history_revision+1 WHERE account_id=?",user)
     }
 
-    private val columns = "id,status,version,snapshot::text,started_at,completed_at,actual_yield,yield_unit,current_step_index"
+    private val columns = """id,status,version,snapshot::text,started_at,completed_at,actual_yield,yield_unit,current_step_index,
+        EXISTS(SELECT FROM recipe_version_revocations q WHERE q.recipe_id=cooking_sessions.recipe_id
+            AND q.version_number=cooking_sessions.recipe_version) AS revoked"""
 
     private fun row(user: UUID, id: UUID, lock: Boolean) =
         jdbc.queryForList("""SELECT $columns FROM cooking_sessions WHERE account_id=? AND id=?""" +
@@ -72,7 +82,7 @@ class Cooking(
             put("version",row.getValue("version")!!)
             put("status",row.getValue("status")!!)
             if (row["status"]!="CANCELLED") {
-                putAll(mapper.pinnedSession(row))
+                putAll(mapper.pinnedSession(row).safeSession(row["revoked"] == true, mapper))
                 put("currentStepIndex",row.getValue("current_step_index")!!)
                 row["completed_at"]?.let { put("completedAt",(it as java.sql.Timestamp).toInstant().toString()) }
                 row["actual_yield"]?.let { put("actualYield",Output((it as java.math.BigDecimal).toPlainString(),row["yield_unit"] as String)) }
@@ -87,6 +97,7 @@ class Cooking(
             val correction = operation=="yield"
             if (session["status"] != (if (correction) "COMPLETED" else "IN_PROGRESS"))
                 throw RecipeFailure("SESSION_STATE_CONFLICT",409)
+            if (session["recipeRevoked"] == true && operation == "step") throw RecipeFailure("RECIPE_REVOKED",409)
             if (operation=="step") {
                 val steps = mapper.node(session).path("composition").rows("steps")
                 require(stepIndex!=null && stepIndex in steps.indices)

@@ -8,10 +8,11 @@ import tools.jackson.databind.ObjectMapper
 @Component
 @OperatorOnly
 class EditorialSchema(private val mapper: ObjectMapper) {
-    private val schema = checkNotNull(javaClass.getResourceAsStream("/recipe-document-v1.schema.json")).use { mapper.readTree(it) }
+    private val schema = checkNotNull(javaClass.getResourceAsStream("/recipe-document-v2.schema.json")).use { mapper.readTree(it) }
 
     fun validate(document: JsonNode) {
         if (mapper.writeValueAsBytes(document).size > 262144) throw RecipeFailure("DOCUMENT_TOO_LARGE", 413)
+        require(document.path("formatVersion").asInt() == 2 || !document.has("planningProfiles"))
         checkField(document, schema, 0)
     }
 
@@ -40,5 +41,5 @@ class EditorialSchema(private val mapper: ObjectMapper) {
     }
 
     fun missing(doc: JsonNode) = schema.path("properties").propertyNames()
-        .filter { it !in setOf("storage", "reheating") && !doc.has(it) }
+        .filter { it !in setOf("storage", "reheating", "planningProfiles") && !doc.has(it) }
 }

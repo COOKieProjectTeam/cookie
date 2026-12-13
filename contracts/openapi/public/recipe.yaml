@@ -1491,6 +1491,9 @@ components:
       - version
       - status
       properties:
+        recipeRevoked:
+          type: boolean
+          description: The publication has been withdrawn. Historical nutrition is retained and cooking steps are hidden.
         sessionId:
           type: string
           format: uuid

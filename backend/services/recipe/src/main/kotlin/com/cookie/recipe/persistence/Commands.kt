@@ -23,6 +23,11 @@ class Commands(private val db: RecipeDatabase, private val mapper: ObjectMapper,
                 if (row["request_hash"]!=hash) throw RecipeFailure("IDEMPOTENCY_CONFLICT",409)
                 db.metrics.counter("cookie.recipe.commands.replay").increment()
                 val previous = mapper.document(mapper.readTree(row["result"] as String))
+                val revoked = previous["sessionId"]?.let { id ->
+                    jdbc.queryForObject("""SELECT EXISTS(SELECT FROM cooking_sessions s
+                        JOIN recipe_version_revocations v ON s.recipe_id=v.recipe_id AND s.recipe_version=v.version_number
+                        WHERE s.account_id=? AND s.id=?)""",Boolean::class.java,user,UUID.fromString(id.toString()))
+                } == true
                 if (previous["status"]=="IN_PROGRESS") {
                     val session = UUID.fromString(previous.getValue("sessionId").toString())
                     val pinned = jdbc.queryForList("""SELECT version,status,started_at,snapshot::text
@@ -30,9 +35,9 @@ class Commands(private val db: RecipeDatabase, private val mapper: ObjectMapper,
                         ?: throw RecipeFailure("NOT_FOUND",404)
                     if (pinned["status"]=="CANCELLED") return@forAccount Receipt(mapOf("sessionId" to session,
                         "version" to pinned.getValue("version")!!,"status" to "CANCELLED"),true)
-                    return@forAccount Receipt(previous + mapper.pinnedSession(pinned),true)
+                    return@forAccount Receipt((previous + mapper.pinnedSession(pinned)).safeSession(revoked, mapper),true)
                 }
-                return@forAccount Receipt(previous,true)
+                return@forAccount Receipt(previous.safeSession(revoked, mapper),true)
             }
             jdbc.update("INSERT INTO recipe_account_state(account_id) VALUES(?) ON CONFLICT DO NOTHING",user)
             val result = action()

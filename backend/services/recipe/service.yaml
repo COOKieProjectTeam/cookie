@@ -85,6 +85,12 @@ access:
     authentication:
       client_certificate: required
       password: required
+  - id: recipe-operator-revocation
+    contract: operator
+    operations: [revokeRecipeVersion]
+    permission: recipe.operator.revoke
+    exposure: operator
+    authentication: {client_certificate: required, password: required}
   - id: recipe-operator-archive
     contract: operator
     operations:

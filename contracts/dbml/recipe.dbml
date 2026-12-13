@@ -78,6 +78,8 @@ Table message_quarantine {
 }
 
 Table operator_principals {
+  confirm_planning boolean [not null, default: false]
+  revoke_versions boolean [not null, default: false]
   id uuid [not null]
   login text [not null]
   certificate_spki_sha256 text [not null]
@@ -103,6 +105,7 @@ Table operator_auth_attempts {
 }
 
 Table operator_commands {
+  required_privilege text
   operator_id uuid [not null]
   idempotency_key uuid [not null]
   operation text [not null]
@@ -272,6 +275,35 @@ Table recipe_versions {
     (recipe_id, version_number) [pk]
   }
 }
+
+Table recipe_planning_candidates {
+  recipe_id uuid [not null]
+  version_number bigint [not null]
+  variant_id uuid [not null]
+  preset_key text [not null]
+  selection_digest text [not null]
+  canonical_selection jsonb [not null]
+  profile jsonb [not null]
+  compact jsonb [not null]
+  review_digest text [not null]
+  ingredient_ids uuid[] [not null]
+  algorithm integer [not null]
+  indexes {
+    (recipe_id,version_number,preset_key) [pk]
+    (recipe_id,version_number,selection_digest) [unique]
+  }
+}
+
+Table recipe_version_revocations {
+  recipe_id uuid [not null]
+  version_number bigint [not null]
+  revoked_by uuid [not null, ref: > operator_principals.id]
+  revoked_at timestamptz [not null]
+  indexes { (recipe_id,version_number) [pk] }
+}
+
+Ref: recipe_version_revocations.(recipe_id,version_number) > recipe_versions.(recipe_id,version_number)
+Ref: recipe_planning_candidates.(recipe_id,version_number,variant_id) > recipe_variant_index.(recipe_id,version_number,variant_id)
 
 Table recipe_variant_index {
   recipe_id uuid [not null]

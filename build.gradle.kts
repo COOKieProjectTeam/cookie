@@ -1038,5 +1038,5 @@ abstract class ValidateRecipeSchema : DefaultTask() {
 tasks.register<ValidateRecipeSchema>("validateRecipeSchema") {
     publicSource.set(layout.projectDirectory.file("contracts/openapi/public/recipe.yaml"))
     source.set(layout.projectDirectory.file("contracts/openapi/operator/recipe.yaml"))
-    schema.set(layout.projectDirectory.file("contracts/recipe/recipe-document-v1.schema.json"))
+    schema.set(layout.projectDirectory.file("contracts/recipe/recipe-document-v2.schema.json"))
 }

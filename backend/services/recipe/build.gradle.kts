@@ -170,6 +170,7 @@ tasks.register<GenerateTask>("generateOperatorOpenApi") {
         "OperatorPreview",
         "OperatorPublications",
         "OperatorArchive",
+        "OperatorRevocation",
         "OperatorVersion"
     ).associateWith { "com.cookie.recipe.Document" })
     outputDir.set(generatedOperator.get().asFile.absolutePath)
@@ -192,7 +193,10 @@ tasks.named("compileKotlin") { dependsOn("generateOperatorOpenApi") }
 tasks.named("check") { dependsOn("validateOperatorOpenApi") }
 
 val editorialSchema = rootProject.layout.projectDirectory.file("contracts/recipe/recipe-document-v1.schema.json")
-tasks.processResources { from(editorialSchema) }
+tasks.processResources {
+    from(editorialSchema)
+    from(rootProject.layout.projectDirectory.file("contracts/recipe/recipe-document-v2.schema.json"))
+}
 tasks.register("validateEditorialSchema") { dependsOn(":validateOperatorAccessPolicies", ":validateRecipeSchema") }
 tasks.named("check") { dependsOn("validateEditorialSchema") }
 
