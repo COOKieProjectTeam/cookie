@@ -1632,67 +1632,274 @@ Table media_message_quarantine {
 // MEAL PLANNER SERVICE (premium)
 //////////////////////////////////////////////////////////////////////////
 
-Table meal_planner_jobs as MPJ {
-  id uuid [pk]
-  user_id uuid [not null, note: 'logical ref -> Identity.accounts.id']
-  from_date date [not null]
-  to_date date [not null]
-  status varchar [not null, note: 'PENDING | RUNNING | COMPLETED | FAILED']
-  progress decimal(4,3) [null]
-  meal_plan_id uuid [null, note: 'logical ref -> meal_plans.id after successful generation']
+// PostgreSQL. Flyway migrations also enforce conditional indexes, roles and deferred allocation checks.
+Table meal_planner_planner_accounts {
+  account_id uuid [pk]
+  state_version bigint [not null]
   created_at timestamptz [not null]
-  started_at timestamptz [null]
-  completed_at timestamptz [null]
-  error_code varchar [null]
-
-  Note: 'Service: Meal Planner'
 }
 
-Table meal_plans as MP {
-  id uuid [pk]
-  user_id uuid [not null, note: 'logical ref -> Identity.accounts.id']
-  from_date date [not null]
-  to_date date [not null]
-  created_at timestamptz [not null]
-  algorithm_version varchar [not null]
-
-  Note: 'Service: Meal Planner'
+Table meal_planner_subscription_periods {
+  account_id uuid [not null]
+  period_id uuid [not null]
+  valid_from timestamptz [not null]
+  valid_until timestamptz [not null]
+  revision bigint [not null]
+  status text [not null]
+  indexes {
+    (account_id,period_id) [pk]
+  }
 }
 
-Table meal_plan_days as MPD {
-  id uuid [pk]
-  meal_plan_id uuid [not null, ref: > MP.id]
+Table meal_planner_planning_cycles {
+  account_id uuid [not null]
+  cycle_id uuid [pk]
+  period_id uuid [not null]
+  anchor_date date
+  zone_id text [not null]
+  status text [not null]
+  version bigint [not null]
+  next_due_at timestamptz
+  indexes {
+    (account_id,cycle_id) [unique]
+  }
+}
+
+Table meal_planner_account_tombstones {
+  account_id uuid [pk]
+  deletion_request_id uuid [not null]
+  deleted_at timestamptz [not null]
+}
+
+Table meal_planner_inbox_events {
+  consumer_name text [not null]
+  event_id uuid [not null]
+  event_type text [not null]
+  processed_at timestamptz [not null]
+  indexes {
+    (consumer_name,event_id) [pk]
+  }
+}
+
+Table meal_planner_message_quarantine {
+  stream text [not null]
+  stream_sequence bigint [not null]
+  subject text [not null]
+  message_hash text [not null]
+  reason text [not null]
+  created_at timestamptz [not null]
+  indexes {
+    (stream,stream_sequence,subject,message_hash) [pk]
+  }
+}
+
+Table meal_planner_meal_planner_delivery_guard {
+  singleton boolean [pk]
+  generation text
+  checked_at timestamptz
+  verified_through bigint [not null]
+  blocked boolean [not null]
+}
+
+Table meal_planner_plans {
+  account_id uuid [not null]
+  plan_id uuid [pk]
+  cycle_id uuid [not null]
+  week_index integer [not null]
+  start_date date [not null]
+  end_date date [not null]
+  status text [not null]
+  revision bigint [not null]
+  created_at timestamptz [not null]
+  context_digest text [not null]
+  recipe_revision text [not null]
+  indexes {
+    (account_id,plan_id) [unique]
+    (account_id,plan_id,start_date) [unique]
+  }
+}
+
+Table meal_planner_plan_revisions {
+  account_id uuid [not null]
+  plan_id uuid [not null]
+  revision bigint [not null]
+  reason text [not null]
+  algorithm text [not null]
+  created_at timestamptz [not null]
+  indexes {
+    (account_id,plan_id,revision) [pk]
+  }
+}
+
+Table meal_planner_plan_days {
+  account_id uuid [not null]
+  plan_id uuid [not null]
+  day_id uuid [pk]
+  start_date date [not null]
   local_date date [not null]
-
-  Note: 'Service: Meal Planner'
+  day_index integer [not null]
+  kind text [not null]
+  targets jsonb
+  indexes {
+    (account_id,plan_id,day_id) [unique]
+    (account_id,plan_id,local_date) [unique]
+    (account_id,plan_id,day_id,local_date) [unique]
+  }
 }
 
-Table meal_planned_cooks as MPC {
-  id uuid [pk]
-  plan_id uuid [not null, ref: > MP.id]
-  cook_date date [not null]
+Table meal_planner_active_plan_dates {
+  account_id uuid [not null]
+  local_date date [not null]
+  plan_id uuid [not null]
+  day_id uuid [not null]
+  indexes {
+    (account_id,local_date) [pk]
+  }
+}
+
+Table meal_planner_planned_cooks {
+  account_id uuid [not null]
+  plan_id uuid [not null]
+  planned_cook_id uuid [pk]
+  purchase_family_id uuid [not null]
   recipe_id uuid [not null]
-  recipe_version integer [not null]
-  variant_id uuid [not null]
+  recipe_version bigint [not null]
   selection jsonb [not null]
-  base_servings integer [not null]
-  requested_servings integer [not null, check: `requested_servings BETWEEN 1 AND 9999`]
-  planned_yield_amount decimal(13,3) [not null]
-  planned_yield_unit varchar [not null]
-  Note: 'Pinned Recipe selection. One planned cook can cover several days in the same plan.'
+  selection_digest text [not null]
+  review_digest text [not null]
+  snapshot jsonb [not null]
+  base_servings numeric [not null, check: `base_servings BETWEEN 1 AND 9999 AND base_servings=trunc(base_servings)`]
+  requested_servings numeric [not null, check: `requested_servings BETWEEN 1 AND 9999 AND requested_servings=trunc(requested_servings)`]
+  serving_size numeric [not null, check: `serving_size>0 AND serving_size<=1000000 AND serving_size=trunc(serving_size)`]
+  planned_unit text [not null]
+  expected_yield numeric [not null, check: `expected_yield=requested_servings*serving_size`]
+  status text [not null]
+  version bigint [not null]
+  indexes {
+    (account_id,plan_id,planned_cook_id) [unique]
+    (account_id,plan_id,planned_cook_id,serving_size,planned_unit) [unique]
+  }
 }
 
-Table meal_plan_items as MPI {
-  id uuid [pk]
-  meal_plan_day_id uuid [not null, ref: > MPD.id]
-  meal_type varchar [not null, note: 'BREAKFAST | LUNCH | DINNER | SNACK']
-  planned_cook_id uuid [not null, ref: > MPC.id]
-  planned_amount decimal(13,3) [not null]
-  planned_unit varchar [not null]
+Table meal_planner_plan_items {
+  account_id uuid [not null]
+  plan_id uuid [not null]
+  plan_item_id uuid [pk]
+  day_id uuid [not null]
+  planned_cook_id uuid [not null]
+  meal_type text [not null]
   position integer [not null]
-
-  Note: 'Service: Meal Planner'
+  serving_size numeric [not null]
+  planned_unit text [not null]
+  serving_count numeric [not null, check: `serving_count IN (0.5,1,1.5,2)`]
+  planned_amount numeric [not null, check: `planned_amount=serving_size*serving_count AND planned_amount>0`]
+  nutrition jsonb [not null]
+  active boolean [not null]
+  version bigint [not null]
+  indexes {
+    (account_id,plan_id,plan_item_id) [unique]
+  }
 }
+
+Table meal_planner_plan_week_settings {
+  account_id uuid [not null]
+  plan_id uuid [not null]
+  version bigint [not null]
+  settings jsonb [not null]
+  indexes {
+    (account_id,plan_id) [pk]
+  }
+}
+
+Table meal_planner_generation_jobs {
+  account_id uuid [not null]
+  job_id uuid [pk]
+  cycle_id uuid [not null]
+  week_index integer [not null]
+  week_start date [not null]
+  kind text [not null]
+  state text [not null]
+  phase text [not null]
+  grant_id uuid [not null]
+  grant_revision bigint [not null]
+  algorithm_version text [not null]
+  seed bigint [not null]
+  source_plan_id uuid
+  source_revision bigint
+  attempt_number integer [not null]
+  fencing_token bigint [not null]
+  lease_until timestamptz
+  heartbeat_at timestamptz
+  next_attempt_at timestamptz [not null]
+  created_at timestamptz [not null]
+  completed_at timestamptz
+  error_code text
+  retryable boolean [not null]
+  result_plan_id uuid
+  result_revision bigint
+  notify_ready boolean [not null]
+  indexes {
+    (account_id,job_id) [unique]
+  }
+}
+
+Table meal_planner_generation_inputs {
+  account_id uuid [not null]
+  job_id uuid [not null]
+  fencing_token bigint [not null]
+  context_digest text [not null]
+  recipe_revision text [not null]
+  schema_version integer [not null]
+  context jsonb [not null]
+  candidates jsonb [not null]
+  indexes {
+    (account_id,job_id,fencing_token) [pk]
+  }
+}
+
+Table meal_planner_planner_commands {
+  account_id uuid [not null]
+  idempotency_key uuid [not null]
+  operation text [not null]
+  request_hash text [not null]
+  result jsonb [not null]
+  created_at timestamptz [not null]
+  indexes {
+    (account_id,idempotency_key) [pk]
+  }
+}
+
+Table meal_planner_planner_privileges {
+  relation name [pk]
+  rights text [not null]
+  mutable text[] [not null]
+}
+
+Ref: meal_planner_subscription_periods.account_id > meal_planner_planner_accounts.account_id
+Ref: meal_planner_planning_cycles.account_id > meal_planner_planner_accounts.account_id
+Ref: meal_planner_planning_cycles.(account_id,period_id) > meal_planner_subscription_periods.(account_id,period_id)
+Ref: meal_planner_plans.account_id > meal_planner_planner_accounts.account_id
+Ref: meal_planner_plans.(account_id,cycle_id) > meal_planner_planning_cycles.(account_id,cycle_id)
+Ref: meal_planner_plan_revisions.account_id > meal_planner_planner_accounts.account_id
+Ref: meal_planner_plan_revisions.(account_id,plan_id) > meal_planner_plans.(account_id,plan_id)
+Ref: meal_planner_plan_days.account_id > meal_planner_planner_accounts.account_id
+Ref: meal_planner_plan_days.(account_id,plan_id,start_date) > meal_planner_plans.(account_id,plan_id,start_date)
+Ref: meal_planner_active_plan_dates.account_id > meal_planner_planner_accounts.account_id
+Ref: meal_planner_active_plan_dates.(account_id,plan_id,day_id,local_date) > meal_planner_plan_days.(account_id,plan_id,day_id,local_date)
+Ref: meal_planner_planned_cooks.account_id > meal_planner_planner_accounts.account_id
+Ref: meal_planner_planned_cooks.(account_id,plan_id) > meal_planner_plans.(account_id,plan_id)
+Ref: meal_planner_plan_items.account_id > meal_planner_planner_accounts.account_id
+Ref: meal_planner_plan_items.(account_id,plan_id,day_id) > meal_planner_plan_days.(account_id,plan_id,day_id)
+Ref: meal_planner_plan_items.(account_id,plan_id,planned_cook_id,serving_size,planned_unit) > meal_planner_planned_cooks.(account_id,plan_id,planned_cook_id,serving_size,planned_unit)
+Ref: meal_planner_plan_week_settings.account_id > meal_planner_planner_accounts.account_id
+Ref: meal_planner_plan_week_settings.(account_id,plan_id) > meal_planner_plans.(account_id,plan_id)
+Ref: meal_planner_generation_jobs.account_id > meal_planner_planner_accounts.account_id
+Ref: meal_planner_generation_jobs.(account_id,cycle_id) > meal_planner_planning_cycles.(account_id,cycle_id)
+Ref: meal_planner_generation_jobs.(account_id,source_plan_id,source_revision) > meal_planner_plan_revisions.(account_id,plan_id,revision)
+Ref: meal_planner_generation_jobs.(account_id,result_plan_id,result_revision) > meal_planner_plan_revisions.(account_id,plan_id,revision)
+Ref: meal_planner_generation_inputs.account_id > meal_planner_planner_accounts.account_id
+Ref: meal_planner_generation_inputs.(account_id,job_id) > meal_planner_generation_jobs.(account_id,job_id)
+Ref: meal_planner_planner_commands.account_id > meal_planner_planner_accounts.account_id
 
 // Physical lifecycle schema (V001). No product or query storage.
 Table food_catalog_inbox_events as CatalogInbox {

@@ -410,6 +410,13 @@ for path in .github/workflows/ci.yml settings.gradle.kts apps/mobile/shared/buil
   expect_flag media true
 done
 
+classify backend/services/meal_planner/domain/src/main/kotlin/Solver.kt
+expect_flag meal_planner true
+expect_flag recipe false
+classify contracts/dbml/meal-planner.dbml
+expect_flag meal_planner true
+expect_flag recipe true
+
 classify backend/services/recipe/domain/src/main/kotlin/Ingredient.kt
 expect_flag recipe true
 expect_flag public_client false

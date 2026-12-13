@@ -1,0 +1,34 @@
+package com.cookie.meal_planner.persistence
+
+import com.cookie.meal_planner.MealPlannerFailure
+import tools.jackson.databind.ObjectMapper
+import org.springframework.stereotype.Repository
+import java.security.MessageDigest
+import java.util.HexFormat
+import java.util.UUID
+
+/** Access, account lock and tombstone are checked by the caller before any receipt lookup. */
+@Repository
+class PlannerCommands(private val db: MealPlannerDatabase, private val mapper: ObjectMapper) {
+    class Command(val account: UUID, val key: UUID, val operation: String, val hash: String)
+
+    fun intent(account: UUID,key: UUID,operation: String,original: Any): Command {
+        require(key.version()==4 && key.variant()==2)
+        val hash = MessageDigest.getInstance("SHA-256").digest(mapper.writeValueAsBytes(original))
+        return Command(account,key,operation,HexFormat.of().formatHex(hash))
+    }
+
+    fun <T: Any> replay(cmd: Command, type: Class<T>): T? {
+        val row = db.jdbc.queryForList("""SELECT operation,request_hash,result::text FROM planner_commands
+            WHERE account_id=? AND idempotency_key=?""",cmd.account,cmd.key).singleOrNull() ?: return null
+        if (row["operation"] != cmd.operation || row["request_hash"] != cmd.hash)
+            throw MealPlannerFailure("IDEMPOTENCY_CONFLICT",409)
+        return mapper.readValue(row["result"] as String,type)
+    }
+
+    fun <T: Any> save(cmd: Command, result: T): T {
+        db.jdbc.update("""INSERT INTO planner_commands(account_id,idempotency_key,operation,request_hash,result)
+            VALUES(?,?,?,?,?::jsonb)""",cmd.account,cmd.key,cmd.operation,cmd.hash,mapper.writeValueAsString(result))
+        return result
+    }
+}

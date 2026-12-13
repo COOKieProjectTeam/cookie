@@ -112,3 +112,11 @@ food-catalog-build:
 
 food-catalog-up:
 	$(COMPOSE) -f deploy/docker/compose.yaml -f deploy/docker/food-catalog.compose.yaml up -d --build food-catalog nutrition
+
+.PHONY: meal-planner-build meal-planner-test meal-planner-contracts
+meal-planner-build:
+	./gradlew :backend:services:meal_planner:bootJar
+meal-planner-test:
+	./gradlew :backend:services:meal_planner:check :backend:services:meal_planner:integrationTest
+meal-planner-contracts:
+	./gradlew validateBundledPublicOpenApi validateServiceDescriptors validateInternalAccessPolicies compileKmpPublicClient

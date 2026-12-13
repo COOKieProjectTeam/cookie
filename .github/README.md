@@ -160,3 +160,6 @@ It provides the temporary binary through the existing COOKIE_TEST_MINIO_BINARY o
 so a registry pull cannot stall Spring context startup. Media still uses real MinIO,
 PostgreSQL and JetStream. Docker is required for the other containers and the image build.
 The binary lives in the runner's temporary directory and is excluded from the build context.
+
+Meal Planner runs its generated HTTP, domain, application, database and integration checks when selected by
+backend/services/meal_planner/service.yaml. Changes to its DBML also select the Recipe SQL harness.

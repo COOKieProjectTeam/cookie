@@ -1,0 +1,121 @@
+{
+  "serviceId": "meal_planner",
+  "facts": [],
+  "flows": [
+    {
+      "id": "planner-calendar",
+      "title": "Открыть неделю по дате",
+      "description": "Вернуть собственный план, задание или причину отсутствия.",
+      "operationIds": [
+        "getMealPlanByDate"
+      ],
+      "steps": [
+        {
+          "node": "meal_planner",
+          "label": "Проверить JWT и Pro",
+          "detail": "Подтвердить аккаунт через Identity, право через отдельного поставщика.",
+          "source": {
+            "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/security/PlanningAccess.kt",
+            "line": 30
+          }
+        },
+        {
+          "node": "meal_planner_db",
+          "label": "Заблокировать аккаунт",
+          "detail": "После блокировки отдельным запросом проверить удаление и целостность доставки.",
+          "source": {
+            "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/persistence/MealPlannerDatabase.kt",
+            "line": 39
+          }
+        },
+        {
+          "node": "meal_planner_db",
+          "label": "Загрузить календарь",
+          "detail": "Выбрать текущую, следующую и запрошенную недели, проверить покрытие подпиской.",
+          "source": {
+            "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/persistence/PlanRepository.kt",
+            "line": 13
+          }
+        }
+      ]
+    },
+    {
+      "id": "planner-deletion",
+      "title": "Удалить данные аккаунта",
+      "description": "После фиксации удаления повторное событие не восстанавливает данные.",
+      "operationIds": [],
+      "steps": [
+        {
+          "node": "meal_planner",
+          "label": "Проверить событие",
+          "detail": "Сопоставить тип, версию, отправителя и аккаунт.",
+          "source": {
+            "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/messaging/MealPlannerDeletion.kt",
+            "line": 22
+          }
+        },
+        {
+          "node": "meal_planner_db",
+          "label": "Стереть личные данные",
+          "detail": "В одной транзакции сохранить inbox и tombstone, удалить аккаунт с зависимыми строками.",
+          "source": {
+            "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/messaging/MealPlannerDeletion.kt",
+            "line": 50
+          }
+        },
+        {
+          "node": "meal_planner",
+          "label": "Подтвердить доставку",
+          "detail": "Обработчик возвращает управление JetStream после commit.",
+          "source": {
+            "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/messaging/MealPlannerDeletion.kt",
+            "line": 103
+          }
+        }
+      ]
+    },
+    {
+      "id": "planner-probes",
+      "title": "Проверить доступность",
+      "description": "Проверка процесса отделена от готовности БД и ключей.",
+      "operationIds": [
+        "meal_planner:getLiveness",
+        "meal_planner:getReadiness"
+      ],
+      "steps": [
+        {
+          "node": "meal_planner",
+          "label": "Проверить процесс",
+          "detail": "Liveness не зависит от БД и сети.",
+          "source": {
+            "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/transport/SystemController.kt",
+            "line": 12
+          }
+        },
+        {
+          "node": "meal_planner_db",
+          "label": "Проверить готовность",
+          "detail": "Сверить права и свежесть подтверждения доставки.",
+          "source": {
+            "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/persistence/MealPlannerDatabase.kt",
+            "line": 49
+          }
+        }
+      ]
+    }
+  ],
+  "operationNotes": {
+    "getMealPlanByDate": {
+      "flowId": "planner-calendar",
+      "factIds": []
+    },
+    "meal_planner:getLiveness": {
+      "flowId": "planner-probes",
+      "factIds": []
+    },
+    "meal_planner:getReadiness": {
+      "flowId": "planner-probes",
+      "factIds": []
+    }
+  }
+}

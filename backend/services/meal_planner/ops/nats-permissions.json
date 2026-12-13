@@ -1,0 +1,15 @@
+{
+  "publish": {
+    "allow": [
+      "$JS.API.CONSUMER.INFO.COOKIE_EVENTS.meal-planner-lifecycle-v1",
+      "$JS.API.CONSUMER.MSG.NEXT.COOKIE_EVENTS.meal-planner-lifecycle-v1",
+      "$JS.ACK.COOKIE_EVENTS.meal-planner-lifecycle-v1.>",
+      "$JS.ACK.*.*.COOKIE_EVENTS.meal-planner-lifecycle-v1.>"
+    ]
+  },
+  "subscribe": {
+    "allow": [
+      "_INBOX.cookie.meal_planner.>"
+    ]
+  }
+}

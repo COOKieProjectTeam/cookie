@@ -1,0 +1,44 @@
+schema_version: 1
+id: meal_planner
+runtime: kotlin_jvm
+stateful: true
+database: meal_planner
+public_openapi:
+  source: contracts/openapi/public/meal_planner.yaml
+runtime_openapi: contracts/openapi/runtime.yaml
+messaging:
+  publishes: []
+  consumes:
+    - {type: account.deletion.requested, version: 1}
+synchronous_dependencies: [identity]
+infrastructure_dependencies: [postgresql, nats_jetstream, identity_jwks]
+probes:
+  liveness: /healthz
+  readiness: /readyz
+ci: {
+  "check": "meal_planner",
+  "image": null,
+  "runtime_inputs": [
+    "backend/platform/starter-web/**",
+    "backend/contracts/planning-access/**",
+    "backend/platform/starter-postgres/**",
+    "backend/platform/starter-messaging/**",
+    "contracts/openapi/public/meal_planner.yaml",
+    "contracts/openapi/runtime.yaml",
+    "contracts/openapi/generation.yaml",
+    "backend/contracts/calendar-policy/**"
+  ],
+  "test_inputs": [
+    "backend/platform/starter-testing/**",
+    "docs/architecture/model/events.yaml",
+    "docs/architecture/model/sync-calls.yaml",
+    "contracts/dbml/meal-planner.*",
+    "contracts/dbml/schema.dbml",
+    "deploy/docker/meal-planner.*",
+    "backend/tools/planning-fixture/**",
+    "Makefile"
+  ],
+  "descriptor_outputs": [
+    "service_contracts"
+  ]
+}
