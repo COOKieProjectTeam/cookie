@@ -87,7 +87,8 @@ expect_flag planned_openapi false
 expect_flag identity_image true
 
 classify contracts/openapi/planned.yaml
-expect_flag service_contracts false
+expect_flag service_contracts true
+expect_flag recipe false
 expect_flag identity false
 expect_flag public_client false
 expect_flag mobile false

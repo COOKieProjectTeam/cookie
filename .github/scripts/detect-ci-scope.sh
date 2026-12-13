@@ -317,6 +317,8 @@ while IFS= read -r -d '' path; do
       service_contracts=true
       ;;
     contracts/openapi/planned.yaml)
+      # Service contracts also exercises Amount and the diary's snapshot basis.
+      service_contracts=true
       planned_openapi=true
       ;;
     contracts/openapi/generation.yaml)

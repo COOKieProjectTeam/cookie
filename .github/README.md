@@ -44,6 +44,7 @@ check is available in GitHub's selector.
 | `contracts/openapi/public/identity.yaml` | Contracts, Identity, Notification integration, generated-client compatibility smoke |
 | `contracts/openapi/runtime.yaml` | Contracts, Identity and Notification |
 | `contracts/openapi/generation.yaml` | Generation configuration validation, Identity, Notification, generated-client compatibility and both image builds |
+| `contracts/openapi/planned.yaml` | Planned OpenAPI and service contracts, including ingredient units and the diary yield basis. No public client regeneration from the roadmap. |
 | Deleted legacy `contracts/openapi/openapi.yaml` | Contracts, planned OpenAPI and generated-client compatibility; deletion must be confirmed against the Git base/head trees |
 | `apps/mobile/shared/src/commonMain/**`, `commonTest/**`, `jvmMain/**`, `jvmTest/**`, mobile build files | Configured Mobile JVM/shared checks. Shared commonMain, jvmMain and build inputs also select Media integration |
 | Supported `deploy/docker/**`, `deploy/production/**`, `.dockerignore`, `Makefile` | Compose/deployment bundle |
