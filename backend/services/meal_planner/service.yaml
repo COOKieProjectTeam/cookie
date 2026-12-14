@@ -1,0 +1,115 @@
+schema_version: 1
+id: meal_planner
+runtime: kotlin_jvm
+stateful: true
+database: meal_planner
+public_openapi:
+  source: contracts/openapi/public/meal_planner.yaml
+runtime_openapi: contracts/openapi/runtime.yaml
+internal_openapi:
+  source: contracts/openapi/internal/meal_planner.yaml
+access:
+  http:
+  - id: cooking-reserve
+    contract: internal
+    operations: [reservePlannedCook]
+    permission: meal_planner.cooking.reserve
+    exposure: internal
+    authentication: {workload_identity: required, user_context: required}
+    callers: [{service: recipe}]
+  - id: cooking-settle
+    contract: internal
+    operations: [settlePlannedCook]
+    permission: meal_planner.cooking.settle
+    exposure: internal
+    authentication: {workload_identity: required, user_context: forbidden}
+    callers: [{service: recipe}]
+  - id: cooking-session
+    contract: internal
+    operations: [updatePlannedCookSession]
+    permission: meal_planner.cooking.session
+    exposure: internal
+    authentication: {workload_identity: required, user_context: forbidden}
+    callers: [{service: recipe}]
+  - id: diary-reserve
+    contract: internal
+    operations: [reserveDiaryAssignment]
+    permission: meal_planner.diary.reserve
+    exposure: internal
+    authentication: {workload_identity: required, user_context: required}
+    callers: [{service: nutrition}]
+  - id: diary-settle
+    contract: internal
+    operations: [settleDiaryAssignment]
+    permission: meal_planner.diary.settle
+    exposure: internal
+    authentication: {workload_identity: required, user_context: forbidden}
+    callers: [{service: nutrition}]
+  - id: diary-link
+    contract: internal
+    operations: [updateDiaryFactLink]
+    permission: meal_planner.diary.link
+    exposure: internal
+    authentication: {workload_identity: required, user_context: forbidden}
+    callers: [{service: nutrition}]
+messaging:
+  publishes:
+    - {type: meal.plan.notification.changed, version: 1}
+  consumes:
+    - {type: account.deletion.requested, version: 1}
+synchronous_dependencies: [identity, user, recipe]
+infrastructure_dependencies: [postgresql, nats_jetstream, identity_jwks]
+probes:
+  liveness: /healthz
+  readiness: /readyz
+ci: {
+  "check": "meal_planner",
+  "image": null,
+  "runtime_inputs": [
+    "backend/platform/starter-web/**",
+    "backend/contracts/planning-access/**",
+    "backend/platform/starter-postgres/**",
+    "backend/platform/starter-messaging/**",
+    "contracts/openapi/public/meal_planner.yaml",
+    "contracts/openapi/internal/meal_planner.yaml",
+    "backend/clients/meal_planner/**",
+    "contracts/openapi/runtime.yaml",
+    "contracts/openapi/generation.yaml",
+    "backend/contracts/calendar-policy/**",
+    "backend/clients/recipe/**",
+    "backend/clients/user/**",
+    "contracts/openapi/public/recipe.yaml",
+    "contracts/openapi/public/user.yaml",
+    "contracts/openapi/internal/recipe.yaml",
+    "contracts/openapi/internal/user.yaml"
+  ],
+  "test_inputs": [
+    "backend/platform/starter-testing/**",
+    "apps/mobile/shared/build.gradle.kts",
+    "apps/mobile/shared/src/commonMain/**",
+    "apps/mobile/shared/src/jvmMain/**",
+    "contracts/openapi/public/*.yaml",
+    "docs/architecture/model/events.yaml",
+    "docs/architecture/model/sync-calls.yaml",
+    "contracts/dbml/meal-planner.*",
+    "contracts/dbml/schema.dbml",
+    "deploy/docker/meal-planner.*",
+    "deploy/docker/meal_planner.Dockerfile",
+    "deploy/docker/planning-*",
+    "deploy/docker/compose.yaml",
+    "deploy/docker/recipe.compose.yaml",
+    "deploy/docker/progress.compose.yaml",
+    "contracts/dbml/shopping.*",
+    "contracts/tests/shopping-import.sql",
+    "contracts/openapi/public/notification.yaml",
+    "backend/tools/planning-fixture/**",
+    "backend/services/recipe/**",
+    "backend/services/user/**",
+    "backend/services/health/**",
+    "backend/services/notification/**",
+    "Makefile"
+  ],
+  "descriptor_outputs": [
+    "service_contracts"
+  ]
+}

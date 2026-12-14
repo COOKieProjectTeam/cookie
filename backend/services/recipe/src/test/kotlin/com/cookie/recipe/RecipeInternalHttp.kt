@@ -8,6 +8,11 @@ import com.nimbusds.jose.jwk.Curve
 import com.nimbusds.jose.jwk.JWKSet
 import com.nimbusds.jose.jwk.KeyUse
 import com.nimbusds.jose.jwk.gen.ECKeyGenerator
+import com.cookie.recipe.client.RecipePlanningClient
+import com.cookie.recipe.client.generated.model.RecipePlanningScope
+import com.cookie.recipe.client.generated.model.RecipeCandidateQuery
+import com.cookie.recipe.client.generated.model.RecipePlanningCook
+import com.cookie.recipe.client.generated.model.RecipeBatchQuery
 import com.nimbusds.jwt.JWTClaimsSet
 import com.nimbusds.jwt.SignedJWT
 import com.cookie.recipe.client.RecipeSnapshotClient
@@ -62,11 +67,11 @@ class RecipeInternalHttp {
                 val access = token(user)
                 val workload = workloadToken("nutrition")
                 val http = HttpClient.newHttpClient()
-                fun send(path: String, auth: String, delegated: String? = null): Int {
+                fun send(path: String, auth: String, delegated: String? = null, selection:String? = null): Int {
                     val request = HttpRequest.newBuilder(origin.resolve(path)).header("Authorization","Bearer $auth")
                     if (delegated!=null) request.header("X-Cookie-User-Token",delegated)
                     if (path.startsWith("/internal/")) request.POST(HttpRequest.BodyPublishers.ofString(
-                        """{"cookingSessionId":"$session"}""")).header("Content-Type","application/json")
+                        selection ?: """{"cookingSessionId":"$session"}""")).header("Content-Type","application/json")
                     val response = http.send(request.build(), HttpResponse.BodyHandlers.ofString())
                     if (response.statusCode() == 401) {
                         check(response.headers().allValues("WWW-Authenticate") == listOf("Bearer"))
@@ -134,6 +139,27 @@ class RecipeInternalHttp {
                     counter.id.tags.none { tag -> tag.value.contains(user.toString()) || tag.value.contains(session.toString()) }
                 })
                 check(result.lines.size==3 && result.nutritionTotal.calories.toBigDecimal().signum()>0)
+                val db=context.getBean(com.cookie.recipe.persistence.RecipeDatabase::class.java)
+                for (catalogLock in listOf(false,true)) {
+                    val response=db.transact {
+                        if (catalogLock) db.jdbc.execute("SELECT pg_advisory_xact_lock(91,1)") else db.lock(user)
+                        val input = if(catalogLock) tools.jackson.databind.json.JsonMapper.builder().findAndAddModules()
+                            .build().writeValueAsString(mapOf("selection" to result.selection)) else null
+                        val short=workloadToken("nutrition",lifetime=3)
+                        val waiting=java.util.concurrent.CompletableFuture.supplyAsync { send(path,short,access,input) }
+                        val end=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(8)
+                        while (owner.queryForObject("""SELECT EXISTS(SELECT 1 FROM pg_locks waiter JOIN pg_locks holder
+                            USING(database,classid,objid,objsubid) WHERE waiter.locktype='advisory'
+                            AND NOT waiter.granted AND holder.granted AND holder.pid=?)""",Boolean::class.java,
+                                db.jdbc.queryForObject("SELECT pg_backend_pid()",Int::class.java))!=true) {
+                            check(System.nanoTime()<end && !waiting.isDone) { "request did not wait for account" }
+                            Thread.sleep(15)
+                        }
+                        clock.advance(4)
+                        waiting
+                    }
+                    check(response.get(10,java.util.concurrent.TimeUnit.SECONDS)==401) { "workload expired during lock, catalog=$catalogLock" }
+                }
                 val scenarios = RecipeHttpScenarios(origin,http,owner,context.getBean(ScenarioRights::class.java),clock,
                     context.getBean(com.cookie.recipe.persistence.RecipeDatabase::class.java),
                     context.getBean(com.cookie.recipe.messaging.RecipeDeletion::class.java),event,
@@ -152,6 +178,139 @@ class RecipeInternalHttp {
                 check(send("/readyz",access)==503)
             }
         } finally { jwks.stop(0); Files.deleteIfExists(workloadJwks) }
+    }
+
+    fun planning(url: String, user: UUID, recipe: UUID, owner: org.springframework.jdbc.core.JdbcTemplate) {
+        val signer = ECKeyGenerator(Curve.P_256).keyID("planning").generate()
+        val planningPath = Files.createTempFile("recipe-planning-test", ".json")
+        Files.writeString(planningPath, JWKSet(signer.toPublicJWK()).toString())
+        val planner=PlannerProcess(workloadJwks,WORKLOAD_ISSUER,jwks.address.port)
+        val plannerCredential=Files.createTempFile("planner-workload", ".txt")
+        jwks.createContext("/planned-start") { exchange ->
+            val end=Instant.now().plusSeconds(30)
+            val bytes="""{"validUntil":"$end"}""".toByteArray()
+            exchange.sendResponseHeaders(200,bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        jwks.createContext("/internal/v1/planning/restrictions") { exchange ->
+            val bytes="""{"accountId":"$user","planningRevision":1,"restrictions":[],"allergies":[],"excludedIngredientIds":[]}""".toByteArray()
+            exchange.responseHeaders.set("Content-Type","application/json")
+            exchange.sendResponseHeaders(200,bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        try {
+            planner.start()
+
+            SpringApplicationBuilder(RecipeApplication::class.java,ScenarioRights::class.java).profiles("test").run(
+                "--server.port=0","--spring.datasource.url=$url","--spring.datasource.username=recipe_app",
+                "--spring.datasource.password=test-only-runtime","--cookie.recipe.messaging-enabled=false",
+                "--cookie.recipe.cursor-key="+UUID.randomUUID(),"--cookie.recipe.jwks-url=http://127.0.0.1:${jwks.address.port}/v1/auth/jwks",
+                "--cookie.recipe.workload-issuer=$WORKLOAD_ISSUER","--cookie.recipe.workload-jwks-path=$workloadJwks",
+                "--cookie.recipe.fixture-origin=http://127.0.0.1:"+jwks.address.port,
+                "--cookie.recipe.fixture-credential-path=$plannerCredential",
+                "--cookie.recipe.planner-origin="+planner.origin,"--cookie.recipe.planner-workload-path=$plannerCredential",
+                "--cookie.recipe.user-origin=http://127.0.0.1:"+jwks.address.port,"--cookie.recipe.user-workload-path=$plannerCredential",
+                "--cookie.recipe.planning-issuer=https://planning.example.test","--cookie.recipe.planning-jwks-path=$planningPath",
+            ).use { context ->
+                clock = context.getBean(ScenarioClock::class.java)
+                val port = (context as WebServerApplicationContext).webServer!!.port
+                val origin = URI.create("http://127.0.0.1:$port")
+                val access = token(user)
+                val client = RecipePlanningClient(origin, allowLocalHttp = true)
+                val workload = workloadToken("meal_planner")
+                val start = java.time.LocalDate.parse("2026-12-14")
+                val scope = RecipePlanningScope(user, UUID.randomUUID(), UUID.randomUUID(), start, start.plusDays(6), 1)
+                val input = RecipeCandidateQuery(scope,listOf("LUNCH"),emptyList(),emptyList(),emptyList())
+                fun grant(operation: String): String {
+                    val claims = JWTClaimsSet.Builder().subject(user.toString()).audience("recipe")
+                        .issuer("https://planning.example.test").jwtID(UUID.randomUUID().toString())
+                        .issueTime(Date.from(clock.instant())).expirationTime(Date.from(clock.instant().plusSeconds(120)))
+                        .claim("azp","meal_planner").claim("grantId",UUID.randomUUID().toString()).claim("grantRevision",1L)
+                        .claim("subscriptionPeriodId",UUID.randomUUID().toString())
+                        .claim("scope",listOf("recipe.planning.$operation")).claim("jobId",scope.jobId.toString())
+                        .claim("cycleId",scope.cycleId.toString()).claim("weekStart",start.toString())
+                        .claim("weekEnd",scope.weekEnd.toString()).build()
+                    return SignedJWT(JWSHeader.Builder(JWSAlgorithm.ES256).keyID("planning")
+                        .type(JOSEObjectType("planning-grant+jwt")).build(), claims).also { it.sign(ECDSASigner(signer)) }.serialize()
+                }
+                fun fails(expected: Int, block: () -> Unit) {
+                    val error = runCatching { block() }.exceptionOrNull()
+                    check(error is com.cookie.recipe.client.RecipeRemoteException && error.status == expected) { "Expected HTTP $expected, got $error" }
+                }
+                fails(403) { client.candidates(input, workload, access, false) }
+                fails(403) { client.candidates(input, workload, grant("resolve"), true) }
+                context.getBean(ScenarioRights::class.java).grants[user] = Instant.MAX
+                fails(403) { client.candidates(input.copy(scope=scope.copy(accountId=UUID.randomUUID())),workload,access,false) }
+                fails(400) { client.candidates(input.copy(allergies=listOf("milk")),workload,access,false) }
+                val page = client.candidates(input,workload,access,false)
+                val entry = page.items.single()
+                Files.writeString(plannerCredential,workloadToken("recipe","meal_planner"))
+                planner.checkStart(user,origin,entry,access,owner)
+                check(entry.selection.recipeId == recipe && entry.allocations.size == 4)
+                check(client.candidates(input.copy(excludedIngredientIds=entry.ingredientIds),workload,access,false).items.isEmpty())
+                val scheduled = client.candidates(input,workload,grant("candidates"),true)
+                check(scheduled.items == page.items)
+                val cook = RecipePlanningCook(recipe,1,entry.selectionDigest,entry.reviewDigest,4)
+                val batch = RecipeBatchQuery(scope,page.revision,listOf(cook, cook.copy(reviewDigest="invalid")))
+                val pins = com.cookie.recipe.client.generated.model.RecipePinQuery(scope,batch.cooks)
+                check(client.pins(pins,workload,access).allowed == listOf(true,false))
+                val result = client.resolve(batch,workload,access,false)
+                check(result.items.first().composition?.requestedServings == 4) { result.items.first().errorCode ?: "Missing exact result" }
+                check(result.items.first().allocations == entry.allocations)
+                check(result.items.last().errorCode == "RECIPE_NOT_ELIGIBLE")
+                check(client.resolve(batch,workload,grant("resolve"),true) == result)
+                fails(400) { client.candidates(input.copy(cursor="tampered"),workload,access,false) }
+                // Copy isolated, reviewed projection rows for keyset traversal. Only the owner can seed these.
+                owner.update("""INSERT INTO recipes(id,editorial_key)
+                    SELECT gen_random_uuid(),'page-'||n FROM generate_series(1,202) AS n""")
+                owner.update("""INSERT INTO recipe_versions(recipe_id,version_number,snapshot_schema_version,document,
+                    document_hash,default_variant_id,published_by)
+                    SELECT r.id,1,1,jsonb_set(v.document,'{recipeId}',to_jsonb(r.id)),
+                    v.document_hash,v.default_variant_id,v.published_by
+                    FROM recipe_versions v CROSS JOIN recipes r
+                    WHERE r.editorial_key LIKE 'page-%' AND v.recipe_id=? AND v.version_number=1""",recipe)
+                owner.update("UPDATE recipes SET status='PUBLISHED',current_version=1 WHERE editorial_key LIKE 'page-%'")
+                owner.update("""INSERT INTO recipe_planning_candidates
+                    SELECT r.id,1,p.variant_id,p.preset_key,p.selection_digest,
+                    jsonb_set(p.canonical_selection,'{recipeId}',to_jsonb(r.id)),
+                    p.profile,p.compact,p.review_digest,p.ingredient_ids,p.algorithm
+                    FROM recipe_planning_candidates p CROSS JOIN recipes r
+                    WHERE r.editorial_key LIKE 'page-%' AND p.recipe_id=?""",recipe)
+                val seen = mutableSetOf<UUID>()
+                var next: String? = null
+                do {
+                    val part = client.candidates(input.copy(cursor=next),workload,access,false)
+                    check(part.items.size <= 50 && part.items.all { seen.add(it.selection.recipeId) })
+                    next = part.nextCursor
+                } while (next != null)
+                check(seen.size == 203)
+                val filtered = input.copy(excludedIngredientIds=entry.ingredientIds)
+                val blank = client.candidates(filtered,workload,access,false)
+                check(blank.items.isEmpty() && blank.nextCursor != null)
+                check(client.candidates(filtered.copy(cursor=blank.nextCursor),workload,access,false).nextCursor != null)
+                owner.update("""INSERT INTO recipe_account_state(account_id,preference_revision) VALUES (?,1)
+                    ON CONFLICT(account_id) DO UPDATE SET preference_revision=recipe_account_state.preference_revision+1""", user)
+                fails(409) { client.candidates(filtered.copy(cursor=blank.nextCursor),workload,access,false) }
+                val current = client.candidates(input,workload,access,false)
+                owner.update("UPDATE catalog_state SET revision=revision+1")
+                fails(409) { client.candidates(input.copy(cursor=current.nextCursor),workload,access,false) }
+                fails(409) { client.resolve(batch,workload,access,false) }
+                val changed = entry.ingredientIds.first()
+                owner.update("UPDATE ingredients SET version=version+1 WHERE id=?",changed)
+                owner.update("INSERT INTO ingredient_allergens(ingredient_id,allergen) VALUES (?,'MILK') ON CONFLICT DO NOTHING", changed)
+                owner.update("UPDATE catalog_state SET revision=revision+1")
+                val fresh = client.candidates(input.copy(allergies=listOf("MILK")),workload,access,false)
+                check(fresh.items.isEmpty() && !fresh.catalogEmpty)
+                check(client.resolve(batch.copy(revision=fresh.revision),workload,access,false)
+                    .items.all { it.errorCode == "RECIPE_NOT_ELIGIBLE" })
+            }
+        } finally {
+            jwks.stop(0)
+            Files.deleteIfExists(workloadJwks)
+            planner.close()
+            Files.deleteIfExists(plannerCredential)
+            Files.deleteIfExists(planningPath)
+        }
     }
 
     private fun account() = UUID.fromString("019a0000-0000-7000-8000-${UUID.randomUUID().toString().takeLast(12)}")

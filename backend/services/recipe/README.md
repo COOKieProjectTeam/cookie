@@ -22,7 +22,7 @@ for the base revision, verification runs and dependencies.
 - R15 Editorial mutations require independent operator credentials and atomic audit.
 - R16 Failure to publish one reviewed draft rolls back the selected group.
 - R17 History and immutable revisions resolve without mutable dictionary data.
-- R18 Internal resolution requires verified workload and delegated user.
+- R18 Internal resolution requires verified workload and exactly one matching credential. Scheduled planning uses a signed planning grant. User requests require delegated access.
 - R19 Every Recipe application error and early body rejection carries a stable code and correlated
   request ID. Clients select messages locally and never retry writes implicitly.
 
@@ -61,13 +61,16 @@ Run make recipe-down to stop Recipe containers. Shared services and volumes stay
 | --- | --- | --- |
 | [Public](../../../contracts/openapi/public/recipe.yaml) | Mobile, 13 operations under /v1 | Identity access JWT |
 | [Operator](../../../contracts/openapi/operator/recipe.yaml) | CLI, 20 operations under /operator/v1 | Client key and personal password |
-| [Internal](../../../contracts/openapi/internal/recipe.yaml) | Generated JVM client, POST /internal/v1/recipes/resolve | Nutrition workload plus delegated access JWT |
+| [Internal](../../../contracts/openapi/internal/recipe.yaml) | Nutrition resolve and five planning operations via the generated JVM client | Workload plus delegated user JWT or scoped planning job grant |
 | [Runtime](../../../contracts/openapi/runtime.yaml) | Operations | Restricted network, operator requires client TLS |
 
 Use a fresh UUID Idempotency-Key per mutation. Retry with the original key, path and payload after transport failure.
 Respect the current version for session transitions. A new cook requires the current published version.
-A stale catalog cursor requires restarting pagination. The start input has no `plannedCookId`. Sending an
-unknown field returns 400. A verified start from a plan needs a separate Planner contract.
+A stale catalog cursor requires restarting pagination. Send a single command key header. For a planned
+start include `plannedCookId` and the assigned selection and servings. Recipe reserves the cook through
+the [Planner API](../../../contracts/openapi/internal/meal_planner.yaml), verifies User restrictions and
+persists the owner decision. Retry transport failures with the same key. After resolving a terminal
+conflict, use a fresh key for a new attempt.
 
 Card summaries expose `isDemo`. The authenticated details response includes `purchase` for every tier.
 It contains exact ingredient inputs without supplier, product or package IDs. The server checks author
@@ -82,9 +85,11 @@ correction. The editor sets `yieldPrompt` to `COUNT` only for comparable pieces.
 ordinary dishes and pieces that vary in size. Both STANDARD and BUILDER support the same rules.
 
 Production provides Free only. A local list in cookie.recipe.local-pro works only with explicit dev or test profiles.
+Planning requires meal_planner workload and either current user Pro or a job-specific grant. Configure cookie.recipe.planning-issuer and cookie.recipe.planning-jwks-path separately from workload keys. See [planning batches](../../../docs/architecture/recipe-service.md).
+
 The Nutrition edge is provider_ready. To enable the internal verifier set cookie.recipe.workload-issuer and
 cookie.recipe.workload-jwks-path together. Without these keys resolution returns 503.
-The Nutrition consumer, diary writes, gateway, shopping, planner and production infrastructure remain out of scope.
+Nutrition consumption, diary writes, the gateway, Shopping import and production infrastructure remain outside Recipe.
 See the [design](../../../docs/architecture/recipe-service.md) and [incident procedure](ops/recovery.md).
 
 

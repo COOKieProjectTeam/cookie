@@ -83,7 +83,61 @@ Table allergies as Allergies {
   Note: 'Service: User'
 }
 
+Table planning_preferences as PlanningPreferences {
+  user_id uuid [pk, ref: > Profiles.user_id]
+  planning_revision bigint [not null, default: 1]
+  override_revision bigint [not null, default: 0]
+  calendar_revision bigint [not null, default: 1]
+  meal_template text[] [not null]
+  weekday_active_minutes integer
+  weekend_active_minutes integer
+  preferred_difficulty text
+  batch_cooking_preference text [not null, default: 'SOMETIMES']
+}
+
+Table excluded_ingredients as ExcludedIngredients {
+  user_id uuid [not null, ref: > PlanningPreferences.user_id]
+  ingredient_id uuid [not null]
+  indexes { (user_id, ingredient_id) [pk] }
+}
+
+Table override_changes as OverrideChanges {
+  user_id uuid [not null, ref: > Profiles.user_id]
+  change_id uuid [not null]
+  operation text [not null]
+  command_key uuid [not null]
+  old_date date
+  new_date date
+  override_id uuid [not null]
+  revision bigint [not null]
+  first_seq bigint [not null]
+  last_seq bigint [not null]
+  valid_before timestamptz [not null]
+  decision text [not null, note: 'PENDING | APPLIED | REJECTED']
+  indexes {
+    (user_id, change_id) [pk]
+    (user_id, operation, command_key) [unique]
+    (user_id, first_seq) [unique]
+  }
+}
+
+Table cheat_month_slots as CheatMonthSlots {
+  user_id uuid [not null, ref: > Profiles.user_id]
+  calendar_month date [not null]
+  override_date date
+  state text [not null, note: 'AVAILABLE | RESERVED | PENDING_CHANGE | SPENT']
+  version bigint [not null]
+  pending_change_id uuid
+  consumed_at timestamptz
+  indexes {
+    (user_id, calendar_month) [pk]
+  }
+}
+
+Ref: CheatMonthSlots.(user_id,pending_change_id) > OverrideChanges.(user_id,change_id)
+
 Table daily_goal_overrides as DailyGoalOverrides {
+  revision bigint [not null, default: 1]
   id uuid [pk]
   user_id uuid [not null, ref: > Profiles.user_id]
   local_date date [not null]

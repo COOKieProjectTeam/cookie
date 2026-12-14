@@ -40,6 +40,7 @@ messaging:
     - {type: user.profile.updated, version: 1}
     - {type: user.goal.changed, version: 2}
     - {type: user.goal_override.changed, version: 2}
+    - {type: user.goal_override.changed, version: 3}
     - {type: user.hydration_goal.changed, version: 1}
     - {type: user.progress_commit.recorded, version: 1}
     - {type: user.progress_cut.confirmed, version: 1}
@@ -53,6 +54,7 @@ ci: {
   "check": "progress",
   "image": null,
   "runtime_inputs": [
+    "backend/contracts/calendar-policy/**",
     "backend/platform/starter-web/**",
     "backend/platform/starter-postgres/**",
     "backend/platform/starter-messaging/**",

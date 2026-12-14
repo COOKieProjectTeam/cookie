@@ -13,6 +13,43 @@ class SelectionCalculatorTest {
         Output("1","SERVING"),listOf(group,extra),emptyList(),lines.toList(),emptyList(),listOf(Step("Cook",emptyList())))
     private fun Variant.selection() = Selection(UUID.randomUUID(),1,variantId)
 
+    @Test fun allocationRoundsExactLinesOnce() {
+        val recipe = variant(line("1","1"), line("1","1"))
+        val resolver = RecipeResolver(recipe)
+        val selection = recipe.selection()
+        val vectors = resolver.resolve(selection).allocationNutrition()
+        check(vectors.getValue("1")["calories"] == "0.002")
+        check(vectors.getValue("2")["calories"] == "0.004")
+        check(vectors.getValue("4")["calories"] == "0.006")
+        check(resolver.resolve(selection, 9999).allocationNutrition() == vectors)
+        val pieces = recipe.copy(output=Output("6","PIECE"), serving=Output("1","PIECE"))
+        check(RecipeResolver(pieces).resolve(selection).allocationNutrition().keys == setOf("2","4"))
+    }
+
+    @Test fun removingAllOptionalOccurrencesRequiresAReviewedResult() {
+        val fixed = line("25", "300")
+        val milk = line("50", "80").copy(mode="OPTIONAL", allergens=listOf("MILK"))
+        val second = milk.copy(lineId=UUID.randomUUID())
+        val recipe = variant(fixed, milk, second)
+        val original = recipe.selection()
+        val candidate = RecipeResolver(recipe).resolve(original.copy(excludedLineIds=listOf(milk.lineId,second.lineId)))
+        val blocked = setOf(milk.ingredientId)
+        check(recipe.adaptForPlanning(original,blocked,emptySet(),listOf(original)) == null)
+        check(recipe.adaptForPlanning(original,blocked,emptySet(),listOf(candidate.selection)) == candidate)
+        val stillUnsafe = recipe.copy(lines=listOf(fixed.copy(allergens=listOf("MILK")),milk,second))
+        check(stillUnsafe.adaptForPlanning(original,blocked,setOf("MILK"),listOf(candidate.selection)) == null)
+        val distribution = DistributionPolicy(true,48,"REFRIGERATED",listOf("test"),true,1,true)
+        val profile = PlanningProfile("reviewed","example",listOf("LUNCH"),"EASY",60,90,true,true,
+            emptyList(),emptyList(),emptyList(),distribution)
+        profile.verify(candidate)
+        assertThrows<IllegalArgumentException> { profile.copy(allergensReviewed=false).verify(candidate) }
+        assertThrows<IllegalArgumentException> { profile.verify(RecipeResolver(recipe).resolve(original)) }
+        assertThrows<IllegalArgumentException> { distribution.copy(reviewed=false).validate() }
+        val start = java.time.Instant.EPOCH
+        check(distribution.permits(start,start.plusSeconds(48*3600L)))
+        check(!distribution.permits(start,start.plusSeconds(48*3600L+1)))
+    }
+
     @Test fun extrasRespectFreeSlotsRatherThanGroupMinimum() {
         val fruit = UUID.randomUUID()
         val banana = line("60","100").copy(mode="CHOICE",choiceId=fruit)

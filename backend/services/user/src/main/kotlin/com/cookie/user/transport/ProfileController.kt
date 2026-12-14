@@ -76,6 +76,10 @@ class ProfileController(private val service:UserService,private val tokens:Ident
         val p=dailyGoalOverrideInput
         return ok(service.setOverride(account(),commandKey(idempotencyKey),date,OverrideCommand(OverrideType.valueOf(p.type.value),unlimitedCalories=p.unlimitedCalories)).dto())
     }
+    override fun moveDailyGoalOverride(date: LocalDate, idempotencyKey: UUID,
+        moveDailyGoalOverrideInput: MoveDailyGoalOverrideInput): ResponseEntity<DailyGoalOverride> =
+        ok(service.moveOverride(account(), commandKey(idempotencyKey), date, moveDailyGoalOverrideInput.targetDate,
+            moveDailyGoalOverrideInput.expectedRevision).dto())
     override fun deleteDailyGoalOverride(date:LocalDate,idempotencyKey:UUID):ResponseEntity<Unit> {
         service.deleteOverride(account(),commandKey(idempotencyKey),date);return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build()
     }
@@ -84,4 +88,4 @@ fun com.cookie.user.domain.Profile.dto()=ProfileDto(sex?.name?.let(com.cookie.us
     activityLevel?.name?.let(com.cookie.user.generated.model.ActivityLevel::forValue),timezone,ProfileDto.Locale.forValue(locale),
     dietPreferences.map { com.cookie.user.generated.model.DietType.forValue(it.name) }.toSet(),allergies.map { com.cookie.user.generated.model.Allergen.forValue(it.name) }.toSet(),onboardingCompleted,version,userId)
 fun com.cookie.user.domain.HydrationGoal.dto()=WaterDto(id,effectiveFrom,revision,targetMl)
-fun DailyOverride.dto()=DailyGoalOverride(id,localDate,DailyGoalOverride.Type.forValue(value.type.name),value.unlimitedCalories,value.calories,value.proteinG,value.fatG,value.carbsG,value.fiberG)
+fun DailyOverride.dto()=DailyGoalOverride(revision,id,localDate,DailyGoalOverride.Type.forValue(value.type.name),value.unlimitedCalories,value.calories,value.proteinG,value.fatG,value.carbsG,value.fiberG)

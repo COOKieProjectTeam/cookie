@@ -103,6 +103,14 @@ events:
     payload: [userId, localDate, override, sourceSeq]
     local_date_range: 0001-01-01 through 9999-12-31 inclusive
 
+  - type: user.goal_override.changed
+    aggregate_version_required: true
+    version: 3
+    producer: user
+    consumers: [progress]
+    payload: [userId, localDate, previousOverride, override, changeId, validBefore, sourceSeq]
+    implementation_note: Apply a whole source group only for committedAt strictly before validBefore.
+
   - type: user.hydration_goal.changed
     aggregate_version_required: true
     version: 1
@@ -278,6 +286,13 @@ events:
     producer: health
     consumers: [progress]
     payload: [userId, localDate, timezone, connectionId, steps, activeKcal, deleted]
+    aggregate_version_required: true
+
+  - type: meal.plan.notification.changed
+    version: 1
+    producer: meal_planner
+    consumers: [notification]
+    payload: [userId, intentId, kind, cycleKey, notBefore, expiresAt, active]
     aggregate_version_required: true
 
   - type: progress.day.updated

@@ -1,6 +1,7 @@
 package com.cookie.recipe.operator
 
 import com.cookie.recipe.*
+import com.cookie.recipe.persistence.planningProfiles
 import com.cookie.recipe.domain.*
 import com.cookie.recipe.generated.operatorapi.api.ReviewApi
 import com.cookie.recipe.generated.operatorapi.model.DraftPreview
@@ -14,8 +15,11 @@ class Review(private val editors: Editors, private val drafts: DraftStore, priva
     private val mapper get() = editors.mapper
 
     override fun reviewRecipeDraft(editorialKey: String, idempotencyKey: UUID, ifMatch: String) =
-        editors.run(idempotencyKey,expected=version(ifMatch)) { operator ->
+        editors.run(idempotencyKey,expected=version(ifMatch),planningReview=editorialKey) { operator ->
             val publication = factory.snapshot(editorialKey,version(ifMatch))
+            val profiles = publication.planningProfiles(mapper)
+            for (review in profiles) editors.audit(operator, "planning_profile", publication.recipeId,
+                publication.version-1, publication.version, review.reviewDigest)
             val digest = mapper.digest(publication)
             jdbc.update("""UPDATE recipe_drafts SET review_digest=?,validation_state='REVIEWED',updated_by=?,updated_at=now()
                 WHERE recipe_id=?""",digest,operator,publication.recipeId)

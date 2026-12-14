@@ -16,6 +16,7 @@ Table settings as Settings {
   food_inactive_minutes integer [not null, default: 240, note: 'CHECK BETWEEN 1 AND 10080']
   weigh_enabled boolean [not null, default: true]
   weigh_time time [not null, default: '08:00']
+  meal_planner_enabled boolean [not null, default: true]
   goal_warning_enabled boolean [not null, default: true]
   quiet_start time [not null, default: '23:00']
   quiet_end time [not null, default: '08:00']

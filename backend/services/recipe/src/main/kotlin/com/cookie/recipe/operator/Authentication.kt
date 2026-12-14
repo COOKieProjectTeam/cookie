@@ -52,6 +52,8 @@ fun provision(args: Array<String>) {
         isolationLevel = org.springframework.transaction.TransactionDefinition.ISOLATION_READ_COMMITTED
     }.executeWithoutResult {
         changeOperator(jdbc,login,revoke,fingerprint,hash)
+        jdbc.update("UPDATE operator_principals SET confirm_planning=?,revoke_versions=? WHERE login=?",
+            !revoke && "--confirm-planning" in args, !revoke && "--revoke-versions" in args, login)
     }
 }
 

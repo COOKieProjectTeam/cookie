@@ -12,6 +12,7 @@ interface UserStore {
     fun setHydration(userId: UUID, key: UUID, targetMl: Int): HydrationGoal
     fun override(userId: UUID, date: LocalDate): DailyOverride
     fun setOverride(userId: UUID, key: UUID, date: LocalDate, value: OverrideCommand): DailyOverride
+    fun moveOverride(userId: UUID, key: UUID, date: LocalDate, target: LocalDate, expected: Long): DailyOverride
     fun deleteOverride(userId: UUID, key: UUID, date: LocalDate)
 }
 
@@ -27,6 +28,10 @@ class UserService(private val store: UserStore) {
     fun setOverride(userId: UUID, key: UUID, date: LocalDate, value: OverrideCommand): DailyOverride {
         value.validate()
         return store.setOverride(userId, key, overrideDate(date), value)
+    }
+    fun moveOverride(user: UUID, key: UUID, date: LocalDate, target: LocalDate, expected: Long): DailyOverride {
+        ensure(expected > 0 && date != target)
+        return store.moveOverride(user, key, overrideDate(date), overrideDate(target), expected)
     }
     fun deleteOverride(userId: UUID, key: UUID, date: LocalDate) = store.deleteOverride(userId, key, overrideDate(date))
 }

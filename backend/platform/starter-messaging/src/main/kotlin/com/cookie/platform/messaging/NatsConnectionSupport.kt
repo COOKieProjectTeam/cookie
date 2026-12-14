@@ -1,6 +1,7 @@
 package com.cookie.platform.messaging
 
 import io.nats.client.Connection
+import io.nats.client.JetStreamApiException
 import io.nats.client.Nats
 import io.nats.client.Options
 import io.nats.client.api.AckPolicy
@@ -98,8 +99,21 @@ object DevelopmentJetStreamTopology {
                     .maxBytes(1_073_741_824).maxMessages(1_000_000).maximumMessageSize(1_048_576).replicas(1).build())
             }.getOrElse { manager.getStreamInfo(stream) }
         }
-        manager.addOrUpdateConsumer(stream, ConsumerConfiguration.builder().durable(durable)
+        val desired = ConsumerConfiguration.builder().durable(durable)
             .ackPolicy(AckPolicy.Explicit).deliverPolicy(DeliverPolicy.All).ackWait(Duration.ofSeconds(60))
-            .maxAckPending(100).maxDeliver(-1).filterSubjects(subjects).build())
+            .maxAckPending(100).maxDeliver(-1).filterSubjects(subjects).build()
+        // Even a redundant update can rewrite the persisted creation time on broker restart.
+        // Recipe and Planner use that time to detect replacement of their deletion consumer.
+        val current = try {
+            manager.getConsumerInfo(stream, durable).consumerConfiguration
+        } catch (failure: JetStreamApiException) {
+            if (failure.errorCode != 404) throw failure
+            null
+        }
+        if (current != null && current.durable == durable && current.deliverSubject == null &&
+            current.ackPolicy == desired.ackPolicy && current.deliverPolicy == desired.deliverPolicy &&
+            current.ackWait == desired.ackWait && current.maxAckPending == desired.maxAckPending &&
+            current.maxDeliver == desired.maxDeliver && current.filterSubjects.orEmpty().toSet() == subjects.toSet()) return
+        manager.addOrUpdateConsumer(stream, desired)
     }
 }

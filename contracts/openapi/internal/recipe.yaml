@@ -7,7 +7,274 @@ servers:
 tags:
 - name: recipeInternal
   description: Nutrition resolution
+- name: recipePlanning
+  description: Reviewed configurations and exact batches for Planner
 paths:
+  /internal/v1/planning/candidates:
+    post:
+      tags:
+      - recipePlanning
+      operationId: listRecipePlanningCandidates
+      summary: listRecipePlanningCandidates
+      security:
+      - workloadIdentity: []
+      x-cookie-permission: recipe.planning.candidates
+      x-cookie-user-context: required
+      x-cookie-planning-grant: forbidden
+      parameters:
+      - name: X-Cookie-User-Token
+        in: header
+        required: true
+        schema:
+          type: string
+        description: Delegated Identity access JWT
+      - name: traceparent
+        in: header
+        schema:
+          type: string
+      responses:
+        '200':
+          description: RecipeCandidatePage
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecipeCandidatePage'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/RecipeUnauthorized'
+        '403':
+          $ref: '#/components/responses/Denied'
+        '404':
+          $ref: '#/components/responses/Missing'
+        '405':
+          $ref: '#/components/responses/RecipeMethodNotAllowed'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '500':
+          $ref: '#/components/responses/ServerError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecipeCandidateQuery'
+  /internal/v1/planning/resolve:
+    post:
+      tags:
+      - recipePlanning
+      operationId: resolveRecipePlanningBatch
+      summary: resolveRecipePlanningBatch
+      security:
+      - workloadIdentity: []
+      x-cookie-permission: recipe.planning.resolve
+      x-cookie-user-context: required
+      x-cookie-planning-grant: forbidden
+      parameters:
+      - name: X-Cookie-User-Token
+        in: header
+        required: true
+        schema:
+          type: string
+        description: Delegated Identity access JWT
+      - name: traceparent
+        in: header
+        schema:
+          type: string
+      responses:
+        '200':
+          description: RecipeBatchResult
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecipeBatchResult'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/RecipeUnauthorized'
+        '403':
+          $ref: '#/components/responses/Denied'
+        '404':
+          $ref: '#/components/responses/Missing'
+        '405':
+          $ref: '#/components/responses/RecipeMethodNotAllowed'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '500':
+          $ref: '#/components/responses/ServerError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecipeBatchQuery'
+  /internal/v1/planning/pins:
+    post:
+      tags:
+      - recipePlanning
+      operationId: checkRecipePlanningPins
+      summary: checkRecipePlanningPins
+      security:
+      - workloadIdentity: []
+      x-cookie-permission: recipe.planning.pins
+      x-cookie-user-context: required
+      x-cookie-planning-grant: forbidden
+      parameters:
+      - name: X-Cookie-User-Token
+        in: header
+        required: true
+        schema:
+          type: string
+        description: Delegated Identity access JWT
+      - name: traceparent
+        in: header
+        schema:
+          type: string
+      responses:
+        '200':
+          description: RecipePinResult
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecipePinResult'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/RecipeUnauthorized'
+        '403':
+          $ref: '#/components/responses/Denied'
+        '404':
+          $ref: '#/components/responses/Missing'
+        '405':
+          $ref: '#/components/responses/RecipeMethodNotAllowed'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '500':
+          $ref: '#/components/responses/ServerError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecipePinQuery'
+  /internal/v1/planning-jobs/candidates:
+    post:
+      tags:
+      - recipePlanning
+      operationId: listScheduledRecipeCandidates
+      summary: listScheduledRecipeCandidates
+      security:
+      - workloadIdentity: []
+      x-cookie-permission: recipe.planning.candidates
+      x-cookie-user-context: forbidden
+      x-cookie-planning-grant: required
+      parameters:
+      - name: X-Cookie-Planning-Grant
+        in: header
+        required: true
+        schema:
+          type: string
+        description: Signed scheduling authority
+      - name: traceparent
+        in: header
+        schema:
+          type: string
+      responses:
+        '200':
+          description: RecipeCandidatePage
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecipeCandidatePage'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/RecipeUnauthorized'
+        '403':
+          $ref: '#/components/responses/Denied'
+        '404':
+          $ref: '#/components/responses/Missing'
+        '405':
+          $ref: '#/components/responses/RecipeMethodNotAllowed'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '500':
+          $ref: '#/components/responses/ServerError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecipeCandidateQuery'
+  /internal/v1/planning-jobs/resolve:
+    post:
+      tags:
+      - recipePlanning
+      operationId: resolveScheduledRecipeBatch
+      summary: resolveScheduledRecipeBatch
+      security:
+      - workloadIdentity: []
+      x-cookie-permission: recipe.planning.resolve
+      x-cookie-user-context: forbidden
+      x-cookie-planning-grant: required
+      parameters:
+      - name: X-Cookie-Planning-Grant
+        in: header
+        required: true
+        schema:
+          type: string
+        description: Signed scheduling authority
+      - name: traceparent
+        in: header
+        schema:
+          type: string
+      responses:
+        '200':
+          description: RecipeBatchResult
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecipeBatchResult'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/RecipeUnauthorized'
+        '403':
+          $ref: '#/components/responses/Denied'
+        '404':
+          $ref: '#/components/responses/Missing'
+        '405':
+          $ref: '#/components/responses/RecipeMethodNotAllowed'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '500':
+          $ref: '#/components/responses/ServerError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecipeBatchQuery'
   /internal/v1/recipes/resolve:
     post:
       tags:
@@ -105,7 +372,7 @@ components:
           schema:
             $ref: '../public/recipe.yaml#/components/schemas/RecipeError'
     Denied:
-      description: RESOLVE_DENIED, RECIPE_LOCKED or CUSTOMIZATION_LOCKED.
+      description: PLANNING_DENIED, RESOLVE_DENIED, RECIPE_LOCKED or CUSTOMIZATION_LOCKED.
       headers:
         X-Request-Id:
           required: true
@@ -125,7 +392,7 @@ components:
           schema:
             $ref: '../public/recipe.yaml#/components/schemas/RecipeError'
     Conflict:
-      description: RECIPE_VERSION_CONFLICT includes details.currentVersion. SESSION_NOT_COMPLETED requires a completed session.
+      description: CANDIDATE_SET_STALE requires a new traversal. RECIPE_VERSION_CONFLICT includes details.currentVersion. SESSION_NOT_COMPLETED requires a completed session.
       headers:
         X-Request-Id:
           required: true
@@ -145,7 +412,7 @@ components:
           schema:
             $ref: '../public/recipe.yaml#/components/schemas/RecipeError'
     ServerError:
-      description: SNAPSHOT_TOO_LARGE when the serialized result exceeds 512 KiB, or INTERNAL_ERROR. Do not automatically retry.
+      description: SNAPSHOT_TOO_LARGE when the serialized result exceeds 512 KiB (1 MiB for planning resolve batches), or INTERNAL_ERROR. Do not automatically retry.
       headers:
         X-Request-Id:
           required: true
@@ -251,3 +518,141 @@ components:
         cookingSessionVersion:
           type: integer
           format: int64
+    RecipePlanningScope:
+      type: object
+      additionalProperties: false
+      required: [accountId, jobId, cycleId, weekStart, weekEnd, entitlementRevision]
+      properties:
+        accountId: {type: string, format: uuid}
+        jobId: {type: string, format: uuid}
+        cycleId: {type: string, format: uuid}
+        weekStart: {type: string, format: date}
+        weekEnd: {type: string, format: date}
+        entitlementRevision: {type: integer, format: int64, minimum: 1}
+    RecipeCandidateQuery:
+      type: object
+      additionalProperties: false
+      required: [scope, mealTypes, restrictions, allergies, excludedIngredientIds]
+      properties:
+        scope: {$ref: '#/components/schemas/RecipePlanningScope'}
+        mealTypes: {type: array, items: {type: string}, minItems: 1, maxItems: 4}
+        restrictions: {type: array, items: {type: string}, maxItems: 5}
+        allergies: {type: array, items: {type: string}, maxItems: 14}
+        excludedIngredientIds: {type: array, items: {type: string, format: uuid}, maxItems: 512}
+        explicitRecipeId: {type: string, format: uuid, description: Manual lookup only}
+        cursor: {type: string, maxLength: 2048}
+    RecipeDistributionPolicy:
+      type: object
+      required: [allowed, maxElapsedHours, storageMode, conditions, reheatingRequired, policyVersion, reviewed]
+      properties:
+        allowed: {type: boolean}
+        maxElapsedHours: {type: integer}
+        storageMode: {type: string}
+        conditions: {type: array, items: {type: string}}
+        reheatingRequired: {type: boolean}
+        policyVersion: {type: integer}
+        reviewed: {type: boolean}
+    RecipeCandidateProfile:
+      type: object
+      required: [profileKey, variantKey, eligibleMealTypes, difficulty, activeSeconds, totalSeconds, mealPrep,
+        allergensReviewed, confirmedAllergens, verifiedRestrictions, dietStyles, distributionPolicy]
+      properties:
+        profileKey: {type: string}
+        variantKey: {type: string}
+        eligibleMealTypes: {type: array, items: {type: string}}
+        difficulty: {type: string}
+        activeSeconds: {type: integer}
+        totalSeconds: {type: integer}
+        mealPrep: {type: boolean}
+        allergensReviewed: {type: boolean}
+        confirmedAllergens: {type: array, items: {type: string}}
+        verifiedRestrictions: {type: array, items: {type: string}}
+        dietStyles: {type: array, items: {type: string}}
+        distributionPolicy: {$ref: '#/components/schemas/RecipeDistributionPolicy'}
+    RecipeCandidate:
+      type: object
+      required: [title, selection, selectionDigest, reviewDigest, profile, baseServings, serving, allocations, ingredientIds, preference, algorithm]
+      properties:
+        title: {type: string}
+        selection: {$ref: '../public/recipe.yaml#/components/schemas/RecipeSelection'}
+        selectionDigest: {type: string}
+        reviewDigest: {type: string}
+        profile: {$ref: '#/components/schemas/RecipeCandidateProfile'}
+        baseServings: {type: integer}
+        serving: {$ref: '../public/recipe.yaml#/components/schemas/RecipeOutputAmount'}
+        allocations:
+          type: object
+          description: Key is count of half servings, from 1 to 4. Infeasible amounts are absent.
+          additionalProperties: {$ref: '../public/recipe.yaml#/components/schemas/RecipeNutrition'}
+        ingredientIds: {type: array, items: {type: string, format: uuid}}
+        preference: {type: string}
+        algorithm: {type: integer}
+    RecipeCandidatePage:
+      type: object
+      required: [revision, catalogEmpty, items]
+      properties:
+        revision: {type: string}
+        catalogEmpty: {type: boolean}
+        nextCursor: {type: string}
+        items:
+          type: array
+          maxItems: 50
+          items: {$ref: '#/components/schemas/RecipeCandidate'}
+    RecipePlanningCook:
+      type: object
+      required: [recipeId, recipeVersion, selectionDigest, reviewDigest, requestedServings]
+      properties:
+        recipeId: {type: string, format: uuid}
+        recipeVersion: {type: integer, format: int64, minimum: 1}
+        selectionDigest: {type: string}
+        reviewDigest: {type: string}
+        requestedServings: {type: integer, minimum: 1, maximum: 9999}
+    RecipeBatchQuery:
+      type: object
+      additionalProperties: false
+      required: [scope, revision, cooks]
+      properties:
+        scope: {$ref: '#/components/schemas/RecipePlanningScope'}
+        revision: {type: string}
+        cooks:
+          type: array
+          minItems: 1
+          maxItems: 10
+          items: {$ref: '#/components/schemas/RecipePlanningCook'}
+    RecipePlanningResult:
+      type: object
+      required: [selectionDigest]
+      properties:
+        selectionDigest: {type: string}
+        errorCode: {type: string}
+        composition: {$ref: '../public/recipe.yaml#/components/schemas/RecipePreview'}
+        allocations:
+          type: object
+          additionalProperties: {$ref: '../public/recipe.yaml#/components/schemas/RecipeNutrition'}
+    RecipeBatchResult:
+      type: object
+      required: [revision, items]
+      properties:
+        revision: {type: string}
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/RecipePlanningResult'}
+    RecipePinQuery:
+      type: object
+      additionalProperties: false
+      required: [scope, cooks]
+      properties:
+        scope: {$ref: '#/components/schemas/RecipePlanningScope'}
+        cooks:
+          type: array
+          minItems: 1
+          maxItems: 10
+          items: {$ref: '#/components/schemas/RecipePlanningCook'}
+    RecipePinResult:
+      type: object
+      required: [revision, allowed]
+      properties:
+        revision: {type: string}
+        allowed:
+          type: array
+          items: {type: boolean}

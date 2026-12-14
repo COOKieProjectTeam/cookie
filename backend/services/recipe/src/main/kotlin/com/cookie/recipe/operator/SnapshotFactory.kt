@@ -85,6 +85,10 @@ class SnapshotFactory(private val editors: Editors, private val drafts: DraftSto
             com.cookie.recipe.generated.model.RecipeDietType.entries.any { it.value == tag.asString() }
         })
         val recipe = draft["recipeId"] as UUID
+        // Restoring an old publication freezes its lines. A new review for planning needs live bindings.
+        if (doc.rows("planningProfiles").isNotEmpty() && editors.jdbc.queryForObject(
+                "SELECT EXISTS(SELECT FROM draft_ingredient_bindings WHERE recipe_id=? AND frozen IS NOT NULL)",
+                Boolean::class.java, recipe) == true) throw RecipeFailure("STALE_MAPPING",409)
         val version = (drafts.card(key)["current_version"] as? Long ?: 0L)+1
         return Publication(recipe,version,doc,BoundVariants(editors).load(recipe,doc).map { variant ->
             val resolver = RecipeResolver(variant)

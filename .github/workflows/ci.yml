@@ -33,6 +33,7 @@ jobs:
       progress: ${{ steps.scope.outputs.progress }}
       media: ${{ steps.scope.outputs.media }}
       recipe: ${{ steps.scope.outputs.recipe }}
+      meal_planner: ${{ steps.scope.outputs.meal_planner }}
       notification_image: ${{ steps.scope.outputs.notification_image }}
       notification_container: ${{ steps.scope.outputs.notification_container }}
       notification_sink: ${{ steps.scope.outputs.notification_sink }}
@@ -301,6 +302,43 @@ jobs:
       - name: Build standalone Food Catalog image
         run: docker build -f deploy/docker/food_catalog.Dockerfile -t cookie-food-catalog:ci .
 
+  meal_planner:
+    name: Meal Planner service
+    if: needs.changes.outputs.meal_planner == 'true'
+    needs: changes
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: temurin
+          java-version: "25"
+      - uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
+        with:
+          cache-provider: basic
+      - name: Require Docker for Testcontainers
+        run: docker info
+      - name: Run Meal Planner unit and integration tests
+        run: >-
+          ./gradlew
+          :backend:services:meal_planner:check
+          :backend:services:meal_planner:integrationTest
+          :backend:services:meal_planner:bootJar
+          :backend:services:meal_planner:processE2e
+          :backend:services:meal_planner:solverBenchmark
+          :backend:clients:meal_planner:check :backend:clients:user:check
+          :backend:contracts:planning-access:check :backend:contracts:calendar-policy:check
+          :backend:tools:planning-fixture:check
+      - name: Validate isolated local stack and image
+        run: |
+          make meal-planner-dev-credentials
+          python3 backend/services/meal_planner/ops/verify-compose.py
+          docker build --file deploy/docker/meal_planner.Dockerfile --tag cookie-meal-planner:ci .
+      - name: Exercise cross-week purchase SQL
+        run: make recipe-dbml-test
+
   recipe:
     name: Recipe service
     if: needs.changes.outputs.recipe == 'true'
@@ -321,7 +359,9 @@ jobs:
         run: docker info
       - name: Run Recipe unit and integration tests
         run: >-
-          ./gradlew
+          ./gradlew --max-workers=2
+          -Dorg.gradle.jvmargs="-Xmx2g -XX:MaxMetaspaceSize=1g -XX:+ExitOnOutOfMemoryError"
+          -Pkotlin.compiler.execution.strategy=in-process
           :backend:services:recipe:check
           :backend:services:recipe:integrationTest
           :backend:services:recipe:bootJar
@@ -664,6 +704,7 @@ jobs:
       - progress
       - media
       - recipe
+      - meal_planner
       - notification_sink
       - service_contracts
       - planned_openapi
@@ -701,10 +742,12 @@ jobs:
           HEALTH_RESULT: ${{ needs.health.result }}
           PROGRESS_EXPECTED: ${{ needs.changes.outputs.progress }}
           RECIPE_EXPECTED: ${{ needs.changes.outputs.recipe }}
+          MEAL_PLANNER_EXPECTED: ${{ needs.changes.outputs.meal_planner }}
           PROGRESS_RESULT: ${{ needs.progress.result }}
           MEDIA_EXPECTED: ${{ needs.changes.outputs.media }}
           MEDIA_RESULT: ${{ needs.media.result }}
           RECIPE_RESULT: ${{ needs.recipe.result }}
+          MEAL_PLANNER_RESULT: ${{ needs.meal_planner.result }}
           NOTIFICATION_EXPECTED: ${{ needs.changes.outputs.notification }}
           NOTIFICATION_RESULT: ${{ needs.notification.result }}
           NOTIFICATION_CONTAINER_EXPECTED: ${{ github.event_name == 'pull_request' && needs.changes.outputs.notification_container == 'true' }}
@@ -752,6 +795,7 @@ jobs:
               "progress:${PROGRESS_EXPECTED}" \
               "media:${MEDIA_EXPECTED}" \
               "recipe:${RECIPE_EXPECTED}" \
+              "meal_planner:${MEAL_PLANNER_EXPECTED}" \
               "notification:${NOTIFICATION_EXPECTED}" \
               "notification_image:${NOTIFICATION_IMAGE_SELECTED}" \
               "notification_container:${NOTIFICATION_CONTAINER_SELECTED}" \
@@ -804,6 +848,7 @@ jobs:
             "progress:${PROGRESS_EXPECTED}:${PROGRESS_RESULT}" \
             "media:${MEDIA_EXPECTED}:${MEDIA_RESULT}" \
             "recipe:${RECIPE_EXPECTED}:${RECIPE_RESULT}" \
+            "meal_planner:${MEAL_PLANNER_EXPECTED}:${MEAL_PLANNER_RESULT}" \
             "notification:${NOTIFICATION_EXPECTED}:${NOTIFICATION_RESULT}" \
             "notification_container:${NOTIFICATION_CONTAINER_EXPECTED}:${NOTIFICATION_CONTAINER_RESULT}" \
             "notification_sink:${NOTIFICATION_SINK_EXPECTED}:${NOTIFICATION_SINK_RESULT}" \

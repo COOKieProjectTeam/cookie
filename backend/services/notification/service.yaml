@@ -29,6 +29,8 @@ messaging:
       version: 2
     - type: user.profile.updated
       version: 1
+    - type: meal.plan.notification.changed
+      version: 1
     - type: progress.day.updated
       version: 1
     - type: progress.day.updated

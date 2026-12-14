@@ -32,10 +32,11 @@ class NotificationRequestBodyAdvice(private val mapper: ObjectMapper) : RequestB
         } else {
             validateFields(tree, mapOf("timezone" to Kind.STRING, "locale" to Kind.STRING,
                 "water" to Kind.OBJECT, "food" to Kind.OBJECT, "weighIn" to Kind.OBJECT,
-                "goalWarning" to Kind.OBJECT, "quietHours" to Kind.OBJECT))
+                "mealPlanner" to Kind.OBJECT, "goalWarning" to Kind.OBJECT, "quietHours" to Kind.OBJECT))
             validateSection(tree, "water", mapOf("enabled" to Kind.BOOLEAN))
             validateSection(tree, "food", mapOf("enabled" to Kind.BOOLEAN, "inactiveForMinutes" to Kind.INTEGER))
             validateSection(tree, "weighIn", mapOf("enabled" to Kind.BOOLEAN, "time" to Kind.STRING))
+            validateSection(tree, "mealPlanner", mapOf("enabled" to Kind.BOOLEAN))
             validateSection(tree, "goalWarning", mapOf("enabled" to Kind.BOOLEAN))
             validateSection(tree, "quietHours", mapOf("start" to Kind.STRING, "end" to Kind.STRING))
         }

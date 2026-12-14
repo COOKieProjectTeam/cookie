@@ -1,5 +1,10 @@
 package com.cookie.user
 
+import com.cookie.user.client.UserPlanningClient
+import com.cookie.user.client.UserPlanningFailure
+import com.cookie.user.client.generated.model.PlanningWindow
+import com.cookie.user.client.generated.model.ScheduledPlanningWindow
+import com.cookie.user.client.generated.model.PlanningActivation
 import com.cookie.user.messaging.UserBroker
 import com.cookie.user.messaging.UserConsumer
 import com.cookie.user.messaging.UserPublisher
@@ -44,31 +49,42 @@ import java.util.UUID
 class UserRuntimeIntegrationTest {
     private val mapper=JsonMapper.builder().findAndAddModules().build()
     private val key=ECKeyGenerator(Curve.P_256).algorithm(JWSAlgorithm.ES256).keyUse(KeyUse.SIGNATURE).keyID("test-key").generate()
+    private val keys by lazy { java.nio.file.Files.createTempDirectory("user-planning-test").also { it.toFile().deleteOnExit() } }
+    private val workloadKey = ECKeyGenerator(Curve.P_256).keyID("workload").generate()
+    private val grantKey = ECKeyGenerator(Curve.P_256).keyID("grant").generate()
     private val http=HttpClient.newHttpClient()
     private lateinit var jwks:HttpServer
     private lateinit var context:ConfigurableApplicationContext
     private lateinit var jdbc:JdbcTemplate
+    private lateinit var capture: TestCommitCapture
     private var port=0
     @BeforeAll fun setup() {
         val source=DriverManagerDataSource(postgres.jdbcUrl,postgres.username,postgres.password)
         jdbc=JdbcTemplate(source)
         jdbc.execute("CREATE ROLE user_app LOGIN PASSWORD 'test-only-runtime'")
         Flyway.configure().dataSource(source).load().migrate()
+        capture = TestCommitCapture(postgres, jdbc)
         jwks=HttpServer.create(InetSocketAddress("127.0.0.1",0),0)
         jwks.createContext("/jwks") { exchange ->
             val bytes=JWKSet(key.toPublicJWK()).toString().toByteArray()
             exchange.sendResponseHeaders(200,bytes.size.toLong());exchange.responseBody.use { it.write(bytes) }
         }
         jwks.start()
+        val workloads = java.nio.file.Files.writeString(keys.resolve("workload.json"), JWKSet(workloadKey.toPublicJWK()).toString())
+        val grants = java.nio.file.Files.writeString(keys.resolve("grants.json"), JWKSet(grantKey.toPublicJWK()).toString())
+        workloads.toFile().deleteOnExit()
+        grants.toFile().deleteOnExit()
         context=SpringApplicationBuilder(UserApplication::class.java).run(
             "--spring.profiles.active=test","--server.port=0","--server.address=127.0.0.1",
             "--spring.datasource.url=${postgres.jdbcUrl}","--spring.datasource.username=user_app","--spring.datasource.password=test-only-runtime",
+            "--cookie.user.workload-issuer=https://workloads.test", "--cookie.user.workload-jwks-path=$workloads",
+            "--cookie.user.planning-issuer=https://grants.test", "--cookie.user.planning-jwks-path=$grants",
             "--cookie.user.jwks-url=http://127.0.0.1:${jwks.address.port}/jwks",
             "--cookie.user.nats-url=nats://${nats.host}:${nats.getMappedPort(4222)}")
         port=(context as WebServerApplicationContext).webServer!!.port
         context.getBean(UserBroker::class.java).connection()
     }
-    @AfterAll fun stop() { if(::context.isInitialized) context.close();if(::jwks.isInitialized) jwks.stop(0) }
+    @AfterAll fun stop() { if (::capture.isInitialized) capture.close(); if(::context.isInitialized) context.close();if(::jwks.isInitialized) jwks.stop(0) }
     private fun id():UUID { val r=UUID.randomUUID();return UUID((System.currentTimeMillis() shl 16) or 0x7000 or (r.mostSignificantBits and 0xfff),r.leastSignificantBits) }
     private fun token(user:UUID,issuer:String="https://api.cookie.app"):String = SignedJWT(
         JWSHeader.Builder(JWSAlgorithm.ES256).type(JOSEObjectType("at+jwt")).keyID(key.keyID).build(),
@@ -80,6 +96,97 @@ class UserRuntimeIntegrationTest {
         body?.let { b.header("Content-Type","application/json") }
         return http.send(b.method(method,body?.let(HttpRequest.BodyPublishers::ofString) ?: HttpRequest.BodyPublishers.noBody()).build(),HttpResponse.BodyHandlers.ofString())
     }
+    private fun signed(key: ECKey, type: String, claims: JWTClaimsSet.Builder) = SignedJWT(
+        JWSHeader.Builder(JWSAlgorithm.ES256).keyID(key.keyID).type(JOSEObjectType(type)).build(),
+        claims.audience("user").jwtID(id().toString()).issueTime(Date())
+            .expirationTime(Date.from(Instant.now().plusSeconds(120))).build()
+    ).also { it.sign(ECDSASigner(key)) }.serialize()
+
+    private fun workload(caller: String) = signed(workloadKey, "workload+jwt",
+        JWTClaimsSet.Builder().issuer("https://workloads.test").subject(caller))
+
+    private fun signGrant(account: UUID, period: UUID, window: ScheduledPlanningWindow? = null): String {
+        val scope = if (window == null) "user.planning.calendar" else "user.planning.scheduled"
+        val claims = JWTClaimsSet.Builder().issuer("https://grants.test").subject(account.toString())
+            .claim("azp", "meal_planner").claim("grantId", id().toString()).claim("grantRevision", 1L)
+            .claim("subscriptionPeriodId", period.toString()).claim("scope", listOf(scope))
+        if (window != null) claims.claim("weekStart", window.weekStart.toString()).claim("weekEnd", window.weekEnd.toString())
+            .claim("cycleId", window.cycleId.toString()).claim("jobId", window.jobId.toString())
+        return signed(grantKey, "planning-grant+jwt", claims)
+    }
+
+    @Test fun planningPreferencesAreOrderedVersionedAndReplayable() {
+        val jwt = token(id())
+        val path = "/v1/me/planning-preferences"
+        val initial = mapper.readTree(send("GET", path, jwt).body())
+        assertThat(initial.path("planningRevision").longValue()).isOne()
+        val key = UUID.randomUUID()
+        val input = """{"expectedRevision":1,"mealTemplate":["DINNER","LUNCH"],"weekdayActiveMinutes":10}"""
+        val response = send("PATCH", path, jwt, input, key)
+        assertThat(response.statusCode()).withFailMessage(response.body()).isEqualTo(200)
+        val changed = mapper.readTree(response.body())
+        assertThat(changed.path("mealTemplate").toList().map { it.stringValue() }).containsExactly("DINNER","LUNCH")
+        assertThat(changed.path("planningRevision").longValue()).isEqualTo(2)
+        assertThat(send("PATCH", path, jwt, input, UUID.randomUUID()).statusCode()).isEqualTo(409)
+        for (invalid in listOf("""["LUNCH"]""", """["LUNCH","LUNCH"]""", """["LUNCH","DINNER","UNKNOWN"]""")) {
+            assertThat(send("PATCH", path, jwt, """{"expectedRevision":2,"mealTemplate":$invalid}""",
+                UUID.randomUUID()).statusCode()).isEqualTo(400)
+        }
+        val cleared = send("PATCH", path, jwt, """{"expectedRevision":2,"weekdayActiveMinutes":null}""", UUID.randomUUID())
+        assertThat(cleared.statusCode()).isEqualTo(200)
+        assertThat(mapper.readTree(cleared.body()).get("weekdayActiveMinutes")?.isNull != false).isTrue()
+        assertThat(send("PATCH", path, jwt, input, key).body()).isEqualTo(response.body())
+        assertThat(send("PATCH", path, jwt, input.replace("10","15"), key).statusCode()).isEqualTo(409)
+    }
+
+    @Test fun generatedPlanningClientSeparatesWorkloadsAndNeverBootstraps() {
+        val user = id()
+        val period = id()
+        val caller = workload("meal_planner")
+        val client = UserPlanningClient(URI.create("http://127.0.0.1:$port"), allowLocalHttp = true)
+        val start = LocalDate.now(ZoneOffset.UTC).plusDays(2)
+        val window = ScheduledPlanningWindow(accountId = user, weekStart = start, jobId = id(), cycleId = id(), weekEnd = start.plusDays(6))
+        val activation = PlanningActivation(user, period)
+        val grant = signGrant(user, period, window)
+        fun checkError(status: Int, block: () -> Unit) {
+            val error = assertThrows<UserPlanningFailure> { block() }
+            assertThat(error.status).withFailMessage(error.code ?: "Missing error").isEqualTo(status)
+        }
+        checkError(409) { client.call(caller) { it.getScheduledUserPlanningContext(grant, window) } }
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM profiles WHERE user_id=?", Int::class.java, user)).isZero()
+        activate(user)
+        await().atMost(Duration.ofSeconds(10)).until {
+            jdbc.queryForObject("SELECT captured_seq=latest_seq FROM progress_source_accounts WHERE user_id=?",
+                Boolean::class.java, user) == true
+        }
+        val calendar = client.call(caller) { it.getPlanningCalendarContext(signGrant(user, period), activation) }
+        assertThat(calendar.accountId).isEqualTo(user)
+        val first = client.call(caller) { it.getScheduledUserPlanningContext(grant, window) }
+        assertThat(first.days).hasSize(7)
+        assertThat(first.days.all { it.targets == null }).isTrue()
+        val jwt = token(user)
+        val publicWindow = PlanningWindow(user, start, window.weekEnd)
+        val delegated = client.call(caller) { it.getUserPlanningContext(jwt, publicWindow) }
+        assertThat(delegated.contextDigest).isEqualTo(first.contextDigest)
+        checkError(403) { client.call(workload("recipe")) { it.getUserPlanningContext(jwt, publicWindow) } }
+        checkError(403) { client.call(caller) { it.getCookingRestrictions(jwt) } }
+        checkError(403) { client.call(caller) { it.getUserPlanningContext(token(id()), publicWindow) } }
+        checkError(403) { client.call(caller) { it.getScheduledUserPlanningContext(grant, window.copy(jobId = id())) } }
+        checkError(403) { client.call(caller) { it.getScheduledUserPlanningContext(grant,
+            window.copy(weekStart = start.plusDays(1), weekEnd = start.plusDays(7))) } }
+        checkError(401) { client.call(jwt) { it.getScheduledUserPlanningContext(grant, window) } }
+        val patch = send("PATCH", "/v1/me/profile", jwt, """{"version":1,"allergies":["MILK"]}""", UUID.randomUUID())
+        assertThat(patch.statusCode()).isEqualTo(200)
+        await().atMost(Duration.ofSeconds(10)).until {
+            jdbc.queryForObject("SELECT captured_seq=latest_seq FROM progress_source_accounts WHERE user_id=?",
+                Boolean::class.java, user) == true
+        }
+        val updated = client.call(caller) { it.getScheduledUserPlanningContext(grant, window) }
+        assertThat(updated.contextDigest).isNotEqualTo(first.contextDigest)
+        assertThat(updated.planningRevision).isGreaterThan(first.planningRevision)
+        assertThat(updated.safety.allergies).containsExactly("MILK")
+    }
+
     private fun activate(user:UUID) {
         val eventId=id()
         val event=mapOf("event_id" to eventId,"event_type" to "account.activated","event_version" to 1,
@@ -165,14 +272,14 @@ class UserRuntimeIntegrationTest {
         val boundaryDates = listOf("0001-01-01", "9999-12-31")
         for (date in boundaryDates) {
             val response = send("PUT", "/v1/me/goals/overrides/$date", jwt, body, UUID.randomUUID())
-            assertThat(response.statusCode()).withFailMessage(response.body()).isEqualTo(200)
+            assertThat(response.statusCode()).withFailMessage(response.body()).isEqualTo(if (date == boundaryDates.first()) 409 else 200)
         }
         val facts = jdbc.query(
             "SELECT source_seq, envelope->'payload'->>'localDate' FROM progress_source_facts WHERE user_id=? ORDER BY source_seq",
             { row, _ -> row.getLong(1) to row.getString(2) }, user,
         )
         // Account activation is the first fact.
-        assertThat(facts).containsExactly(1L to null, 2L to boundaryDates.first(), 3L to boundaryDates.last())
+        assertThat(facts).containsExactly(1L to null, 2L to boundaryDates.last())
     }
     @Test fun `consumer recovers from replaced connection and invalid event quarantine does not block healthy event`() {
         val before=jdbc.queryForObject("SELECT count(*) FROM message_quarantine",Long::class.java)!!
@@ -213,7 +320,7 @@ class UserRuntimeIntegrationTest {
             val response=send("PATCH","/v1/me/profile",token(user),"""{"version":1,"locale":"en"}""",UUID.randomUUID())
             assertThat(response.statusCode()).withFailMessage(response.body()).isEqualTo(200)
             assertThat(send("GET","/readyz").statusCode()).isEqualTo(200)
-            assertThat(jdbc.queryForObject("SELECT count(*) FROM outbox_events WHERE user_id=? AND aggregate_version=2 AND published_at IS NULL",Int::class.java,user)).isEqualTo(1)
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM outbox_events WHERE user_id=? AND aggregate_version=2 AND event_type NOT LIKE 'user.progress_%' AND published_at IS NULL",Int::class.java,user)).isEqualTo(1)
         } finally { nats.dockerClient.unpauseContainerCmd(nats.containerId).exec() }
         await().atMost(Duration.ofSeconds(30)).until { jdbc.queryForObject("SELECT count(*) FROM outbox_events WHERE user_id=? AND published_at IS NULL",Int::class.java,user)==0 }
     }
@@ -315,7 +422,7 @@ class UserRuntimeIntegrationTest {
         val user = id()
         val jwt = token(user)
         val key = UUID.randomUUID()
-        val path = "/v1/me/goals/overrides/2026-03-08"
+        val path = "/v1/me/goals/overrides/9998-03-08"
         val body = """{"type":"CHEAT_DAY","unlimitedCalories":true}"""
         val original = send("PUT", path, jwt, body, key)
         assertThat(original.statusCode()).isEqualTo(200)
@@ -323,10 +430,18 @@ class UserRuntimeIntegrationTest {
         assertThat(send("PUT", path, jwt, body, key).body()).isEqualTo(original.body())
         assertThat(send("GET", path, jwt).body()).isEqualTo(original.body())
         assertThat(jdbc.queryForObject("SELECT count(*) FROM progress_source_facts WHERE user_id=?", Int::class.java, user)).isEqualTo(2)
+        val version = mapper.readTree(original.body()).path("revision").longValue()
+        val move = """{"targetDate":"9998-04-10","expectedRevision":$version}"""
+        val moveKey = UUID.randomUUID()
+        val moved = send("POST", "$path/move", jwt, move, moveKey)
+        assertThat(moved.statusCode()).withFailMessage(moved.body()).isEqualTo(200)
+        assertThat(send("POST", "$path/move", jwt, move, moveKey).body()).isEqualTo(moved.body())
+        assertThat(send("GET", path, jwt).statusCode()).isEqualTo(404)
+        assertThat(send("GET", "/v1/me/goals/overrides/9998-04-10", jwt).body()).isEqualTo(moved.body())
     }
 
     companion object {
-        @Container @JvmStatic val postgres=PostgreSQLContainer("postgres:18-alpine")
+        @Container @JvmStatic val postgres=PostgreSQLContainer("postgres:18-alpine").withCommand("postgres", "-c", "wal_level=logical")
         @Container @JvmStatic val nats=GenericContainer("nats:2.14-alpine").withExposedPorts(4222).withCommand("-js")
     }
 }

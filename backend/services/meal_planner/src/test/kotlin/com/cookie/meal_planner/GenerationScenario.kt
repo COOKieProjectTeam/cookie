@@ -1,0 +1,874 @@
+package com.cookie.meal_planner
+
+import com.cookie.meal_planner.persistence.*
+import com.cookie.meal_planner.application.NutritionPlanningPort
+import com.cookie.meal_planner.domain.DayFacts
+import com.cookie.meal_planner.domain.Nutrition
+import org.springframework.context.ApplicationContextInitializer
+import org.springframework.context.ConfigurableApplicationContext
+import org.springframework.jdbc.core.JdbcTemplate
+import java.util.concurrent.TimeUnit
+import tools.jackson.databind.json.JsonMapper
+import java.time.*
+import java.util.UUID
+import java.util.Date
+import com.nimbusds.jose.*
+import com.nimbusds.jose.crypto.ECDSASigner
+import com.nimbusds.jose.jwk.*
+import com.nimbusds.jose.jwk.gen.ECKeyGenerator
+import com.nimbusds.jwt.*
+import com.sun.net.httpserver.HttpServer
+import java.net.InetSocketAddress
+import java.net.URI
+import java.net.http.*
+import org.springframework.boot.builder.SpringApplicationBuilder
+import org.springframework.boot.web.server.context.WebServerApplicationContext
+
+import com.cookie.meal_planner.worker.GenerationWorker
+import java.nio.file.Files
+import java.nio.file.Path
+import tools.jackson.databind.JsonNode
+
+/** Real Planner HTTP and PostgreSQL. Neighbor HTTP fixtures verify paging, signed grants and exact re-resolution. */
+class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTemplate,private val dir: Path,
+    private val checkpoint: String = "default") {
+    private val mapper = JsonMapper.builder().findAndAddModules().build()
+    private val account=UUID.fromString("019a0000-0000-7000-8000-0000000000" + when (checkpoint) {
+        "CONTEXT" -> "45"
+        "PUBLISH" -> "46"
+        "ROLLOVER" -> "47"
+        "STORAGE" -> "48"
+        "EXCLUSIONS" -> "49"
+        "ZONE" -> "50"
+        "WAITING" -> "51"
+        "LARGE" -> "52"
+        "INTERNAL" -> "53"
+        "FRESH" -> "54"
+        "TRAVEL" -> "55"
+        "AUTH" -> "56"
+        "FRACTION" -> "57"
+        "KEY" -> "58"
+        "TRACE" -> "59"
+        "RECALC" -> "60"
+        else -> "44"
+    })
+    private val internalKey=ECKeyGenerator(Curve.P_256).keyID("workload").generate()
+    private val grantKey=ECKeyGenerator(Curve.P_256).keyID("planning").generate()
+    private val key=ECKeyGenerator(Curve.P_256).keyID("identity").keyUse(KeyUse.SIGNATURE).algorithm(JWSAlgorithm.ES256).generate()
+    private val now=Instant.now()
+    private val today=now.atZone(ZoneOffset.UTC).toLocalDate()
+    private val start=today.plusDays(1)
+    private val secret=UUID.randomUUID().toString()
+    private val issued = java.util.concurrent.ConcurrentLinkedQueue<String>()
+    @Volatile private var revoking = false
+    private val holdRequest = java.util.concurrent.atomic.AtomicBoolean()
+    private val grantRequested = java.util.concurrent.CountDownLatch(1)
+    private val resumeRequest = java.util.concurrent.CountDownLatch(1)
+    private val expireBeforeCommit = java.util.concurrent.atomic.AtomicBoolean()
+    private val job=UUID.randomUUID()
+    private val cycle=UUID.randomUUID()
+    private val duty=mapOf("jobId" to job,"grantId" to UUID.randomUUID(),"cycleId" to cycle,
+        "weekStart" to start.toString(),"weekEnd" to start.plusDays(6).toString())
+    private val manifest=dir.resolve("periods.json")
+    private val fixture=com.cookie.planning.fixture.Fixture(manifest,grantKey,Clock.systemUTC())
+    private val client=HttpClient.newHttpClient()
+    private lateinit var base: String
+    private val token=SignedJWT(JWSHeader.Builder(JWSAlgorithm.ES256).type(JOSEObjectType("at+jwt")).keyID(key.keyID).build(),
+        JWTClaimsSet.Builder().issuer("https://api.cookie.app").audience("cookie-api").subject(account.toString())
+            .issueTime(Date.from(now.minusSeconds(1))).expirationTime(Date.from(now.plusSeconds(180)))
+            .jwtID(account.toString()).claim("sid",account.toString()).build()
+    ).apply { sign(ECDSASigner(key)) }.serialize()
+    @Volatile private var calendar=mapOf("accountId" to account,"calendarRevision" to 3,"timezone" to "UTC",
+        "openDay" to today.toString(),"openedAt" to today.atStartOfDay(ZoneOffset.UTC).toInstant().toString(),"closesAt" to start.atStartOfDay(ZoneOffset.UTC).toInstant().toString(),
+        "nextTimezone" to "UTC","awaitingOpening" to false)
+    private val profileExclusions=List(if (checkpoint=="EXCLUSIONS") 256 else 0) { UUID.randomUUID() }
+    @Volatile private var revisedGoal=false
+    @Volatile private var changedSecondWeek=false
+    @Volatile private var travel=false
+    private val trace="00-11111111111111111111111111111111-2222222222222222-01"
+    private val traced=java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private fun context(start:LocalDate): Any {
+        val revision=if (changedSecondWeek && start!=this.start) 2 else 1
+        val energy=if (revisedGoal) 110 else if (checkpoint=="STORAGE") 200 else 100
+        val range=mapOf("low" to energy,"center" to energy,"high" to energy,"kind" to "RANGE")
+        val upper=mapOf("high" to 100,"kind" to "UPPER_LIMIT")
+        val targets=mapOf("outcome" to "CALCULATED","effectiveFrom" to today.toString(),"revision" to 1,
+            "calories" to range,"proteinG" to upper,"fatG" to upper,"carbsG" to upper)
+        val safety=mapOf("accountId" to account,"planningRevision" to revision,"restrictions" to emptyList<String>(),
+            "allergies" to (if(revision==2) listOf("MILK") else emptyList()),"excludedIngredientIds" to profileExclusions)
+        val prefs=mapOf("planningRevision" to revision,"mealTemplate" to listOf("LUNCH","DINNER"),
+            "excludedIngredientIds" to profileExclusions,"batchCookingPreference" to "FRESH")
+        return mapOf("accountId" to account,"profileVersion" to revision,"planningRevision" to revision,"goalRevision" to 1,
+            "overrideRevision" to 0,"contextDigest" to (if(revisedGoal) "v2" else "v1")+calendar["openDay"],"onboardingCompleted" to true,"calendar" to calendar,
+            "safety" to safety,"dietPreferences" to emptyList<String>(),"preferences" to prefs,
+            "days" to List(7) { i -> mapOf("localDate" to start.plusDays(i.toLong()).toString(),"targets" to targets,
+                "cheatDay" to (i==6 || (i==3 && extraFreeDay)),"overrideRevision" to 0,"calendarState" to when {
+                    travel && i==2 -> "TRAVEL_SKIPPED"
+                    i==0 && calendar["openDay"]==start.toString() && calendar["awaitingOpening"]==false -> "OPEN"
+                    else -> "FUTURE"
+                }) })
+    }
+
+    private val serving = mapOf("value" to "1","unit" to if (checkpoint=="FRACTION") "SERVING" else "PIECE")
+    private fun nutrition(kcal:Int) = mapOf("calories" to kcal.toString(),"proteinG" to "1","fatG" to "1",
+        "carbsG" to "1","fiberG" to "1")
+    private val vectors = mapOf("2" to nutrition(50),"4" to nutrition(100)) +
+        if(checkpoint=="FRACTION") mapOf("1" to nutrition(25),"3" to nutrition(75)) else emptyMap()
+    private val ingredient=UUID.randomUUID()
+    private val group=UUID.randomUUID()
+    private val cards=List(16) { i ->
+        val selection=mapOf("recipeId" to UUID.randomUUID(),"recipeVersion" to 1,"variantId" to UUID.randomUUID(),
+            "excludedLineIds" to emptyList<String>(),"choiceSelections" to emptyList<String>(),"quantitySteps" to emptyList<String>())
+        val policy=mapOf("allowed" to false,"maxElapsedHours" to 0,"storageMode" to "NONE",
+            "conditions" to emptyList<String>(),"reheatingRequired" to false,"policyVersion" to 1,"reviewed" to true)
+        val profile=mapOf("profileKey" to "verified","variantKey" to "standard","eligibleMealTypes" to listOf("LUNCH","DINNER"),
+            "difficulty" to "EASY","activeSeconds" to 60,"totalSeconds" to 60,"mealPrep" to false,"allergensReviewed" to true,
+            "confirmedAllergens" to emptyList<String>(),"verifiedRestrictions" to emptyList<String>(),
+            "dietStyles" to emptyList<String>(),"distributionPolicy" to policy)
+        mapOf("title" to "Test card $i","selection" to selection,"selectionDigest" to "card-$i","reviewDigest" to "review-$i",
+            "profile" to profile,"baseServings" to 1,"serving" to serving,"allocations" to vectors,
+            "ingredientIds" to listOf(ingredient),"preference" to "NONE","algorithm" to 1)
+    }
+    private fun batch(query: JsonNode): Any {
+        val result=query.path("cooks").toList().map { item ->
+            val count=item.path("requestedServings").intValue()
+            val digest=item.path("selectionDigest").asString()
+            val card=cards.single { it["selectionDigest"]==digest }
+            val line=mapOf("lineId" to ingredient,"groupId" to group,"ingredientId" to ingredient,"profileId" to ingredient,
+                "name" to "Example","state" to "RAW","input" to mapOf("numerator" to (100*count).toString(),
+                    "denominator" to 1,"unit" to "G"),"nutritionPer100" to nutrition(50),
+                "allergens" to emptyList<String>(),"sourceType" to "FIXED")
+            mapOf("selectionDigest" to digest,"allocations" to vectors,"composition" to mapOf(
+                "selection" to card["selection"],"baseServings" to 1,"requestedServings" to count,
+                "basisYield" to mapOf("value" to count.toString(),"unit" to serving.getValue("unit")),"serving" to serving,
+                "groups" to listOf(mapOf("groupId" to group,"name" to "Main")),"lines" to listOf(line),
+                "steps" to listOf("Example"),"allergens" to emptyList<String>(),"nutritionTotal" to nutrition(count*50)))
+        }
+        return mapOf("revision" to "r1","items" to result)
+    }
+
+    fun run(process: ((String)->Unit)?=null) {
+        Files.writeString(dir.resolve("internal.json"),JWKSet(internalKey.toPublicJWK()).toString())
+        Files.writeString(dir.resolve("grant.json"),JWKSet(grantKey.toPublicJWK()).toString())
+        Files.writeString(dir.resolve("workload"),"synthetic-token")
+        Files.write(manifest,mapper.writeValueAsBytes(listOf(mapOf("accountId" to account,"subscriptionPeriodId" to cycle,
+            "revision" to 1,"active" to true,"validFrom" to now.toString(),"validUntil" to now.plusSeconds(345600).toString(),
+            "assignments" to listOf(duty)))))
+        val server=HttpServer.create(InetSocketAddress("127.0.0.1",0),0)
+        val responses = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()
+        server.executor = responses
+        server.createContext("/") { exchange ->
+            val path=exchange.requestURI.path
+            if (exchange.requestHeaders.getFirst("traceparent")?.split('-')?.getOrNull(1)==trace.split('-')[1])
+                traced.add(path.substringAfterLast('/'))
+            var statusCode=200
+            val result: Any=when {
+                path=="/v1/auth/jwks" -> mapper.readTree(JWKSet(key.toPublicJWK()).toString())
+                path=="/periods" -> {
+                    if (revoking && sql.queryForList("""SELECT job_id FROM generation_jobs WHERE account_id=?
+                            AND state='RUNNING' AND phase=?""",account,checkpoint).isNotEmpty()) {
+                        simulatePeriod(2, false)
+                        revoking=false
+                    }
+                    fixture.periods()
+                }
+                path=="/grant" -> {
+                    val request = mapper.readTree(exchange.requestBody)
+                    if (request.path("scope").asString() == "meal_planner.publish" && holdRequest.compareAndSet(true,false)) {
+                        grantRequested.countDown()
+                        check(resumeRequest.await(8,java.util.concurrent.TimeUnit.SECONDS))
+                    }
+                    val signed = fixture.issue(request)
+                    issued.add(signed)
+                    if (request.path("scope").asString() == "meal_planner.publish" &&
+                        expireBeforeCommit.compareAndSet(true, false)) {
+                        check(sql.update("""UPDATE generation_jobs SET lease_until=clock_timestamp()-interval '1 second'
+                            WHERE job_id=? AND phase='PUBLISH' AND state='RUNNING'""",job) == 1)
+                    }
+                    mapOf("token" to signed)
+                }
+                path.endsWith("/calendar") -> calendar
+                path.endsWith("/context") -> context(LocalDate.parse(mapper.readTree(exchange.requestBody).path("weekStart").asString()))
+                path.endsWith("/pins") -> mapOf("revision" to "r1","allowed" to
+                    mapper.readTree(exchange.requestBody).path("cooks").toList().map { !revoked })
+                path.endsWith("/candidates") -> mapOf("revision" to "r1","catalogEmpty" to false,"items" to if (hideCurrent) emptyList() else cards)
+                path.endsWith("/resolve") -> {
+                    val query=mapper.readTree(exchange.requestBody)
+                    if (checkpoint=="INTERNAL" || (checkpoint=="LARGE" && query.path("cooks").size()>5)) {
+                        statusCode=500
+                        mapOf("code" to if(checkpoint=="INTERNAL") "INTERNAL_ERROR" else "SNAPSHOT_TOO_LARGE",
+                            "requestId" to UUID.randomUUID())
+                    } else batch(query)
+                }
+                else -> error("Unexpected path $path")
+            }
+            val bytes=mapper.writeValueAsBytes(result)
+            exchange.responseHeaders.set("Content-Type","application/json")
+            exchange.sendResponseHeaders(statusCode,bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        server.start()
+        val origin="http://127.0.0.1:"+server.address.port
+        val prefix="--cookie.meal-planner."
+        try {
+            if (process!=null) return process(origin)
+            val app=SpringApplicationBuilder(MealPlannerApplication::class.java).profiles("test")
+            if (checkpoint=="RECALC") app.initializers(ApplicationContextInitializer<ConfigurableApplicationContext> { ctx ->
+                val port=NutritionPlanningPort { user,date ->
+                    check(user==account && date==start)
+                    check(!org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive())
+                    DayFacts(1,Nutrition.ZERO,emptySet(),"empty")
+                }
+                ctx.beanFactory.registerSingleton("testNutrition",port)
+            })
+            app.run(
+                "--server.port=0","--spring.datasource.url=$jdbcUrl","--spring.datasource.username=meal_planner_app",
+                "--spring.datasource.password=test-only-runtime",prefix+"messaging-enabled=false",
+                prefix+"jwks-url=$origin/v1/auth/jwks",prefix+"fixture-origin=$origin",prefix+"fixture-credential=$secret",
+                prefix+"user-origin=$origin",prefix+"recipe-origin=$origin",
+                prefix+"user-workload-path="+dir.resolve("workload"),prefix+"recipe-workload-path="+dir.resolve("workload"),
+                prefix+"workload-issuer=https://workers.test",prefix+"workload-jwks-path="+dir.resolve("internal.json"),
+                prefix+"planning-jwks-path="+dir.resolve("grant.json"),prefix+"planning-issuer=https://planning.fixture.test"
+            ).use { ctx ->
+                base="http://127.0.0.1:"+(ctx as WebServerApplicationContext).webServer!!.port+"/v1"
+                val worker=ctx.getBean(GenerationWorker::class.java)
+                when(checkpoint) {
+                    "CONTEXT","PUBLISH" -> verifyRevocation(worker)
+                    "STORAGE","EXCLUSIONS","ZONE" -> verifyWeekConstraints(worker)
+                    "ROLLOVER" -> verifyNewerPeriod(ctx.getBean(GenerationJobs::class.java),ctx.getBean(MealPlannerDatabase::class.java))
+                    "default" -> verify(worker)
+                    else -> try { review(worker) } finally {
+                        // Failed assertions must not leave a runnable job for the next case.
+                        simulatePeriod(2,false)
+                        status(403)
+                    }
+                }
+            }
+        } finally {
+            server.stop(0)
+            responses.close()
+        }
+    }
+
+    private fun call(path:String,body:Any?=null,code:Int=200,key:UUID=UUID.randomUUID(),method:String="POST"): JsonNode {
+        val req=HttpRequest.newBuilder(URI.create(base+path)).header("Authorization","Bearer $token").timeout(Duration.ofSeconds(12))
+            .header("traceparent",trace)
+        if(body!=null) req.header("Idempotency-Key",key.toString()).header("Content-Type","application/json")
+            .method(method,HttpRequest.BodyPublishers.ofByteArray(mapper.writeValueAsBytes(body)))
+        val response=client.send(req.build(),HttpResponse.BodyHandlers.ofString())
+        check(response.statusCode()==code) { path+" "+response.statusCode()+" "+response.body().take(240) }
+        return mapper.readTree(response.body())
+    }
+
+    fun processCheckAndReturn(address:String,key:UUID):JsonNode {
+        base="$address/v1"
+        return generate(key)
+    }
+
+    fun processCheck(address:String,action:GenerationScenario.()->Unit) {
+        base="$address/v1"
+        action()
+    }
+
+    fun flags()=listOf("fixture-credential=$secret","user-workload-path="+dir.resolve("workload"),
+        "recipe-workload-path="+dir.resolve("workload"),"workload-issuer=https://workers.test",
+        "workload-jwks-path="+dir.resolve("internal.json"),"planning-jwks-path="+dir.resolve("grant.json"),
+        "planning-issuer=https://planning.fixture.test")
+
+    val owner get()=account
+    val jobPath get()="/meal-plan-generations/$job"
+    fun status(code:Int=200)=call(jobPath,code=code)
+    fun optIn()=call("$jobPath/notification",mapOf("enabled" to true),method="PUT")
+    fun generate(key:UUID)=call("/meal-plan-generations",mapOf("mode" to "INITIAL"),202,key)
+
+    private fun simulatePeriod(revision:Int, active:Boolean, id:UUID=cycle) {
+        Files.write(manifest,mapper.writeValueAsBytes(listOf(mapOf("accountId" to account,
+            "subscriptionPeriodId" to id,"revision" to revision,"validFrom" to now.toString(),
+            "validUntil" to now.plusSeconds(432000).toString(),"active" to active,"assignments" to listOf(duty)))))
+    }
+
+    private fun verifyWeekConstraints(worker: GenerationWorker) {
+        generate(UUID.randomUUID())
+        worker.process(worker.claim()!!)
+        val uri="/meal-plans/"+status().path("resultPlanId").asString()
+        if (checkpoint=="EXCLUSIONS") {
+            val ids=List(257) { UUID.randomUUID() }
+            call("$uri/settings",mapOf("expectedRevision" to 1,"excludedIngredientIds" to ids),400,method="PATCH")
+            call("$uri/settings",mapOf("expectedRevision" to 1,"excludedIngredientIds" to ids.take(256)),method="PATCH")
+            check(call(uri).path("days").size()==7)
+            return
+        }
+        fun item()=call(uri).path("days").first().path("items").first()
+        val cook=item().path("plannedCookId").asString()
+        val attempt=UUID.randomUUID()
+        val session=UUID.randomUUID()
+        internal("planned-cooks/$cook/start-reservations",mapOf("accountId" to account,"attemptId" to attempt),true)
+        internal("cook-start-attempts/$attempt/decision",mapOf("accountId" to account,"plannedCookId" to cook,
+            "sessionId" to session,"outcome" to "COMMITTED"),false)
+        internal("planned-cooks/$cook/session",mapOf("accountId" to account,"sessionId" to session,"version" to 2,
+            "status" to "COMPLETED","actualYield" to "1",
+            "completedAt" to today.atTime(20,0).toInstant(ZoneOffset.UTC).toString()),false)
+        if(checkpoint=="ZONE") {
+            calendar=calendar+mapOf("openDay" to start.toString(),"openedAt" to start.atStartOfDay(ZoneOffset.UTC).toInstant().toString(),"nextTimezone" to "Asia/Yekaterinburg",
+                "closesAt" to start.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant().toString())
+        }
+        val blocked=item()
+        check(blocked.path("availability").asString()=="BLOCKED")
+        check(!blocked.hasNonNull("suggestedServingCount")) { "Storage policy forbids the suggested resize" }
+        if (checkpoint=="ZONE") {
+            calendar=calendar+mapOf("timezone" to "Asia/Yekaterinburg","closesAt" to
+                start.plusDays(1).atStartOfDay(ZoneId.of("Asia/Yekaterinburg")).toInstant().toString())
+            val afterZoneChange = item()
+            check(afterZoneChange.path("availability").asString()=="BLOCKED")
+            check(!afterZoneChange.hasNonNull("suggestedServingCount")) { "Local midnight preceded actual opening" }
+        }
+    }
+
+    private fun review(worker:GenerationWorker) {
+        if (checkpoint=="AUTH") {
+            val body=mapOf("accountId" to account,"attemptId" to UUID.randomUUID())
+            val path="planned-cooks/${UUID.randomUUID()}/start-reservations"
+            internal(path,body,false,401,caller="",method="POST")
+            internal(path,body,false,403,method="POST")
+            internal(path,body,true,403,caller="nutrition")
+            internal(path,body,true,403,userToken="invalid")
+            internal(path,body,true,403,duplicate=true)
+            return
+        }
+        if (checkpoint=="KEY") {
+            val key=UUID.randomUUID()
+            val request=HttpRequest.newBuilder(URI.create("$base/meal-plan-generations"))
+                .header("Authorization","Bearer $token").header("Content-Type","application/json")
+                .header("Idempotency-Key",key.toString()).header("Idempotency-Key",UUID.randomUUID().toString())
+                .POST(HttpRequest.BodyPublishers.ofString("""{"mode":"INITIAL"}""")).build()
+            check(client.send(request,HttpResponse.BodyHandlers.discarding()).statusCode()==400)
+            check(sql.queryForList("SELECT job_id FROM generation_jobs WHERE account_id=?",account).isEmpty())
+            val requests=List(4) { java.util.concurrent.CompletableFuture.supplyAsync { generate(key) } }
+            val first=requests.first().get(15,TimeUnit.SECONDS)
+            requests.forEach { check(it.get(15,TimeUnit.SECONDS)==first) }
+            check(sql.queryForList("SELECT job_id FROM generation_jobs WHERE account_id=?",account).size==1)
+            check(generate(key)==first)
+            check(call("$jobPath/notification",mapOf("enabled" to true),409,key,"PUT").path("code").asString()=="IDEMPOTENCY_CONFLICT")
+            worker.process(worker.claim()!!)
+            return
+        }
+        val tomorrow=start.atStartOfDay(ZoneOffset.UTC).toInstant()
+        fun advance(waiting:Boolean) {
+            calendar=calendar+mapOf("openDay" to start.toString(),"openedAt" to tomorrow.toString(),
+                "closesAt" to tomorrow.plusSeconds(86400).toString(),"awaitingOpening" to waiting)
+        }
+        if(checkpoint=="WAITING") advance(true)
+        generate(UUID.randomUUID())
+        worker.process(worker.claim()!!)
+        val result=status()
+        if (checkpoint=="INTERNAL") {
+            check(result.path("status").asString()=="FAILED" && !result.path("retryable").asBoolean()) { result.toString() }
+            return
+        }
+        check(result.path("status").asString()=="COMPLETED") { result.toString() }
+        val uri="/meal-plans/"+result.path("resultPlanId").asString()
+        when(checkpoint) {
+            "RECALC" -> {
+                advance(false)
+                verifyRemainingDay(uri,tomorrow)
+            }
+            "FRESH" -> {
+                advance(false)
+                check(call(uri).path("freshness").asString()=="CURRENT")
+                revisedGoal=true
+                check(call(uri).path("freshness").asString()=="INPUT_CHANGED")
+            }
+            "TRAVEL" -> {
+                travel=true
+                val body=mapOf("expectedRevision" to 1,"changes" to listOf(mapOf("action" to "KEEP_CHEAT_DAY","date" to start.plusDays(2))))
+                call("$uri/changes",body,409)
+                check(call(uri).path("week").path("revision").longValue()==1L)
+            }
+            "TRACE" -> {
+                call(uri)
+                check(traced.containsAll(listOf("calendar","context","pins"))) { traced.toString() }
+            }
+            "FRACTION" -> {
+                val item=call(uri).path("days").first().path("items").first().path("planItemId").asString()
+                val reply=call("$uri/changes",mapOf("expectedRevision" to 1,"changes" to listOf(
+                    mapOf("action" to "RESIZE","itemId" to item,"servingCount" to "0.5"))))
+                check(reply.path("status").asString()=="CORRECTION_REQUIRED")
+                check(reply.path("corrections").none { it.path("itemId").asString()==item })
+            }
+        }
+    }
+
+    private fun verifyRemainingDay(uri:String,opening:Instant) {
+        val cook=call(uri).path("days").first().path("items").first().path("plannedCookId").asString()
+        val attempt=UUID.randomUUID()
+        val session=UUID.randomUUID()
+        internal("planned-cooks/$cook/start-reservations",mapOf("accountId" to account,"attemptId" to attempt),true)
+        internal("cook-start-attempts/$attempt/decision",mapOf("accountId" to account,"plannedCookId" to cook,
+            "sessionId" to session,"outcome" to "COMMITTED"),false)
+        // The measured yield doubled. A single assignment still cannot use two planned portions.
+        internal("planned-cooks/$cook/session",mapOf("accountId" to account,"sessionId" to session,"version" to 2,
+            "status" to "COMPLETED","actualYield" to "2","completedAt" to opening.plusSeconds(60)),false)
+        val revision=call(uri).path("week").path("revision").longValue()
+        val path="$uri/days/$start/recalculation"
+        val payload=mapOf("expectedRevision" to revision)
+        val preview=call(path,payload)
+        val input=payload+mapOf("previewId" to preview.path("previewId").asString(),"digest" to preview.path("digest").asString())
+        val key=UUID.randomUUID()
+        val reply=call("$path/confirm",input,200,key)
+        check(reply.path("status").asString()=="APPLIED")
+        check(call("$path/confirm",input,200,key)==reply)
+        check(call(uri).path("week").path("revision").longValue()==revision+1)
+    }
+
+    private fun verifyRevocation(worker: GenerationWorker) {
+        val key=UUID.randomUUID()
+        generate(key)
+        val running=worker.claim()!!
+        revoking=true
+        worker.process(running)
+        check(!revoking)
+        check(sql.queryForList("SELECT cycle_id FROM planning_cycles WHERE account_id=? AND status<>'CLOSED'",account).isEmpty()) {
+            "Worker ignored confirmed revocation during $checkpoint"
+        }
+        simulatePeriod(3,true,UUID.randomUUID())
+        call("/meal-plan-generations",mapOf("mode" to "INITIAL"),409,key)
+    }
+
+    private fun verifyNewerPeriod(jobs:GenerationJobs,db:MealPlannerDatabase) {
+        val period=com.cookie.meal_planner.application.PlanningPeriod(account,cycle,now,now.plusSeconds(86400),
+            1,true,listOf(com.cookie.meal_planner.application.Duty(job,duty["grantId"] as UUID,cycle,start,start.plusDays(6))))
+        val window=RequestWindow(period.assignments.single(),0,ZoneOffset.UTC,"INITIAL")
+        db.forAccount(account,true) { jobs.period(period,window,true) }
+        val renewed=period.copy(subscriptionPeriodId=UUID.randomUUID(),revision=2)
+        jobs.synchronize(renewed)
+        val stale=runCatching { db.forAccount(account,true) {
+            jobs.enqueue(period,window)
+            error("Stale grant restored previous period")
+        } }.exceptionOrNull()
+        check((stale as? MealPlannerFailure)?.code=="INPUT_CHANGED") { "Stale grant restored previous period" }
+        jobs.withdraw(renewed.copy(active=false,revision=3))
+        check(jobs.active(account)==null)
+    }
+
+    private fun verify(worker: GenerationWorker) {
+        val key=UUID.randomUUID()
+        val endpoint="/meal-plan-generations"
+        val initial=mapOf("mode" to "INITIAL")
+        val accepted=call(endpoint,initial,202,key)
+        check(accepted.path("jobId").asString()==job.toString())
+        check(call(endpoint,initial,202,key)==accepted)
+        call(endpoint,mapOf("mode" to "RETRY"),409,key)
+        val first=worker.claim()!!
+        check(worker.claim()==null)
+        sql.update("UPDATE generation_jobs SET lease_until=now()-interval '1 second' WHERE job_id=?",job)
+        val second=worker.claim()!!
+        check(second.fence>first.fence && !worker.heartbeat(first))
+        worker.process(first)
+        // The last remote response arrives after ownership expired, just before the local transaction.
+        expireBeforeCommit.set(true)
+        worker.process(second)
+        check(!expireBeforeCommit.get())
+        check(sql.queryForList("SELECT plan_id FROM plans WHERE account_id=?",account).isEmpty())
+        check(sql.queryForList("SELECT job_id FROM generation_inputs WHERE account_id=?",account).isEmpty())
+        val third = worker.claim()!!
+        check(third.fence > second.fence && !worker.heartbeat(second))
+        // The user selects this same job while it is running. It finishes before the grant arrives.
+        simulatePeriod(2,true) // continuous renewal between enqueue and publication
+        val anotherKey = UUID.randomUUID()
+        holdRequest.set(true)
+        val concurrent = java.util.concurrent.CompletableFuture.supplyAsync { generate(anotherKey) }
+        try {
+            check(grantRequested.await(5,java.util.concurrent.TimeUnit.SECONDS))
+            worker.process(third)
+        } finally {
+            resumeRequest.countDown()
+        }
+        val joined = concurrent.get(8,java.util.concurrent.TimeUnit.SECONDS)
+        check(joined.path("jobId").asString()==job.toString() && generate(anotherKey)==joined)
+        val status=call("$endpoint/$job")
+        check(status.path("status").asString()=="COMPLETED") { status.toString() }
+        var planId=status.path("resultPlanId").asString()
+        val plan=call("/meal-plans/$planId")
+        check(plan.path("days").size()==7 && plan.path("days").last().path("items").isEmpty)
+        check(plan.path("week").path("coverageWarning").asBoolean())
+        check(plan.path("cooks").all { it.path("storageWarning").asBoolean() })
+        check(call("/meal-plans/by-date?date=$start").path("planId").asString()==planId)
+        fun firstIntent()=sql.queryForObject("""SELECT count(*) FROM notification_intents
+            WHERE account_id=? AND kind='FIRST_PLAN_READY' AND active""",Long::class.java,account)
+        check(firstIntent()==0L)
+        call("$endpoint/$job/notification",mapOf("enabled" to true),method="PUT")
+        check(firstIntent()==1L)
+        check(sql.queryForObject("SELECT count(*) FROM outbox_events WHERE account_id=?",Long::class.java,account)!!>=1)
+        check(issued.isNotEmpty())
+        val credentials = issued.toList() + listOf(token,secret,"synthetic-token")
+        for (table in listOf("generation_jobs","generation_inputs","planner_commands","outbox_events")) {
+            val rows = sql.queryForList("SELECT to_jsonb(t)::text FROM $table t WHERE account_id=?",String::class.java,account)
+            check(rows.isNotEmpty() && rows.all { row -> credentials.none { row.orEmpty().contains(it) } }) {
+                "Check persisted data in $table"
+            }
+        }
+        purchases(planId)
+        val newJob=UUID.randomUUID()
+        val excluded=UUID.randomUUID()
+        call("/meal-plans/$planId/settings",mapOf("expectedRevision" to 1,
+            "excludedIngredientIds" to listOf(excluded)),method="PATCH")
+        Files.write(manifest,mapper.writeValueAsBytes(listOf(mapOf("accountId" to account,"subscriptionPeriodId" to cycle,
+            "revision" to 2,"active" to true,"validFrom" to now.toString(),"validUntil" to now.plusSeconds(432000).toString(),
+            "assignments" to listOf(duty,duty+mapOf("jobId" to newJob,"grantId" to UUID.randomUUID()))))))
+        call(endpoint,mapOf("mode" to "REGENERATE","planId" to planId,"expectedRevision" to 2,
+            "confirmDiscardChanges" to true),202)
+        val replacement=worker.claim()!!
+        check(replacement.id==newJob)
+        worker.process(replacement)
+        planId=call("$endpoint/$newJob").path("resultPlanId").asString()
+        call("$endpoint/$newJob/notification",mapOf("enabled" to true),method="PUT")
+        check(firstIntent()==1L)
+        if(sql.queryForList("SELECT settings::text FROM plan_week_settings WHERE account_id=? AND plan_id=?",
+            String::class.java,account,UUID.fromString(planId)).none { it?.contains(excluded.toString())==true })
+            regressions.add("regeneration lost exclusion")
+        val secrets=sql.queryForObject("""SELECT EXISTS(SELECT FROM generation_inputs WHERE account_id=?
+            AND (context::text LIKE ? OR candidates::text LIKE ?))""",Boolean::class.java,account,"%$token%","%$token%")
+        check(secrets==false)
+        val approved=call("/meal-plans/$planId/approve",mapOf("expectedRevision" to 1))
+        check(approved.path("revision").longValue()==2L)
+        call("/meal-plans/$planId/approve",mapOf("expectedRevision" to 1),409)
+        call(endpoint,mapOf("mode" to "REGENERATE","planId" to planId,"expectedRevision" to 2,
+            "confirmDiscardChanges" to true),409)
+        edits(planId)
+        reserves(planId)
+        diary(planId)
+        fun renew(revision:Int,from:Instant,id:UUID=UUID.randomUUID(),active:Boolean=true) {
+            Files.write(manifest,mapper.writeValueAsBytes(listOf(mapOf("accountId" to account,
+                "subscriptionPeriodId" to id,"revision" to revision,"validFrom" to from.toString(),
+                "validUntil" to now.plusSeconds(864000).toString(),"active" to active,"assignments" to listOf(duty)))))
+        }
+        val renewed=UUID.randomUUID()
+        renew(3,now,renewed)
+        check(call("/meal-plans/$planId").path("week").path("renewalConfirmed").asBoolean())
+        check(call(endpoint,initial,202,key)==accepted)
+        renew(4,now,renewed,false)
+        call("/meal-plans/$planId",code=403)
+        if(firstIntent()!=0L) regressions.add("explicit revocation preserved active intents")
+        check(regressions.isEmpty()) { regressions.toString() }
+        renew(5,now.plusMillis(2))
+        call("/meal-plans/$planId",code=404)
+        call(endpoint,initial,409,key)
+        check(firstIntent()==0L)
+    }
+
+    @Volatile private var revoked=false
+    @Volatile private var hideCurrent=false
+    @Volatile private var extraFreeDay=false
+    private fun purchases(plan:String) {
+        val path="/meal-plan-ingredients/preview"
+        val first=UUID.fromString(plan)
+        val next=UUID.randomUUID()
+        val second=start.plusDays(7)
+        fun input(from:LocalDate,to:LocalDate,both:Boolean=false,revision:Int=1)=mapOf(
+            "from" to from,"to" to to,"planVersions" to listOfNotNull(
+                mapOf("planId" to first,"revision" to 1),
+                if(both) mapOf("planId" to next,"revision" to revision) else null))
+        val one=input(start,start)
+        check(call(path,one).path("ingredients").single().path("displayAmount").asString()=="200")
+        check(call(path,input(start.plusDays(6),start.plusDays(6))).path("ingredients").isEmpty)
+        check(call(path,input(start,second),409).path("details").path("unknownDates").asString()==second.toString())
+        revoked=true
+        check(call(path,one,409).path("code").asString()=="RECIPE_REVOKED")
+        check(call("/meal-plans/$plan").path("days").first().path("items").first().path("availability").asString()=="BLOCKED")
+        revoked=false
+        check(call("/meal-plans/$plan").path("freshness").asString()=="CURRENT")
+
+        // Two separate published weeks, same recipe IDs, independent batches.
+        val manager=org.springframework.jdbc.datasource.DataSourceTransactionManager(requireNotNull(sql.dataSource))
+        org.springframework.transaction.support.TransactionTemplate(manager).executeWithoutResult {
+            sql.update("""INSERT INTO plans VALUES(?,?,?,1,?,?,'DRAFT',1,now(),'v1','r1')""",account,next,cycle,second,second.plusDays(6))
+            sql.update("INSERT INTO plan_revisions VALUES(?,?,1,'GENERATE','fixture')",account,next)
+            sql.update("""INSERT INTO generation_jobs(account_id,job_id,cycle_id,week_index,week_start,kind,state,
+                grant_id,grant_revision,algorithm_version,seed,result_plan_id,result_revision,completed_at)
+                VALUES(?,gen_random_uuid(),?,1,?,'NEXT_WEEK','COMPLETED',gen_random_uuid(),1,'fixture',1,?,1,now())""",
+                account,cycle,second,next)
+            sql.update("""INSERT INTO plan_days SELECT account_id,?,gen_random_uuid(),start_date+7,local_date+7,day_index,kind,targets
+                FROM plan_days WHERE account_id=? AND plan_id=?""",next,account,first)
+            sql.update("""INSERT INTO active_plan_dates SELECT account_id,local_date,plan_id,day_id FROM plan_days
+                WHERE account_id=? AND plan_id=?""",account,next)
+            sql.update("""INSERT INTO planned_cooks
+                SELECT account_id,?,gen_random_uuid(),gen_random_uuid(),recipe_id,recipe_version,selection,
+                    selection_digest,review_digest,snapshot,base_servings,requested_servings,serving_size,planned_unit,
+                    expected_yield,status,version FROM planned_cooks WHERE account_id=? AND plan_id=?""",next,account,first)
+            sql.update("""INSERT INTO plan_items SELECT i.account_id,n.plan_id,gen_random_uuid(),d.day_id,n.planned_cook_id,
+                    i.meal_type,i.position,i.serving_size,i.planned_unit,i.serving_count,i.planned_amount,i.nutrition,true,1
+                FROM plan_items i JOIN planned_cooks c USING(account_id,plan_id,planned_cook_id)
+                JOIN plan_days prior USING(account_id,plan_id,day_id)
+                JOIN planned_cooks n ON n.account_id=c.account_id AND n.plan_id=? AND n.recipe_id=c.recipe_id
+                JOIN plan_days d ON d.plan_id=n.plan_id AND d.day_index=prior.day_index
+                WHERE i.account_id=? AND i.plan_id=?""",next,account,first)
+        }
+        val span=input(start,second.plusDays(1),true)
+        val engine=io.ktor.client.engine.cio.CIO.create()
+        try {
+            val mobile=com.cookie.mobile.generated.api.MealPlanApi(baseUrl=base,httpClientEngine=engine)
+            val purchasing=com.cookie.mobile.generated.api.PurchasesApi(baseUrl=base,httpClientEngine=engine)
+            mobile.setBearerToken(token)
+            purchasing.setBearerToken(token)
+            kotlinx.coroutines.runBlocking {
+                val week=mobile.getMealPlan(plan).body()
+                check(week.week.planId==plan && week.days.first().items.first().servingCount.toBigDecimal().signum()>0)
+                check(week.cooks.all { it.actualYield==null })
+                val input=com.cookie.mobile.generated.model.PurchasePreviewInput(week.week.startDate,
+                    mobile.getMealPlan(next.toString()).body().days[1].date,
+                    listOf(first,next).map { com.cookie.mobile.generated.model.PurchasePlanVersion(it.toString(),1L) })
+                val reply=purchasing.getMealPlanIngredients(input).body()
+                check(reply.cooks.size==16 && reply.ingredients.single().exactAmount.numerator=="1600")
+            }
+        } finally { engine.close() }
+        val preview=call(path,span)
+        changedSecondWeek=true
+        try {
+            check(call(path,span,409).path("code").asString()=="INPUT_CHANGED")
+        } finally { changedSecondWeek=false }
+        check(preview.path("coverageWarning").asBoolean())
+        check(preview.path("ingredients").single().path("displayAmount").asString()=="1600")
+        check(preview.path("cooks").size()==16)
+        val cook=preview.path("cooks").first().path("plannedCookId").asString()
+        val skip=mapOf("plannedCookId" to cook,"groupId" to group)
+        check(call(path,span+("excludedGroups" to listOf(skip))).path("ingredients").single().path("displayAmount").asString()=="1500")
+        check(call(path,span+("excludedCookIds" to listOf(cook))).path("cooks").size()==15)
+        call(path,input(start,second,true,2),409)
+        check(call("/meal-plans/$plan").path("week").path("status").asString()=="DRAFT")
+        val uri="/meal-plans/$next"
+        fun revision()=call(uri).path("week").path("revision").longValue()
+        val days=call(uri).path("days")
+        // A DRAFT is approved only by the durable outcome of the diary owner.
+        val factItem=days.first().path("items").first().path("planItemId").asString()
+        val attempt=UUID.randomUUID()
+        internal("plan-items/$factItem/diary-reservations",mapOf("accountId" to account,
+            "attemptId" to attempt),true,200,"nutrition")
+        check(revision()==1L)
+        internal("diary-attempts/$attempt/decision",mapOf("accountId" to account,"planItemId" to factItem,
+            "outcome" to "COMMITTED","mealId" to UUID.randomUUID(),"dishId" to UUID.randomUUID(),
+            "eatenDate" to second,"dayVersion" to 1,"factVersion" to 1),false,200,"nutrition")
+        check(call(uri).path("week").path("status").asString()=="APPROVED")
+        fun free(action:String): JsonNode {
+            val command=mapOf("expectedRevision" to revision(),"changes" to listOf(
+                mapOf("action" to action,"date" to second.plusDays(3))))
+            val proposal=call("$uri/changes",command)
+            if (proposal.path("status").asString()=="APPLIED") {
+                regressions.add("unconfirmed "+action)
+                return proposal
+            }
+            return call("$uri/changes",command+("confirmationDigest" to proposal.path("confirmationDigest").asString()))
+        }
+        extraFreeDay=true
+        free("CLEAR_CHEAT_DAY")
+        extraFreeDay=false
+        val restored=free("RESTORE_TARGETS")
+        check(restored.path("warnings").any { it.asString()=="OUTSIDE_TARGETS" })
+        val moving=days.path(2).path("items").first()
+        val move=mapOf("changes" to listOf(mapOf("action" to "MOVE","itemId" to moving.path("planItemId").asString(),
+            "date" to second.plusDays(3),"mealType" to moving.path("mealType").asString())),"expectedRevision" to revision())
+        hideCurrent=true
+        try {
+            revoked=true
+            call("$uri/changes",move,409)
+            revoked=false
+            val proposal=call("$uri/changes",move)
+            val changed=call("$uri/changes",move+("confirmationDigest" to proposal.path("confirmationDigest").asString()))
+            check(changed.path("status").asString()=="APPLIED")
+            check(call(uri).path("days").path(3).path("items").first().path("plannedCookId")==moving.path("plannedCookId"))
+        } finally { hideCurrent=false; revoked=false }
+    }
+
+    private fun edits(plan: String) {
+        val path="/meal-plans/$plan"
+        fun first()=call(path).path("days").first().path("items").first()
+        val old=first()
+        val id=old.path("planItemId").asString()
+        val uri="$path/items/$id"
+        val list=call("$uri/alternatives",mapOf("expectedRevision" to 2))
+        check(list.path("personal").size()>0)
+        val key=UUID.randomUUID()
+        val intent=mapOf("expectedRevision" to 2,"mode" to "SHUFFLE")
+        val shuffled=call("$uri/replace",intent,key=key)
+        check(shuffled.path("revision").longValue()==3L)
+        check(call("$uri/replace",intent,key=key)==shuffled)
+        call("$uri/replace",intent,409)
+        check(first().path("plannedCookId")!=old.path("plannedCookId"))
+        val change=shuffled.path("changeId").asString()
+        revisedGoal=true
+        val undoPath="$path/changes/$change/undo"
+        val proposal=call(undoPath,mapOf("expectedRevision" to 3))
+        check(proposal.path("status").asString()=="PROPOSAL" &&
+            proposal.path("warnings").any { it.asString()=="OUTSIDE_TARGETS" }) { "Undo skipped revised goal" }
+        val undo=call(undoPath,mapOf("expectedRevision" to 3,"confirmationDigest" to proposal.path("confirmationDigest").asString()))
+        revisedGoal=false
+        check(undo.path("revision").longValue()==4L)
+        val restored=first()
+        check(restored.path("plannedCookId")!=old.path("plannedCookId"))
+        val item=restored.path("planItemId").asString()
+        val resize=mapOf("expectedRevision" to 4,"changes" to listOf(
+            mapOf("itemId" to item,"action" to "RESIZE","servingCount" to "2")))
+        val preview=call("$path/changes",resize)
+        check(preview.path("status").asString()=="PROPOSAL" && first()==restored)
+        call("$path/changes",resize+("confirmationDigest" to "stale"),409)
+        val applied=call("$path/changes",resize+("confirmationDigest" to preview.path("confirmationDigest").asString()))
+        check(applied.path("revision").longValue()==5L && first().path("servingCount").asString()=="2")
+        val settings=mapOf("expectedRevision" to 5,"additionalAllergies" to listOf("MILK"))
+        call("$path/settings",settings+("additionalAllergies" to listOf("UNKNOWN")),400,method="PATCH")
+        call("$path/settings",settings,method="PATCH")
+        check(call(path).path("week").path("revision").longValue()==6L)
+        val current=first().path("planItemId").asString()
+        val alt=call("$path/items/$current/alternatives",mapOf("expectedRevision" to 6)).path("personal").first()
+        val manual=mapOf("expectedRevision" to 6,"mode" to "MANUAL","selection" to alt.path("selection"),
+            "servingCount" to alt.path("servingCount").asString())
+        val barrier=java.util.concurrent.CyclicBarrier(2)
+        val pending=List(2) {
+            java.util.concurrent.CompletableFuture.supplyAsync {
+                val req=HttpRequest.newBuilder(URI.create("$base$path/items/$current/replace"))
+                    .header("Authorization","Bearer $token").header("Idempotency-Key",UUID.randomUUID().toString())
+                    .header("Content-Type","application/json").timeout(Duration.ofSeconds(15))
+                    .POST(HttpRequest.BodyPublishers.ofByteArray(mapper.writeValueAsBytes(manual))).build()
+                barrier.await(10,java.util.concurrent.TimeUnit.SECONDS)
+                client.send(req,HttpResponse.BodyHandlers.ofString()).statusCode()
+            }
+        }
+        check(pending.map { it.join() }.sorted()==listOf(200,409))
+        check(call(path).path("week").path("revision").longValue()==7L)
+    }
+
+    private fun workload(caller:String)=SignedJWT(
+            JWSHeader.Builder(JWSAlgorithm.ES256).type(JOSEObjectType("workload+jwt")).keyID("workload").build(),
+            JWTClaimsSet.Builder().issuer("https://workers.test").audience("meal_planner").subject(caller)
+                .issueTime(Date.from(now.minusSeconds(1))).expirationTime(Date.from(now.plusSeconds(180))).build()
+        ).apply { sign(ECDSASigner(internalKey)) }.serialize()
+
+    private fun internal(path:String,body:Any,delegated:Boolean,code:Int=200,caller:String="recipe",
+                         method:String=if(delegated)"POST" else "PUT",userToken:String=token,duplicate:Boolean=false):JsonNode {
+        val auth=workload(caller)
+        val req=HttpRequest.newBuilder(URI.create(base.removeSuffix("/v1")+"/internal/v1/"+path))
+            .timeout(Duration.ofSeconds(8))
+            .header("Content-Type","application/json").method(method,HttpRequest.BodyPublishers.ofByteArray(mapper.writeValueAsBytes(body)))
+        if(caller.isNotEmpty()) req.header("Authorization","Bearer $auth")
+        if(delegated) req.header("X-Cookie-User-Token",userToken)
+        if(duplicate) req.header("X-Cookie-User-Token",userToken)
+        val result=client.send(req.build(),HttpResponse.BodyHandlers.ofString())
+        check(result.statusCode()==code) { path+" "+result.statusCode()+" "+result.body().take(240) }
+        return mapper.readTree(result.body())
+    }
+
+    private val regressions=mutableListOf<String>()
+
+    private fun reserves(planId:String) {
+        val uri="/meal-plans/$planId"
+        fun first()=call(uri).path("days").first().path("items").first()
+        val item=first()
+        val id=item.path("plannedCookId").asString()
+        val startPath="planned-cooks/$id/start-reservations"
+        val early=UUID.randomUUID()
+        val attempt=UUID.randomUUID()
+        fun body(target:UUID)=mapOf("accountId" to account,"attemptId" to target)
+        val abort=mapOf("accountId" to account,"plannedCookId" to id,"outcome" to "ABORTED")
+        val session=UUID.randomUUID()
+        val commit=abort+mapOf("sessionId" to session,"outcome" to "COMMITTED")
+        fun decide(target:UUID,b:Any,code:Int=200)=internal("cook-start-attempts/$target/decision",b,false,code)
+        decide(early,commit,409)
+        repeat(2) { decide(early,abort) }
+        internal(startPath,body(early),true,409)
+        internal(startPath,body(attempt),true,403,"nutrition")
+        repeat(2) { internal(startPath,body(attempt),true) }
+        check(call(uri).path("cooks").any { it.path("status").asString()=="RESERVED" })
+        call("$uri/settings",mapOf("expectedRevision" to 7,"excludedIngredientIds" to listOf(ingredient)),409,method="PATCH")
+        call("$uri/items/"+item.path("planItemId").asString()+"/replace",mapOf("mode" to "SHUFFLE","expectedRevision" to 7),409)
+        val diaryAttempt=UUID.randomUUID()
+        val diaryItem=item.path("planItemId").asString()
+        fun diaryRetry()=internal("plan-items/$diaryItem/diary-reservations",mapOf("accountId" to account,
+            "attemptId" to diaryAttempt),true,200,"nutrition")
+        val reserved=diaryRetry()
+        repeat(2) { decide(attempt,commit) }
+        if(diaryRetry()!=reserved) regressions.add("diary retry changed session")
+        internal("diary-attempts/$diaryAttempt/decision",mapOf("accountId" to account,
+            "planItemId" to diaryItem,"outcome" to "ABORTED"),false,200,"nutrition")
+        decide(attempt,abort,409)
+        val completed=mapOf("accountId" to account,"sessionId" to session,"version" to 3,"status" to "COMPLETED",
+            "actualYield" to "1","completedAt" to "2026-12-14T01:00:00.123456789Z")
+        repeat(2) { internal("planned-cooks/$id/session",completed,false) }
+        internal("planned-cooks/$id/session",completed+("actualYield" to "2"),false,409)
+        internal("planned-cooks/$id/session",completed+("version" to 2),false)
+        val cook=call(uri).path("cooks").single { it.path("plannedCookId").asString()==id }
+        check(cook.path("sessionVersion").longValue()==3L && cook.path("actualYield").asString()=="1")
+        val changePath=uri+"/items/"+item.path("planItemId").asString()
+        val alternative=call("$changePath/alternatives",mapOf("expectedRevision" to 9)).path("personal").first()
+        check(alternative.path("requiresConfirmation").asBoolean())
+        val result=call("$changePath/replace",mapOf("expectedRevision" to 9,"mode" to "MANUAL",
+            "selection" to alternative.path("selection"),"servingCount" to alternative.path("servingCount").asString()))
+        if(result.path("status").asString()!="PROPOSAL" || result.path("warnings").none { it.asString()=="RELEASED_PORTION" })
+            regressions.add("released portion silently applied")
+        internal("planned-cooks/$id/session",completed+mapOf("actualYield" to "2","version" to 4),false)
+        check(first().path("nutrition").path("calories").asString().toBigDecimal().compareTo(25.toBigDecimal())==0)
+        val other=call(uri).path("days").first().path("items").last()
+        val otherId=other.path("planItemId").asString()
+        val options=call("$uri/items/$otherId/alternatives",mapOf("expectedRevision" to 10))
+        check(options.path("personal").isEmpty)
+        val second=other.path("plannedCookId").asString()
+        call("$uri/settings",mapOf("expectedRevision" to 10,
+            "excludedIngredientIds" to listOf(ingredient)),method="PATCH")
+        val milk=sql.queryForObject("""SELECT settings->'additionalAllergies' @> '["MILK"]'::jsonb
+            FROM plan_week_settings WHERE account_id=? AND plan_id=?""",Boolean::class.java,account,UUID.fromString(planId))
+        if(milk!=true) regressions.add("PATCH lost MILK")
+        internal("planned-cooks/$second/start-reservations",body(UUID.randomUUID()),true,409)
+    }
+
+    private fun diary(plan:String) {
+        val uri="/meal-plans/$plan"
+        fun current()=call(uri)
+        fun first()=current().path("days").first().path("items").last()
+        fun version()=current().path("week").path("revision").longValue()
+        val item=first().path("planItemId").asString()
+        val path="plan-items/$item/diary-reservations"
+        val change=mapOf("changes" to listOf(mapOf("action" to "REMOVE","itemId" to item)))
+        fun remove(code:Int)=call("$uri/changes",change+("expectedRevision" to version()),code)
+        fun reserve(id:UUID,code:Int=200)=internal(path,mapOf("accountId" to account,"attemptId" to id),true,code,"nutrition")
+        fun settle(id:UUID,body:Any,code:Int=200)=internal("diary-attempts/$id/decision",body,false,code,"nutrition")
+        val early=UUID.randomUUID()
+        val base=mapOf("accountId" to account,"planItemId" to item)
+        val abort=base+("outcome" to "ABORTED")
+        settle(early,abort)
+        reserve(early,409)
+        val dishes=List(2) { UUID.randomUUID() }
+        val meal=UUID.randomUUID()
+        val planner=com.cookie.meal_planner.client.MealPlannerClient(URI.create(this.base.removeSuffix("/v1")),true)
+        dishes.forEachIndexed { index,dish ->
+            val id=UUID.randomUUID()
+            val assignment=reserve(id)
+            check(assignment.path("planItemId").asString()==item)
+            val replay=planner.diary(workload("nutrition")) {
+                it.reserveDiaryAssignment(UUID.fromString(item),token,
+                    com.cookie.meal_planner.client.generated.model.DiaryAttempt(account,id))
+            }
+            check(replay.planItemId.toString()==item)
+            check(first().path("completion").asString()=="PENDING")
+            remove(409)
+            val commit=base+mapOf("outcome" to "COMMITTED","mealId" to meal,"dishId" to dish,"eatenDate" to start,
+                "dayVersion" to index+1,"factVersion" to 1)
+            repeat(2) { settle(id,commit) }
+            settle(id,abort,409)
+            check(first().path("confirmedLinkCount").intValue()==index+1)
+        }
+        fun fact(dish:UUID,input:Any,code:Int=200)=internal("diary-fact-links/$dish",input,false,code,"nutrition")
+        val moved=base+mapOf("mealId" to meal,"factVersion" to 2,"active" to true,"eatenDate" to start.plusDays(1),
+            "dayVersion" to 1,"previousDate" to start,"previousDayVersion" to 3)
+        fact(dishes[0],moved)
+        fact(dishes[0],moved+("active" to false),409)
+        fact(dishes[0],base+mapOf("mealId" to meal,"factVersion" to 3,"active" to false,"eatenDate" to start.plusDays(1),"dayVersion" to 2))
+        fact(dishes[0],moved)
+        check(first().path("confirmedLinkCount").intValue()==1)
+        remove(409)
+        fact(dishes[1],base+mapOf("mealId" to meal,"factVersion" to 2,"active" to false,"eatenDate" to start,"dayVersion" to 4))
+        check(first().path("confirmedLinkCount").intValue()==0)
+        check(current().path("week").path("status").asString()=="APPROVED")
+        check(remove(200).path("status").asString()=="PROPOSAL")
+        check(call("$uri/days/$start/recalculation",mapOf("expectedRevision" to version()),503)
+            .path("code").asString()=="NUTRITION_UNAVAILABLE")
+        call("$uri/days/$start/recalculation/confirm",mapOf("expectedRevision" to version(),"previewId" to UUID.randomUUID(),
+            "digest" to "none"),503)
+    }
+}

@@ -34,9 +34,13 @@ try:
             # Export allocated cooks, not a row per meal. Only synthetic identifiers,
             # integer quantities and canonical selections cross this test boundary.
             planner = run(['docker','exec',name,'psql','-At','-U','postgres','-d',service,'-c',
-                """SELECT jsonb_agg(to_jsonb(c) ORDER BY c.requested_servings DESC) FROM planned_cooks c
+                """SELECT jsonb_agg(jsonb_build_object('id',c.planned_cook_id,'plan_id',c.plan_id,'family',c.purchase_family_id,
+                    'revision',(SELECT revision FROM plans WHERE plan_id=c.plan_id),
+                    'recipe_id',c.recipe_id,'recipe_version',c.recipe_version,'variant_id',c.selection->>'variantId',
+                    'selection',c.selection,'requested_servings',c.requested_servings,'purchase_family_id',c.purchase_family_id)
+                    ORDER BY c.requested_servings DESC) FROM planned_cooks c
                    JOIN (SELECT planned_cook_id, sum(planned_amount) AS portions FROM plan_items
-                         GROUP BY planned_cook_id) a ON c.id=a.planned_cook_id AND a.portions=c.requested_servings"""],
+                         GROUP BY planned_cook_id) a ON c.planned_cook_id=a.planned_cook_id AND a.portions=c.requested_servings"""],
                 check=True,capture_output=True).stdout.strip()
             if b"'" in planner or b"\\" in planner:
                 raise ValueError("Unexpected escape in synthetic cook fixture")

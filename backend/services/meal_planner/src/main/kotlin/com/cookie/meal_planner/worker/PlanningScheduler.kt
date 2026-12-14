@@ -1,0 +1,94 @@
+package com.cookie.meal_planner.worker
+
+import com.cookie.meal_planner.MealPlannerFailure
+import com.cookie.meal_planner.application.*
+import com.cookie.meal_planner.config.MealPlannerProperties
+import com.cookie.meal_planner.generated.model.*
+import com.cookie.meal_planner.integration.*
+import com.cookie.meal_planner.persistence.*
+import com.cookie.meal_planner.security.Access
+import org.springframework.scheduling.annotation.Scheduled
+import org.springframework.stereotype.Component
+import java.time.*
+import java.util.UUID
+
+@Component
+class PlanningScheduler(
+    private val db: MealPlannerDatabase,private val jobs: GenerationJobs,private val commands: PlannerCommands,
+    private val provider: PlanningEntitlementProvider,private val sources: PlanningSources,
+    private val settings: MealPlannerProperties,private val clock: Clock,
+) {
+    fun start(caller: Access,key: UUID,input: MealPlanGenerationInput): MealPlanJob {
+        val regen=input.mode==MealPlanGenerationInput.Mode.REGENERATE
+        if (regen) require(input.confirmDiscardChanges==true && input.planId!=null && input.expectedRevision!=null)
+        else require(input.confirmDiscardChanges==null && input.planId==null && input.expectedRevision==null)
+        val command=commands.intent(caller.account,key,"generation",input)
+        return request(caller.period,caller,command,input.planId,input.expectedRevision) ?: conflict("WEEK_NOT_DUE")
+    }
+
+    private fun request(period: PlanningPeriod,caller: Access?=null,command: PlannerCommands.Command?=null,
+                        source: UUID?=null,expected: Long?=null): MealPlanJob? {
+        val a=period.accountId
+        fun receipt(): MealPlanJob? {
+            caller?.check(clock.instant())
+            jobs.checkCurrent(period)
+            return command?.let { commands.replay(it,MealPlanJob::class.java) }
+        }
+        if (caller==null) jobs.synchronize(period,waiting=true)
+        val replay=db.forAccount(a) { listOfNotNull(receipt()) }.firstOrNull()
+        if (replay!=null) return replay
+        val calendar=sources.calendar(period)
+        val zone=ZoneId.of(calendar.timezone)
+        db.forAccount(a,true) { jobs.reschedule(period,zone,calendar.lastStartedDay) }
+        fun window()=jobs.window(period,calendar.lastStartedDay,zone,source,expected)
+        val (prior,selected)=db.forAccount(a) {
+            val saved=receipt()
+            saved to if (saved==null) window() else null
+        }
+        if (prior!=null) return prior
+        if (selected==null) return null
+        val duty=selected.duty
+        try {
+            sources.context(period,duty,caller?.jwt).week()
+        } catch (e: MealPlannerFailure) {
+            if (caller==null && e.code in setOf("NO_CALORIE_GOAL","PROFILE_INCOMPLETE")) {
+                db.forAccount(a,true) { if (window()==selected) jobs.period(period,selected,false) }
+                return null
+            }
+            throw e
+        }
+        val until=sources.publication(period,duty)
+        return db.forAccount(a,true) {
+            receipt()?.let { return@forAccount it }
+            if (clock.instant()>=until || clock.instant()>=calendar.nextBoundary) conflict("INPUT_CHANGED")
+            val current = window()
+            val result = when {
+                current == selected -> jobs.enqueue(period,selected)
+                current == null && source == null -> {
+                    // The scheduler may publish this exact job while the caller waits for the grant.
+                    val finished = jobs.job(a,duty.jobId)
+                    val active = jobs.active(a)
+                    if (finished.duty != duty || finished.kind != selected.kind || finished.week != selected.week ||
+                        finished.state != "COMPLETED" || active?.get("cycle_id") != duty.cycleId ||
+                        active["period_revision"] != period.revision || active["period_id"] != period.subscriptionPeriodId)
+                        conflict("PLAN_CHANGED")
+                    finished
+                }
+                else -> conflict("PLAN_CHANGED")
+            }.dto()
+            command?.let { commands.save(it,result) } ?: result
+        }
+    }
+
+    @Scheduled(fixedDelay=30000)
+    fun schedule() {
+        if ((!settings.combined && settings.mode!="worker") || settings.fixtureOrigin.isBlank()) return
+        val periods=runCatching { provider.periods() }.getOrElse {
+            db.metrics.counter("cookie.meal_planner.scheduler.failures").increment()
+            return
+        }
+        for (period in periods) runCatching {
+            if (period.covers(clock.instant())) request(period) else jobs.withdraw(period)
+        }.onFailure { db.metrics.counter("cookie.meal_planner.scheduler.failures").increment() }
+    }
+}

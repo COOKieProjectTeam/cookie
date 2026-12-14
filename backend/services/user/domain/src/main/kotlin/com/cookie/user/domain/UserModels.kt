@@ -75,4 +75,4 @@ data class OverrideCommand(val type: OverrideType, val calories: BigDecimal? = n
         }
     }
 }
-data class DailyOverride(val id: UUID, val localDate: LocalDate, val value: OverrideCommand)
+data class DailyOverride(val id: UUID, val localDate: LocalDate, val value: OverrideCommand, val revision: Long = 1)

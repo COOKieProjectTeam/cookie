@@ -1,0 +1,522 @@
+openapi: 3.0.3
+info:
+  title: COOKie Meal Planner reservations
+  version: 1.0.0
+servers:
+  - url: /
+tags:
+  - name: diaryReservations
+    description: Nutrition-owned attempts and versioned links
+  - name: cookingReservations
+    description: Durable Recipe start decisions
+paths:
+  /internal/v1/planned-cooks/{plannedCookId}/start-reservations:
+    post:
+      operationId: reservePlannedCook
+      summary: reservePlannedCook
+      tags: [cookingReservations]
+      security: [{workloadIdentity: []}]
+      x-cookie-permission: meal_planner.cooking.reserve
+      x-cookie-user-context: required
+      parameters:
+      - name: plannedCookId
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+      - name: X-Cookie-User-Token
+        in: header
+        required: true
+        schema: {type: string}
+      - name: traceparent
+        in: header
+        schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CookReservationInput'}
+      responses:
+        '200':
+          description: Recorded state
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CookReservation'}
+        '400':
+          description: Planner failure
+          content:
+            application/json:
+              schema: {$ref: '../public/meal_planner.yaml#/components/schemas/MealPlannerError'}
+        '401':
+          description: Planner failure
+          content:
+            application/json:
+              schema: {$ref: '../public/meal_planner.yaml#/components/schemas/MealPlannerError'}
+        '403':
+          description: Planner failure
+          content:
+            application/json:
+              schema: {$ref: '../public/meal_planner.yaml#/components/schemas/MealPlannerError'}
+        '404':
+          description: Planner failure
+          content:
+            application/json:
+              schema: {$ref: '../public/meal_planner.yaml#/components/schemas/MealPlannerError'}
+        '409':
+          description: Planner failure
+          content:
+            application/json:
+              schema: {$ref: '../public/meal_planner.yaml#/components/schemas/MealPlannerError'}
+        '413':
+          description: Planner failure
+          content:
+            application/json:
+              schema: {$ref: '../public/meal_planner.yaml#/components/schemas/MealPlannerError'}
+        '500':
+          description: Planner failure
+          content:
+            application/json:
+              schema: {$ref: '../public/meal_planner.yaml#/components/schemas/MealPlannerError'}
+        '503':
+          description: Planner failure
+          content:
+            application/json:
+              schema: {$ref: '../public/meal_planner.yaml#/components/schemas/MealPlannerError'}
+  /internal/v1/cook-start-attempts/{attemptId}/decision:
+    put:
+      operationId: settlePlannedCook
+      summary: settlePlannedCook
+      tags: [cookingReservations]
+      security: [{workloadIdentity: []}]
+      x-cookie-permission: meal_planner.cooking.settle
+      x-cookie-user-context: forbidden
+      parameters:
+      - name: attemptId
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+      - name: traceparent
+        in: header
+        schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CookDecision'}
+      responses:
+        '200':
+          description: Recorded state
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReservationState'}
+        '400':
+          description: Planner failure
+          content:
+            application/json:
+              schema: {$ref: '../public/meal_planner.yaml#/components/schemas/MealPlannerError'}
+        '401':
+          description: Planner failure
+          content:
+            application/json:
+              schema: {$ref: '../public/meal_planner.yaml#/components/schemas/MealPlannerError'}
+        '403':
+          description: Planner failure
+          content:
+            application/json:
+              schema: {$ref: '../public/meal_planner.yaml#/components/schemas/MealPlannerError'}
+        '404':
+          description: Planner failure
+          content:
+            application/json:
+              schema: {$ref: '../public/meal_planner.yaml#/components/schemas/MealPlannerError'}
+        '409':
+          description: Planner failure
+          content:
+            application/json:
+              schema: {$ref: '../public/meal_planner.yaml#/components/schemas/MealPlannerError'}
+        '413':
+          description: Planner failure
+          content:
+            application/json:
+              schema: {$ref: '../public/meal_planner.yaml#/components/schemas/MealPlannerError'}
+        '500':
+          description: Planner failure
+          content:
+            application/json:
+              schema: {$ref: '../public/meal_planner.yaml#/components/schemas/MealPlannerError'}
+        '503':
+          description: Planner failure
+          content:
+            application/json:
+              schema: {$ref: '../public/meal_planner.yaml#/components/schemas/MealPlannerError'}
+  /internal/v1/planned-cooks/{plannedCookId}/session:
+    put:
+      operationId: updatePlannedCookSession
+      summary: updatePlannedCookSession
+      tags: [cookingReservations]
+      security: [{workloadIdentity: []}]
+      x-cookie-permission: meal_planner.cooking.session
+      x-cookie-user-context: forbidden
+      parameters:
+      - name: plannedCookId
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+      - name: traceparent
+        in: header
+        schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SessionFact'}
+      responses:
+        '200':
+          description: Recorded state
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReservationState'}
+        '400':
+          description: Planner failure
+          content:
+            application/json:
+              schema: {$ref: '../public/meal_planner.yaml#/components/schemas/MealPlannerError'}
+        '401':
+          description: Planner failure
+          content:
+            application/json:
+              schema: {$ref: '../public/meal_planner.yaml#/components/schemas/MealPlannerError'}
+        '403':
+          description: Planner failure
+          content:
+            application/json:
+              schema: {$ref: '../public/meal_planner.yaml#/components/schemas/MealPlannerError'}
+        '404':
+          description: Planner failure
+          content:
+            application/json:
+              schema: {$ref: '../public/meal_planner.yaml#/components/schemas/MealPlannerError'}
+        '409':
+          description: Planner failure
+          content:
+            application/json:
+              schema: {$ref: '../public/meal_planner.yaml#/components/schemas/MealPlannerError'}
+        '413':
+          description: Planner failure
+          content:
+            application/json:
+              schema: {$ref: '../public/meal_planner.yaml#/components/schemas/MealPlannerError'}
+        '500':
+          description: Planner failure
+          content:
+            application/json:
+              schema: {$ref: '../public/meal_planner.yaml#/components/schemas/MealPlannerError'}
+        '503':
+          description: Planner failure
+          content:
+            application/json:
+              schema: {$ref: '../public/meal_planner.yaml#/components/schemas/MealPlannerError'}
+  /internal/v1/plan-items/{planItemId}/diary-reservations:
+    post:
+      operationId: reserveDiaryAssignment
+      summary: reserveDiaryAssignment
+      tags: [diaryReservations]
+      security: [{workloadIdentity: []}]
+      x-cookie-permission: meal_planner.diary.reserve
+      x-cookie-user-context: required
+      parameters:
+      - name: planItemId
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+      - name: X-Cookie-User-Token
+        in: header
+        required: true
+        schema: {type: string}
+      - name: traceparent
+        in: header
+        schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DiaryAttempt'}
+      responses:
+        '200':
+          description: Recorded state
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DiaryAssignment'}
+        '400':
+          description: Planner failure
+          content:
+            application/json:
+              schema: {$ref: '../public/meal_planner.yaml#/components/schemas/MealPlannerError'}
+        '401':
+          description: Planner failure
+          content:
+            application/json:
+              schema: {$ref: '../public/meal_planner.yaml#/components/schemas/MealPlannerError'}
+        '403':
+          description: Planner failure
+          content:
+            application/json:
+              schema: {$ref: '../public/meal_planner.yaml#/components/schemas/MealPlannerError'}
+        '404':
+          description: Planner failure
+          content:
+            application/json:
+              schema: {$ref: '../public/meal_planner.yaml#/components/schemas/MealPlannerError'}
+        '409':
+          description: Planner failure
+          content:
+            application/json:
+              schema: {$ref: '../public/meal_planner.yaml#/components/schemas/MealPlannerError'}
+        '413':
+          description: Planner failure
+          content:
+            application/json:
+              schema: {$ref: '../public/meal_planner.yaml#/components/schemas/MealPlannerError'}
+        '500':
+          description: Planner failure
+          content:
+            application/json:
+              schema: {$ref: '../public/meal_planner.yaml#/components/schemas/MealPlannerError'}
+        '503':
+          description: Planner failure
+          content:
+            application/json:
+              schema: {$ref: '../public/meal_planner.yaml#/components/schemas/MealPlannerError'}
+  /internal/v1/diary-attempts/{attemptId}/decision:
+    put:
+      operationId: settleDiaryAssignment
+      summary: settleDiaryAssignment
+      tags: [diaryReservations]
+      security: [{workloadIdentity: []}]
+      x-cookie-permission: meal_planner.diary.settle
+      x-cookie-user-context: forbidden
+      parameters:
+      - name: attemptId
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+      - name: traceparent
+        in: header
+        schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DiaryDecision'}
+      responses:
+        '200':
+          description: Recorded state
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReservationState'}
+        '400':
+          description: Planner failure
+          content:
+            application/json:
+              schema: {$ref: '../public/meal_planner.yaml#/components/schemas/MealPlannerError'}
+        '401':
+          description: Planner failure
+          content:
+            application/json:
+              schema: {$ref: '../public/meal_planner.yaml#/components/schemas/MealPlannerError'}
+        '403':
+          description: Planner failure
+          content:
+            application/json:
+              schema: {$ref: '../public/meal_planner.yaml#/components/schemas/MealPlannerError'}
+        '404':
+          description: Planner failure
+          content:
+            application/json:
+              schema: {$ref: '../public/meal_planner.yaml#/components/schemas/MealPlannerError'}
+        '409':
+          description: Planner failure
+          content:
+            application/json:
+              schema: {$ref: '../public/meal_planner.yaml#/components/schemas/MealPlannerError'}
+        '413':
+          description: Planner failure
+          content:
+            application/json:
+              schema: {$ref: '../public/meal_planner.yaml#/components/schemas/MealPlannerError'}
+        '500':
+          description: Planner failure
+          content:
+            application/json:
+              schema: {$ref: '../public/meal_planner.yaml#/components/schemas/MealPlannerError'}
+        '503':
+          description: Planner failure
+          content:
+            application/json:
+              schema: {$ref: '../public/meal_planner.yaml#/components/schemas/MealPlannerError'}
+  /internal/v1/diary-fact-links/{dishId}:
+    put:
+      operationId: updateDiaryFactLink
+      summary: updateDiaryFactLink
+      tags: [diaryReservations]
+      security: [{workloadIdentity: []}]
+      x-cookie-permission: meal_planner.diary.link
+      x-cookie-user-context: forbidden
+      parameters:
+      - name: dishId
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+      - name: traceparent
+        in: header
+        schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DiaryLinkChange'}
+      responses:
+        '200':
+          description: Recorded state
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReservationState'}
+        '400':
+          description: Planner failure
+          content:
+            application/json:
+              schema: {$ref: '../public/meal_planner.yaml#/components/schemas/MealPlannerError'}
+        '401':
+          description: Planner failure
+          content:
+            application/json:
+              schema: {$ref: '../public/meal_planner.yaml#/components/schemas/MealPlannerError'}
+        '403':
+          description: Planner failure
+          content:
+            application/json:
+              schema: {$ref: '../public/meal_planner.yaml#/components/schemas/MealPlannerError'}
+        '404':
+          description: Planner failure
+          content:
+            application/json:
+              schema: {$ref: '../public/meal_planner.yaml#/components/schemas/MealPlannerError'}
+        '409':
+          description: Planner failure
+          content:
+            application/json:
+              schema: {$ref: '../public/meal_planner.yaml#/components/schemas/MealPlannerError'}
+        '413':
+          description: Planner failure
+          content:
+            application/json:
+              schema: {$ref: '../public/meal_planner.yaml#/components/schemas/MealPlannerError'}
+        '500':
+          description: Planner failure
+          content:
+            application/json:
+              schema: {$ref: '../public/meal_planner.yaml#/components/schemas/MealPlannerError'}
+        '503':
+          description: Planner failure
+          content:
+            application/json:
+              schema: {$ref: '../public/meal_planner.yaml#/components/schemas/MealPlannerError'}
+components:
+  securitySchemes:
+    workloadIdentity: {type: http, scheme: bearer}
+  schemas:
+    CookReservationInput:
+      type: object
+      additionalProperties: false
+      required: [accountId, attemptId]
+      properties:
+        accountId: {type: string, format: uuid}
+        attemptId: {type: string, format: uuid}
+    CookReservation:
+      type: object
+      additionalProperties: false
+      required: [accountId, attemptId, plannedCookId, selection, selectionDigest, reviewDigest, requestedServings, validUntil, periodId]
+      properties:
+        accountId: {type: string, format: uuid}
+        attemptId: {type: string, format: uuid}
+        plannedCookId: {type: string, format: uuid}
+        selection: {$ref: '../public/recipe.yaml#/components/schemas/RecipeSelection'}
+        selectionDigest: {type: string}
+        reviewDigest: {type: string}
+        requestedServings: {type: integer}
+        validUntil: {type: string, format: date-time}
+        periodId: {type: string, format: uuid}
+    CookDecision:
+      type: object
+      additionalProperties: false
+      required: [accountId, plannedCookId, outcome]
+      properties:
+        accountId: {type: string, format: uuid}
+        plannedCookId: {type: string, format: uuid}
+        outcome: {type: string, enum: [COMMITTED, ABORTED]}
+        sessionId: {type: string, format: uuid}
+    ReservationState:
+      type: object
+      additionalProperties: false
+      required: [state]
+      properties:
+        state: {type: string}
+    SessionFact:
+      type: object
+      additionalProperties: false
+      required: [accountId, sessionId, version, status]
+      properties:
+        accountId: {type: string, format: uuid}
+        sessionId: {type: string, format: uuid}
+        version: {type: integer, format: int64}
+        status: {type: string, enum: [IN_PROGRESS, COMPLETED, CANCELLED]}
+        actualYield: {type: string, pattern: '^[0-9]+([.][0-9]+)?$'}
+        completedAt: {type: string, format: date-time}
+    DiaryAttempt:
+      type: object
+      additionalProperties: false
+      required: [accountId, attemptId]
+      properties:
+        accountId: {type: string, format: uuid}
+        attemptId: {type: string, format: uuid}
+    DiaryAssignment:
+      type: object
+      additionalProperties: false
+      required: [accountId, attemptId, planItemId, plannedCookId, selection, servingCount, amount, unit, requestedServings]
+      properties:
+        accountId: {type: string, format: uuid}
+        attemptId: {type: string, format: uuid}
+        planItemId: {type: string, format: uuid}
+        plannedCookId: {type: string, format: uuid}
+        selection: {$ref: '../public/recipe.yaml#/components/schemas/RecipeSelection'}
+        servingCount: {type: string, pattern: '^[0-9]+([.][0-9]+)?$'}
+        amount: {type: string, pattern: '^[0-9]+([.][0-9]+)?$'}
+        unit: {type: string}
+        requestedServings: {type: integer}
+        sessionId: {type: string, format: uuid}
+    DiaryDecision:
+      type: object
+      additionalProperties: false
+      required: [accountId, planItemId, outcome]
+      properties:
+        accountId: {type: string, format: uuid}
+        planItemId: {type: string, format: uuid}
+        outcome: {type: string, enum: [ABORTED, COMMITTED]}
+        mealId: {type: string, format: uuid}
+        dishId: {type: string, format: uuid}
+        factVersion: {type: integer, format: int64}
+        eatenDate: {type: string, format: date}
+        dayVersion: {type: integer, format: int64}
+    DiaryLinkChange:
+      type: object
+      additionalProperties: false
+      required: [accountId, planItemId, mealId, factVersion, eatenDate, dayVersion, active]
+      properties:
+        accountId: {type: string, format: uuid}
+        planItemId: {type: string, format: uuid}
+        mealId: {type: string, format: uuid}
+        factVersion: {type: integer, format: int64}
+        eatenDate: {type: string, format: date}
+        dayVersion: {type: integer, format: int64}
+        active: {type: boolean}
+        previousDate: {type: string, format: date}
+        previousDayVersion: {type: integer, format: int64}
