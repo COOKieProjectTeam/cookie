@@ -15,13 +15,13 @@ ADR 0003 и ADR 0006 зафиксировали Kotlin/JVM и общую service
 
 Identity Service становится первым пилотом платформы. Репозиторий использует:
 
-- JDK 25, Gradle Wrapper 9.8.1, Kotlin 2.4.21 и Spring Boot 4.1.1. Gradle 9.8.1
+- JDK 25, Gradle Wrapper 9.8.1, Kotlin 2.4.21 и Spring Boot 4.1.3. Gradle 9.8.1
   новее верхней границы fully-supported matrix Kotlin 2.4.21, поэтому этот
   проверяемый CI bootstrap сохраняется, но не считается гарантированно
   совместимым upstream;
 - blocking Spring MVC, Spring JDBC/Hikari и явный SQL без ORM;
 - PostgreSQL 18 и Flyway для всех изменений схемы;
-- NATS Server 2.14 и `jnats` 2.26 с JetStream;
+- NATS Server 2.14 и `jnats` 2.27 с JetStream;
 - OpenAPI Generator 7.24.0: `kotlin-spring` interfaces/transport DTO для JVM и
   Kotlin Multiplatform client из того же public contract;
 - generated sources только под `build/generated`; коммитить и редактировать их

@@ -4,6 +4,7 @@ import com.cookie.meal_planner.MealPlannerFailure
 import com.cookie.meal_planner.application.*
 import com.cookie.meal_planner.persistence.MealPlannerDatabase
 import jakarta.servlet.http.HttpServletRequest
+import com.cookie.platform.web.validateCommandKey
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.stereotype.Component
 import java.time.Clock
@@ -29,6 +30,7 @@ class PlanningAccess(
         if (header == null || !header.startsWith("Bearer ")) throw MealPlannerFailure("INVALID_ACCESS_TOKEN",401)
         val jwt = header.drop(7)
         val principal = tokens.authenticate(jwt)
+        request.validateCommandKey()
         val entitlement = provider.period(principal.accountId) ?: throw MealPlannerFailure("PRO_REQUIRED",403)
         return Access(entitlement,jwt,principal.validUntil).also {
             if (!entitlement.covers(clock.instant())) jobs.withdraw(entitlement)

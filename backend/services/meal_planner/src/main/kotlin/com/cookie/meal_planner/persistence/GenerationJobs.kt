@@ -89,9 +89,10 @@ class GenerationJobs(
                     return@forAccount
                 }
             }
+            // A concurrent first request must also see the newest revision before a cycle exists.
+            sql.update("INSERT INTO planner_accounts(account_id) VALUES(?) ON CONFLICT DO NOTHING",account)
+            recordPeriod(period)
             if (waiting) {
-                sql.update("INSERT INTO planner_accounts(account_id) VALUES(?) ON CONFLICT DO NOTHING",account)
-                recordPeriod(period)
                 sql.update("""INSERT INTO planning_cycles(account_id,cycle_id,period_id,status)
                     VALUES(?,?,?,'WAITING_FOR_INPUT')""",account,UUID.randomUUID(),period.subscriptionPeriodId)
             }
@@ -172,12 +173,17 @@ class GenerationJobs(
     fun withdraw(period: PlanningPeriod) {
         val account=period.accountId
         db.forAccount(account,true) {
-            val current=active(account)
-            if (period.covers(clock.instant()) || current==null) return@forAccount
-            val known=current["period_revision"] as Long
-            if (period.revision<known || (period.revision==known && current["period_id"]!=period.subscriptionPeriodId))
-                return@forAccount
-            close(account,true)
+            if (period.active && clock.instant()<period.validUntil) return@forAccount
+            val known=sql.queryForList("""SELECT period_id,revision,status FROM subscription_periods
+                WHERE account_id=? ORDER BY revision DESC LIMIT 1""",account).singleOrNull()
+            if (known!=null) {
+                val revision=known["revision"] as Long
+                if (period.revision<revision || (period.revision==revision &&
+                    (known["period_id"]!=period.subscriptionPeriodId || known["status"]=="CLOSED"))) return@forAccount
+                if (active(account)!=null) close(account,true)
+            } else {
+                sql.update("INSERT INTO planner_accounts(account_id) VALUES(?) ON CONFLICT DO NOTHING",account)
+            }
             sql.update("""INSERT INTO subscription_periods AS s VALUES(?,?,?,?,?,'CLOSED')
                 ON CONFLICT(account_id,period_id) DO UPDATE SET revision=excluded.revision,status='CLOSED'
                 WHERE s.revision<=excluded.revision""",account,period.subscriptionPeriodId,
@@ -213,8 +219,9 @@ class GenerationJobs(
     private fun recordPeriod(period: PlanningPeriod) {
         val account=period.accountId
         if (sql.update("""INSERT INTO subscription_periods AS s VALUES(?,?,?,?,?,'ACTIVE')
-                ON CONFLICT(account_id,period_id) DO UPDATE SET valid_until=excluded.valid_until,revision=excluded.revision,
-                    status='ACTIVE' WHERE s.revision<=excluded.revision""",account,period.subscriptionPeriodId,
+                ON CONFLICT(account_id,period_id) DO UPDATE SET valid_from=excluded.valid_from,
+                    valid_until=excluded.valid_until,revision=excluded.revision,status='ACTIVE'
+                    WHERE s.revision<=excluded.revision""",account,period.subscriptionPeriodId,
                 Timestamp.from(period.validFrom),Timestamp.from(period.validUntil),period.revision)!=1) conflict("INPUT_CHANGED")
     }
 

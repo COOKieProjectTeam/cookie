@@ -64,11 +64,20 @@ class JdbcNotificationRepository(
                 (j.status='EXPIRED' AND j.last_code='EXPIRED' AND o.last_submitted_at IS NULL))""",
             { row, _ -> row.getObject("id", UUID::class.java) to LocalDate.parse(row.getString("cycle_key")) }, userId)
         occurrences.forEach { (id, date) ->
-            val expiry = date.plusDays(1).atStartOfDay(zone).toInstant()
-            // Active work keeps its lease/backoff. Only an entirely unsent, naturally expired
-            // occurrence can reopen, and only while its date is current in the new timezone.
-            // Expiry replaces last_code, so recover the deferral reason from the last attempt.
-            jdbc.update("""UPDATE delivery_jobs SET expires_at=?,
+            reconcileExpiry(id,date.plusDays(1).atStartOfDay(zone).toInstant(),date==today)
+        }
+    }
+
+    /** Called under the same user lock and transaction as the accepted intent revision. */
+    fun reconcilePlannerExpiry(userId: UUID, kind: String, cycle: String, expiry: Instant) {
+        val id=jdbc.queryForList("""SELECT id FROM reminder_occurrences
+            WHERE user_id=? AND kind=? AND cycle_key=?""",UUID::class.java,userId,kind,cycle).singleOrNull() ?: return
+        reconcileExpiry(id,expiry,expiry>now())
+    }
+
+    // Keep active leases/backoff. Only naturally expired occurrences with no prior submission can reopen.
+    private fun reconcileExpiry(id:UUID,expiry:Instant,reopen:Boolean) {
+        jdbc.update("""UPDATE delivery_jobs SET expires_at=?,
                 next_attempt_at=CASE WHEN status='EXPIRED' AND (
                     SELECT a.safe_code FROM delivery_attempts a WHERE a.delivery_id=delivery_jobs.id
                     ORDER BY a.started_at DESC LIMIT 1
@@ -79,8 +88,7 @@ class JdbcNotificationRepository(
                 WHERE occurrence_id=? AND (status IN ('PENDING','CLAIMED') OR
                     (status='EXPIRED' AND last_code='EXPIRED' AND ? AND EXISTS (
                         SELECT 1 FROM reminder_occurrences o WHERE o.id=occurrence_id AND o.last_submitted_at IS NULL)))""",
-                Timestamp.from(expiry), id, date == today)
-        }
+            Timestamp.from(expiry), id, reopen)
     }
 
     override fun registerDevice(userId: UUID, command: RegisterDevice): DeviceRegistration = transaction(userId) {

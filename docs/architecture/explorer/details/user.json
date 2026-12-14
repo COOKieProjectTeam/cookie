@@ -221,7 +221,7 @@
           "detail": "Existing consumer compares aggregate_version and updates locale only when not explicitly overridden. Timezone belongs to Notification.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/messaging/NotificationEventHandler.kt",
-            "line": 81
+            "line": 85
           }
         },
         {

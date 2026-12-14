@@ -95,7 +95,7 @@ class GenerationWorker(
             until=period.validUntil
             if (job.duty !in period.assignments) conflict("INPUT_CHANGED")
             val context=sources.context(period,job.duty)
-            if (context.calendar.openDay>=job.duty.weekStart) conflict("MISSED_WEEK")
+            if (context.calendar.lastStartedDay>=job.duty.weekStart) conflict("MISSED_WEEK")
             val week=context.week().constrain(publisher.settings(job))
             phase("CANDIDATES")
             val candidates=sources.candidates(period,job.duty,week,budget)

@@ -31,16 +31,25 @@ class Cooking(
     private val jdbc get() = db.jdbc
     private val mapper get() = catalog.mapper
 
+    private fun requireNoActiveSession(user: UUID, recipe: UUID) {
+        val existing = jdbc.queryForList("""SELECT id FROM cooking_sessions WHERE account_id=? AND recipe_id=?
+            AND status='IN_PROGRESS'""",UUID::class.java,user,recipe).singleOrNull() ?: return
+        throw RecipeFailure("ACTIVE_SESSION_EXISTS",409,mapOf("sessionId" to existing.toString(),"actions" to "RESUME,CANCEL"))
+    }
+
+    internal fun requireUnusedCook(user: UUID, cook: UUID) {
+        val existing=jdbc.queryForList("SELECT id FROM cooking_sessions WHERE account_id=? AND planned_cook_id=?",
+            UUID::class.java,user,cook).singleOrNull() ?: return
+        throw RecipeFailure("PLANNED_COOK_USED",409,mapOf("sessionId" to existing.toString()))
+    }
+
     fun start(user: UUID, key: UUID, recipe: UUID, selection: Selection, count: Int, actual: Output?, completed: Boolean = false): Receipt {
         val rights = catalog.rights(user)
         if (count !in 1..9999) throw RecipeFailure("INVALID_SERVINGS")
         require(completed || actual==null)
         val operation = if (completed) "quick" else "start"
         return commands.execute(user,key,"$operation/$recipe",listOf(selection,count,actual)) {
-            val existing = jdbc.queryForList("""SELECT id FROM cooking_sessions WHERE account_id=? AND recipe_id=?
-                AND status='IN_PROGRESS'""",UUID::class.java,user,recipe).singleOrNull()
-            if (existing!=null) throw RecipeFailure("ACTIVE_SESSION_EXISTS",409,
-                mapOf("sessionId" to existing.toString(),"actions" to "RESUME,CANCEL"))
+            requireNoActiveSession(user,recipe)
             val card = catalog.current(recipe,selection.recipeVersion)
             val composition = catalog.resolve(card,rights(),selection,count)
             val id = UUID.randomUUID()
@@ -66,9 +75,8 @@ class Cooking(
         val attempt=batch.reservation.attemptId
         val cook=batch.reservation.plannedCookId
         return commands.execute(user,key,"planned/$recipe",listOf(selection,count,cook),attempt) {
-            val active=jdbc.queryForList("""SELECT id FROM cooking_sessions WHERE account_id=? AND
-                (planned_cook_id=? OR (recipe_id=? AND status='IN_PROGRESS')) LIMIT 1""",UUID::class.java,user,cook,recipe)
-            if(active.isNotEmpty()) throw RecipeFailure("ACTIVE_SESSION_EXISTS",409,mapOf("sessionId" to active.first().toString()))
+            requireUnusedCook(user,cook)
+            requireNoActiveSession(user,recipe)
             val card=catalog.resolveForVerifiedPlan(batch,selection)
             if (!pro()) throw RecipeFailure("PRO_REQUIRED",403)
             val composition=catalog.resolve(card,true,selection,count)
@@ -145,6 +153,10 @@ class Cooking(
                     completed_at=coalesce(completed_at,now()) WHERE account_id=? AND id=?""",actual?.actualAmount(),user,id)
             }
             changed(user,id,version+1,actual)
+            if (session["plannedCookId"]!=null) {
+                jdbc.update("""UPDATE planned_start_attempts SET next_attempt_at=clock_timestamp()
+                    WHERE account_id=? AND session_id=?""",user,id)
+            }
             get(user,id)
         }
 

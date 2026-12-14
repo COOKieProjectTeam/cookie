@@ -35,12 +35,17 @@ class PlanRepository(private val db: MealPlannerDatabase, private val clock: Clo
             reason=if (found!=null) null else if (job==null) "NO_PLAN" else job["error_code"] as? String)
     }
 
-    fun plan(period: PlanningPeriod,id: java.util.UUID): MealPlan {
+    fun week(period: PlanningPeriod,id: java.util.UUID): PlannerWeek {
         val account=period.accountId
         val date=db.jdbc.queryForList("""SELECT start_date FROM plans
             WHERE account_id=? AND plan_id=? AND status<>'ARCHIVED'""",LocalDate::class.java,account,id)
             .singleOrNull() ?: missing()
-        val week=calendar(period,date).weeks.single { it.planId==id }
+        return calendar(period,date).weeks.single { it.planId==id }
+    }
+
+    fun plan(period: PlanningPeriod,id: java.util.UUID): MealPlan {
+        val account=period.accountId
+        val week=week(period,id)
         val cooks=db.jdbc.query("""SELECT c.*,snapshot->>'title' AS title,r.session_id,r.state AS reservation,
             f.version AS session_version,f.actual_yield,f.completed_at,
             (SELECT coalesce(sum(i.planned_amount),0) FROM plan_items i

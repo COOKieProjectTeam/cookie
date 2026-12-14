@@ -786,6 +786,12 @@ test("Planner separates live operations, diary provider and future imports", () 
   assert.ok(!calls.some(edge => edge.caller === "meal_planner" && ["food_catalog","media","progress"].includes(edge.callee)));
   const flows = ui.data.details.find(d => d.serviceId === "meal_planner").flows;
   assert.ok(flows.length >= 19);
+  const allFlows = ui.data.details.flatMap(service => service.flows);
+  const path = ["planner-activation", "planner-publication", "planner-notifications",
+    "notification-meal-week", "notification-reminder-delivery"];
+  for (const [index, id] of path.slice(1).entries()) {
+    assert.ok(allFlows.find(flow => flow.id === path[index]).nextFlows.includes(id));
+  }
   for (const flow of flows) assert.ok(flow.steps.every(step => step.source.path && step.source.line > 0));
   ui.navigate("#api?service=meal_planner&item=getMealPlanIngredients");
   assert.match(visibleText(ui.markup()), /meal-plan-ingredients/);

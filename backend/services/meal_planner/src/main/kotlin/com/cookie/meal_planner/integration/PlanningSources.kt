@@ -1,6 +1,7 @@
 package com.cookie.meal_planner.integration
 
 import com.cookie.contracts.planning.*
+import com.cookie.platform.web.outgoingTrace
 import com.cookie.meal_planner.MealPlannerFailure
 import com.cookie.meal_planner.application.*
 import com.cookie.meal_planner.config.MealPlannerProperties
@@ -9,6 +10,7 @@ import com.cookie.meal_planner.domain.Target
 import com.cookie.user.client.UserPlanningClient
 import com.cookie.user.client.UserPlanningFailure
 import com.cookie.user.client.generated.model.*
+import com.cookie.user.client.generated.model.PlanningCalendar
 import com.cookie.recipe.client.RecipePlanningClient
 import com.cookie.recipe.client.RecipeRemoteException
 import com.cookie.recipe.client.generated.model.*
@@ -19,6 +21,12 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.time.*
 import java.util.UUID
+
+// A westward time-zone change can leave a gap between a closed date and the next opening.
+internal val PlanningCalendar.lastStartedDay: LocalDate
+    get() = if (awaitingOpening) openDay.minusDays(1) else openDay
+internal val PlanningCalendar.nextBoundary: Instant
+    get() = (if (awaitingOpening) openedAt else closesAt).toInstant()
 
 private fun unavailable(): Nothing = throw MealPlannerFailure("DEPENDENCY_UNAVAILABLE",503)
 private fun noGoal(): Nothing = throw MealPlannerFailure("NO_CALORIE_GOAL",409)
@@ -105,17 +113,19 @@ class PlanningSources(
         unavailable()
     } catch (e: RecipeRemoteException) {
         if (e.status==409) changed()
+        if (e.status==500) throw MealPlannerFailure("RECIPE_ERROR",503)
         unavailable()
     } catch (_: Exception) { unavailable() }
 
     fun calendar(period: PlanningPeriod): com.cookie.user.client.generated.model.PlanningCalendar = remote {
         val token = grants.grant(period,null,"user.planning.calendar")
+        val trace = outgoingTrace()
         (users ?: unavailable()).call(workload(settings.userWorkloadPath)) {
-            it.getPlanningCalendarContext(token,PlanningActivation(period.accountId,period.subscriptionPeriodId))
+            it.getPlanningCalendarContext(token,PlanningActivation(period.accountId,period.subscriptionPeriodId),trace)
         }.also { require(it.accountId==period.accountId) }
     }
 
-    fun context(period: PlanningPeriod, duty: Duty, jwt: String? = null, trace: String? = null): PlanningContext = remote {
+    fun context(period: PlanningPeriod, duty: Duty, jwt: String? = null, trace: String? = outgoingTrace()): PlanningContext = remote {
         val account = period.accountId
         val token = jwt ?: grants.grant(period,duty.jobId,"user.planning.scheduled")
         (users ?: unavailable()).call(workload(settings.userWorkloadPath)) {
@@ -124,6 +134,7 @@ class PlanningSources(
                 ScheduledPlanningWindow(account,duty.jobId,duty.cycleId,duty.weekStart,duty.weekEnd),trace)
         }.also { value ->
             require(value.accountId==account && value.safety.accountId==account && value.calendar.accountId==account)
+            require(value.planningRevision==value.safety.planningRevision && value.planningRevision==value.preferences.planningRevision)
             require(value.days.size==7 && value.days.indices.all { value.days[it].localDate==duty.weekStart.plusDays(it.toLong()) })
         }
     }
@@ -132,7 +143,7 @@ class PlanningSources(
         duty.weekStart,duty.weekEnd,period.revision)
 
     fun candidates(period: PlanningPeriod,duty: Duty,input: WeekInput,budget: AttemptBudget,
-                   jwt: String?=null,explicit: UUID?=null,trace: String?=null): Pool = remote {
+                   jwt: String?=null,explicit: UUID?=null,trace: String?=outgoingTrace()): Pool = remote {
         val token = jwt ?: grants.grant(period,duty.jobId,"recipe.planning.candidates")
         val query = RecipeCandidateQuery(scope(period,duty),input.template.map { it.name },
             input.restrictions.sorted(),input.allergies.sorted(),input.excluded.sorted(),explicit)
@@ -161,16 +172,26 @@ class PlanningSources(
     }
 
     fun exact(period: PlanningPeriod,duty: Duty,pool: Pool,menu: Menu,budget: AttemptBudget,
-              jwt: String?=null,trace: String?=null): VerifiedWeek? = remote {
+              jwt: String?=null,trace: String?=outgoingTrace()): VerifiedWeek? = remote {
         val token = jwt ?: grants.grant(period,duty.jobId,"recipe.planning.resolve")
         val result = mutableMapOf<String,RecipePreview>()
-        for (chunk in menu.cooks.chunked(10)) {
+        val pending = ArrayDeque(menu.cooks.chunked(10))
+        while (pending.isNotEmpty()) {
+            val chunk = pending.removeFirst()
             val batch = RecipeBatchQuery(scope(period,duty),pool.revision,chunk.map { cook ->
                 val card = cook.candidate
                 RecipePlanningCook(card.recipeId,card.version,card.digest,card.review,cook.requestedServings)
             })
             budget.count()
-            val resolved = (recipes ?: unavailable()).resolve(batch,workload(settings.recipeWorkloadPath),token,jwt==null,trace)
+            val resolved = try {
+                (recipes ?: unavailable()).resolve(batch,workload(settings.recipeWorkloadPath),token,jwt==null,trace)
+            } catch (failure: RecipeRemoteException) {
+                if (failure.status!=500 || failure.code!="SNAPSHOT_TOO_LARGE" || chunk.size==1) throw failure
+                val middle = chunk.size / 2
+                pending.addFirst(chunk.drop(middle))
+                pending.addFirst(chunk.take(middle))
+                continue
+            }
             if (resolved.revision!=pool.revision || resolved.items.size!=chunk.size) changed()
             for ((cook,row) in chunk.zip(resolved.items)) {
                 if (row.errorCode!=null) return@remote null
@@ -192,7 +213,7 @@ class PlanningSources(
         var revision:String?=null
         cooks.chunked(10).flatMap { rows ->
             val batch=(recipes ?: unavailable()).pins(RecipePinQuery(scope(period,duty),rows),
-                workload(settings.recipeWorkloadPath),jwt)
+                workload(settings.recipeWorkloadPath),jwt,outgoingTrace())
             if (revision!=null && revision!=batch.revision) changed()
             revision=batch.revision
             require(batch.allowed.size==rows.size)

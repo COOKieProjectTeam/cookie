@@ -7,13 +7,16 @@ import com.cookie.meal_planner.security.IdentityTokens
 import com.cookie.platform.web.security.*
 import jakarta.servlet.http.HttpServletRequest
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
-import org.springframework.stereotype.Component
+import org.springframework.web.bind.annotation.ControllerAdvice
+import org.springframework.web.bind.annotation.ModelAttribute
+import org.springframework.web.method.HandlerMethod
+import org.springframework.web.servlet.HandlerMapping
 import java.net.URI
 import java.nio.file.Path
 import java.time.*
 import java.util.UUID
 
-@Component
+@ControllerAdvice(assignableTypes=[CookingReservationsController::class,DiaryReservationsController::class])
 @ConditionalOnProperty(name=["cookie.meal-planner.mode"],havingValue="api",matchIfMissing=true)
 class ReservationAccess(
     private val request: HttpServletRequest,private val identity: IdentityTokens,private val db: MealPlannerDatabase,
@@ -37,26 +40,46 @@ class ReservationAccess(
             grants.none { it in workers || it in users }
     }.getOrDefault(false)
 
-    fun <T:Any> run(caller: String,account: UUID,token: String?=null,action: ()->T): T {
+    private data class Authority(val worker: WorkloadTokenVerifier.Principal, val user: IdentityAccessTokenVerifier.Principal?)
+
+    @ModelAttribute
+    fun authenticateInternalRequest() {
+        val operation=(request.getAttribute(HandlerMapping.BEST_MATCHING_HANDLER_ATTRIBUTE) as HandlerMethod).method.name
+        val caller=when(operation) {
+            "reservePlannedCook","settlePlannedCook","updatePlannedCookSession" -> "recipe"
+            "reserveDiaryAssignment","settleDiaryAssignment","updateDiaryFactLink" -> "nutrition"
+            else -> denied()
+        }
         val auth=request.getHeaders("Authorization").toList().singleOrNull() ?: invalid()
         if (!auth.startsWith("Bearer ")) invalid()
         val principal=try {
             val trust=verifier ?: unavailable()
             val worker=trust.authenticate(auth.drop(7))
             if (worker.subject!=caller) denied()
-            if (token!=null && trust.trustedKeys().map { it.w }.intersect(identity.trustedKeys().map { it.w }.toSet()).isNotEmpty())
-                unavailable()
             worker
         } catch (_: InvalidWorkloadToken) { invalid() }
           catch (_: WorkloadKeysUnavailable) { unavailable() }
         val users=request.getHeaders("X-Cookie-User-Token").toList()
-        if (users!=listOfNotNull(token) || request.getHeaders("X-Cookie-Planning-Grant").hasMoreElements()) denied()
-        val user=token?.let { identity.authenticate(it) }
-        if (user!=null && user.accountId!=account) denied()
+        if (request.getHeaders("X-Cookie-Planning-Grant").hasMoreElements()) denied()
+        val delegated=operation=="reservePlannedCook" || operation=="reserveDiaryAssignment"
+        if (delegated && users.singleOrNull().isNullOrBlank() || !delegated && users.isNotEmpty()) denied()
         if (!ready()) unavailable()
+        val user=try {
+            users.singleOrNull()?.let(identity::authenticate)
+        } catch (failure: MealPlannerFailure) {
+            if (failure.status==401) denied()
+            throw failure
+        }
+        request.setAttribute("planner.authority", Authority(principal,user))
+    }
+
+    fun <T:Any> run(account: UUID,action: ()->T): T {
+        val (principal,user)=request.getAttribute("planner.authority") as? Authority ?: invalid()
+        if (user!=null && user.accountId!=account) denied()
         return db.forAccount(account,true) {
             val now=clock.instant()
-            if(now>=principal.validUntil || (user!=null && now>=user.validUntil)) invalid()
+            if(now>=principal.validUntil) invalid()
+            if(user!=null && now>=user.validUntil) denied()
             action()
         }
     }

@@ -50,6 +50,7 @@ internal data class Edit(
 @Repository
 internal class PlanChangeRepository(
     private val db: MealPlannerDatabase,private val jobs: GenerationJobs,private val mapper: ObjectMapper,
+    private val allocations: PlanAllocations,
 ) {
     private val sql get()=db.jdbc
     private fun json(value: Any) = mapper.writeValueAsString(value)
@@ -149,35 +150,21 @@ internal class PlanChangeRepository(
         }
         for ((cook,details) in exact) {
             val row=edit.after.first { it.cook==cook }
-            val raw=row.raw
-            val card=row.card
-            val snapshot=mapOf("title" to raw.title,"candidate" to raw,"composition" to details)
-            sql.update("""INSERT INTO planned_cooks(account_id,plan_id,planned_cook_id,purchase_family_id,
-                recipe_id,recipe_version,selection,selection_digest,review_digest,snapshot,base_servings,
-                requested_servings,serving_size,planned_unit,expected_yield,status)
-                VALUES(?,?,?,?,?,?,?::jsonb,?,?,?::jsonb,?,?,?,?,?,'PLANNED')""",a,plan,cook,row.family,card.recipeId,
-                card.version,json(raw.selection),card.digest,card.review,json(snapshot),card.baseServings.toBigDecimal(),
-                row.ordered.toBigDecimal(),card.servingSize.toBigDecimal(),card.unit.name,details.basisYield.value.toBigDecimal())
+            require(details.requestedServings==row.ordered)
+            allocations.cook(a,plan,cook,row.family,row.raw,details)
             edit.predecessors[cook]?.let { previous ->
                 sql.update("INSERT INTO planned_cook_lineage VALUES(?,?,?,?,?)",a,plan,previous,cook,kind)
             }
         }
         edit.after.forEach { row ->
-            val card=row.card
-            val count=row.halves.toBigDecimal().divide(java.math.BigDecimal.TWO)
-            sql.update("""INSERT INTO plan_items(account_id,plan_id,plan_item_id,day_id,planned_cook_id,
-                meal_type,position,serving_size,planned_unit,serving_count,planned_amount,nutrition)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?,?::jsonb)""",a,plan,row.id,state.days[row.day].id,row.cook,
-                row.meal.name,row.position,card.servingSize.toBigDecimal(),card.unit.name,count,card.amount(row.halves),
-                json(row.raw.allocations.getValue(row.halves.toString())))
+            allocations.item(a,plan,state.days[row.day].id,row.id,row.cook,row.raw,row.meal,row.position,row.halves)
         }
-        val after=edit.after.associateBy { it.id }
         var index=0
         fun history(before: UUID?,successor: UUID?) {
             sql.update("INSERT INTO plan_item_history VALUES(?,?,?,?,?,?)",a,plan,change,index++,before,successor)
         }
         edit.before.forEach { old -> history(old.id,edit.after.singleOrNull { it.position==old.position && it.day==old.day }?.id) }
-        after.values.filter { row -> edit.before.none { it.day==row.day && it.position==row.position } }
+        edit.after.filter { row -> edit.before.none { it.day==row.day && it.position==row.position } }
             .forEach { history(null,it.id) }
         edit.shuffle?.let { (slot,recipe) ->
             sql.update("""INSERT INTO alternative_history AS h VALUES(?,?,?,?,ARRAY[?::uuid])

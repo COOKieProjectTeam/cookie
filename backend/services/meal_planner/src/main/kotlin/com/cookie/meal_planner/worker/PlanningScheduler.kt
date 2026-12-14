@@ -31,15 +31,16 @@ class PlanningScheduler(
         val a=period.accountId
         fun receipt(): MealPlanJob? {
             caller?.check(clock.instant())
+            jobs.checkCurrent(period)
             return command?.let { commands.replay(it,MealPlanJob::class.java) }
         }
-        jobs.synchronize(period,waiting=caller==null)
+        if (caller==null) jobs.synchronize(period,waiting=true)
         val replay=db.forAccount(a) { listOfNotNull(receipt()) }.firstOrNull()
         if (replay!=null) return replay
         val calendar=sources.calendar(period)
         val zone=ZoneId.of(calendar.timezone)
-        db.forAccount(a,true) { jobs.reschedule(period,zone,calendar.openDay) }
-        fun window()=jobs.window(period,calendar.openDay,zone,source,expected)
+        db.forAccount(a,true) { jobs.reschedule(period,zone,calendar.lastStartedDay) }
+        fun window()=jobs.window(period,calendar.lastStartedDay,zone,source,expected)
         val (prior,selected)=db.forAccount(a) {
             val saved=receipt()
             saved to if (saved==null) window() else null
@@ -59,8 +60,7 @@ class PlanningScheduler(
         val until=sources.publication(period,duty)
         return db.forAccount(a,true) {
             receipt()?.let { return@forAccount it }
-            if (clock.instant()>=until || clock.instant()>=calendar.closesAt.toInstant()) conflict("INPUT_CHANGED")
-            jobs.checkCurrent(period)
+            if (clock.instant()>=until || clock.instant()>=calendar.nextBoundary) conflict("INPUT_CHANGED")
             val current = window()
             val result = when {
                 current == selected -> jobs.enqueue(period,selected)

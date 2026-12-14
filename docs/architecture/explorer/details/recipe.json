@@ -16,7 +16,7 @@
           "detail": "Проверка Identity JWT и подписанного курсора.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/transport/RecipesController.kt",
-            "line": 143
+            "line": 147
           }
         },
         {
@@ -475,7 +475,7 @@
           "detail": "Начало или быстрая готовка. Проверка принадлежности и версии внутри транзакции. При 409 ACTIVE_SESSION_EXISTS клиент получает идентификатор своей готовки и список разрешённых действий.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Cooking.kt",
-            "line": 34
+            "line": 46
           }
         }
       ],
@@ -509,7 +509,7 @@
           "detail": "Завершение закреплённой сессии проверяет владельца и версию. Без замера применяется ожидаемый выход.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Cooking.kt",
-            "line": 144
+            "line": 152
           }
         }
       ],
@@ -541,7 +541,7 @@
           "detail": "Отмена активной сессии. Проверка принадлежности и версии внутри транзакции.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Cooking.kt",
-            "line": 139
+            "line": 147
           }
         }
       ],
@@ -573,7 +573,7 @@
           "detail": "Один запрос страницы по аккаунту, времени и ID возвращает закреплённые шаги и сохранённую позицию.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Cooking.kt",
-            "line": 151
+            "line": 163
           }
         }
       ],
@@ -605,7 +605,7 @@
           "detail": "Исправление выхода без изменения состава. Проверка принадлежности и версии внутри транзакции.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Cooking.kt",
-            "line": 129
+            "line": 137
           }
         }
       ],
@@ -676,7 +676,7 @@
           "detail": "Только владелец активной сессии. Индекс с нуля проверяется по закреплённым шагам. При конфликте версии перечитать сессию.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Cooking.kt",
-            "line": 133
+            "line": 141
           }
         },
         {
@@ -840,7 +840,7 @@
           "detail": "Проверить состояние аккаунта перед повтором.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/PlannedStarts.kt",
-            "line": 73
+            "line": 77
           }
         },
         {
@@ -849,7 +849,7 @@
           "detail": "Получить проверенный выбор и объём.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/PlannedStarts.kt",
-            "line": 103
+            "line": 106
           }
         },
         {
@@ -858,7 +858,7 @@
           "detail": "Загрузить действующие обязательные ограничения до транзакции.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/PlannedStarts.kt",
-            "line": 109
+            "line": 112
           }
         },
         {
@@ -873,10 +873,10 @@
         {
           "node": "recipe_db",
           "label": "Принять решение",
-          "detail": "При потере ответа транзакции сверить результат под блокировкой.",
+          "detail": "При потере ответа транзакции сверить решение под блокировкой. Для отказа повторить сохранённые статус, код и разрешённые детали.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/PlannedStarts.kt",
-            "line": 122
+            "line": 125
           }
         },
         {
@@ -885,7 +885,7 @@
           "detail": "Перезапуск повторяет то же решение и актуальный факт сессии.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/PlannedStarts.kt",
-            "line": 138
+            "line": 141
           }
         }
       ],

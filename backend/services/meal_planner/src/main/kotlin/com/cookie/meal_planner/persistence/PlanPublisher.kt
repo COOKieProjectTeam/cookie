@@ -16,7 +16,7 @@ import java.util.UUID
 @Component
 class PlanPublisher(
     private val db: MealPlannerDatabase,private val jobs: GenerationJobs,private val notifications: PlannerNotifications,
-    private val mapper: ObjectMapper,private val clock: Clock,
+    private val mapper: ObjectMapper,private val clock: Clock,private val allocations: PlanAllocations,
 ) {
     private val sql get()=db.jdbc
     private fun json(value: Any) = mapper.writeValueAsString(value)
@@ -50,8 +50,8 @@ class PlanPublisher(
                     a,claim.id,claim.fence).isEmpty()) conflict("STALE_LEASE")
             val fresh = jobs.job(a,claim.id)
             val zone=ZoneId.of(context.calendar.timezone)
-            val today=context.calendar.openDay
-            if (start<=today || clock.instant()>=context.calendar.closesAt.toInstant()) conflict("MISSED_WEEK")
+            val today=context.calendar.lastStartedDay
+            if (start<=today || clock.instant()>=context.calendar.nextBoundary) conflict("MISSED_WEEK")
             if (claim.source!=null) {
                 jobs.regeneration(a,claim.source,requireNotNull(claim.sourceRevision),today)
                 jobs.revise(a,claim.source,"ARCHIVED","REGENERATE")
@@ -83,27 +83,16 @@ class PlanPublisher(
                 val raw=pool.cards.getValue(card.digest)
                 val details=exact.snapshots.getValue(card.digest)
                 require(details.selection==raw.selection && details.requestedServings==pattern.requestedServings)
-                val snapshot=mapOf("title" to raw.title,"candidate" to raw,"composition" to details)
-                sql.update("""INSERT INTO planned_cooks(account_id,plan_id,planned_cook_id,purchase_family_id,
-                    recipe_id,recipe_version,selection,selection_digest,review_digest,snapshot,base_servings,
-                    requested_servings,serving_size,planned_unit,expected_yield,status)
-                    VALUES(?,?,?,?,?,?,?::jsonb,?,?,?::jsonb,?,?,?,?,?,'PLANNED')""",a,plan,id,id,card.recipeId,
-                    card.version,json(raw.selection),card.digest,card.review,json(snapshot),card.baseServings.toBigDecimal(),
-                    pattern.requestedServings.toBigDecimal(),card.servingSize.toBigDecimal(),card.unit.name,
-                    pattern.expectedYield.toBigDecimal())
+                allocations.cook(a,plan,id,id,raw,details)
                 for (allocation in pattern.allocations) {
                     val slot=allocation.slot
-                    val count=allocation.halves.toBigDecimal().divide(java.math.BigDecimal.TWO)
-                    sql.update("""INSERT INTO plan_items(account_id,plan_id,plan_item_id,day_id,planned_cook_id,
-                        meal_type,position,serving_size,planned_unit,serving_count,planned_amount,nutrition)
-                        VALUES(?,?,?,?,?,?,?,?,?,?,?,?::jsonb)""",a,plan,UUID.randomUUID(),days[slot.day],id,
-                        slot.meal.name,week.template.indexOf(slot.meal),card.servingSize.toBigDecimal(),card.unit.name,
-                        count,card.amount(allocation.halves),json(raw.allocations.getValue(allocation.halves.toString())))
+                    allocations.item(a,plan,days[slot.day],UUID.randomUUID(),id,raw,slot.meal,
+                        week.template.indexOf(slot.meal),allocation.halves)
                 }
             }
             val now=clock.instant()
             if (now>=validUntil || !period.covers(now)) conflict("ENTITLEMENT_EXPIRED")
-            if (now>=context.calendar.closesAt.toInstant()) conflict("INPUT_CHANGED")
+            if (now>=context.calendar.nextBoundary) conflict("INPUT_CHANGED")
             val done=sql.update("""UPDATE generation_jobs SET state='COMPLETED',phase='PUBLISH',lease_until=NULL,
                 result_plan_id=?,result_revision=1,completed_at=?,error_code=NULL,retryable=false
                 WHERE job_id=? AND account_id=? AND state='RUNNING' AND fencing_token=? AND lease_until>clock_timestamp()""",
@@ -112,6 +101,7 @@ class PlanPublisher(
             notifications.resolved(a,claim.id)
             notifications.published(a,claim.id,start,zone,claim.week==0,fresh.notify,period.validUntil,now)
             sql.execute("SET CONSTRAINTS ALL IMMEDIATE")
+            if (clock.instant()>=context.calendar.nextBoundary) conflict("INPUT_CHANGED")
             if (clock.instant()>=validUntil) conflict("ENTITLEMENT_EXPIRED")
             plan
         }

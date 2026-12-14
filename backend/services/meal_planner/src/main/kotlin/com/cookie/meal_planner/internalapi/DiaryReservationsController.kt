@@ -25,7 +25,7 @@ class DiaryReservationsController(
 
     override fun reserveDiaryAssignment(planItemId: UUID,xCookieUserToken: String,diaryAttempt: DiaryAttempt,
                                         traceparent:String?)=with(diaryAttempt) {
-        access.run("nutrition",accountId,xCookieUserToken) {
+        access.run(accountId) {
             val existing=pending(accountId,attemptId)
             if (existing!=null && (existing["state"]!="RESERVED" || existing["plan_item_id"]!=planItemId))
                 conflict("ATTEMPT_DECIDED")
@@ -60,7 +60,7 @@ class DiaryReservationsController(
     }
 
     override fun settleDiaryAssignment(attemptId:UUID,diaryDecision: DiaryDecision,traceparent:String?)=with(diaryDecision) {
-        access.run("nutrition",accountId) {
+        access.run(accountId) {
             val commit=outcome.value=="COMMITTED"
             val fields=listOf(mealId,dishId,factVersion,eatenDate,dayVersion)
             require(if(commit) fields.none { it==null } else fields.all { it==null })
@@ -97,7 +97,7 @@ class DiaryReservationsController(
     }
 
     override fun updateDiaryFactLink(dishId:UUID,diaryLinkChange:DiaryLinkChange,traceparent:String?)=with(diaryLinkChange) {
-        access.run("nutrition",accountId) {
+        access.run(accountId) {
             require(factVersion>0 && dayVersion>0 && (previousDate==null)==(previousDayVersion==null))
             val old=sql.queryForList("SELECT * FROM diary_fact_links WHERE account_id=? AND dish_id=?",accountId,dishId)
                 .singleOrNull() ?: missing()

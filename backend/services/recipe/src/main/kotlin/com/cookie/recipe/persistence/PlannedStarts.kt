@@ -20,6 +20,10 @@ import java.util.UUID
 
 internal data class VerifiedBatch(val reservation: CookReservation,val restrictions: CookingRestrictions)
 
+private data class StartRejection(val code:String,val status:Int,val details:Map<String,String>) {
+    fun failure() = RecipeFailure(code,status,details)
+}
+
 @Component
 @ConditionalOnProperty(name=["cookie.recipe.mode"],havingValue="api",matchIfMissing=true)
 class PlannedStarts(
@@ -83,15 +87,14 @@ class PlannedStarts(
             if (clock.instant()>=expires) throw RecipeFailure("INVALID_ACCESS_TOKEN",401)
             if (sql.queryForObject("SELECT EXISTS(SELECT FROM recipe_commands WHERE account_id=? AND idempotency_key=?)",
                     Boolean::class.java,a,key)==true) return@forAccount listOf(replay())
-            val old=sql.queryForList("""SELECT request_hash,state,reason FROM planned_start_attempts
+            val old=sql.queryForList("""SELECT request_hash,reason::text FROM planned_start_attempts
                 WHERE account_id=? AND idempotency_key=?""",a,key).singleOrNull()
             if (old!=null) {
                 if (old["request_hash"]!=hash) throw RecipeFailure("IDEMPOTENCY_CONFLICT",409)
-                throw RecipeFailure(old["reason"] as? String ?: "START_PENDING",409)
+                val reason=old["reason"] as? String ?: throw RecipeFailure("START_PENDING",409)
+                throw mapper.readValue(reason,StartRejection::class.java).failure()
             }
-            val active=sql.queryForList("SELECT id FROM cooking_sessions WHERE account_id=? AND planned_cook_id=?",
-                UUID::class.java,a,cook).firstOrNull()
-            if (active!=null) throw RecipeFailure("PLANNED_COOK_USED",409,mapOf("sessionId" to active.toString()))
+            cooking.requireUnusedCook(a,cook)
             sql.update("INSERT INTO recipe_account_state(account_id) VALUES(?) ON CONFLICT DO NOTHING",a)
             sql.update("""INSERT INTO planned_start_attempts(account_id,attempt_id,idempotency_key,request_hash,planned_cook_id)
                 VALUES(?,?,?,?,?)""",a,id,key,hash,cook)
@@ -119,17 +122,17 @@ class PlannedStarts(
                 else -> RecipeFailure("PLANNER_UNAVAILABLE",503)
             }
             // Resolve an ambiguous commit from our own durable state. Never infer ABORTED from a lost reply.
-            val committed=db.forAccount(a,true) {
-                sql.update("""UPDATE planned_start_attempts SET state='ABORTED',reason=?
-                    WHERE account_id=? AND attempt_id=? AND state='PENDING'""",error.code,a,id)
-                sql.queryForObject("SELECT state FROM planned_start_attempts WHERE account_id=? AND attempt_id=?",
-                    String::class.java,a,id)=="COMMITTED"
+            val outcome=db.forAccount(a,true) {
+                val reason=StartRejection(error.code,error.status,error.details)
+                sql.update("""UPDATE planned_start_attempts SET state='ABORTED',reason=?::jsonb
+                    WHERE account_id=? AND attempt_id=? AND state='PENDING'""",mapper.writeValueAsString(reason),a,id)
+                sql.queryForMap("SELECT state,reason::text FROM planned_start_attempts WHERE account_id=? AND attempt_id=?",a,id)
             }
-            deliver(a,id)
-            if (committed) return db.forAccount(a,true) { replay() }
-            throw error
+            deliver(a,id,trace)
+            if (outcome["state"]=="COMMITTED") return db.forAccount(a,true) { replay() }
+            throw mapper.readValue(outcome["reason"] as String,StartRejection::class.java).failure()
         }
-        deliver(a,id)
+        deliver(a,id,trace)
         return result
     }
 
@@ -137,19 +140,18 @@ class PlannedStarts(
     @Scheduled(fixedDelay=5000)
     fun recover() {
         if(planner==null) return
-        val tasks=sql.queryForList("""SELECT a.account_id,a.attempt_id FROM planned_start_attempts a
-            LEFT JOIN cooking_sessions s ON s.id=a.session_id AND s.account_id=a.account_id
-            WHERE a.next_attempt_at<=clock_timestamp() AND
-              ((a.state='PENDING' AND a.created_at<clock_timestamp()-interval '45 seconds') OR
-               (a.state<>'PENDING' AND a.confirmed_at IS NULL) OR s.version>a.reported_version)
-            ORDER BY a.next_attempt_at LIMIT 32""")
+        val tasks=sql.queryForList("""SELECT account_id,attempt_id FROM planned_start_attempts
+            WHERE next_attempt_at<=statement_timestamp()
+              AND (state<>'PENDING' OR created_at<statement_timestamp()-interval '45 seconds')
+            ORDER BY next_attempt_at LIMIT 32""")
         for (row in tasks) deliver(row["account_id"] as UUID,row["attempt_id"] as UUID)
     }
 
-    private fun deliver(a:UUID,id:UUID) {
+    private fun deliver(a:UUID,id:UUID,trace:String?=null) {
         try {
             val row=db.forAccount(a,true) {
-                sql.update("""UPDATE planned_start_attempts SET state='ABORTED',reason='START_INTERRUPTED'
+                sql.update("""UPDATE planned_start_attempts SET state='ABORTED',
+                    reason='{"code":"START_INTERRUPTED","status":409,"details":{}}'::jsonb
                     WHERE account_id=? AND attempt_id=? AND state='PENDING'
                     AND created_at<clock_timestamp()-interval '45 seconds'""",a,id)
                 sql.update("""UPDATE planned_start_attempts SET next_attempt_at=clock_timestamp()+interval '5 seconds'
@@ -165,18 +167,23 @@ class PlannedStarts(
             val version=row["version"] as Long? ?: 0L
             if (row["confirmed_at"]==null) {
                 val outcome=CookDecision.Outcome.valueOf(row["state"] as String)
-                val result=remote.call(plannerToken()) { it.settlePlannedCook(id,CookDecision(a,cook,outcome,session),null) }
+                val result=remote.call(plannerToken()) { it.settlePlannedCook(id,CookDecision(a,cook,outcome,session),trace) }
                 check(result.state==row["state"])
             }
             if (session!=null && version>1L) {
                 val status=SessionFact.Status.valueOf(row["status"] as String)
                 val amount=(row["actual_yield"] as java.math.BigDecimal?)?.toPlainString()
                 val completed=(row["completed_at"] as Timestamp?)?.toInstant()?.atOffset(ZoneOffset.UTC)
-                remote.call(plannerToken()) { it.updatePlannedCookSession(cook,SessionFact(a,session,version,status,amount,completed),null) }
+                remote.call(plannerToken()) { it.updatePlannedCookSession(cook,SessionFact(a,session,version,status,amount,completed),trace) }
             }
             db.forAccount(a,true) {
-                sql.update("""UPDATE planned_start_attempts SET confirmed_at=coalesce(confirmed_at,clock_timestamp()),
-                    reported_version=greatest(reported_version,?) WHERE account_id=? AND attempt_id=?""",version,a,id)
+                // A correction may have committed while HTTP was in flight. Never clear that wakeup.
+                sql.update("""UPDATE planned_start_attempts a SET confirmed_at=coalesce(confirmed_at,clock_timestamp()),
+                    reported_version=greatest(reported_version,?),
+                    next_attempt_at=CASE WHEN EXISTS (SELECT FROM cooking_sessions s
+                        WHERE s.account_id=a.account_id AND s.id=a.session_id AND s.version>greatest(a.reported_version,?))
+                        THEN clock_timestamp() END
+                    WHERE account_id=? AND attempt_id=?""",version,version,a,id)
             }
         } catch (_:Exception) {
             db.metrics.counter("cookie.recipe.planned_start.delivery_failures").increment()

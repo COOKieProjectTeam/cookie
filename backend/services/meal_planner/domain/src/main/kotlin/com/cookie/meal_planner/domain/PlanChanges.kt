@@ -21,11 +21,12 @@ object PlanChanges {
         return BatchChange(sum/2,0,sum!=original*2)
     }
 
-    fun distribution(rows: List<ServingChange>,input: WeekInput): Boolean {
+    fun distribution(rows: List<ServingChange>,input: WeekInput,completed: java.time.Instant?=null): Boolean {
         if (rows.isEmpty()) return true
         val card=rows.first().card
         if (rows.any { it.card!=card || it.slot.meal !in card.meals || !card.permits(it.halves) }) return false
         val dates=rows.map { input.days[it.slot.day].date }
+        if (completed!=null) return dates.all { input.usableAt(completed,it,card.policy) }
         return dates.min()==dates.max() || card.policy?.permits(dates.min(),dates.max(),input)==true
     }
 

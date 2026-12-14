@@ -224,7 +224,7 @@
           "detail": "Notification принимает water.reminderSuppressionFrom только в пределах указанного местного дня и при достигнутой цели. Версия проекции хранится для конкретных даты и часового пояса.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/messaging/NotificationEventHandler.kt",
-            "line": 176
+            "line": 180
           }
         }
       ]

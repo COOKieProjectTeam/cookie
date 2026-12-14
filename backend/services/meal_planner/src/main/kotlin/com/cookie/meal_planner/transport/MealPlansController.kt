@@ -47,7 +47,7 @@ internal class MealPlansController(
             val cmd=commands.intent(account,idempotencyKey,"approve",listOf(planId,plannerApproval))
             respond(access.transact(caller,true) {
                 commands.replay(cmd,MealPlanMutationResult::class.java)?.let { return@transact it }
-                val plan=plans.plan(caller.period,planId).week
+                val plan=plans.week(caller.period,planId)
                 if (plannerApproval.expectedRevision!=plan.revision) conflict("PLAN_VERSION_CONFLICT")
                 val next=if (plan.status=="DRAFT") jobs.revise(account,planId,"APPROVED","APPROVE") else plan.revision
                 commands.save(cmd,MealPlanMutationResult(planId,next,"APPROVED"))
@@ -66,7 +66,7 @@ internal class MealPlansController(
                 if (job.week!=0 || job.state=="FAILED") conflict("NOTIFICATION_UNAVAILABLE")
                 db.jdbc.update("UPDATE generation_jobs SET notify_ready=? WHERE account_id=? AND job_id=?",enabled,account,jobId)
                 if (job.result!=null) {
-                    val plan=plans.plan(caller.period,job.result).week
+                    val plan=plans.week(caller.period,job.result)
                     notifications.published(account,jobId,plan.startDate,java.time.ZoneId.of(plan.zoneId),true,enabled,
                         caller.period.validUntil,requireNotNull(job.completed),plan.status=="APPROVED")
                 }

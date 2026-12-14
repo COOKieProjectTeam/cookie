@@ -29,7 +29,8 @@ internal fun WeekInput.constrain(patch: WeekSettingsPatch?): WeekInput {
 }
 
 private data class Choice(val option: MealPlanAlternative,val card: RecipeCandidate,val score: Double)
-private data class Inputs(val week: WeekInput,val pool: Pool,val digest: String,val today: LocalDate,val closes: Instant,val targets: List<String?>)
+private data class Inputs(val week: WeekInput,val pool: Pool,val digest: String,val today: LocalDate,
+                          val closes: Instant,val targets: List<String?>, val travel: Set<Int>)
 private data class Proposal(val entries: List<Entry>,val days: Map<Int,String> = emptyMap(),
                             val retry: Set<UUID> = emptySet(),val shuffle: Pair<Entry,UUID>? = null)
 
@@ -60,13 +61,14 @@ internal class PlanChangesController(
         val ctx=sources.context(a.period,s.job.duty,a.jwt)
         val week=ctx.week().constrain(s.settings)
         val targets=ctx.days.map { day -> if (day.cheatDay) null else day.targets?.let { mapper.writeValueAsString(it) } }
-        val pool=sources.candidates(a.period,s.job.duty,week,budget,a.jwt)
+        var pool=sources.candidates(a.period,s.job.duty,week,budget,a.jwt)
         if (explicit!=null) {
             val more=sources.candidates(a.period,s.job.duty,week,budget,a.jwt,explicit)
             if (pool.revision!=more.revision) conflict("INPUT_CHANGED")
-            return Inputs(week,pool.copy(cards=pool.cards+more.cards),ctx.contextDigest,ctx.calendar.openDay,ctx.calendar.closesAt.toInstant(),targets)
+            pool=pool.copy(cards=pool.cards+more.cards)
         }
-        return Inputs(week,pool,ctx.contextDigest,ctx.calendar.openDay,ctx.calendar.closesAt.toInstant(),targets)
+        val travel=ctx.days.indices.filter { ctx.days[it].calendarState.value=="TRAVEL_SKIPPED" }.toSet()
+        return Inputs(week,pool,ctx.contextDigest,ctx.calendar.openDay,ctx.calendar.nextBoundary,targets,travel)
     }
 
     private fun choices(s: CurrentPlan,old: Entry,input: Inputs,explicit: UUID?,title: String?): List<Choice> {
@@ -168,7 +170,7 @@ internal class PlanChangesController(
                     if (goal.date<input.today) conflict("DAY_CLOSED")
                     val restore=op.action.value=="RESTORE_TARGETS"
                     require(restore || op.action.value in setOf("KEEP_CHEAT_DAY","CLEAR_CHEAT_DAY"))
-                    if (goal.skip==restore || s.days[day].kind=="TRAVEL_SKIPPED") conflict("INPUT_CHANGED")
+                    if (goal.skip==restore || day in input.travel) conflict("INPUT_CHANGED")
                     days[day]=if(restore) "ORDINARY" else "CHEAT_DAY"
                     if (op.action.value=="CLEAR_CHEAT_DAY") rows.values.removeIf { it.day==day }
                     continue
@@ -202,7 +204,8 @@ internal class PlanChangesController(
             val undo=requireNotNull(s.undo)
             if (undo.before.any { it.started || it.status=="CANCELLED" } ||
                 s.items.any { it.id in undo.after && it.status!="PLANNED" } ||
-                undo.days.any { (i,v) -> input.week.days[i].skip!=(v=="CHEAT_DAY") }) conflict("UNDO_UNAVAILABLE")
+                undo.days.any { (i,v) -> s.days[i].date<input.today || i in input.travel ||
+                    v=="TRAVEL_SKIPPED" || input.week.days[i].skip!=(v=="CHEAT_DAY") }) conflict("UNDO_UNAVAILABLE")
             Proposal(s.items.filterNot { it.id in undo.after }+undo.before,undo.days)
         }
 
@@ -221,11 +224,13 @@ internal class PlanChangesController(
         fun finish(result: ChangeResult,edit: Edit?=null,snapshots: Map<UUID,Composition> = emptyMap()) =
             ok(access.transact(a,true) {
                 commands.replay(cmd,ChangeResult::class.java)?.let { return@transact it }
-                repo.version(a.account,plan,revision)
                 if (clock.instant()>=input.closes) conflict("INPUT_CHANGED")
-                if (edit!=null) repo.checkProtection(a.account,plan,edit)
-                if (result.status==ChangeResult.Status.APPLIED)
+                if (result.status==ChangeResult.Status.APPLIED) {
                     repo.save(a.account,s,requireNotNull(edit),kind,snapshots,requireNotNull(result.changeId))
+                } else {
+                    repo.version(a.account,plan,revision)
+                    if (edit!=null) repo.checkProtection(a.account,plan,edit)
+                }
                 commands.save(cmd,result)
             })
         val proposal=prepare(s,input) ?: return finish(ChangeResult(plan,revision,ChangeResult.Status.NO_ALTERNATIVE,
@@ -253,13 +258,14 @@ internal class PlanChangesController(
             val old=original.firstOrNull()
             if (row.status=="CANCELLED" && id !in proposal.retry) conflict("COOK_CANCELLED")
             val card=row.card
-            if (!card.eligible(input.week,true) || !PlanChanges.distribution(group.map { it.serving },input.week))
-                conflict("RECIPE_UNAVAILABLE")
+            if (!card.eligible(input.week,true)) conflict("RECIPE_UNAVAILABLE")
+            if (!PlanChanges.distribution(group.map { it.serving },input.week,row.completed))
+                conflict(if (row.completed!=null) "STORAGE_WINDOW_EXCEEDED" else "RECIPE_UNAVAILABLE")
             val batch=PlanChanges.batch(row.ordered,row.started,group.map { it.halves })
             if (batch==null) {
                 val affected=if (row.started) removed.toList() else (removed+original).toList()
                 if ((affected+added).any { s.days[it.day].date<input.today }) conflict("DAY_CLOSED")
-                if (!row.started) for (other in group) {
+                if (!row.started) for (other in group.filter { it in original }) {
                     for (n in listOf(other.halves-1,other.halves+1).filter(card::permits)) {
                         corrections+=AllocationAdjustment(AllocationAdjustment.Action.RESIZE,itemId=other.id,
                             servingCount=n.toBigDecimal().divide(java.math.BigDecimal.TWO).toPlainString())
@@ -275,8 +281,6 @@ internal class PlanChangesController(
             if (row.started) {
                 val amount=group.sumOf { card.amount(it.halves) }
                 if (row.actual!=null && amount>row.actual) conflict("YIELD_EXCEEDED")
-                if (row.completed!=null && group.any { !input.week.usableAt(row.completed,input.week.days[it.day].date,card.policy) })
-                    conflict("STORAGE_WINDOW_EXCEEDED")
                 if (batch.releasedHalves>0) warnings.add("RELEASED_PORTION")
                 continue
             }

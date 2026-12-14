@@ -1,6 +1,10 @@
 openapi: 3.0.3
 info:
   title: COOKie Meal Planner
+  description: |
+    Send exactly one Idempotency-Key header (canonical UUIDv4) for each command that declares it.
+    Retry the same command with the same key. Reusing the key for another operation, resource,
+    expected revision or payload in the same account returns 409.
   version: 1.0.0
 servers:
   - url: /v1

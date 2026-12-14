@@ -328,10 +328,10 @@ class ReminderDeliveryStateIntegrationTest {
         val now = clock.get()
         val intent = UUID.randomUUID()
         val type = "meal.plan.notification.changed"
-        fun change(revision: Long,active: Boolean) {
+        fun change(revision: Long,active: Boolean,ttl:Long=600) {
             val payload = mapOf("userId" to user,"intentId" to intent,"kind" to "FIRST_PLAN_READY",
                 "cycleKey" to "cycle-1","notBefore" to now.minusSeconds(1).toString(),
-                "expiresAt" to now.plusSeconds(600).toString(),"active" to active)
+                "expiresAt" to now.plusSeconds(ttl).toString(),"active" to active)
             val snapshot = mapper.writeValueAsBytes(mapOf("event_id" to UUID.randomUUID(),"event_type" to type,
                 "event_version" to 1,"producer" to "meal_planner","aggregate_type" to "notification_intent",
                 "aggregate_id" to intent,"aggregate_version" to revision,"occurred_at" to now.toString(),"payload" to payload))
@@ -341,12 +341,20 @@ class ReminderDeliveryStateIntegrationTest {
         change(1,true)
         val occurrence = jdbc.queryForObject("SELECT id FROM reminder_occurrences WHERE user_id=?",UUID::class.java,user)!!
         fun eligible() = eligibility.isEligible(user,"FIRST_PLAN_READY",occurrence,now)
+        change(2,true,1200)
+        change(1,true)
+        fun expiry() = jdbc.queryForObject("SELECT expires_at FROM delivery_jobs WHERE occurrence_id=?",
+            Timestamp::class.java,occurrence)!!.toInstant()
+        check(expiry()==now.plusSeconds(1200))
+        jdbc.update("UPDATE delivery_jobs SET status='EXPIRED',last_code='EXPIRED',finished_at=now() WHERE occurrence_id=?",occurrence)
+        change(3,true,1800)
+        check(status()=="PENDING" && expiry()==now.plusSeconds(1800))
         check(eligible())
         repository.updateSettings(user,SettingsPatch(mealPlannerEnabled=false))
         check(!eligible())
         repository.updateSettings(user,SettingsPatch(mealPlannerEnabled=true))
         check(eligible())
-        change(3,false)
+        change(4,false)
         change(2,true)
         check(!eligible())
         check(jdbc.queryForObject("SELECT count(*) FROM reminder_occurrences",Long::class.java)==1L)

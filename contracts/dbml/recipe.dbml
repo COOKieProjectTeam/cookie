@@ -405,11 +405,11 @@ Table planned_start_attempts {
   request_hash text [not null]
   planned_cook_id uuid [not null]
   state text [not null]
-  reason text
+  reason jsonb
   session_id uuid
   created_at timestamptz [not null]
   confirmed_at timestamptz
-  next_attempt_at timestamptz [not null]
+  next_attempt_at timestamptz
   reported_version bigint [not null]
   indexes {
     (account_id, idempotency_key) [unique]

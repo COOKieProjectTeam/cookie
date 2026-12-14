@@ -78,6 +78,10 @@ class NotificationEventHandler(
                             AND COALESCE(event_projections.payload->>'wireVersion','1')='2')""",
                         projectionValue.kind,userId,projectionValue.key,projectionValue.version,mapper.writeValueAsString(minimalPayload(type,payload,wireVersion)),projectionValue.deleted)
                     if(updated > 0) {
+                        if (projectionValue.kind=="PLANNER" && !projectionValue.deleted) {
+                            repository.reconcilePlannerExpiry(userId,text(payload,"kind"),text(payload,"cycleKey"),
+                                instant(payload,"expiresAt"))
+                        }
                         if(type=="user.profile.updated") {
                             val locale=payload.path("locale").takeIf { it.isString }?.stringValue()?.substringBefore('-')?.lowercase()
                             if(locale in setOf("ru","en")) jdbc.update("UPDATE settings SET locale=?,updated_at=clock_timestamp() WHERE user_id=? AND NOT locale_overridden",locale,userId)

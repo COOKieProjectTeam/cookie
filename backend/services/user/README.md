@@ -200,7 +200,7 @@ and must never remove tombstones. No retention claim implies unlimited broker re
 
 User domain events use aggregate_type=user, aggregate_id=userId and positive
 monotonic aggregate_version. Progress commit, cut and replay envelopes carry
-protocol cursors or a placeholder version. They do not advance the profile. Accepted goals and cheat-day changes publish v2 subjects. The
+protocol cursors or a placeholder version. They do not advance the profile. Accepted goals publish v2 events and cheat-day changes publish v3 events. The
 assessment command, profile and water use v1. `user.profile.updated` contains only userId,
 changedFields, timezone, locale, onboardingCompleted, baseline, goalRevision,
 hasAcceptedGoal and sourceSeq. Birth date, diet and allergies stay off this event.

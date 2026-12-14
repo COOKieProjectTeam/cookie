@@ -91,10 +91,14 @@ internal class PurchasePreviewController(
         require(selected.containsAll(skip.keys))
         val lines=mutableListOf<IngredientSource>()
         val batches=mutableListOf<PurchaseCook>()
+        var profile: com.cookie.user.client.generated.model.CookingRestrictions? = null
         for ((state,_,snapshots) in weeks) {
             val rows=state.items.filter { it.cook in selected }.distinctBy { it.cook }
             if(rows.isEmpty()) continue
             val context=sources.context(caller.period,state.job.duty,caller.jwt)
+            // Week digests contain different dates. The underlying safety snapshot must agree.
+            if (profile!=null && profile!=context.safety) conflict("INPUT_CHANGED")
+            profile=context.safety
             val safety=context.week().constrain(state.settings)
             if(rows.any { !it.card.eligible(safety,true) }) conflict("RESTRICTIONS_CHANGED")
             if(PinChecks(sources).check(caller,state,rows).values.any { !it }) conflict("RECIPE_REVOKED")

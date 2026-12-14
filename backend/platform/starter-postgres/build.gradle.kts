@@ -8,5 +8,5 @@ dependencies {
     api("org.springframework:spring-jdbc")
     api("com.zaxxer:HikariCP")
     api("org.flywaydb:flyway-database-postgresql")
-    implementation("org.postgresql:postgresql")
+    implementation(libs.pgjdbc)
 }

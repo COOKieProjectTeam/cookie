@@ -85,9 +85,10 @@ internal class PlannerProcess(private val keys: Path,private val issuer:String,p
         val key=UUID.randomUUID()
         val recipe=card.selection.recipeId
         val path="/v1/recipes/$recipe/cooking-sessions"
-        fun send(p:String,body:Any,id:UUID,status:Int):tools.jackson.databind.JsonNode {
+        fun send(p:String,body:Any,id:UUID,status:Int,duplicate:Boolean=false):tools.jackson.databind.JsonNode {
             val req=HttpRequest.newBuilder(recipeApi.resolve(p)).header("Authorization","Bearer $token")
                 .header("Content-Type","application/json").header("Idempotency-Key",id.toString()).timeout(Duration.ofSeconds(20))
+                .apply { if(duplicate) header("Idempotency-Key",UUID.randomUUID().toString()) }
                 .POST(HttpRequest.BodyPublishers.ofByteArray(mapper.writeValueAsBytes(body))).build()
             val result=http.send(req,HttpResponse.BodyHandlers.ofString())
             check(result.statusCode()==status) { "Expected $status, received "+result.statusCode()+" "+result.body().take(240) }
@@ -95,12 +96,24 @@ internal class PlannerProcess(private val keys: Path,private val issuer:String,p
         }
         owner.update("UPDATE recipe_delivery_guard SET checked_at=clock_timestamp()")
         val body=mapOf("selection" to card.selection,"servings" to 1,"plannedCookId" to cook)
+        send(path,body,key,400,duplicate=true)
         send(path,body+("servings" to 2),UUID.randomUUID(),409)
         check(sql.queryForObject("SELECT state FROM cook_start_reservations WHERE planned_cook_id=?",String::class.java,cook)=="ABORTED")
+        val ordinary=send(path,body-"plannedCookId",UUID.randomUUID(),201).id("sessionId")
+        val blockedKey=UUID.randomUUID()
+        repeat(2) {
+            val conflict=send(path,body,blockedKey,409)
+            check(conflict.text("code")=="ACTIVE_SESSION_EXISTS")
+            check(conflict.path("details").id("sessionId")==ordinary)
+            check(conflict.path("details").text("actions")=="RESUME,CANCEL")
+        }
+        send("/v1/cooking-sessions/$ordinary/cancel",mapOf("version" to 1),UUID.randomUUID(),200)
         val started=send(path,body,key,201)
         val id=started.id("sessionId")
+        check(owner.queryForObject("""SELECT next_attempt_at IS NULL AND reported_version=1
+            FROM planned_start_attempts WHERE account_id=? AND session_id=?""",Boolean::class.java,user,id)==true)
         check(sql.queryForObject("SELECT status FROM plans WHERE plan_id=?",String::class.java,plan)=="APPROVED")
-        send(path,body,UUID.randomUUID(),409)
+        check(send(path,body,UUID.randomUUID(),409).text("code")=="PLANNED_COOK_USED")
         val session="/v1/cooking-sessions/$id"
         send("$session/cancel",mapOf("version" to 1),UUID.randomUUID(),200)
         val deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(25)

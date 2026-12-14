@@ -4,6 +4,9 @@ import com.cookie.meal_planner.persistence.*
 import com.cookie.meal_planner.messaging.*
 import org.flywaydb.core.Flyway
 import org.junit.jupiter.api.*
+import org.mockito.Mockito.*
+import io.nats.client.PublishOptions
+import io.nats.client.api.PublishAck
 import org.springframework.dao.DataAccessException
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.datasource.DataSourceTransactionManager
@@ -88,6 +91,68 @@ class PlannerMigrationIntegrationTest {
             count.toBigDecimal()*size.toBigDecimal())
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings=["blocked","publish","release","interrupt"])
+    fun outboxIsolation(failure:String) {
+        val account=UUID.randomUUID()
+        val plan=UUID.randomUUID()
+        val cycle=seed(account,plan)
+        val broker=mock(MealPlannerBroker::class.java, RETURNS_DEEP_STUBS)
+        val jet=broker.connection().jetStream()
+        val ack=mock(PublishAck::class.java)
+        doReturn(MealPlannerBroker.STREAM).`when`(ack).getStream()
+        val publisher=PlannerOutboxPublisher(db,broker,com.cookie.meal_planner.config.MealPlannerProperties().apply {
+            mode="publisher"
+        })
+        val ids=List(2) { UUID.randomUUID() }
+        val sent=mutableListOf<UUID>()
+        doAnswer { invocation ->
+            val id=UUID.fromString(invocation.getArgument<PublishOptions>(2).messageId)
+            if (id in ids) sent.add(id)
+            if (id==ids.first()) when(failure) {
+                "publish" -> throw java.io.IOException()
+                "interrupt" -> throw InterruptedException()
+                "release" -> owner.execute("REVOKE UPDATE(published_at) ON outbox_events FROM meal_planner_app")
+            }
+            if (id==ids.last() && failure=="release")
+                owner.execute("GRANT UPDATE(published_at) ON outbox_events TO meal_planner_app")
+            ack
+        }.`when`(jet).publish(anyString(),any(ByteArray::class.java),any(PublishOptions::class.java))
+        try {
+            val job=UUID.randomUUID()
+            sql.update("""INSERT INTO generation_jobs(account_id,job_id,cycle_id,week_index,week_start,kind,state,
+                grant_id,grant_revision,algorithm_version,seed,result_plan_id,result_revision,completed_at)
+                VALUES(?,?,?,0,?,'INITIAL','COMPLETED',gen_random_uuid(),1,'fixture',1,?,1,now())""",
+                account,job,cycle,start,plan)
+            val intent=UUID.randomUUID()
+            sql.update("""INSERT INTO notification_intents VALUES(?,?,?,'FIRST_PLAN_READY','cycle',2,true,
+                now(),now()+interval '1 hour')""",account,intent,job)
+            ids.forEachIndexed { index,id ->
+                sql.update("""INSERT INTO outbox_events(account_id,event_id,intent_id,revision,envelope,next_attempt_at)
+                    VALUES(?,?,?,?,'{"payload":{"active":true}}',now()-interval '1 day'+? * interval '1 minute')""",
+                    account,id,intent,index+1,index)
+            }
+            if (failure=="blocked") owner.update("UPDATE meal_planner_delivery_guard SET blocked=true")
+            publisher.poll()
+            if (failure=="interrupt") {
+                check(Thread.interrupted() && sent==ids.take(1))
+            } else if (failure=="blocked") {
+                check(sent.isEmpty())
+            } else {
+                check(sent==ids)
+                check(sql.queryForObject("SELECT published_at IS NOT NULL FROM outbox_events WHERE event_id=?",
+                    Boolean::class.java,ids.last())==true)
+                check(sql.queryForObject("SELECT published_at IS NULL AND (lease_token IS NOT NULL OR next_attempt_at>now()) FROM outbox_events WHERE event_id=?",
+                    Boolean::class.java,ids.first())==true)
+            }
+        } finally {
+            Thread.interrupted()
+            owner.execute("GRANT UPDATE(published_at) ON outbox_events TO meal_planner_app")
+            owner.update("UPDATE meal_planner_delivery_guard SET blocked=false,checked_at=clock_timestamp()")
+            erase(account)
+        }
+    }
+
     @Test fun permissionsAndGuard() {
         for (statement in listOf("UPDATE account_tombstones SET deleted_at=now()","DELETE FROM account_tombstones",
             "TRUNCATE planner_accounts","UPDATE planner_commands SET result='{}'","DROP TABLE generation_jobs",
@@ -105,6 +170,50 @@ class PlannerMigrationIntegrationTest {
         check(db.ready())
         monitor.sample()
         check(db.metrics.get("cookie.meal_planner.delivery.blocked").gauge().value()==0.0)
+    }
+
+    @Test fun readinessRejectsWeakenedTombstonePoliciesAndDefaultGrants() {
+        for (statement in listOf(
+            "ALTER POLICY planner_account_insert ON planner_accounts WITH CHECK (true)",
+            "ALTER POLICY planner_account_erase ON planner_accounts USING (true OR EXISTS(SELECT FROM account_tombstones))",
+            "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO meal_planner_app",
+        )) {
+            TransactionTemplate(DataSourceTransactionManager(requireNotNull(owner.dataSource))).executeWithoutResult { tx ->
+                tx.setRollbackOnly()
+                owner.execute(statement)
+                check(owner.queryForObject("SELECT meal_planner_privileges_ok('meal_planner_app')",Boolean::class.java)==false) { statement }
+            }
+        }
+    }
+
+    @Test fun withdrawalBeforeFirstJobFencesOlderGrant() {
+        val now = Instant.now()
+        val jobs = GenerationJobs(db, PlannerNotifications(db, mapper, Clock.systemUTC()), Clock.systemUTC())
+        val active = com.cookie.meal_planner.application.PlanningPeriod(UUID.randomUUID(), UUID.randomUUID(),
+            now.minusSeconds(30), now.plusSeconds(86400), 1, true, emptyList())
+        jobs.synchronize(active)
+        jobs.withdraw(active.copy(active=false, revision=2))
+        val error = assertThrows<MealPlannerFailure> { db.forAccount(active.accountId) { jobs.checkCurrent(active) } }
+        check(error.code=="INPUT_CHANGED")
+    }
+
+    @Test fun futurePeriodIsNotAWithdrawal() {
+        val now = Instant.now()
+        val current = com.cookie.meal_planner.application.PlanningPeriod(UUID.randomUUID(), UUID.randomUUID(),
+            now.minusSeconds(60), now.plusSeconds(3600), 1, true, emptyList())
+        val next = current.copy(subscriptionPeriodId=UUID.randomUUID(),revision=2,validFrom=current.validUntil,
+            validUntil=now.plusSeconds(7200))
+        fun jobs(time:Instant):GenerationJobs {
+            val clock=Clock.fixed(time, ZoneOffset.UTC)
+            return GenerationJobs(db,PlannerNotifications(db,mapper,clock),clock)
+        }
+        val before=jobs(now)
+        before.synchronize(current,waiting=true)
+        before.withdraw(next)
+        check(before.active(current.accountId)?.get("period_id")==current.subscriptionPeriodId)
+        val after=jobs(next.validFrom)
+        after.synchronize(next)
+        check(after.active(current.accountId)?.get("period_id")==next.subscriptionPeriodId)
     }
 
     @Test fun hiddenAccountIsNotProofOfErasure() {
@@ -225,7 +334,8 @@ class PlannerMigrationIntegrationTest {
     }
 
     @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings=["CONTEXT","PUBLISH","ROLLOVER","STORAGE","EXCLUSIONS","ZONE"])
+    @org.junit.jupiter.params.provider.ValueSource(strings=["CONTEXT","PUBLISH","ROLLOVER","STORAGE","EXCLUSIONS","ZONE",
+        "WAITING","LARGE","INTERNAL","FRESH","TRAVEL","AUTH","FRACTION","KEY","TRACE","RECALC"])
     fun periodFencing(checkpoint:String, @org.junit.jupiter.api.io.TempDir dir: java.nio.file.Path) {
         owner.update("UPDATE meal_planner_delivery_guard SET checked_at=clock_timestamp()")
         GenerationScenario(pg.jdbcUrl,sql,dir,checkpoint).run()

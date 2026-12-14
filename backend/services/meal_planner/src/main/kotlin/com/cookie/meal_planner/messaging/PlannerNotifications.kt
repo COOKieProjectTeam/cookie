@@ -3,6 +3,8 @@ package com.cookie.meal_planner.messaging
 import com.cookie.meal_planner.config.MealPlannerProperties
 import com.cookie.meal_planner.domain.PlanningCalendar
 import com.cookie.meal_planner.persistence.MealPlannerDatabase
+import com.cookie.platform.messaging.EventEnvelope
+import com.cookie.platform.messaging.ExponentialRetryDelay
 import io.nats.client.PublishOptions
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Component
@@ -69,42 +71,66 @@ class PlannerNotifications(private val db: MealPlannerDatabase,private val mappe
         val id = UUID.randomUUID()
         val payload = mapOf("userId" to account,"intentId" to row["intent_id"],"kind" to kind,
             "cycleKey" to row["cycle_key"],"notBefore" to from.toString(),"expiresAt" to until.toString(),"active" to active)
-        val envelope = mapOf("event_id" to id,"event_type" to "meal.plan.notification.changed","event_version" to 1,
-            "aggregate_type" to "notification_intent","aggregate_id" to row["intent_id"],
-            "aggregate_version" to row["revision"],"producer" to "meal_planner","occurred_at" to clock.instant().toString(),
-            "correlation_id" to job,"causation_id" to job,"payload" to payload)
+        val envelope = EventEnvelope(id,INTENT_EVENT,1,clock.instant(),"meal_planner","notification_intent",
+            row["intent_id"].toString(),mapper.valueToTree(payload),row["revision"] as Long,job,job)
         sql.update("""INSERT INTO outbox_events(account_id,event_id,intent_id,revision,envelope)
             VALUES(?,?,?,?,?::jsonb)""",account,id,row["intent_id"],row["revision"],mapper.writeValueAsString(envelope))
     }
 }
 
+private const val INTENT_EVENT = "meal.plan.notification.changed"
+
 @Component
 class PlannerOutboxPublisher(
     private val db: MealPlannerDatabase,private val broker: MealPlannerBroker,private val settings: MealPlannerProperties,
 ) {
+    private val retry = ExponentialRetryDelay()
+    private val failures = db.metrics.counter("cookie.meal_planner.outbox.failures")
+    private val recoveryFailures = db.metrics.counter("cookie.meal_planner.outbox.recovery.failures")
+
+    private fun claim(token: UUID) = db.transact {
+        db.jdbc.execute("SELECT pg_advisory_xact_lock_shared(91,3)")
+        val safe=db.deliverySafe()
+        db.jdbc.queryForList("""UPDATE outbox_events SET lease_token=?,lease_until=clock_timestamp()+interval '30 seconds',
+            attempts=attempts+1 WHERE event_id=(SELECT event_id FROM outbox_events
+                WHERE published_at IS NULL AND next_attempt_at<=statement_timestamp()
+                AND (lease_until IS NULL OR lease_until<statement_timestamp())
+                AND (? OR envelope#>>'{payload,active}'='false')
+                ORDER BY next_attempt_at,created_at FOR UPDATE SKIP LOCKED LIMIT 1)
+            RETURNING event_id,envelope::text,attempts""",token,safe)
+    }.singleOrNull()
+
     @Scheduled(fixedDelay=200)
     fun poll() {
         if (!settings.messagingEnabled || (!settings.combined && settings.mode!="publisher")) return
-        val sql = db.jdbc
         repeat(20) {
+            if (Thread.currentThread().isInterrupted) return
             val token = UUID.randomUUID()
-            val row=sql.queryForList("""UPDATE outbox_events SET lease_token=?,lease_until=clock_timestamp()+interval '30 seconds',
-                attempts=attempts+1 WHERE event_id=(SELECT event_id FROM outbox_events
-                    WHERE published_at IS NULL AND next_attempt_at<=clock_timestamp()
-                    AND (lease_until IS NULL OR lease_until<clock_timestamp())
-                    ORDER BY next_attempt_at,created_at FOR UPDATE SKIP LOCKED LIMIT 1)
-                RETURNING event_id,envelope::text""",token).singleOrNull() ?: return
+            val row=claim(token) ?: return
             val id=row["event_id"] as UUID
-            val success = runCatching {
+            val success = try {
                 val options=PublishOptions.builder().messageId(id.toString()).expectedStream(MealPlannerBroker.STREAM).build()
-                val ack=broker.connection().jetStream().publish("cookie.events.meal.plan.notification.changed.v1",
+                val ack=broker.connection().jetStream().publish("cookie.events.$INTENT_EVENT.v1",
                     (row["envelope"] as String).toByteArray(),options)
                 check(ack.stream==MealPlannerBroker.STREAM)
-            }.isSuccess
-            sql.update("""UPDATE outbox_events SET published_at=CASE WHEN ? THEN clock_timestamp() END,
-                next_attempt_at=clock_timestamp()+interval '5 seconds',lease_token=NULL,lease_until=NULL
-                WHERE event_id=? AND lease_token=?""",success,id,token)
-            if (!success) { db.metrics.counter("cookie.meal_planner.outbox.failures").increment(); return }
+                true
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return
+            } catch (_: Exception) {
+                failures.increment()
+                false
+            }
+            val delay=if (success) 0L else retry.delay((row["attempts"] as Int).toLong()).toMillis()
+            try {
+                val updated=db.jdbc.update("""UPDATE outbox_events SET published_at=CASE WHEN ? THEN clock_timestamp() END,
+                    next_attempt_at=clock_timestamp()+? * interval '1 millisecond',lease_token=NULL,lease_until=NULL
+                    WHERE event_id=? AND lease_token=?""",success,delay,id,token)
+                if (updated!=1) recoveryFailures.increment()
+            } catch (_: org.springframework.dao.DataAccessException) {
+                // Leave the lease intact. Its successor will publish with the same message ID.
+                recoveryFailures.increment()
+            }
         }
     }
 }

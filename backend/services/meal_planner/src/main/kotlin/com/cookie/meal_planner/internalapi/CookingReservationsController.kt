@@ -27,7 +27,7 @@ class CookingReservationsController(
 
     override fun reservePlannedCook(plannedCookId:UUID,xCookieUserToken:String,
         cookReservationInput: CookReservationInput, traceparent:String?) = with(cookReservationInput) {
-        access.run("recipe",accountId,xCookieUserToken) {
+        access.run(accountId) {
             val previous=decision(accountId,attemptId)
             if (previous!=null && (previous["planned_cook_id"]!=plannedCookId || previous["state"]!="RESERVED"))
                 conflict("ATTEMPT_DECIDED")
@@ -60,7 +60,7 @@ class CookingReservationsController(
     }
 
     override fun settlePlannedCook(attemptId:UUID,cookDecision:CookDecision,traceparent:String?) = with(cookDecision) {
-        access.run("recipe",accountId) {
+        access.run(accountId) {
             val commit=outcome.value=="COMMITTED"
             require(commit==(sessionId!=null))
             val old=decision(accountId,attemptId)
@@ -93,7 +93,7 @@ class CookingReservationsController(
     }
 
     override fun updatePlannedCookSession(plannedCookId:UUID,sessionFact:SessionFact,traceparent:String?) = with(sessionFact) {
-        access.run("recipe",accountId) {
+        access.run(accountId) {
             val row=sql.queryForList("""SELECT f.*,c.planned_unit,c.plan_id,p.status AS plan_status FROM cook_session_facts f
                 JOIN cook_start_reservations r USING(account_id,session_id)
                 JOIN planned_cooks c ON r.account_id=c.account_id AND r.planned_cook_id=c.planned_cook_id
@@ -103,17 +103,18 @@ class CookingReservationsController(
             val current=row["version"] as Long
             val completed=status.value=="COMPLETED"
             val amount=actualYield?.toBigDecimal()
+            val completion=completedAt?.toInstant()?.truncatedTo(java.time.temporal.ChronoUnit.MICROS)
             require(version>0 && completed==(completedAt!=null) && (amount==null || completed && amount.signum()>0 &&
                 (row["planned_unit"]!="PIECE" || amount.stripTrailingZeros().scale()<=0)))
             if (current>=version) {
                 if (current==version && (row["status"]!=status.value ||
                     (row["actual_yield"] as? java.math.BigDecimal)?.stripTrailingZeros()!=amount?.stripTrailingZeros() ||
-                    (row["completed_at"] as? Timestamp)?.toInstant()!=completedAt?.toInstant())) conflict("FACT_CONFLICT")
+                    (row["completed_at"] as? Timestamp)?.toInstant()!=completion)) conflict("FACT_CONFLICT")
                 return@run state(row["status"] as String)
             }
             if(row["status"]!="IN_PROGRESS" && !(row["status"]=="COMPLETED" && completed)) conflict("FACT_CONFLICT")
             sql.update("""UPDATE cook_session_facts SET status=?,version=?,actual_yield=?,completed_at=?
-                WHERE account_id=? AND session_id=?""",status.value,version,amount,completedAt?.toInstant()?.let(Timestamp::from),accountId,sessionId)
+                WHERE account_id=? AND session_id=?""",status.value,version,amount,completion?.let(Timestamp::from),accountId,sessionId)
             sql.update("UPDATE planned_cooks SET status=?,version=version+1 WHERE account_id=? AND planned_cook_id=?",
                 status.value,accountId,plannedCookId)
             val plan=row["plan_id"] as UUID

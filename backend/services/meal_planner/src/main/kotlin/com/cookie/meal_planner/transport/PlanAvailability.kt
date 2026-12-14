@@ -8,6 +8,8 @@ import com.cookie.meal_planner.domain.OutputUnit
 import com.cookie.meal_planner.integration.*
 import com.cookie.meal_planner.persistence.*
 import com.cookie.meal_planner.security.*
+import com.cookie.user.client.generated.model.PlanningContext
+import tools.jackson.databind.ObjectMapper
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.stereotype.Component
 import java.time.Clock
@@ -19,14 +21,25 @@ import java.util.UUID
 internal class PlanAvailability(
     private val access:PlanningAccess, private val plans:PlanRepository, private val repo:PlanChangeRepository,
     private val sources:PlanningSources, private val db:MealPlannerDatabase, private val clock: Clock,
+    private val mapper: ObjectMapper,
 ) {
+    // The full digest fences writes. Display freshness ignores only normal passage of time.
+    private fun PlanningContext.sameInputs(other: PlanningContext): Boolean =
+        profileVersion==other.profileVersion && preferences==other.preferences && safety==other.safety &&
+            dietPreferences==other.dietPreferences && calendar.nextTimezone==other.calendar.nextTimezone &&
+            days.zip(other.days).all { (a,b) ->
+                (a.calendarState.value=="TRAVEL_SKIPPED")== (b.calendarState.value=="TRAVEL_SKIPPED") &&
+                    a.copy(calendarState=b.calendarState)==b
+            }
+
     fun read(a:Access,id:UUID):MealPlan {
-        val (plan,state,digest)=access.transact(a) {
+        val (plan,state,original)=access.transact(a) {
             val plan=plans.plan(a.period,id)
             val state=repo.load(a,id,plan.week.revision)
-            val digest=db.jdbc.queryForObject("SELECT context_digest FROM plans WHERE account_id=? AND plan_id=?",
-                String::class.java,a.account,id)
-            Triple(plan,state,digest)
+            val original=db.jdbc.queryForList("""SELECT context::text FROM generation_inputs
+                WHERE account_id=? AND job_id=? AND fencing_token=?""",String::class.java,
+                a.account,state.job.id,state.job.fence).singleOrNull()?.let { mapper.readValue(it,PlanningContext::class.java) }
+            Triple(plan,state,original)
         }
         val entries=state.items.associateBy { it.id }
         val slots=plan.days.flatMap { it.items }.associateBy { it.planItemId }
@@ -54,7 +67,7 @@ internal class PlanAvailability(
             }.map { it.id }.toSet()
             val freshness=when {
                 blocked.isNotEmpty() -> "REQUIRES_REVIEW"
-                digest!=context.contextDigest -> "INPUT_CHANGED"
+                original?.sameInputs(context)!=true -> "INPUT_CHANGED"
                 else -> "CURRENT"
             }
             val suggestions=mutableMapOf<UUID,String>()

@@ -47,7 +47,8 @@ internal class DayRecalculationController(
         if(facts.consumed==null || facts.digest.isBlank()) unavailable()
         val context=sources.context(a.period,state.job.duty,a.jwt)
         val week=context.week().constrain(state.settings)
-        if(date!=context.calendar.openDay || week.days[index].skip) conflict("DAY_UNAVAILABLE")
+        if(context.calendar.awaitingOpening || date!=context.calendar.openDay ||
+            context.days[index].calendarState.value!="OPEN" || week.days[index].skip) conflict("DAY_UNAVAILABLE")
         val budget=AttemptBudget()
         val pool=sources.candidates(a.period,state.job.duty,week,budget,a.jwt)
         val remaining=state.items.filter { it.day==index && it.id !in facts.protected }
@@ -62,7 +63,7 @@ internal class DayRecalculationController(
             val pinned=old.card
             val used=group.sumOf { it.card.amount(it.halves) }
             val expected=old.ordered.toBigDecimal()*pinned.servingSize.toBigDecimal()
-            available[old.cook]=(old.actual ?: expected)-used
+            available[old.cook]=minOf(old.actual ?: expected,expected)-used
             val validStorage=old.completed?.let { week.usableAt(it,date,pinned.policy) } ?: true
             if (old.status!="CANCELLED" && validStorage && pinned.eligible(week,true) &&
                 pool.cards[pinned.digest]?.reviewDigest==pinned.review) {

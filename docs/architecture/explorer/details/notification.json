@@ -98,7 +98,7 @@
       "description": "FCM-токен для iOS и Android содержит до 4096 символов без управляющих знаков. Регистр значим. Триггер хранит SHA-256 для уникального индекса, а при переносе сервис сверяет и сам токен. Повторная регистрация обновляет ревизию и отключает прежнюю привязку. После V006 для старых привязок APNs требуется повторная регистрация с FCM-токеном.",
       "source": {
         "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/persistence/JdbcNotificationRepository.kt",
-        "line": 86
+        "line": 94
       }
     },
     {
@@ -148,7 +148,7 @@
       "description": "Событие user.profile.updated меняет язык по умолчанию, пока пользователь не установит его через PATCH настроек.",
       "source": {
         "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/messaging/NotificationEventHandler.kt",
-        "line": 83
+        "line": 87
       }
     },
     {
@@ -178,7 +178,7 @@
       "description": "dirty() увеличивает generation и ставит due_at=min(old,new). Redis вызывается только после commit; ошибка индекса не превращает успешную мутацию в HTTP 500.",
       "source": {
         "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/persistence/JdbcNotificationRepository.kt",
-        "line": 123
+        "line": 131
       }
     },
     {
@@ -578,7 +578,7 @@
       "description": "account.deletion.requested сериализуется с account operations; удаляются devices/settings/projections/deadlines/occurrences/user delivery jobs и cascade attempts. Поздние события и действующий JWT не могут восстановить state после tombstone.",
       "source": {
         "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/messaging/NotificationEventHandler.kt",
-        "line": 93
+        "line": 97
       }
     },
     {
@@ -722,7 +722,7 @@
           "detail": "Advisory lock account, запрет tombstone, lazy settings. IOS и ANDROID передают opaque case-sensitive FCM token; общий lock FCM/token отключает прежнего active owner и upsert(user_id,device_id) устанавливает новый token/revision. Trigger-maintained SHA-256 даёт bounded unique index; полная строка тоже проверяется при переносе.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/persistence/JdbcNotificationRepository.kt",
-            "line": 86
+            "line": 94
           }
         },
         {
@@ -731,7 +731,7 @@
           "detail": "due_at становится не позднее текущего времени, generation увеличивается; commit сохраняет device и deadline атомарно.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/persistence/JdbcNotificationRepository.kt",
-            "line": 125
+            "line": 133
           }
         },
         {
@@ -740,7 +740,7 @@
           "detail": "ZADD userId:generation только после commit; ошибка Redis переносится на PostgreSQL fallback/rebuild и не меняет успешный HTTP результат.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/persistence/JdbcNotificationRepository.kt",
-            "line": 128
+            "line": 136
           }
         },
         {
@@ -805,7 +805,7 @@
           "detail": "Сервис блокирует аккаунт и проверяет, не удалён ли он. DELETE ограничен user_id из JWT и ищет device_id или серверный id. Для чужой и отсутствующей записи ответ одинаковый, 404. Срок в Redis остаётся прежним.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/persistence/JdbcNotificationRepository.kt",
-            "line": 107
+            "line": 115
           }
         },
         {
@@ -969,7 +969,7 @@
           "detail": "ZSET ускоряет пересчёт; падение Redis компенсируется PG sweep30 s и bounded rebuild60 s.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/persistence/JdbcNotificationRepository.kt",
-            "line": 128
+            "line": 136
           }
         },
         {
@@ -1111,7 +1111,7 @@
           "detail": "user.profile.updated: userId, optional locale, positive aggregate_version. Обновляет default locale, timezone не задаёт.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/messaging/NotificationEventHandler.kt",
-            "line": 116
+            "line": 120
           }
         },
         {
@@ -1129,7 +1129,7 @@
           "detail": "Для действующего измерения нужны время и значение. После проверки Notification оставляет время и идентификатор измерения. При удалении сохраняется признак удаления.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/messaging/NotificationEventHandler.kt",
-            "line": 131
+            "line": 135
           }
         },
         {
@@ -1138,7 +1138,7 @@
           "detail": "Обе версии progress.day.updated передают дату, зону, калории и воду. Неизвестные consumedMl и targetMl равны null. В v2 добавлены состояние и диапазон цели по калориям. Необязательное поле water.reminderSuppressionFrom допустимо только при достигнутой цели и в пределах местного дня.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/messaging/NotificationEventHandler.kt",
-            "line": 176
+            "line": 180
           }
         },
         {
@@ -1156,7 +1156,7 @@
           "detail": "Если поле hourlyConsumptionTimes присутствует, сервис проверяет порядок, число и диапазон отметок, а также соответствие lastConsumedAt и totalMl. У пустого дня массив пуст, последняя отметка равна null.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/messaging/NotificationEventHandler.kt",
-            "line": 190
+            "line": 194
           }
         },
         {
@@ -1174,7 +1174,7 @@
           "detail": "Применённая новая версия вызывает dirty и afterCommit hint; stale/equal version не меняет deadline. Внешний provider в ingest transaction не вызывается.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/messaging/NotificationEventHandler.kt",
-            "line": 85
+            "line": 89
           }
         },
         {
@@ -1417,7 +1417,7 @@
           "detail": "В одной транзакции сервис сохраняет постоянную отметку удаления и очищает устройства, настройки, проекции, расписание, задания и историю попыток. Только после фиксации обработчик разрешает ACK.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/messaging/NotificationEventHandler.kt",
-            "line": 93
+            "line": 97
           }
         },
         {
@@ -1426,7 +1426,7 @@
           "detail": "Handler записывает dedup и игнорирует mutation для tombstoned account; repository transactions отвечают ACCOUNT_DELETED403. Tombstone не истекает.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/persistence/JdbcNotificationRepository.kt",
-            "line": 139
+            "line": 147
           }
         },
         {
@@ -1451,6 +1451,9 @@
     },
     {
       "id": "notification-meal-week",
+      "nextFlows": [
+        "notification-reminder-delivery"
+      ],
       "title": "Проверить уведомление Planner",
       "description": "Поздняя версия не восстанавливает отменённое уведомление.",
       "operationIds": [],
@@ -1461,7 +1464,7 @@
           "detail": "Разрешить события Planner только для его четырёх категорий.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/messaging/NotificationEventHandler.kt",
-            "line": 109
+            "line": 113
           }
         },
         {

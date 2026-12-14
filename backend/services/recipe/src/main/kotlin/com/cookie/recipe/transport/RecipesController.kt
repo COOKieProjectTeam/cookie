@@ -13,6 +13,7 @@ import com.cookie.recipe.domain.Selection
 import com.cookie.recipe.security.Cursors
 import com.cookie.recipe.security.IdentityTokens
 import jakarta.servlet.http.HttpServletRequest
+import com.cookie.platform.web.validateCommandKey
 import org.springframework.http.CacheControl
 import org.springframework.http.ResponseEntity
 import org.springframework.stereotype.Controller
@@ -30,6 +31,9 @@ class RecipesController(
     private val request: HttpServletRequest,
     private val cursors: Cursors,
 ) : RecipesApi {
+    @org.springframework.web.bind.annotation.ModelAttribute
+    fun validateHeaders() = request.validateCommandKey()
+
     private fun account(): UUID {
         val header = request.getHeaders("Authorization").toList().singleOrNull()
         if (header == null || !header.startsWith("Bearer ")) throw RecipeFailure("INVALID_ACCESS_TOKEN", 401)
@@ -93,7 +97,7 @@ class RecipesController(
             val selected=catalog.mapper.convertValue(recipeStartInput.selection,Selection::class.java)
             require(recipeId==selected.recipeId)
             return created(planned.start(principal.accountId,jwt,principal.validUntil,idempotencyKey,cook,selected,
-                recipeStartInput.servings,request.getHeader("traceparent")))
+                recipeStartInput.servings,com.cookie.platform.web.outgoingTrace()))
         }
         val user = account()
         return created(cooking.start(user,idempotencyKey,recipeId,
