@@ -197,11 +197,23 @@ class PlannerMigrationIntegrationTest {
         check(error.code=="INPUT_CHANGED")
     }
 
-    @Test fun futurePeriodIsNotAWithdrawal() {
-        val now = Instant.now()
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(longs=[0,123456123,123456999,999999999])
+    fun futurePeriodIsNotAWithdrawal(nanos:Long) {
+        verifyPeriodBoundary(nanos,0)
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(longs=[1,1000,1000000000])
+    fun realGapClosesCycle(gapNanos:Long) {
+        verifyPeriodBoundary(123456999,gapNanos)
+    }
+
+    private fun verifyPeriodBoundary(nanos:Long,gapNanos:Long) {
+        val now = Instant.parse("2026-12-14T01:00:00Z").plusNanos(nanos)
         val current = com.cookie.meal_planner.application.PlanningPeriod(UUID.randomUUID(), UUID.randomUUID(),
             now.minusSeconds(60), now.plusSeconds(3600), 1, true, emptyList())
-        val next = current.copy(subscriptionPeriodId=UUID.randomUUID(),revision=2,validFrom=current.validUntil,
+        val next = current.copy(subscriptionPeriodId=UUID.randomUUID(),revision=2,validFrom=current.validUntil.plusNanos(gapNanos),
             validUntil=now.plusSeconds(7200))
         fun jobs(time:Instant):GenerationJobs {
             val clock=Clock.fixed(time, ZoneOffset.UTC)
@@ -209,11 +221,21 @@ class PlannerMigrationIntegrationTest {
         }
         val before=jobs(now)
         before.synchronize(current,waiting=true)
+        val cycle=before.active(current.accountId)?.get("cycle_id") as UUID
         before.withdraw(next)
         check(before.active(current.accountId)?.get("period_id")==current.subscriptionPeriodId)
         val after=jobs(next.validFrom)
         after.synchronize(next)
-        check(after.active(current.accountId)?.get("period_id")==next.subscriptionPeriodId)
+        val active=after.active(current.accountId)
+        if (gapNanos==0L) {
+            check(active?.get("period_id")==next.subscriptionPeriodId)
+            check(active["cycle_id"]==cycle)
+        } else {
+            check(active==null)
+        }
+        val version=sql.queryForObject("SELECT state_version FROM planner_accounts WHERE account_id=?",
+            Long::class.java,current.accountId)
+        check(version==if (gapNanos==0L) 1L else 2L)
     }
 
     @Test fun hiddenAccountIsNotProofOfErasure() {

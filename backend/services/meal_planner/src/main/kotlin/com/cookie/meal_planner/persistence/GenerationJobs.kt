@@ -9,6 +9,7 @@ import com.cookie.meal_planner.messaging.PlannerNotifications
 import org.springframework.stereotype.Repository
 import java.sql.Timestamp
 import java.time.*
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 
 data class Job(
@@ -30,6 +31,9 @@ data class RequestWindow(
 fun conflict(code: String): Nothing = throw MealPlannerFailure(code,409)
 fun missing(): Nothing = throw MealPlannerFailure("NOT_FOUND",404)
 
+internal fun Map<String,Any?>.periodEnd(): Instant =
+    (getValue("valid_until") as Timestamp).toInstant().plusNanos((getValue("valid_until_submicro_ns") as Number).toLong())
+
 @Repository
 class GenerationJobs(
     private val db: MealPlannerDatabase,private val notifications: PlannerNotifications,private val clock: Clock,
@@ -48,7 +52,7 @@ class GenerationJobs(
             rs.getString("error_code"),rs.getBoolean("retryable"),rs.getLong("seed"))
     },account,id).singleOrNull() ?: missing()
 
-    fun active(account: UUID) = sql.queryForList("""SELECT c.*,s.valid_until,s.revision AS period_revision FROM planning_cycles c
+    fun active(account: UUID) = sql.queryForList("""SELECT c.*,s.valid_until,s.valid_until_submicro_ns,s.revision AS period_revision FROM planning_cycles c
         JOIN subscription_periods s USING(account_id,period_id) WHERE c.account_id=? AND c.status<>'CLOSED'""",account).singleOrNull()
 
     /** Called under the account lock, including the final commit after remote checks. */
@@ -79,7 +83,7 @@ class GenerationJobs(
             if (previous!=null) {
                 val revision=previous["period_revision"] as Long
                 if (revision>period.revision) conflict("INPUT_CHANGED")
-                if ((previous["valid_until"] as Timestamp).toInstant()<period.validFrom) close(account,true)
+                if (previous.periodEnd()<period.validFrom) close(account,true)
                 else {
                     if (previous["period_id"]!=period.subscriptionPeriodId || revision!=period.revision) {
                         recordPeriod(period)
@@ -123,7 +127,7 @@ class GenerationJobs(
 
     fun window(period: PlanningPeriod,today: LocalDate,zone: ZoneId,source: UUID?,expected: Long?): RequestWindow? {
         val account=period.accountId
-        val current=active(account)?.takeIf { (it["valid_until"] as Timestamp).toInstant()>=period.validFrom }
+        val current=active(account)?.takeIf { it.periodEnd()>=period.validFrom }
         val cycle=current?.get("cycle_id") as UUID?
         val last=sql.queryForList("""SELECT start_date,week_index,cycle_id FROM plans WHERE account_id=?
             AND cycle_id=? AND status<>'ARCHIVED' ORDER BY start_date DESC LIMIT 1""",account,cycle).singleOrNull()
@@ -184,10 +188,7 @@ class GenerationJobs(
             } else {
                 sql.update("INSERT INTO planner_accounts(account_id) VALUES(?) ON CONFLICT DO NOTHING",account)
             }
-            sql.update("""INSERT INTO subscription_periods AS s VALUES(?,?,?,?,?,'CLOSED')
-                ON CONFLICT(account_id,period_id) DO UPDATE SET revision=excluded.revision,status='CLOSED'
-                WHERE s.revision<=excluded.revision""",account,period.subscriptionPeriodId,
-                Timestamp.from(period.validFrom),Timestamp.from(period.validUntil),period.revision)
+            recordPeriod(period,closed=true)
         }
     }
 
@@ -216,13 +217,18 @@ class GenerationJobs(
         return version
     }
 
-    private fun recordPeriod(period: PlanningPeriod) {
-        val account=period.accountId
-        if (sql.update("""INSERT INTO subscription_periods AS s VALUES(?,?,?,?,?,'ACTIVE')
+    private fun recordPeriod(period: PlanningPeriod,closed: Boolean=false) {
+        // Truncate before JDBC rounds the timestamp, then store the remaining 0..999 ns.
+        val end=period.validUntil.truncatedTo(ChronoUnit.MICROS)
+        if (sql.update("""INSERT INTO subscription_periods AS s
+                (account_id,period_id,valid_from,valid_until,revision,status,valid_until_submicro_ns)
+                VALUES(?,?,?,?,?,?,?)
                 ON CONFLICT(account_id,period_id) DO UPDATE SET valid_from=excluded.valid_from,
-                    valid_until=excluded.valid_until,revision=excluded.revision,status='ACTIVE'
-                    WHERE s.revision<=excluded.revision""",account,period.subscriptionPeriodId,
-                Timestamp.from(period.validFrom),Timestamp.from(period.validUntil),period.revision)!=1) conflict("INPUT_CHANGED")
+                    valid_until=excluded.valid_until,valid_until_submicro_ns=excluded.valid_until_submicro_ns,
+                    revision=excluded.revision,status=excluded.status
+                WHERE s.revision<=excluded.revision""",period.accountId,period.subscriptionPeriodId,
+                Timestamp.from(period.validFrom.truncatedTo(ChronoUnit.MICROS)),Timestamp.from(end),period.revision,
+                if (closed) "CLOSED" else "ACTIVE",period.validUntil.nano-end.nano)!=1) conflict("INPUT_CHANGED")
     }
 
     fun period(period: PlanningPeriod,window: RequestWindow,ready: Boolean) {
@@ -231,7 +237,7 @@ class GenerationJobs(
         sql.update("INSERT INTO planner_accounts(account_id) VALUES(?) ON CONFLICT DO NOTHING",account)
         val previous=active(account)
         if (previous!=null && previous["cycle_id"]!=window.duty.cycleId) {
-            val gap=(previous["valid_until"] as Timestamp).toInstant()<period.validFrom
+            val gap=previous.periodEnd()<period.validFrom
             if (!gap && window.kind!="RECOVERY" && previous["status"]!="WAITING_FOR_INPUT") conflict("PLAN_CHANGED")
             close(account,gap)
         }

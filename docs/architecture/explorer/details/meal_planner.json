@@ -118,10 +118,10 @@
         {
           "node": "meal_planner",
           "label": "Проверить период",
-          "detail": "Сохранить ревизию права даже до первого задания. После разрыва архивировать планы и исключить повторы по старым квитанциям.",
+          "detail": "Сохранить ревизию права даже до первого задания. Сравнить конец периода с началом следующего до наносекунды. При разрыве архивировать планы и исключить повторы по старым квитанциям.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/persistence/GenerationJobs.kt",
-            "line": 74
+            "line": 78
           }
         },
         {
@@ -130,7 +130,7 @@
           "detail": "Сопоставить рассчитанные сервером даты с разрешённым заданием.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/persistence/GenerationJobs.kt",
-            "line": 124
+            "line": 128
           }
         },
         {
@@ -285,7 +285,7 @@
           "detail": "Записать ревизию и отменить напоминание.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/persistence/GenerationJobs.kt",
-            "line": 207
+            "line": 208
           }
         }
       ]
@@ -528,7 +528,7 @@
           "detail": "Подтверждённая запись одобряет неделю. Ранний отказ запрещает поздний резерв.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/internalapi/DiaryReservationsController.kt",
-            "line": 62
+            "line": 63
           }
         },
         {
@@ -537,7 +537,7 @@
           "detail": "Перенос меняет обе даты. Действующие записи защищают назначение до удаления последней связи.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/internalapi/DiaryReservationsController.kt",
-            "line": 99
+            "line": 100
           }
         }
       ]
@@ -674,7 +674,7 @@
           "detail": "WAITING_FOR_INPUT сохраняется без потока заведомо невыполнимых заданий.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/persistence/GenerationJobs.kt",
-            "line": 95
+            "line": 99
           }
         },
         {

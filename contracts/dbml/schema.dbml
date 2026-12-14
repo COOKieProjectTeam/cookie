@@ -1687,6 +1687,7 @@ Table meal_planner_subscription_periods {
   valid_until timestamptz [not null]
   revision bigint [not null]
   status text [not null]
+  valid_until_submicro_ns smallint [not null, default: 0]
   indexes {
     (account_id,period_id) [pk]
   }

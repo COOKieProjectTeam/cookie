@@ -31,13 +31,13 @@ class CookingReservationsController(
             val previous=decision(accountId,attemptId)
             if (previous!=null && (previous["planned_cook_id"]!=plannedCookId || previous["state"]!="RESERVED"))
                 conflict("ATTEMPT_DECIDED")
-            val row=sql.queryForList("""SELECT c.*,s.valid_until,s.period_id FROM planned_cooks c JOIN plans p USING(account_id,plan_id)
+            val row=sql.queryForList("""SELECT c.*,s.valid_until,s.valid_until_submicro_ns,s.period_id FROM planned_cooks c JOIN plans p USING(account_id,plan_id)
                 JOIN planning_cycles y ON p.account_id=y.account_id AND p.cycle_id=y.cycle_id
                 JOIN subscription_periods s ON y.account_id=s.account_id AND y.period_id=s.period_id
                 WHERE c.account_id=? AND c.planned_cook_id=? AND p.status<>'ARCHIVED' AND y.status='ACTIVE'
                 AND s.status='ACTIVE' AND EXISTS (SELECT FROM plan_items i WHERE i.account_id=c.account_id
                 AND i.planned_cook_id=c.planned_cook_id AND i.active)""",accountId,plannedCookId).singleOrNull() ?: missing()
-            val until=(row["valid_until"] as Timestamp).toInstant()
+            val until=row.periodEnd()
             if (clock.instant()>=until) throw MealPlannerFailure("PRO_REQUIRED",403)
             if (row["status"]!="PLANNED") conflict("COOK_UNAVAILABLE")
             val patch=sql.queryForList("SELECT settings::text FROM plan_week_settings WHERE account_id=? AND plan_id=?",

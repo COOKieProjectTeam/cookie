@@ -36,7 +36,8 @@ class DiaryReservationsController(
                 LEFT JOIN cook_start_reservations r ON r.account_id=i.account_id AND r.planned_cook_id=i.planned_cook_id
                     AND r.state='COMMITTED'
                 WHERE i.account_id=? AND i.plan_item_id=? AND i.active AND p.status<>'ARCHIVED'
-                AND s.status='ACTIVE' AND s.valid_until>clock_timestamp() AND y.status='ACTIVE'""",accountId,planItemId)
+                AND s.status='ACTIVE' AND (s.valid_until,s.valid_until_submicro_ns)>(clock_timestamp(),0)
+                AND y.status='ACTIVE'""",accountId,planItemId)
                 .singleOrNull() ?: missing()
             if(existing==null) sql.update("""INSERT INTO diary_reservations(account_id,attempt_id,plan_id,plan_item_id,state,reserved_session_id)
                 VALUES(?,?,?,?,'RESERVED',?)""",accountId,attemptId,row["plan_id"],planItemId,row["session_id"])
