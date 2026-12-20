@@ -78,6 +78,14 @@ targets:
     generator_name: kotlin
     library: multiplatform
 
+  - id: typescript_public_client
+    status: configured
+    source: public_bundle
+    language: typescript
+    runtime: browser
+    output: build/generated/openapi/typescript
+    generator_name: typescript-fetch
+
   - id: kotlin_internal_clients
     status: active
     source: internal_service_contracts

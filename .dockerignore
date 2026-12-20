@@ -23,3 +23,10 @@ local.properties
 *.tfplan
 backend.hcl
 **/.terraform
+**/node_modules
+**/.react-router
+**/dist
+**/coverage
+**/storybook-static
+**/test-results
+**/playwright-report

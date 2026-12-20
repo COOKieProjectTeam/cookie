@@ -3,7 +3,7 @@
 ## Repository purpose
 
 This repository is the executable COOKie product monorepo. Keep Kotlin/JVM
-backend services, the Kotlin Multiplatform client, API/event contracts,
+backend services, the Kotlin Multiplatform client, the Ritoma web apps and UI kit, API/event contracts,
 deployment files, Terraform and technical ADRs here. Product interviews and
 product requirements belong in the separate private `cookie-product`
 repository. Disposable integrations belong in `cookie-labs`.
@@ -49,6 +49,20 @@ repository. Disposable integrations belong in `cookie-labs`.
 - Record durable technical choices in `docs/adr/`.
 - Do not revive Next.js or ASP.NET conventions from the legacy repositories.
 - Do not copy interview transcripts or respondent data into this repository.
+
+## Frontend
+
+- Read [the frontend guide](docs/frontend/README.md) and the closest application
+  or UI kit instructions. Use the root pnpm workspace and its single lockfile.
+- Apply [frontend-contract](.agents/skills/frontend-contract/SKILL.md) before
+  integrating or changing a browser API. Keep mobile outside this workflow.
+- Use [ritoma-figma](.agents/skills/ritoma-figma/SKILL.md) for a supplied design.
+  Keep visual decisions grounded in the designer's library.
+- Apply [frontend-review](.agents/skills/frontend-review/SKILL.md) after changes.
+  Use the full review for a PR. Record results for the reviewed revision.
+- Run `pnpm check`, `pnpm build` and `pnpm test:e2e` for frontend changes.
+  For public contract or generator changes also run
+  `./gradlew generateTypeScriptPublicClient` and `pnpm check:client`.
 
 ## Verification
 

@@ -23,6 +23,9 @@ check is available in GitHub's selector.
 | Changed area | Checks selected |
 | --- | --- |
 | `apps/api/**` | Legacy Go API |
+| Web, admin, UI kit, frontend tooling or shared lint configuration | Frontend and Storybook, including Chromium smoke checks |
+| Root package manifest, pnpm inputs or TypeScript client config | Frontend and Storybook plus TypeScript public client |
+| Every change selecting the public KMP client | Also generate and compile the browser transport from the active public bundle |
 | Identity main source/build files | Identity and real Identity-to-Notification integration flow |
 | Identity test files | Identity only |
 | Notification source, tests, or Gradle files | Notification and User process integration; main/build changes also select Nutrition |

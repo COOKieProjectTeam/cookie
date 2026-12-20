@@ -5,6 +5,12 @@ ADR фиксируют долгоживущие технические реше�
 
 ## Index
 
+### Веб-приложения
+
+- [0026 — Веб-приложения Ritoma](0026-frontend-architecture.md)
+
+### Платформа, сервисы и мобильный клиент
+
 - `0001-repository-boundaries.md` — границы code/product/labs repositories.
 - `0002-kotlin-multiplatform-client.md` — общий Android/iOS client.
 - `0003-kotlin-backend.md` — Kotlin/JVM backend services.
