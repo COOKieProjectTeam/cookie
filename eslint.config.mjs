@@ -23,7 +23,7 @@ const workspaceImports = {
         .slice(0, 2),
     );
     const ui = root === path.join(import.meta.dirname, "packages/ui");
-    function check(node, source = node.source) {
+    function check(node, source = node.source, glob = false) {
       const specifier =
         source.type === "TemplateLiteral"
           ? source.quasis.map((part) => part.value.cooked).join("*")
@@ -34,9 +34,13 @@ const workspaceImports = {
         path.isAbsolute(specifier) ||
         specifier.startsWith("@/")
       ) {
-        const target = specifier.startsWith("@/")
-          ? path.resolve(root, "src", specifier.slice(2))
-          : path.resolve(path.dirname(file), specifier);
+        // Vite resolves a leading slash in a glob from the application root.
+        const target =
+          glob && specifier.startsWith("/")
+            ? path.resolve(root, "." + specifier)
+            : specifier.startsWith("@/")
+              ? path.resolve(root, "src", specifier.slice(2))
+              : path.resolve(path.dirname(file), specifier);
         const relative = path.relative(root, target);
         if (!path.isAbsolute(relative) && relative.split(path.sep)[0] !== "..")
           return;
@@ -80,7 +84,7 @@ const workspaceImports = {
         const patterns =
           argument.type === "ArrayExpression" ? argument.elements : [argument];
         for (const pattern of patterns) {
-          if (pattern) check(pattern, pattern);
+          if (pattern) check(pattern, pattern, true);
         }
       },
     };

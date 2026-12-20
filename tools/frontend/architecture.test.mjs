@@ -10,6 +10,16 @@ const lint = new ESLint();
 for (const [filePath, code, rule] of [
   [
     "apps/admin/src/app/main.tsx",
+    'export const entries = import.meta.glob("/src/app/query-cache.tsx");',
+    null,
+  ],
+  [
+    "apps/admin/src/app/main.tsx",
+    'export const entries = import.meta.glob("/../web/src/app/query-cache.tsx");',
+    "ritoma/workspace-imports",
+  ],
+  [
+    "apps/admin/src/app/main.tsx",
     'export const entries = import.meta.glob("../../../web/src/app/query-cache.tsx", { eager: true });',
     "ritoma/workspace-imports",
   ],
