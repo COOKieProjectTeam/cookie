@@ -57,6 +57,14 @@ abstract class BundlePublicOpenApiTask : DefaultTask() {
     @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val architectureModel: RegularFileProperty
 
+    private fun commonSecurity(defaults: List<Any?>): Any? {
+        val distinct = defaults.distinct()
+        require(distinct.size <= 1) {
+            "Public service contracts declare conflicting top-level security defaults. Use operation-level security."
+        }
+        return distinct.singleOrNull()
+    }
+
     @TaskAction
     fun bundle() {
         val sources = sourceSpecs.files.sortedBy { it.name }
@@ -153,9 +161,7 @@ abstract class BundlePublicOpenApiTask : DefaultTask() {
             document["security"]?.let(securityDefaults::add)
         }
 
-        require(securityDefaults.distinct().size <= 1) {
-            "Public service contracts declare conflicting top-level security defaults; use operation-level security"
-        }
+        val sharedSecurity = commonSecurity(securityDefaults)
 
         val bundled = linkedMapOf<String, Any?>(
             "openapi" to openApiVersions.single(),
@@ -169,7 +175,7 @@ abstract class BundlePublicOpenApiTask : DefaultTask() {
         if (servers.isNotEmpty()) bundled["servers"] = servers.values.toList()
         if (tags.isNotEmpty()) bundled["tags"] = tags.values.toList()
         bundled["paths"] = paths
-        securityDefaults.singleOrNull()?.let { bundled["security"] = it }
+        sharedSecurity?.let { bundled["security"] = it }
         if (components.isNotEmpty()) bundled["components"] = components
 
         val options = DumperOptions().apply {
@@ -204,7 +210,7 @@ abstract class BundlePublicOpenApiTask : DefaultTask() {
     }
 
     private fun isReservedRuntimePath(route: String): Boolean =
-        RESERVED_RUNTIME_PATHS.any { reserved -> route == reserved || route.endsWith(reserved) }
+        route.startsWith("/operator/") || route.startsWith("/internal/") || RESERVED_RUNTIME_PATHS.any { reserved -> route == reserved || route.endsWith(reserved) }
 
     companion object {
         private val HTTP_METHODS = setOf("get", "put", "post", "delete", "options", "head", "patch", "trace")
@@ -457,7 +463,7 @@ abstract class ValidateServiceDescriptorsTask : DefaultTask() {
     }
 
     private fun isReservedRuntimePath(route: String): Boolean =
-        RESERVED_RUNTIME_PATHS.any { reserved -> route == reserved || route.endsWith(reserved) }
+        route.startsWith("/operator/") || route.startsWith("/internal/") || RESERVED_RUNTIME_PATHS.any { reserved -> route == reserved || route.endsWith(reserved) }
 
     companion object {
         private val ALLOWED_DESCRIPTOR_FIELDS = setOf(
@@ -468,6 +474,7 @@ abstract class ValidateServiceDescriptorsTask : DefaultTask() {
             "database",
             "public_openapi",
             "runtime_openapi",
+            "operator_openapi",
             "internal_openapi",
             "messaging",
             "synchronous_dependencies",
@@ -515,6 +522,7 @@ abstract class ValidateOpenApiGenerationConfigTask : DefaultTask() {
             "public_bundle" to "build/generated/openapi/bundled/public.yaml",
             "public_roadmap" to "contracts/openapi/planned.yaml",
             "runtime" to "contracts/openapi/runtime.yaml",
+            "operator_service_contracts" to "contracts/openapi/operator/{service-id}.yaml",
             "internal_service_contracts" to "contracts/openapi/internal/{service-id}.yaml",
         ), "source_contracts")
         expect(config["rules"], mapOf(
@@ -552,9 +560,11 @@ abstract class ValidateOpenApiGenerationConfigTask : DefaultTask() {
 
         val targetsById = allTargets - "typescript_public_client"
         expect(targetsById.keys, setOf(
-            "kotlin_server_transport", "kotlin_runtime_probes", "kmp_public_client", "kotlin_internal_clients",
+            "kotlin_operator_transport", "kotlin_server_transport", "kotlin_runtime_probes", "kmp_public_client", "kotlin_internal_clients",
         ), "target ids")
         val server = targetsById.getValue("kotlin_server_transport")
+        val operator = targetsById.getValue("kotlin_operator_transport")
+        expect(operator, server + mapOf("id" to "kotlin_operator_transport", "source" to "operator_service_contracts"), "operator transport")
         val runtime = targetsById.getValue("kotlin_runtime_probes")
         val client = targetsById.getValue("kmp_public_client")
         expect(server - setOf("id", "generator_name", "options"), mapOf(
@@ -641,6 +651,12 @@ abstract class ValidateOpenApiGenerationConfigTask : DefaultTask() {
             source("public_bundle"), webClient.getValue("output").toString())
         validateTask(":generateKmpPublicClient", client,
             source("public_bundle"), client["output"]?.toString() ?: error("KMP output is required"))
+        (implemented.getValue("operatorContracts") as List<*>).forEach {
+            val contract = it.toString()
+            val id = java.io.File(contract).nameWithoutExtension
+            expect(contract, source("operator_service_contracts").replace("{service-id}", id), "operator contract $id")
+            validateTask(":backend:services:$id:generateOperatorOpenApi", operator, contract, "${serviceOutputs.getValue(id)}/operator")
+        }
         (implemented.getValue("internalContracts") as List<*>).forEach { contractValue ->
             val contract = requireNotNull(contractValue as? String)
             val serviceId = java.io.File(contract).nameWithoutExtension
@@ -679,6 +695,7 @@ val validatePlannedOpenApi = tasks.register<ValidateTask>("validatePlannedOpenAp
     group = "verification"
     description = "Validate the non-active public API roadmap without using it for generation."
     inputSpec.set(layout.projectDirectory.file("contracts/openapi/planned.yaml").asFile.absolutePath)
+    inputs.file(layout.projectDirectory.file("contracts/openapi/public/recipe.yaml")).withPathSensitivity(PathSensitivity.RELATIVE)
     doLast {
         val document = Yaml(SafeConstructor(LoaderOptions())).load<Map<String, Any?>>(inputSpec.get().asFile.readText())
         val visited = mutableSetOf<String>()
@@ -702,6 +719,21 @@ val validatePlannedOpenApi = tasks.register<ValidateTask>("validatePlannedOpenAp
         visit(document["paths"])
         val components = document["components"] as? Map<*, *> ?: emptyMap<Any, Any>()
         val schemas = components["schemas"] as? Map<*, *> ?: emptyMap<Any, Any>()
+        // A shopping ingredient or a diary food amount is not a cooked yield.
+        fun properties(name: String) = (schemas[name] as Map<*, *>)["properties"] as Map<*, *>
+        fun units(name: String) = ((properties(name)["unit"] as Map<*, *>)["enum"] as List<*>).toSet()
+        require(units("Amount") == setOf("G", "ML", "PIECE")) { "Invalid ingredient Amount units" }
+        require(units("OutputAmount") == setOf("SERVING", "PIECE")) { "Invalid recipe OutputAmount units" }
+        fun checkAmount(owner: String, field: String, reference: String) {
+            require((properties(owner)[field] as Map<*, *>)["\$ref"] == reference) {
+                "$owner.$field must use $reference"
+            }
+        }
+        checkAmount("FoodEntryInput", "amount", "#/components/schemas/Amount")
+        for (field in listOf("requiredAmount", "haveDeduction", "extraAmount", "buyAmount")) {
+            checkAmount("ShoppingListItem", field, "#/components/schemas/Amount")
+        }
+        checkAmount("RecipeDiaryFact", "basisYield", "./public/recipe.yaml#/components/schemas/RecipeOutputAmount")
         val unused = schemas.keys.filter { "#/components/schemas/$it" !in visited }
         require(unused.isEmpty()) { "Unused planned OpenAPI schemas: $unused; remove them or reference them from planned operations" }
     }
@@ -726,6 +758,9 @@ abstract class ValidateInternalAccessPolicies : DefaultTask() {
     abstract val publicContracts: ConfigurableFileCollection
 
     @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val operatorContracts: ConfigurableFileCollection
+
+    @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val descriptors: ConfigurableFileCollection
 
     @get:InputFile @get:PathSensitive(PathSensitivity.RELATIVE)
@@ -746,14 +781,40 @@ abstract class ValidateInternalAccessPolicies : DefaultTask() {
                     .values.map { route.toString() to map(it) }
             }
 
-        val edges = list(read(graph.get().asFile)["calls"]).map { edge -> map(edge).let { it["caller"] to it["callee"] } }.toSet()
+        val calls = list(read(graph.get().asFile)["calls"]).map(::map)
+        val edges = calls.associateBy { (it["caller"] as String) to (it["callee"] as String) }
+        require(edges.size == calls.size) { "Duplicate caller/callee in sync-calls.yaml" }
         val services = descriptors.files.associate { file -> read(file).let { it["id"] to it } }
         val ids = publicContracts.files.flatMap { file -> operations(read(file)).map { it.second["operationId"] } }.toMutableSet()
+        require(operatorContracts.files.map { it.nameWithoutExtension }.toSet() ==
+            services.filterValues { it.containsKey("operator_openapi") }.keys)
+        for (file in operatorContracts.files) {
+            val service = file.nameWithoutExtension
+            val descriptor = services.getValue(service)
+            require(map(descriptor["operator_openapi"])["source"] == "contracts/openapi/operator/$service.yaml")
+            val policies = list(map(descriptor["access"])["http"]).map(::map).filter { it["contract"] == "operator" }
+            val declared = policies.flatMap { policy -> list(policy["operations"]).map { it to policy } }
+            val doc = read(file)
+            require(map(map(map(doc["components"])["securitySchemes"])["operatorPassword"])["scheme"] == "basic")
+            require(list(doc["servers"]).single() == mapOf("url" to "/operator/v1"))
+            val methods = operations(doc)
+            require(methods.isNotEmpty() && declared.size == methods.size)
+            for ((_, op) in methods) {
+                val id = op["operationId"] as String
+                require(ids.add(id))
+                val policy = declared.single { it.first == id }.second
+                require(policy["exposure"] == "operator" && policy["permission"] == op["x-cookie-permission"] &&
+                    policy["permission"].toString().startsWith("$service.operator."))
+                require(map(policy["authentication"]) == mapOf("client_certificate" to "required", "password" to "required"))
+                require(op["security"] == listOf(mapOf("operatorPassword" to emptyList<Any>())) &&
+                    op["x-cookie-client-certificate"] == "required")
+            }
+        }
         val callees = contracts.files.map { it.nameWithoutExtension }.toSet()
         require(callees == services.filterValues { it.containsKey("internal_openapi") }.keys) {
             "Every internal API must have a single callee descriptor"
         }
-        val grants = mutableSetOf<Pair<String, String>>()
+        val grants = mutableMapOf<Pair<String, String>, MutableSet<String>>()
         for (file in contracts.files) {
             val callee = file.nameWithoutExtension
             val descriptor = services.getValue(callee)
@@ -779,15 +840,39 @@ abstract class ValidateInternalAccessPolicies : DefaultTask() {
                 require(authentication["workload_identity"] == "required" && userContext in setOf("required", "optional", "forbidden") &&
                     authentication["user_context"] == userContext) { "Inconsistent user context for $id" }
                 val callers = list(policy["callers"]).map { map(it)["service"] as? String ?: error("Invalid caller for $id") }
-                require(callers.isNotEmpty() && callers.distinct() == callers && callers.all { (it to callee) in edges }) {
-                    "Internal callers for $id must be explicitly listed in sync-calls.yaml"
+                require(callers.isNotEmpty() && callers.distinct() == callers) { "Invalid callers for $id" }
+                for (caller in callers) {
+                    val edge = edges[caller to callee]
+                    // provider_ready authorizes only the named provider contract.
+                    // It never authorizes a client dependency in the future caller.
+                    val allowed = when (edge?.get("implementation")) {
+                        "implemented" -> true
+                        "provider_ready" -> userContext == "required" &&
+                            (edge["provider_operations"] as? List<*>)?.contains(id) == true
+                        else -> false
+                    }
+                    require(allowed) {
+                        "Internal callers for $id require an explicit implemented or provider_ready grant: $caller -> $callee"
+                    }
+                    grants.getOrPut(caller to callee) { mutableSetOf() } += id
                 }
-                callers.forEach { grants += it to callee }
             }
         }
-        for ((caller, dependencies) in clientDependencies.get()) {
-            for (callee in dependencies) {
-                require(callee in callees && (caller to callee) in grants) { "Internal client $caller -> $callee violates access policy" }
+        for ((pair, edge) in edges) {
+            if (edge["implementation"] != "provider_ready") continue
+            val operations = list(edge["provider_operations"])
+            require(operations.isNotEmpty() && operations.distinct() == operations && operations.toSet() == grants[pair]) {
+                "provider_ready operations must match the callee grants for $pair"
+            }
+        }
+        for ((path, dependencies) in clientDependencies.get()) {
+            val caller = path.removePrefix(":backend:services:").substringBefore(':')
+            for (dependency in dependencies) {
+                val callee = dependency.substringAfterLast(':')
+                val selfTest = path == ":backend:services:$callee" && dependency.startsWith("testImplementation:")
+                val live = path.startsWith(":backend:services:") && (caller to callee) in grants &&
+                    edges[caller to callee]?.get("implementation") == "implemented"
+                require(callee in callees && (selfTest || live)) { "Internal client $path -> $dependency violates access policy" }
             }
         }
     }
@@ -796,6 +881,7 @@ abstract class ValidateInternalAccessPolicies : DefaultTask() {
 val validateInternalAccessPolicies = tasks.register<ValidateInternalAccessPolicies>("validateInternalAccessPolicies") {
     group = "verification"
     description = "Validate internal API workload permissions and callers against the service graph."
+    operatorContracts.from(fileTree("contracts/openapi/operator") { include("*.yaml") })
     contracts.from(fileTree("contracts/openapi/internal") { include("*.yaml") })
     publicContracts.from(fileTree("contracts/openapi/public") { include("*.yaml") })
     descriptors.from(fileTree("backend/services") { include("*/service.yaml") })
@@ -874,10 +960,12 @@ gradle.projectsEvaluated {
         }
     validateInternalAccessPolicies.configure {
         clientDependencies.set(allprojects.associate { module ->
-            val dependencies = module.configurations.filter { it.name in setOf("api", "implementation", "runtimeOnly") }
-                .flatMap { it.dependencies.withType(org.gradle.api.artifacts.ProjectDependency::class.java) }
-                .map { it.path }.filter { it.startsWith(":backend:clients:") }.map { it.substringAfterLast(':') }.distinct()
-            module.name.replace('-', '_') to dependencies
+            val dependencies = module.configurations.flatMap { config ->
+                config.dependencies.withType(org.gradle.api.artifacts.ProjectDependency::class.java)
+                    .filter { it.path.startsWith(":backend:clients:") }
+                    .map { config.name + it.path }
+            }.distinct()
+            module.path to dependencies
         })
     }
     validateOpenApiGenerationConfig.configure {
@@ -885,6 +973,7 @@ gradle.projectsEvaluated {
             "bundleOutput" to contractPath(bundle.outputSpec.get().asFile),
             "tagOwnerSource" to contractPath(bundle.architectureModel.get().asFile),
             "publicContracts" to bundle.sourceSpecs.files.map { contractPath(it) }.sorted(),
+            "operatorContracts" to fileTree("contracts/openapi/operator") { include("*.yaml") }.files.map { contractPath(it) }.sorted(),
             "internalContracts" to fileTree("contracts/openapi/internal") { include("*.yaml") }.files.map { contractPath(it) }.sorted(),
             "roadmapValidation" to contractPath(validatePlannedOpenApi.get().inputSpec.get().asFile),
             "bundleValidation" to contractPath(validateBundledPublicOpenApi.get().inputSpec.get().asFile),
@@ -904,4 +993,65 @@ gradle.projectsEvaluated {
             ) },
         ))
     }
+}
+
+tasks.register("validateOperatorAccessPolicies") { dependsOn(validateInternalAccessPolicies) }
+
+abstract class ValidateRecipeSchema : DefaultTask() {
+    @get:InputFile @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val publicSource: RegularFileProperty
+    @get:InputFile @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val source: RegularFileProperty
+    @get:InputFile @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val schema: RegularFileProperty
+
+    @TaskAction fun validate() {
+        val yaml = Yaml(SafeConstructor(LoaderOptions().apply { isAllowDuplicateKeys = false }))
+        fun schemas(input: RegularFileProperty): Map<*, *> {
+            val spec = yaml.load<Map<String, Any>>(input.get().asFile.readText())
+            return (spec.getValue("components") as Map<*, *>)["schemas"] as Map<*, *>
+        }
+        // Compare the entire reachable type graph, including nested choices and controls.
+        fun reachable(components: Map<*, *>, root: String): Map<String, Any> {
+            val result = mutableMapOf<String, Any>()
+            fun visit(value: Any?) {
+                when (value) {
+                    is List<*> -> value.forEach(::visit)
+                    is Map<*, *> -> {
+                        val ref = value["\$ref"] as? String
+                        if (ref != null) {
+                            require(ref.startsWith("#/components/schemas/")) { "Expected a local schema reference: $ref" }
+                            val name = ref.removePrefix("#/components/schemas/")
+                            if (name !in result) {
+                                val target = requireNotNull(components[name]) { "Missing schema $name" }
+                                result[name] = target
+                                visit(target)
+                            }
+                        }
+                        value.values.forEach(::visit)
+                    }
+                }
+            }
+            visit(mapOf("\$ref" to "#/components/schemas/$root"))
+            return result
+        }
+        val operator = schemas(source)
+        val selection = reachable(schemas(publicSource), "RecipeSelection")
+        for ((name, value) in selection) {
+            require(operator[name] == value) { "Public and operator schema drift in $name" }
+        }
+
+        val document = reachable(operator, "RecipeDocument")
+        val export = yaml.load<Map<String, Any>>(schema.get().asFile.readText().replace("#/\$defs/", "#/components/schemas/"))
+        val definitions = export["\$defs"] as Map<*, *>
+        require(export - setOf("\$schema", "\$defs") == document["RecipeDocument"]) { "Drift in RecipeDocument" }
+        require(definitions.keys == document.keys - "RecipeDocument") { "RecipeDocument definitions do not match OpenAPI" }
+        definitions.forEach { (name, value) -> require(value == document[name]) { "Drift in $name" } }
+    }
+}
+
+tasks.register<ValidateRecipeSchema>("validateRecipeSchema") {
+    publicSource.set(layout.projectDirectory.file("contracts/openapi/public/recipe.yaml"))
+    source.set(layout.projectDirectory.file("contracts/openapi/operator/recipe.yaml"))
+    schema.set(layout.projectDirectory.file("contracts/recipe/recipe-document-v1.schema.json"))
 }

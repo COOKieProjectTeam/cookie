@@ -1,0 +1,135 @@
+{
+  "formatVersion": 1,
+  "editorialKey": "rice-vegetables",
+  "title": "Рис с овощами",
+  "type": "STANDARD",
+  "description": "Синтетический пример для проверки расчётов.",
+  "mealTypes": [
+    "LUNCH",
+    "DINNER"
+  ],
+  "cuisine": "INTERNATIONAL",
+  "difficulty": "EASY",
+  "activeSeconds": 600,
+  "totalSeconds": 1800,
+  "mealPrep": true,
+  "dietTags": [
+    "VEGETARIAN"
+  ],
+  "equipment": [
+    "Кастрюля"
+  ],
+  "isDemo": false,
+  "catalogVisible": true,
+  "variants": [
+    {
+      "key": "classic",
+      "label": "Авторский",
+      "default": true,
+      "serving": {
+        "value": "1",
+        "unit": "SERVING"
+      },
+      "groups": [
+        {
+          "key": "base",
+          "label": "Основа",
+          "position": 1
+        },
+        {
+          "key": "top",
+          "label": "Добавки",
+          "position": 2
+        }
+      ],
+      "choices": [],
+      "lines": [
+        {
+          "key": "rice",
+          "groupKey": "base",
+          "ingredient": {
+            "name": "Рис",
+            "state": "DRY",
+            "baseUnit": "G"
+          },
+          "input": {
+            "value": "300",
+            "unit": "G"
+          },
+          "mode": "FIXED",
+          "position": 1,
+          "prepared": {
+            "value": "700",
+            "unit": "G"
+          }
+        },
+        {
+          "key": "tomato",
+          "groupKey": "base",
+          "ingredient": {
+            "name": "Помидоры",
+            "state": "RAW",
+            "baseUnit": "G"
+          },
+          "input": {
+            "value": "360",
+            "unit": "G"
+          },
+          "mode": "FIXED",
+          "position": 2
+        },
+        {
+          "key": "pepper",
+          "groupKey": "top",
+          "ingredient": {
+            "name": "Халапеньо",
+            "state": "PICKLED",
+            "baseUnit": "G"
+          },
+          "input": {
+            "value": "180",
+            "unit": "G"
+          },
+          "mode": "OPTIONAL",
+          "position": 3,
+          "quantityControl": {
+            "stepPerServing": "5",
+            "minPerServing": "5",
+            "maxPerServing": "60"
+          }
+        }
+      ],
+      "rules": [],
+      "steps": [
+        {
+          "key": "rice",
+          "position": 1,
+          "text": "Приготовить рис.",
+          "requiresAll": [
+            "rice"
+          ]
+        },
+        {
+          "key": "tomato",
+          "position": 2,
+          "text": "Добавить помидоры.",
+          "requiresAll": [
+            "tomato"
+          ]
+        },
+        {
+          "key": "pepper",
+          "position": 3,
+          "text": "Добавить халапеньо.",
+          "requiresAll": [
+            "pepper"
+          ]
+        }
+      ],
+      "yield": {
+        "value": "6",
+        "unit": "SERVING"
+      }
+    }
+  ]
+}

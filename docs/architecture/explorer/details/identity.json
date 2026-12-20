@@ -765,7 +765,9 @@
         "identity-deletion-reconciliation",
         "notification-account-deletion",
         "nutrition-deletion",
-        "media-deletion"
+        "media-deletion",
+        "recipe-account-deletion",
+        "food-catalog-deletion"
       ]
     },
     {
@@ -964,7 +966,8 @@
         "notification-verification-email",
         "notification-account-deletion",
         "nutrition-deletion",
-        "media-deletion"
+        "media-deletion",
+        "recipe-account-deletion"
       ]
     }
   ],

@@ -126,3 +126,18 @@ has merged into main. Nutrition HTTP → outbox → JetStream → the real Notif
 consumer is covered by ingestion E2E tests; scheduler/provider delivery is not.
 The atlas includes handwritten User/Nutrition flows and topology. Its generated
 snapshot reflects both active contracts, including exact nutrient strings.
+
+## Food Catalog и Nutrition
+
+[Сценарий](docs/architecture/food-catalog.md) · [Локальная конфигурация](backend/services/food_catalog/README.md)
+· [Проверки](docs/reviews/food-catalog-service.md).
+
+Из корня выполнить `make food-catalog-up`. Локальные адреса каталога и дневника
+`127.0.0.1:8090` и `127.0.0.1:8083`. По умолчанию внешнее чтение OFF отключено.
+Для автономной проверки с синтетическим источником запустить
+`./gradlew :backend:services:food_catalog:processE2e`. Требуется Docker.
+
+## Recipe Service
+
+[Recipe](backend/services/recipe/README.md) consumes account deletion through recipe-lifecycle-v1.
+Run make recipe-test for local checks. See [ADR 0021](docs/adr/0021-recipe-service.md).

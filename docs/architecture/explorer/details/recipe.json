@@ -1,0 +1,843 @@
+{
+  "serviceId": "recipe",
+  "facts": [],
+  "flows": [
+    {
+      "id": "recipe-ingredient-search",
+      "title": "Поиск ингредиентов",
+      "description": "Проверка Identity JWT и подписанного курсора. После проверки Identity JWT транзакция берёт блокировку аккаунта и проверяет удаление. Ожидание блокировки ограничено 2 с. При отказе БД ответ 503.",
+      "operationIds": [
+        "searchIngredients"
+      ],
+      "steps": [
+        {
+          "node": "recipe",
+          "label": "Проверка Identity JWT и подписанного курсора.",
+          "detail": "Проверка Identity JWT и подписанного курсора.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/transport/RecipesController.kt",
+            "line": 132
+          }
+        },
+        {
+          "node": "recipe_db",
+          "label": "Общая блокировка аккаунта, проверка удаления, затем поиск имени и синонимов.",
+          "detail": "Общая блокировка аккаунта, проверка удаления, затем поиск имени и синонимов.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/RecipeDatabase.kt",
+            "line": 39
+          }
+        }
+      ],
+      "nextFlows": [
+        "recipe-catalog",
+        "recipe-jwks"
+      ]
+    },
+    {
+      "id": "recipe-runtime",
+      "title": "Готовность процесса",
+      "description": "Недоступность БД или ключей даёт 503. JWKS запрашивается с лимитом 3 с. После истечения кеша в 300 с при отказе Identity проверка токена возвращает 503. Проверяются эффективные права БД и непрерывность доставки удалений.",
+      "operationIds": [
+        "recipe:getLiveness",
+        "recipe:getReadiness"
+      ],
+      "steps": [
+        {
+          "node": "recipe",
+          "label": "Недоступность БД или ключей даёт 503.",
+          "detail": "Недоступность БД или ключей даёт 503.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/transport/SystemController.kt",
+            "line": 14
+          }
+        }
+      ],
+      "nextFlows": [
+        "recipe-jwks",
+        "recipe-account-deletion"
+      ]
+    },
+    {
+      "id": "recipe-account-deletion",
+      "title": "Удаление аккаунта",
+      "description": "Долговечный pull consumer, повтор при ошибке. Блокировка аккаунта, inbox, tombstone и удаление в одной транзакции. ACK после фиксации. Ожидание ACK 60 с. Повреждённые события попадают в карантин. При разрыве истории новые личные команды получают 503 до сверки с Identity.",
+      "operationIds": [],
+      "steps": [
+        {
+          "node": "nats",
+          "label": "Долговечный pull consumer, повтор при ошибке.",
+          "detail": "Долговечный pull consumer, повтор при ошибке.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/messaging/RecipeDeletion.kt",
+            "line": 99
+          }
+        },
+        {
+          "node": "recipe_db",
+          "label": "Inbox и tombstone в одной транзакции под исключительной блокировкой.",
+          "detail": "Inbox и tombstone в одной транзакции под исключительной блокировкой.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/messaging/RecipeDeletion.kt",
+            "line": 39
+          }
+        },
+        {
+          "node": "recipe",
+          "label": "Повреждённое сообщение подтверждается после сохранения метаданных.",
+          "detail": "Повреждённое сообщение подтверждается после сохранения метаданных.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/messaging/RecipeDeletion.kt",
+            "line": 105
+          }
+        },
+        {
+          "node": "recipe_db",
+          "label": "Контроль непрерывности доставки",
+          "detail": "Пустая очередь и проверенная история продлевают готовность на пять минут. Потеря неподтверждённой части потока блокирует запись до сверки. Право чтения метаданных потока остаётся у мониторинга.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/messaging/RecipeDeletion.kt",
+            "line": 130
+          }
+        }
+      ],
+      "nextFlows": [
+        "recipe-runtime"
+      ]
+    },
+    {
+      "id": "recipe-jwks",
+      "title": "Ключи Identity",
+      "description": "Фиксированный origin. Соединение до 2 с, полный обмен до 3 с, без переходов. JWKS запрашивается с лимитом 3 с. После истечения кеша в 300 с при отказе Identity проверка токена возвращает 503.",
+      "operationIds": [],
+      "steps": [
+        {
+          "node": "identity",
+          "label": "Фиксированный origin. Соединение до 2 с, полный обмен до 3 с, без переходов.",
+          "detail": "Фиксированный origin. Соединение до 2 с, полный обмен до 3 с, без переходов.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/config/RecipeConfiguration.kt",
+            "line": 73
+          }
+        },
+        {
+          "node": "recipe",
+          "label": "Плановое обновление каждые 240 с. После истечения кеша отказ 503.",
+          "detail": "Плановое обновление каждые 240 с. После истечения кеша отказ 503.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/security/IdentityTokens.kt",
+            "line": 19
+          }
+        }
+      ],
+      "nextFlows": [
+        "recipe-catalog"
+      ]
+    },
+    {
+      "id": "recipe-operator-access",
+      "title": "Доступ редактора",
+      "description": "Сертификат и персональный пароль проверяются на каждом запросе. Закрытый HTTPS с сертификатом и паролем. Изменения, аудит и подтверждение команды фиксируются вместе. Несовпадение версии даёт 412. Таймаут транзакции 30 с.",
+      "operationIds": [
+        "recipe:listRecipeIngredientsForOperator",
+        "recipe:getRecipeIngredientForOperator",
+        "recipe:putRecipeIngredient",
+        "recipe:addRecipeIngredientProfile",
+        "recipe:getRecipeEditorialAudit"
+      ],
+      "steps": [
+        {
+          "node": "recipe_operator",
+          "label": "Сертификат и персональный пароль проверяются на каждом запросе.",
+          "detail": "Сертификат и персональный пароль проверяются на каждом запросе. При отказе 401 возвращается Basic challenge. Для временной блокировки 429 содержит Retry-After с округлением вверх. При занятых обработчиках паролей срок неизвестен.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/operator/Authentication.kt",
+            "line": 87
+          }
+        },
+        {
+          "node": "recipe_db",
+          "label": "После блокировки повторно проверяются полномочия, команда и аудит фиксируются вместе.",
+          "detail": "После блокировки повторно проверяются полномочия, команда и аудит фиксируются вместе.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/operator/Editors.kt",
+            "line": 52
+          }
+        }
+      ],
+      "nextFlows": [
+        "recipe-import",
+        "recipe-ingredient-mapping"
+      ]
+    },
+    {
+      "id": "recipe-import",
+      "title": "Черновики и пакетный импорт",
+      "description": "Проверка структуры и версии каждого документа. Закрытый HTTPS с сертификатом и паролем. Изменения, аудит и подтверждение команды фиксируются вместе. Несовпадение версии даёт 412. Таймаут транзакции 30 с.",
+      "operationIds": [
+        "recipe:importRecipeBatch",
+        "recipe:getRecipeImport",
+        "recipe:revalidateRecipeImport",
+        "recipe:getRecipeDraft",
+        "recipe:putRecipeDraft",
+        "recipe:listRecipesForOperator"
+      ],
+      "steps": [
+        {
+          "node": "recipe_operator",
+          "label": "Проверка структуры и версии каждого документа.",
+          "detail": "Проверка структуры и версии каждого документа.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/operator/EditorialSchema.kt",
+            "line": 13
+          }
+        },
+        {
+          "node": "recipe_db",
+          "label": "Точка сохранения на элемент. Ошибка БД откатывает пакет.",
+          "detail": "Точка сохранения на элемент. Ошибка БД откатывает пакет.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/operator/Drafts.kt",
+            "line": 347
+          }
+        },
+        {
+          "node": "recipe_db",
+          "label": "Явные ключи привязываются одним запросом.",
+          "detail": "Для прямого PUT сверяем название или синоним, состояние, единицу и профиль. Ошибка в одной строке откатывает замену черновика.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/operator/Drafts.kt",
+            "line": 142
+          }
+        }
+      ],
+      "nextFlows": [
+        "recipe-ingredient-mapping"
+      ]
+    },
+    {
+      "id": "recipe-ingredient-mapping",
+      "title": "Подтверждение профиля",
+      "description": "Поиск по нормализованному имени и состоянию. Закрытый HTTPS с сертификатом и паролем. Изменения, аудит и подтверждение команды фиксируются вместе. Несовпадение версии даёт 412. Таймаут транзакции 30 с.",
+      "operationIds": [
+        "recipe:resolveRecipeImportRequirement",
+        "recipe:overrideRecipeDraftIngredient"
+      ],
+      "steps": [
+        {
+          "node": "recipe_operator",
+          "label": "Поиск по нормализованному имени и состоянию.",
+          "detail": "Поиск по нормализованному имени и состоянию.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/operator/Drafts.kt",
+            "line": 73
+          }
+        },
+        {
+          "node": "recipe_db",
+          "label": "ETag относится к требованию. Индивидуальная привязка меняет версии требования и партии.",
+          "detail": "ETag относится к требованию. Индивидуальная привязка меняет версии требования и партии.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/operator/Drafts.kt",
+            "line": 419
+          }
+        },
+        {
+          "node": "recipe_db",
+          "label": "Общее требование меняет версию один раз.",
+          "detail": "Если профиль устарел, все связанные строки пакета теряют подтверждение. Прежний ETag даёт 412. Индивидуальные замены проверяются отдельно.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/operator/Drafts.kt",
+            "line": 241
+          }
+        }
+      ],
+      "nextFlows": [
+        "recipe-review"
+      ]
+    },
+    {
+      "id": "recipe-review",
+      "title": "Проверка состава",
+      "description": "Один запрос загружает профили и аллергены карточки. Проверяем актуальность привязок и все пять нутриентов. Закрытый HTTPS с сертификатом и паролем. Изменения, аудит и подтверждение команды фиксируются вместе. Несовпадение версии даёт 412. Таймаут транзакции 30 с.",
+      "operationIds": [
+        "recipe:reviewRecipeDraft",
+        "recipe:previewRecipeDraft"
+      ],
+      "steps": [
+        {
+          "node": "recipe_operator",
+          "label": "Один запрос загружает профили и аллергены карточки. Проверяем актуальность привязок и все пять нутриентов.",
+          "detail": "Один запрос загружает профили и аллергены карточки. Проверяем актуальность привязок и все пять нутриентов.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/operator/SnapshotFactory.kt",
+            "line": 14
+          }
+        },
+        {
+          "node": "recipe",
+          "label": "Точные количества, шаги и округление нутриентов каждой строки.",
+          "detail": "Точные количества, шаги и округление нутриентов каждой строки.",
+          "source": {
+            "path": "backend/services/recipe/domain/src/main/kotlin/com/cookie/recipe/domain/RecipeResolver.kt",
+            "line": 161
+          }
+        },
+        {
+          "node": "recipe_db",
+          "label": "Подтверждённый SHA-256 связывает расчёт с черновиком.",
+          "detail": "Подтверждённый SHA-256 связывает расчёт с черновиком.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/operator/Review.kt",
+            "line": 19
+          }
+        }
+      ],
+      "nextFlows": [
+        "recipe-publication"
+      ]
+    },
+    {
+      "id": "recipe-publication",
+      "title": "Атомарная публикация",
+      "description": "Повторная проверка версий профилей и SHA-256. Закрытый HTTPS с сертификатом и паролем. Изменения, аудит и подтверждение команды фиксируются вместе. Несовпадение версии даёт 412. Таймаут транзакции 30 с.",
+      "operationIds": [
+        "recipe:publishRecipeDrafts",
+        "recipe:listRecipeVersions",
+        "recipe:getRecipeVersion"
+      ],
+      "steps": [
+        {
+          "node": "recipe_operator",
+          "label": "Повторная проверка версий профилей и SHA-256.",
+          "detail": "Повторная проверка версий профилей и SHA-256.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/operator/Publications.kt",
+            "line": 23
+          }
+        },
+        {
+          "node": "recipe_db",
+          "label": "Триггер строит индекс из снимка в транзакции группы.",
+          "detail": "Триггер строит индекс из снимка в транзакции группы.",
+          "source": {
+            "path": "backend/services/recipe/src/main/resources/db/migration/V004__immutable_recipe_publications.sql",
+            "line": 52
+          }
+        }
+      ],
+      "nextFlows": [
+        "recipe-catalog",
+        "recipe-archive-restore"
+      ]
+    },
+    {
+      "id": "recipe-archive-restore",
+      "title": "Архив и восстановление",
+      "description": "Архивация отключает новые готовки. Закрытый HTTPS с сертификатом и паролем. Изменения, аудит и подтверждение команды фиксируются вместе. Несовпадение версии даёт 412. Таймаут транзакции 30 с.",
+      "operationIds": [
+        "recipe:archiveRecipe",
+        "recipe:restoreRecipeDraft"
+      ],
+      "steps": [
+        {
+          "node": "recipe_operator",
+          "label": "Архивация отключает новые готовки.",
+          "detail": "Архивация отключает новые готовки.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/operator/Publications.kt",
+            "line": 57
+          }
+        },
+        {
+          "node": "recipe_db",
+          "label": "Восстановление переносит строки исторической версии в отдельный черновик.",
+          "detail": "Восстановление переносит строки исторической версии в отдельный черновик.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/operator/Publications.kt",
+            "line": 69
+          }
+        },
+        {
+          "node": "recipe_db",
+          "label": "Явный PUT переключает восстановленный черновик на текущие профили.",
+          "detail": "Пока редактор не выбрал действующие ключи, восстановленный состав сохраняет исходные значения. Перепривязка сбрасывает проверку.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/operator/Drafts.kt",
+            "line": 182
+          }
+        }
+      ],
+      "nextFlows": [
+        "recipe-review"
+      ]
+    },
+    {
+      "id": "recipe-catalog",
+      "title": "Каталог и карточка",
+      "description": "Free видит КБЖУ, аллергены и количество ингредиентов для покупки. Доступ к шагам проверяется отдельно. После проверки Identity JWT транзакция берёт блокировку аккаунта и проверяет удаление. Ожидание блокировки ограничено 2 с. При отказе БД ответ 503.",
+      "operationIds": [
+        "listRecipes",
+        "getRecipe"
+      ],
+      "steps": [
+        {
+          "node": "recipe",
+          "label": "Free видит КБЖУ, аллергены и количество ингредиентов для покупки. Доступ к шагам проверяется отдельно.",
+          "detail": "Free видит КБЖУ, аллергены и количество ингредиентов для покупки. Доступ к шагам проверяется отдельно.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Catalog.kt",
+            "line": 82
+          }
+        },
+        {
+          "node": "recipe_db",
+          "label": "Один вариант на карточку. Явная сортировка по времени или нутриенту имеет приоритет над числом совпадений.",
+          "detail": "Один вариант на карточку. Явная сортировка по времени или нутриенту имеет приоритет над числом совпадений. Достаточно совпадения с одним продуктом. Две подходящие добавки могут занимать одно и то же свободное место.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Catalog.kt",
+            "line": 167
+          }
+        }
+      ],
+      "nextFlows": [
+        "recipe-preferences",
+        "recipe-preview"
+      ]
+    },
+    {
+      "id": "recipe-preview",
+      "title": "Предпросмотр",
+      "description": "Проверка прав после канонизации выбора. Записей в БД нет. После проверки Identity JWT транзакция берёт блокировку аккаунта и проверяет удаление. Ожидание блокировки ограничено 2 с. При отказе БД ответ 503.",
+      "operationIds": [
+        "previewRecipe"
+      ],
+      "steps": [
+        {
+          "node": "recipe",
+          "label": "Проверка прав после канонизации выбора. Записей в БД нет.",
+          "detail": "Проверка прав после канонизации выбора. Записей в БД нет.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Catalog.kt",
+            "line": 64
+          }
+        }
+      ],
+      "nextFlows": [
+        "recipe-cooking-start",
+        "recipe-nutrition-resolution"
+      ]
+    },
+    {
+      "id": "recipe-preferences",
+      "title": "Избранное и рекомендации",
+      "description": "Одна запись на аккаунт и карточку. Повтор возвращает квитанцию после проверки удаления. После проверки Identity JWT транзакция берёт блокировку аккаунта и проверяет удаление. Ожидание блокировки ограничено 2 с. При отказе БД ответ 503.",
+      "operationIds": [
+        "setRecipePreference"
+      ],
+      "steps": [
+        {
+          "node": "recipe_db",
+          "label": "Одна запись на аккаунт и карточку. Повтор возвращает квитанцию после проверки удаления.",
+          "detail": "Одна запись на аккаунт и карточку. Повтор возвращает квитанцию после проверки удаления.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Commands.kt",
+            "line": 48
+          }
+        }
+      ],
+      "nextFlows": [
+        "recipe-catalog"
+      ]
+    },
+    {
+      "id": "recipe-cooking-start",
+      "title": "Начало или быстрая готовка",
+      "description": "Блокировка аккаунта и проверка tombstone предшествуют доступу к ресурсу. После проверки Identity JWT транзакция берёт блокировку аккаунта и проверяет удаление. Ожидание блокировки ограничено 2 с. При отказе БД ответ 503.",
+      "operationIds": [
+        "startCookingSession",
+        "createCompletedCookingSession"
+      ],
+      "steps": [
+        {
+          "node": "recipe",
+          "label": "Блокировка аккаунта и проверка tombstone предшествуют доступу к ресурсу.",
+          "detail": "Блокировка аккаунта и проверка tombstone предшествуют доступу к ресурсу.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/RecipeDatabase.kt",
+            "line": 39
+          }
+        },
+        {
+          "node": "recipe_db",
+          "label": "Начало или быстрая готовка. Проверка принадлежности и версии внутри транзакции.",
+          "detail": "Начало или быстрая готовка. Проверка принадлежности и версии внутри транзакции. При 409 ACTIVE_SESSION_EXISTS клиент получает идентификатор своей готовки и список разрешённых действий.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Cooking.kt",
+            "line": 26
+          }
+        }
+      ],
+      "nextFlows": [
+        "recipe-cooking-step",
+        "recipe-cooking-complete",
+        "recipe-cooking-cancel"
+      ]
+    },
+    {
+      "id": "recipe-cooking-complete",
+      "title": "Завершение закреплённой сессии",
+      "description": "Блокировка аккаунта и проверка tombstone предшествуют доступу к ресурсу. После проверки Identity JWT транзакция берёт блокировку аккаунта и проверяет удаление. Ожидание блокировки ограничено 2 с. При отказе БД ответ 503.",
+      "operationIds": [
+        "completeCookingSession"
+      ],
+      "steps": [
+        {
+          "node": "recipe",
+          "label": "Блокировка аккаунта и проверка tombstone предшествуют доступу к ресурсу.",
+          "detail": "Блокировка аккаунта и проверка tombstone предшествуют доступу к ресурсу.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/RecipeDatabase.kt",
+            "line": 39
+          }
+        },
+        {
+          "node": "recipe_db",
+          "label": "Завершение закреплённой сессии проверяет владельца и версию. Без замера применяется ожидаемый выход.",
+          "detail": "Завершение закреплённой сессии проверяет владельца и версию. Без замера применяется ожидаемый выход.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Cooking.kt",
+            "line": 101
+          }
+        }
+      ],
+      "nextFlows": [
+        "recipe-cooking-history",
+        "recipe-yield-correction"
+      ]
+    },
+    {
+      "id": "recipe-cooking-cancel",
+      "title": "Отмена активной сессии",
+      "description": "Блокировка аккаунта и проверка tombstone предшествуют доступу к ресурсу. После проверки Identity JWT транзакция берёт блокировку аккаунта и проверяет удаление. Ожидание блокировки ограничено 2 с. При отказе БД ответ 503.",
+      "operationIds": [
+        "cancelCookingSession"
+      ],
+      "steps": [
+        {
+          "node": "recipe",
+          "label": "Блокировка аккаунта и проверка tombstone предшествуют доступу к ресурсу.",
+          "detail": "Блокировка аккаунта и проверка tombstone предшествуют доступу к ресурсу.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/RecipeDatabase.kt",
+            "line": 39
+          }
+        },
+        {
+          "node": "recipe_db",
+          "label": "Отмена активной сессии. Проверка принадлежности и версии внутри транзакции.",
+          "detail": "Отмена активной сессии. Проверка принадлежности и версии внутри транзакции.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Cooking.kt",
+            "line": 96
+          }
+        }
+      ],
+      "nextFlows": [
+        "recipe-catalog"
+      ]
+    },
+    {
+      "id": "recipe-cooking-history",
+      "title": "История владельца",
+      "description": "Блокировка аккаунта и проверка tombstone предшествуют доступу к ресурсу. После проверки Identity JWT транзакция берёт блокировку аккаунта и проверяет удаление. Ожидание блокировки ограничено 2 с. При отказе БД ответ 503. Повтор возвращает согласованные состав, аллергены и КБЖУ. Смена редакции сбрасывает выбор.",
+      "operationIds": [
+        "getCookingHistory",
+        "getCookingSession"
+      ],
+      "steps": [
+        {
+          "node": "recipe",
+          "label": "Блокировка аккаунта и проверка tombstone предшествуют доступу к ресурсу.",
+          "detail": "Блокировка аккаунта и проверка tombstone предшествуют доступу к ресурсу.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/RecipeDatabase.kt",
+            "line": 39
+          }
+        },
+        {
+          "node": "recipe_db",
+          "label": "Один запрос страницы по аккаунту, времени и ID возвращает закреплённые шаги и сохранённую позицию.",
+          "detail": "Один запрос страницы по аккаунту, времени и ID возвращает закреплённые шаги и сохранённую позицию.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Cooking.kt",
+            "line": 108
+          }
+        }
+      ],
+      "nextFlows": [
+        "recipe-nutrition-resolution",
+        "recipe-cooking-start"
+      ]
+    },
+    {
+      "id": "recipe-yield-correction",
+      "title": "Исправление выхода без изменения состава",
+      "description": "Блокировка аккаунта и проверка tombstone предшествуют доступу к ресурсу. После проверки Identity JWT транзакция берёт блокировку аккаунта и проверяет удаление. Ожидание блокировки ограничено 2 с. При отказе БД ответ 503.",
+      "operationIds": [
+        "updateCookingSessionYield"
+      ],
+      "steps": [
+        {
+          "node": "recipe",
+          "label": "Блокировка аккаунта и проверка tombstone предшествуют доступу к ресурсу.",
+          "detail": "Блокировка аккаунта и проверка tombstone предшествуют доступу к ресурсу.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/RecipeDatabase.kt",
+            "line": 39
+          }
+        },
+        {
+          "node": "recipe_db",
+          "label": "Исправление выхода без изменения состава. Проверка принадлежности и версии внутри транзакции.",
+          "detail": "Исправление выхода без изменения состава. Проверка принадлежности и версии внутри транзакции.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Cooking.kt",
+            "line": 87
+          }
+        }
+      ],
+      "nextFlows": [
+        "recipe-nutrition-resolution"
+      ]
+    },
+    {
+      "id": "recipe-nutrition-resolution",
+      "title": "Снимок для Nutrition",
+      "description": "Готов поставщик. Вызов с общим пределом 5 секунд и ответом до 512 КиБ. Сервер и клиент готовы. Подключение Nutrition запланировано. Общий срок 5 с, без повтора. Отказ workload даёт 401 или 403, чужая сессия даёт 404.",
+      "operationIds": [
+        "recipe:resolveRecipeForNutrition"
+      ],
+      "steps": [
+        {
+          "node": "recipe_client",
+          "label": "Готов поставщик. Вызов с общим пределом 5 секунд и ответом до 512 КиБ.",
+          "detail": "Готов поставщик. Вызов с общим пределом 5 секунд и ответом до 512 КиБ. Клиент различает два ответа 409 по коду ошибки. Для устаревшей редакции доступна currentVersion. При незавершённой готовке возвращается SESSION_NOT_COMPLETED.",
+          "source": {
+            "path": "backend/clients/recipe/src/main/kotlin/com/cookie/recipe/client/RecipeSnapshotClient.kt",
+            "line": 72
+          }
+        },
+        {
+          "node": "recipe",
+          "label": "Workload Nutrition и отдельный токен пользователя. Ошибка проверки запрещает доступ.",
+          "detail": "Workload Nutrition и отдельный токен пользователя. Ошибка проверки запрещает доступ.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/internalapi/RecipeInternalController.kt",
+            "line": 40
+          }
+        },
+        {
+          "node": "recipe_db",
+          "label": "Закреплённая завершённая сессия владельца или доступный состав текущей редакции.",
+          "detail": "Закреплённая завершённая сессия владельца или доступный состав текущей редакции. Превышение лимита тела запроса даёт 413. Превышение лимита сформированного снимка даёт 500 SNAPSHOT_TOO_LARGE.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/internalapi/RecipeInternalController.kt",
+            "line": 79
+          }
+        }
+      ],
+      "nextFlows": [
+        "recipe-account-deletion"
+      ]
+    },
+    {
+      "id": "recipe-cooking-step",
+      "title": "Продолжение готовки на другом устройстве",
+      "description": "Блокировка аккаунта и проверка tombstone предшествуют доступу к ресурсу. После проверки Identity JWT транзакция берёт блокировку аккаунта и проверяет удаление. Ожидание блокировки ограничено 2 с. При отказе БД ответ 503.",
+      "operationIds": [
+        "updateCookingSessionStep"
+      ],
+      "steps": [
+        {
+          "node": "recipe",
+          "label": "Блокировка аккаунта и проверка tombstone предшествуют доступу к ресурсу.",
+          "detail": "Блокировка аккаунта и проверка tombstone предшествуют доступу к ресурсу.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/RecipeDatabase.kt",
+            "line": 39
+          }
+        },
+        {
+          "node": "recipe_db",
+          "label": "Только владелец активной сессии. Индекс с нуля проверяется по закреплённым шагам. При конфликте версии перечитать сессию.",
+          "detail": "Только владелец активной сессии. Индекс с нуля проверяется по закреплённым шагам. При конфликте версии перечитать сессию.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Cooking.kt",
+            "line": 90
+          }
+        },
+        {
+          "node": "recipe_db",
+          "label": "Квитанция сохраняет исходный номер шага без копии состава.",
+          "detail": "При повторе сервер сверяет аккаунт и хеш команды, восстанавливает состав из снимка сессии. После отмены состав недоступен.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Commands.kt",
+            "line": 26
+          }
+        }
+      ],
+      "nextFlows": [
+        "recipe-cooking-history",
+        "recipe-cooking-complete",
+        "recipe-cooking-cancel"
+      ]
+    }
+  ],
+  "operationNotes": {
+    "searchIngredients": {
+      "flowId": "recipe-ingredient-search",
+      "factIds": []
+    },
+    "recipe:getLiveness": {
+      "flowId": "recipe-runtime",
+      "factIds": []
+    },
+    "recipe:getReadiness": {
+      "flowId": "recipe-runtime",
+      "factIds": []
+    },
+    "recipe:listRecipeIngredientsForOperator": {
+      "flowId": "recipe-operator-access",
+      "factIds": []
+    },
+    "recipe:getRecipeIngredientForOperator": {
+      "flowId": "recipe-operator-access",
+      "factIds": []
+    },
+    "recipe:putRecipeIngredient": {
+      "flowId": "recipe-operator-access",
+      "factIds": []
+    },
+    "recipe:addRecipeIngredientProfile": {
+      "flowId": "recipe-operator-access",
+      "factIds": []
+    },
+    "recipe:getRecipeEditorialAudit": {
+      "flowId": "recipe-operator-access",
+      "factIds": []
+    },
+    "recipe:importRecipeBatch": {
+      "flowId": "recipe-import",
+      "factIds": []
+    },
+    "recipe:getRecipeImport": {
+      "flowId": "recipe-import",
+      "factIds": []
+    },
+    "recipe:revalidateRecipeImport": {
+      "flowId": "recipe-import",
+      "factIds": []
+    },
+    "recipe:getRecipeDraft": {
+      "flowId": "recipe-import",
+      "factIds": []
+    },
+    "recipe:putRecipeDraft": {
+      "flowId": "recipe-import",
+      "factIds": []
+    },
+    "recipe:listRecipesForOperator": {
+      "flowId": "recipe-import",
+      "factIds": []
+    },
+    "recipe:resolveRecipeImportRequirement": {
+      "flowId": "recipe-ingredient-mapping",
+      "factIds": []
+    },
+    "recipe:overrideRecipeDraftIngredient": {
+      "flowId": "recipe-ingredient-mapping",
+      "factIds": []
+    },
+    "recipe:reviewRecipeDraft": {
+      "flowId": "recipe-review",
+      "factIds": []
+    },
+    "recipe:previewRecipeDraft": {
+      "flowId": "recipe-review",
+      "factIds": []
+    },
+    "recipe:publishRecipeDrafts": {
+      "flowId": "recipe-publication",
+      "factIds": []
+    },
+    "recipe:listRecipeVersions": {
+      "flowId": "recipe-publication",
+      "factIds": []
+    },
+    "recipe:getRecipeVersion": {
+      "flowId": "recipe-publication",
+      "factIds": []
+    },
+    "recipe:archiveRecipe": {
+      "flowId": "recipe-archive-restore",
+      "factIds": []
+    },
+    "recipe:restoreRecipeDraft": {
+      "flowId": "recipe-archive-restore",
+      "factIds": []
+    },
+    "listRecipes": {
+      "flowId": "recipe-catalog",
+      "factIds": []
+    },
+    "getRecipe": {
+      "flowId": "recipe-catalog",
+      "factIds": []
+    },
+    "previewRecipe": {
+      "flowId": "recipe-preview",
+      "factIds": []
+    },
+    "setRecipePreference": {
+      "flowId": "recipe-preferences",
+      "factIds": []
+    },
+    "startCookingSession": {
+      "flowId": "recipe-cooking-start",
+      "factIds": []
+    },
+    "createCompletedCookingSession": {
+      "flowId": "recipe-cooking-start",
+      "factIds": []
+    },
+    "completeCookingSession": {
+      "flowId": "recipe-cooking-complete",
+      "factIds": []
+    },
+    "cancelCookingSession": {
+      "flowId": "recipe-cooking-cancel",
+      "factIds": []
+    },
+    "getCookingHistory": {
+      "flowId": "recipe-cooking-history",
+      "factIds": []
+    },
+    "getCookingSession": {
+      "flowId": "recipe-cooking-history",
+      "factIds": []
+    },
+    "updateCookingSessionYield": {
+      "flowId": "recipe-yield-correction",
+      "factIds": []
+    },
+    "recipe:resolveRecipeForNutrition": {
+      "flowId": "recipe-nutrition-resolution",
+      "factIds": []
+    },
+    "updateCookingSessionStep": {
+      "flowId": "recipe-cooking-step",
+      "factIds": []
+    }
+  }
+}

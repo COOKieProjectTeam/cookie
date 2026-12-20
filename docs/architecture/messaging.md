@@ -20,10 +20,10 @@ Every event contains at least:
 ```yaml
 event_id: uuid
 event_type: nutrition.day.changed
-event_version: 1
+event_version: 3
 occurred_at: RFC-3339 UTC timestamp
 producer: nutrition
-aggregate_type: day
+aggregate_type: nutrition_day
 aggregate_id: string
 aggregate_version: integer-or-null
 correlation_id: uuid-or-null
@@ -118,7 +118,7 @@ deliver that event more than once. Consumer inboxes deduplicate by event ID.
 
 User, Food Catalog, Nutrition, Recipe, Shopping, Health, Progress, Notification,
 Media and Meal Planner are target consumers because they own user-linked data.
-Notification, Nutrition, User, Health and Progress implement local deletion.
+Notification, Nutrition, User, Health, Progress and Food Catalog implement local deletion.
 Media blocks new access and schedules object erasure.
 Identity remains producer-only. [ADR 0020](../adr/0020-deletion-reconciliation.md)
 defines bounded republication from pending requests after lost broker history.
@@ -152,3 +152,17 @@ limited by all stream limits (age, bytes and count), not guaranteed for seven da
 - Read another service's database to repair an event flow.
 - Put secrets, tokens, email contents or health/meal detail into logs or broker
   headers.
+
+Food Catalog получает только account.deletion.requested.v1. Nutrition публикует nutrition.meal.updated.v1 и nutrition.day.changed.v3 при добавлении группы. Повтор команды не публикует событий.
+
+## Recipe Service
+
+[Recipe](../../backend/services/recipe/README.md) consumes account deletion through recipe-lifecycle-v1.
+Run make recipe-test for local checks. See [ADR 0021](../../docs/adr/0021-recipe-service.md).
+
+
+Recipe records a verified stream prefix separately from the durable's ACK floor. A fresh drained
+observation establishes continuity. Unknown gaps block personal writes until owner reconciliation.
+Production stream metadata comes from a read-only [operations report](../../backend/services/recipe/ops/recovery.md).
+The application broker identity cannot inspect or change streams. Different quarantine digests on
+a reused sequence are distinct records. Identical redeliveries deduplicate.

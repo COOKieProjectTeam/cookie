@@ -21,9 +21,12 @@ calls:
     purpose: profile and current goal for /today
   - caller: mobile_bff
     callee: progress
+    implementation: provider_ready
+    provider_operations: [getProgressTodayInternal]
     purpose: daily progress for /today
   - caller: mobile_bff
     callee: recipe
+    implementation: planned
     purpose: recommended recipes for /today
   - caller: mobile_bff
     callee: nutrition
@@ -34,6 +37,7 @@ calls:
     purpose: look up an import by account and request key, submit pinned cooks with full servings, and poll job status
   - caller: meal_planner
     callee: recipe
+    implementation: planned
     purpose: resolve versioned author variants and filter candidates for plan generation
   - caller: meal_planner
     callee: user
@@ -41,6 +45,8 @@ calls:
 
   - caller: nutrition
     callee: recipe
+    implementation: provider_ready
+    provider_operations: [resolveRecipeForNutrition]
     purpose: resolve immutable catalog selection or owned completed cook for diary import
   - caller: nutrition
     callee: meal_planner
@@ -52,12 +58,15 @@ calls:
     implementation: planned
   - caller: nutrition
     callee: media
+    implementation: implemented
     purpose: validate ownership, purpose and readiness of dish or saved dish photos and resolve temporary URLs in batches
   - caller: shopping
     callee: recipe
+    implementation: planned
     purpose: resolve pinned selection into scaled purchase ingredients
   - caller: recipe
     callee: media
+    implementation: planned
     purpose: resolve temporary recipe photo URLs
 
   - caller: food_catalog
@@ -76,6 +85,11 @@ calls:
   - caller: notification
     callee: smtp
     purpose: authenticated TLS email submission
+  - caller: food_catalog
+    callee: identity
+    purpose: public signing-key discovery at /v1/auth/jwks
+    authentication: public_jwks_over_tls
+    user_context: none
   - caller: notification
     callee: identity
     purpose: public signing-key discovery at /v1/auth/jwks
@@ -100,3 +114,9 @@ calls:
     authentication: public_jwks_over_tls
     user_context: none
     implementation: fixed-origin bounded JWKS cache
+  - caller: recipe
+    callee: identity
+    purpose: public signing-key discovery at /v1/auth/jwks
+    authentication: public_jwks_over_tls
+    user_context: none
+    implementation: implemented

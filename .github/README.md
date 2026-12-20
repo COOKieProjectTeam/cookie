@@ -34,8 +34,9 @@ check is available in GitHub's selector.
 | Nutrition implementation | Nutrition and the Media integration flow |
 | Media implementation | Media unit and integration tests, Boot JAR, generated internal client and Docker build |
 | `contracts/openapi/public/media.yaml` | Service contracts, Media, Nutrition and generated public client |
-| `contracts/openapi/internal/media.yaml` | Service contracts, Media and Nutrition |
-| `backend/clients/media/**` | Media and Nutrition |
+| `contracts/openapi/internal/media.yaml` | Service contracts, Media, Nutrition and Food Catalog process tests |
+| `backend/clients/media/**` | Media and Nutrition. Client production sources and build also select Food Catalog |
+| `contracts/openapi/internal/progress.yaml` | Service contracts, Progress and Food Catalog process tests |
 | `backend/clients/identity/**` | Notification (JWKS consumer) |
 | `backend/tools/service-template/**` | All Gradle convention consumers and template Python syntax |
 | `backend/services/identity/service.yaml` | Service contracts |
@@ -47,6 +48,7 @@ check is available in GitHub's selector.
 | `contracts/openapi/public/identity.yaml` | Contracts, Identity, Notification integration, generated-client compatibility smoke |
 | `contracts/openapi/runtime.yaml` | Contracts, Identity and Notification |
 | `contracts/openapi/generation.yaml` | Generation configuration validation, Identity, Notification, generated-client compatibility and both image builds |
+| `contracts/openapi/planned.yaml` | Planned OpenAPI and service contracts, including ingredient units and the diary yield basis. No public client regeneration from the roadmap. |
 | Deleted legacy `contracts/openapi/openapi.yaml` | Contracts, planned OpenAPI and generated-client compatibility; deletion must be confirmed against the Git base/head trees |
 | `apps/mobile/shared/src/commonMain/**`, `commonTest/**`, `jvmMain/**`, `jvmTest/**`, mobile build files | Configured Mobile JVM/shared checks. Shared commonMain, jvmMain and build inputs also select Media integration |
 | Supported `deploy/docker/**`, `deploy/production/**`, `.dockerignore`, `Makefile` | Compose/deployment bundle |
@@ -55,6 +57,9 @@ check is available in GitHub's selector.
 
 A public OpenAPI change compiles the generated KMP client because that contract
 is its actual source. The direct Mobile job is scoped to the mobile inputs.
+The Media job builds the MinIO release used by S3TestServer from a pinned Go
+module version and sets COOKIE_TEST_MINIO_BINARY for its isolated S3 tests.
+PostgreSQL and JetStream still use Testcontainers.
 Media integration tests exercise the shared client, so changes to the public
 bundle also select Media. An ordinary backend implementation change never
 starts either client job. Shared
@@ -132,3 +137,29 @@ also select Nutrition. The integration task fingerprints the Notification JAR
 and runtime-grants script, so dependency changes invalidate cached test results.
 `CI required` incorporates its selected result. This registration does not
 modify GitHub branch-protection settings.
+
+Food Catalog runs unit, integration, processE2e, offline corpus and token-expiry
+checks, bootJar and Docker build. Its descriptor tracks main sources and build
+files of the services launched by the fixture, the shared process fixture,
+the provisioning SQL and KMP production code. Unrelated Health tests and
+mobile commonTest do not select it. No production image is published.
+
+## Recipe Service
+
+[Recipe](../backend/services/recipe/README.md) consumes account deletion through recipe-lifecycle-v1.
+Run make recipe-test for local checks. See [ADR 0021](../docs/adr/0021-recipe-service.md).
+
+The recipe check runs Gradle tests including the generated internal client and isolated JVM processes,
+CLI publication and Identity deletion. It also checks the three DBML models and Docker build.
+An operator or internal contract change selects the service contract checks without adding public
+operations to the KMP bundle. The aggregate CI required job checks the expected flag and recipe result.
+No release image is configured.
+
+
+### Media test storage
+
+The Media job builds MinIO from Go module revision 07c3a429bfed (2025-09-07T16:13:09Z).
+It provides the temporary binary through the existing COOKIE_TEST_MINIO_BINARY option
+so a registry pull cannot stall Spring context startup. Media still uses real MinIO,
+PostgreSQL and JetStream. Docker is required for the other containers and the image build.
+The binary lives in the runner's temporary directory and is excluded from the build context.

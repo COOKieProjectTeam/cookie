@@ -1,172 +1,406 @@
-// COOKie — recipe service database schema
-//
-// This file contains only tables owned by the recipe service.
-// Cross-service references are logical IDs only; never add cross-service foreign keys.
+// Flyway defines checks, partial indexes, RLS, triggers and deferred FK semantics.
 
-Table ingredients as Ingredients {
-  id uuid [pk]
-  name varchar [not null]
-  base_unit varchar [not null, note: 'G | ML']
-  calories_per_100 decimal(10,3)
-  protein_per_100 decimal(10,3)
-  fat_per_100 decimal(10,3)
-  carbs_per_100 decimal(10,3)
-  fiber_per_100 decimal(10,3)
+Table ingredients {
+  id uuid [not null]
+  editorial_key text [not null]
+  name text [not null]
+  normalized_name text [not null]
+  state text [not null]
+  base_unit text [not null]
+  discoverable boolean [not null]
+  active boolean [not null]
+  version bigint [not null]
   created_at timestamptz [not null]
   updated_at timestamptz [not null]
-
-  Note: 'Service: Recipe. Canonical cooking ingredient — distinct from Food Catalog product'
+  primary_profile_id uuid
+  indexes {
+    (id) [pk]
+    (editorial_key) [unique]
+    (normalized_name, state, base_unit) [unique]
+  }
 }
 
-Table ingredient_allergens as IngredientAllergens {
-  ingredient_id uuid [not null, ref: > Ingredients.id]
-  allergen varchar [not null]
+Table ingredient_aliases {
+  ingredient_id uuid [not null]
+  alias text [not null]
+  normalized_alias text [not null]
+  indexes {
+    (ingredient_id, normalized_alias) [pk]
+  }
+}
 
+Table catalog_state {
+  singleton boolean [not null]
+  revision bigint [not null]
+  updated_at timestamptz [not null]
+  indexes {
+    (singleton) [pk]
+  }
+}
+
+Table recipe_delivery_guard {
+  singleton boolean [pk]
+  generation text
+  checked_at timestamptz
+  verified_through bigint [not null]
+  blocked boolean [not null]
+}
+
+Table account_tombstones {
+  account_id uuid [not null]
+  deletion_request_id uuid [not null]
+  deleted_at timestamptz [not null]
+  indexes {
+    (account_id) [pk]
+  }
+}
+
+Table inbox_events {
+  consumer_name text [not null]
+  event_id uuid [not null]
+  event_type text [not null]
+  processed_at timestamptz [not null]
+  indexes {
+    (consumer_name, event_id) [pk]
+  }
+}
+
+Table message_quarantine {
+  stream text [not null]
+  stream_sequence bigint [not null]
+  subject text [not null]
+  message_hash text [not null]
+  reason text [not null]
+  created_at timestamptz [not null]
+  indexes {
+    (stream, stream_sequence, subject, message_hash) [pk]
+  }
+}
+
+Table operator_principals {
+  id uuid [not null]
+  login text [not null]
+  certificate_spki_sha256 text [not null]
+  password_hash text [not null]
+  enabled boolean [not null]
+  credential_epoch bigint [not null]
+  updated_at timestamptz [not null]
+  indexes {
+    (id) [pk]
+    (login) [unique]
+    (certificate_spki_sha256) [unique]
+  }
+}
+
+Table operator_auth_attempts {
+  operator_id uuid [not null]
+  window_start timestamptz [not null]
+  failures integer [not null]
+  blocked_until timestamptz
+  indexes {
+    (operator_id) [pk]
+  }
+}
+
+Table operator_commands {
+  operator_id uuid [not null]
+  idempotency_key uuid [not null]
+  operation text [not null]
+  request_hash text [not null]
+  result_ref jsonb [not null]
+  created_at timestamptz [not null]
+  indexes {
+    (operator_id, idempotency_key) [pk]
+  }
+}
+
+Table editorial_audit {
+  id uuid [not null]
+  actor_type text [not null]
+  operator_id uuid
+  occurred_at timestamptz [not null]
+  action text [not null]
+  entity_type text [not null]
+  entity_id uuid
+  before_version bigint
+  after_version bigint
+  request_id uuid [not null]
+  change_digest text [not null]
+  indexes {
+    (id) [pk]
+  }
+}
+
+Table ingredient_profiles {
+  id uuid [not null]
+  ingredient_id uuid [not null]
+  editorial_key text [not null]
+  label text [not null]
+  version bigint [not null]
+  active boolean [not null]
+  calories numeric
+  protein_g numeric
+  fat_g numeric
+  carbs_g numeric
+  fiber_g numeric
+  total_carbohydrate_g numeric
+  indexes {
+    (id) [pk]
+    (ingredient_id, editorial_key) [unique]
+    (ingredient_id, id) [unique]
+  }
+}
+
+Table ingredient_allergens {
+  ingredient_id uuid [not null]
+  allergen text [not null]
   indexes {
     (ingredient_id, allergen) [pk]
   }
-
-  Note: 'Service: Recipe'
 }
 
-Table recipes as Recipes {
-  id uuid [pk]
-  status varchar [not null, note: 'DRAFT | PUBLISHED | ARCHIVED']
-  current_version integer [not null]
+Table ingredient_measures {
+  id uuid [not null]
+  ingredient_id uuid [not null]
+  label text [not null]
+  base_amount numeric [not null]
+  position integer [not null]
+  indexes {
+    (id) [pk]
+    (ingredient_id, label) [unique]
+  }
+}
+
+Table recipes {
+  id uuid [not null]
+  editorial_key text [not null]
+  status text [not null]
+  current_version bigint
+  edit_version bigint [not null]
+  archived_at timestamptz
   created_at timestamptz [not null]
   updated_at timestamptz [not null]
-
-  Note: 'Service: Recipe'
-}
-
-Table versions as Versions {
-  id uuid [pk]
-  recipe_id uuid [not null, ref: > Recipes.id]
-  version_number integer [not null]
-  title varchar [not null]
-  description text
-  prep_seconds integer
-  cook_seconds integer
-  difficulty varchar [note: 'EASY | MEDIUM | HARD']
-  published_at timestamptz [null]
-
   indexes {
-    (recipe_id, version_number) [unique]
+    (id) [pk]
+    (editorial_key) [unique]
   }
-
-  Note: 'Service: Recipe'
 }
 
-Table recipe_variants as Variants {
-  id uuid [pk]
-  recipe_version_id uuid [not null, ref: > Versions.id]
-  label varchar [not null]
+Table recipe_drafts {
+  source_batch_id uuid
+  recipe_id uuid [not null]
+  based_on_version bigint
+  document jsonb [not null]
+  document_hash text [not null]
+  validation_state text [not null]
+  validation_report jsonb [not null]
+  review_digest text
+  updated_by uuid [not null]
+  updated_at timestamptz [not null]
+  indexes {
+    (recipe_id) [pk]
+  }
+}
+
+Table import_batches {
+  id uuid [not null]
+  operator_id uuid
+  version bigint [not null]
+  format_version integer [not null]
+  created_at timestamptz [not null]
+  indexes {
+    (id) [pk]
+  }
+}
+
+Table import_items {
+  source_batch_id uuid
+  batch_id uuid [not null]
+  position integer [not null]
+  editorial_key text
+  recipe_id uuid
+  draft_version bigint
+  status text [not null]
+  errors jsonb [not null]
+  indexes {
+    (batch_id, "position") [pk]
+  }
+}
+
+Table import_requirements {
+  id uuid [not null]
+  batch_id uuid
+  match_key text [not null]
+  requirement jsonb [not null]
+  status text [not null]
+  candidates jsonb [not null]
+  selected_profile_id uuid
+  version bigint [not null]
+  indexes {
+    (id) [pk]
+    (batch_id, match_key) [unique]
+  }
+}
+
+Table draft_ingredient_bindings {
+  recipe_id uuid [not null]
+  variant_key text [not null]
+  line_key text [not null]
+  requirement_id uuid
+  ingredient_id uuid
+  profile_id uuid
+  ingredient_version bigint
+  profile_version bigint
+  binding_mode text [not null]
+  confirmed boolean [not null]
+  frozen jsonb
+  indexes {
+    (recipe_id, variant_key, line_key) [pk]
+  }
+}
+
+Table recipe_versions {
+  recipe_id uuid [not null]
+  version_number bigint [not null]
+  snapshot_schema_version integer [not null]
+  document jsonb [not null]
+  document_hash text [not null]
+  default_variant_id uuid [not null]
+  published_at timestamptz [not null]
+  published_by uuid [not null]
+  indexes {
+    (recipe_id, version_number) [pk]
+  }
+}
+
+Table recipe_variant_index {
+  recipe_id uuid [not null]
+  version_number bigint [not null]
+  variant_id uuid [not null]
   is_default boolean [not null]
-  yield_amount decimal(12,3) [not null]
-  yield_unit varchar [not null, note: 'G | ML | PIECE']
-  piece_label varchar [note: 'packet, strip, bar, etc.']
-  serving_amount decimal(12,3) [not null, note: 'positive, in yield_unit']
-  Note: 'Published revision has exactly one default variant and positive yield.'
-}
-
-Table version_nutrition as VersionNutrition {
-  variant_id uuid [pk, ref: - Variants.id]
-  calories_total decimal(10,3)
-  protein_total decimal(10,3)
-  fat_total decimal(10,3)
-  carbs_total decimal(10,3)
-  fiber_total decimal(10,3)
-  calories_per_serving decimal(10,3)
-  protein_per_serving decimal(10,3)
-  fat_per_serving decimal(10,3)
-  carbs_per_serving decimal(10,3)
-  fiber_per_serving decimal(10,3)
-
-  Note: 'Service: Recipe. Precomputed snapshot at publish time — GET does not recalculate every time'
-}
-
-Table version_photos as VersionPhotos {
-  recipe_version_id uuid [not null, ref: > Versions.id]
-  media_id uuid [not null, note: 'logical ref -> Media.media_objects.id']
-  position integer [not null]
-
+  recipe_type text [not null]
+  title text [not null]
+  normalized_title text [not null]
+  normalized_label text [not null]
+  published_at timestamptz [not null]
+  description text [not null]
+  cuisine text [not null]
+  difficulty text [not null]
+  active_seconds integer [not null]
+  total_seconds integer [not null]
+  meal_prep boolean [not null]
+  is_demo boolean [not null]
+  catalog_visible boolean [not null]
+  meal_types jsonb [not null]
+  diet_tags jsonb [not null]
+  calories numeric(20,3) [not null]
+  protein_g numeric(20,3) [not null]
+  fat_g numeric(20,3) [not null]
+  carbs_g numeric(20,3) [not null]
+  fiber_g numeric(20,3) [not null]
+  allergens jsonb [not null]
+  default_ingredient_ids jsonb [not null]
+  available_ingredient_ids jsonb [not null]
   indexes {
-    (recipe_version_id, media_id) [pk]
+    (recipe_id, version_number, variant_id) [pk]
   }
-
-  Note: 'Service: Recipe'
 }
 
-Table variant_lines as VariantLines {
-  id uuid [pk]
-  variant_id uuid [not null, ref: > Variants.id]
-  ingredient_id uuid [ref: > Ingredients.id]
-  subrecipe_variant_id uuid [ref: > Variants.id]
-  layer varchar [not null]
-  optional boolean [not null]
-  input_amount decimal(12,3) [not null]
-  input_unit varchar [not null]
-  prepared_amount decimal(12,3)
-  prepared_unit varchar
-  nutrient_basis jsonb [note: 'Leaf: published name, food state, source, base G/ML, values per 100, allergens']
-  position integer [not null]
-  Note: 'Exactly one ingredient or pinned subrecipe. Leaf input uses nutrient base unit; subrecipe uses its yield unit. Prepared amount and unit are paired.'
-}
-
-Table steps as Steps {
-  id uuid [pk]
-  variant_id uuid [not null, ref: > Variants.id]
-  optional_line_id uuid [ref: > VariantLines.id, note: 'omit step when its optional line is excluded']
-  position integer [not null]
-  text text [not null]
-  duration_seconds integer [null]
-}
-
-Table tags as Tags {
-  recipe_version_id uuid [not null, ref: > Versions.id]
-  tag_type varchar [not null]
-  tag_value varchar [not null]
-
-  Note: 'Service: Recipe'
-}
-
-Table favorites as Favorites {
-  user_id uuid [not null, note: 'logical ref -> Identity.accounts.id']
-  recipe_id uuid [not null, ref: > Recipes.id]
-  created_at timestamptz [not null]
-
+Table recipe_account_state {
+  account_id uuid [not null]
+  preference_revision bigint [not null]
+  history_revision bigint [not null]
   indexes {
-    (user_id, recipe_id) [pk]
+    (account_id) [pk]
   }
-
-  Note: 'Service: Recipe'
 }
 
-Table feedback as Feedback {
-  user_id uuid [not null, note: 'logical ref -> Identity.accounts.id']
-  recipe_id uuid [not null, ref: > Recipes.id]
-  feedback varchar [not null, note: 'LIKE | DO_NOT_RECOMMEND']
+Table recipe_preferences {
+  account_id uuid [not null]
+  recipe_id uuid [not null]
+  preference text [not null]
   updated_at timestamptz [not null]
-
   indexes {
-    (user_id, recipe_id) [pk]
+    (account_id, recipe_id) [pk]
   }
-
-  Note: 'Service: Recipe'
 }
 
-Table cooking_sessions as CookingSessions {
-  id uuid [pk]
-  user_id uuid [not null, note: 'logical ref -> Identity.accounts.id']
-  variant_id uuid [not null, ref: > Variants.id]
-  excluded_line_ids jsonb [not null, note: 'Distinct optional IDs from the selected variant']
-  planned_cook_id uuid [note: 'Logical ref to Meal Planner, optional for catalog cooks']
-  ingredient_scale decimal(12,6) [not null]
-  actual_yield_amount decimal(12,3)
-  actual_yield_unit varchar [note: 'Paired, positive and required on completion']
-  status varchar [not null, note: 'IN_PROGRESS | COMPLETED | CANCELLED']
+Table recipe_commands {
+  account_id uuid [not null]
+  idempotency_key uuid [not null]
+  operation text [not null]
+  request_hash text [not null]
+  result jsonb [not null]
+  created_at timestamptz [not null]
+  indexes {
+    (account_id, idempotency_key) [pk]
+  }
+}
+
+Table cooking_sessions {
+  id uuid [not null]
+  account_id uuid [not null]
+  recipe_id uuid [not null]
+  recipe_version bigint [not null]
+  variant_id uuid [not null]
+  selection jsonb [not null]
+  base_servings integer [not null]
+  requested_servings integer [not null]
+  snapshot jsonb [not null]
+  expected_yield numeric [not null]
+  actual_yield numeric
+  yield_unit text [not null]
+  serving_size numeric [not null]
+  current_step_index integer [not null, default: 0, check: `current_step_index BETWEEN 0 AND 99`]
+  status text [not null]
+  version bigint [not null]
   started_at timestamptz [not null]
-  completed_at timestamptz [null]
-
-  Note: 'Service: Recipe'
+  completed_at timestamptz
+  cancelled_at timestamptz
+  indexes {
+    (id) [pk]
+    (account_id, id) [unique]
+  }
 }
+
+Table cooking_yield_revisions {
+  session_id uuid [not null]
+  account_id uuid [not null]
+  version bigint [not null]
+  actual_yield numeric [not null]
+  changed_at timestamptz [not null]
+  indexes {
+    (session_id, version) [pk]
+  }
+}
+
+Ref: ingredients.(id, primary_profile_id) > ingredient_profiles.(ingredient_id, id)
+Ref: ingredient_aliases.ingredient_id > ingredients.id
+Ref: operator_auth_attempts.operator_id > operator_principals.id
+Ref: operator_commands.operator_id > operator_principals.id
+Ref: editorial_audit.operator_id > operator_principals.id
+Ref: ingredient_profiles.ingredient_id > ingredients.id
+Ref: ingredient_allergens.ingredient_id > ingredients.id
+Ref: ingredient_measures.ingredient_id > ingredients.id
+Ref: recipes.(id, current_version) > recipe_versions.(recipe_id, version_number)
+Ref: recipe_drafts.source_batch_id > import_batches.id
+Ref: recipe_drafts.recipe_id > recipes.id
+Ref: recipe_drafts.updated_by > operator_principals.id
+Ref: import_batches.operator_id > operator_principals.id
+Ref: import_items.source_batch_id > import_batches.id
+Ref: import_items.batch_id > import_batches.id
+Ref: import_items.recipe_id > recipes.id
+Ref: import_requirements.batch_id > import_batches.id
+Ref: import_requirements.selected_profile_id > ingredient_profiles.id
+Ref: draft_ingredient_bindings.recipe_id > recipe_drafts.recipe_id
+Ref: draft_ingredient_bindings.requirement_id > import_requirements.id
+Ref: draft_ingredient_bindings.(ingredient_id, profile_id) > ingredient_profiles.(ingredient_id, id)
+Ref: recipe_versions.recipe_id > recipes.id
+Ref: recipe_versions.published_by > operator_principals.id
+Ref: recipe_variant_index.(recipe_id, version_number) > recipe_versions.(recipe_id, version_number)
+Ref: recipe_preferences.account_id > recipe_account_state.account_id
+Ref: recipe_preferences.recipe_id > recipes.id
+Ref: recipe_commands.account_id > recipe_account_state.account_id
+Ref: cooking_sessions.account_id > recipe_account_state.account_id
+Ref: cooking_sessions.(recipe_id, recipe_version, variant_id) > recipe_variant_index.(recipe_id, version_number, variant_id)
+Ref: cooking_yield_revisions.(account_id, session_id) > cooking_sessions.(account_id, id)

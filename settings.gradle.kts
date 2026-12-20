@@ -22,6 +22,9 @@ include(
     "backend:platform:starter-postgres",
     "backend:platform:starter-messaging",
     "backend:platform:starter-testing",
+    "backend:services:food_catalog",
+    "backend:services:food_catalog:domain",
+    "backend:services:food_catalog:application",
     "backend:services:nutrition",
     "backend:services:identity",
     "backend:services:identity:domain",
@@ -43,4 +46,8 @@ include(
     "backend:clients:progress",
     "backend:services:media",
     "backend:clients:media",
+    "backend:clients:recipe",
+    "backend:services:recipe",
+    "backend:services:recipe:domain",
+    "backend:services:recipe:application",
 )

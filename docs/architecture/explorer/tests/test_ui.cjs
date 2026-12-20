@@ -245,7 +245,7 @@ test("catalogs group every item once by its owner and distinguish API visibility
         `${view}: items belong to their group`);
       if (view === "api") {
         const subgroups = [...group.markup.matchAll(/<h3 class="catalog-subheading">[\s\S]*?<\/h3>([\s\S]*?)(?=<h3 class="catalog-subheading">|$)/g)];
-        const orderedVisibility = ["public", "workload", "internal"];
+        const orderedVisibility = ["public", "operator", "workload", "internal"];
         const expectedSubgroups = orderedVisibility.map(visibility =>
           ui.data.operations.filter(operation => operation.service === group.owner && operation.visibility === visibility)
             .map(operation => operation.id)).filter(ids => ids.length);
@@ -435,6 +435,10 @@ test("plan toggle preserves an implemented consumer filter and hides its selecte
     .map(value => eventId(ui, value)).sort());
 
   ui.click('[data-action="catalog-filter"][data-service="recipe"]');
+  ui.togglePlan(false);
+  assert.equal(new URLSearchParams(ui.hash().split("?")[1]).get("service"), "recipe");
+  ui.togglePlan(true);
+  ui.click('[data-action="catalog-filter"][data-service="shopping"]');
   ui.togglePlan(false);
   const reset = new URLSearchParams(ui.hash().split("?")[1]);
   assert.equal(reset.get("service"), null, "Hiding the plan removes a planned service filter");
@@ -713,4 +717,51 @@ test("Media paths connect upload, processing, retrieval and deletion to the impl
     assert.ok(flow("media-ready").steps.some(step => step.node === node));
     assert.ok(!flow("media-live").steps.some(step => step.node === node));
   }
+});
+
+test("Catalog exposes OFF and private stores with plans off and no recipe call", () => {
+  const ui = harness(undefined, "#map?item=food_catalog");
+  for (const node of ["food_catalog","catalog_db","catalog_redis","open_food_facts","catalog_gateway"])
+    assert.match(ui.markup(), new RegExp(`data-node="${node}"`));
+  for (const edge of ["catalog-http","catalog-postgres","catalog-keys","catalog-off","catalog-events","catalog-cache"])
+    assert.match(ui.markup(), new RegExp(`data-edge="${edge}"`));
+  assert.ok(!ui.data.calls.some(c => [c.caller,c.callee].includes("food_catalog") &&
+    [c.caller,c.callee].some(n => ["recipe","nutrition"].includes(n))));
+  assert.ok(!ui.markup().includes('data-edge="model-food_catalog:redis:'), "Catalog never uses Notification Redis");
+  assert.match(ui.markup(), /class="catalog-status"/);
+  assert.deepEqual(ui.data.operations.filter(o => o.service === "food_catalog" && o.status === "implemented" && o.scope !== "runtime").map(o => o.id).filter(id => !/ready|health|liveness|readiness/i.test(id)).sort(), ["getFoodByBarcode","searchFoods"]);
+  const remove = ui.data.details.flatMap(d => d.flows).find(f => f.id === "identity-delete");
+  assert.ok(remove.nextFlows.includes("food-catalog-deletion"));
+});
+
+test("Both Food Catalog operations display the local Caddy route", () => {
+  const ui = harness();
+  for (const id of ["searchFoods", "getFoodByBarcode"]) {
+    ui.navigate("#api?item=" + id);
+    const strip = ui.markup().match(/<div class="flow-strip">([\s\S]*?)<\/div>/)[1];
+    assert.match(visibleText(strip), /Локальный Caddy :8090.*Food Catalog/);
+    assert.doesNotMatch(visibleText(strip), /API Gateway/);
+  }
+});
+
+test("Recipe separates mobile, operator and delegated snapshot access", () => {
+  const ui = harness();
+  const recipe = ui.data.operations.filter(op => op.service === "recipe");
+  assert.equal(recipe.filter(op => op.visibility === "public").length, 13);
+  assert.ok(recipe.some(op => op.originalOperationId === "updateCookingSessionStep" && op.visibility === "public"));
+  assert.equal(recipe.filter(op => op.visibility === "operator").length, 20);
+  assert.equal(ui.data.calls.find(edge => edge.caller === "nutrition" && edge.callee === "recipe").status, "provider_ready");
+  assert.ok(!ui.data.calls.some(edge => [edge.caller, edge.callee].sort().join("/") === "food_catalog/recipe"));
+  const internal = recipe.find(op => op.originalOperationId === "resolveRecipeForNutrition");
+  ui.navigate("#api?service=recipe&item=" + encodeURIComponent(internal.id));
+  assert.match(visibleText(ui.markup()), /X-Cookie-User-Token/);
+  const publish = recipe.find(op => op.originalOperationId === "publishRecipeDrafts");
+  ui.navigate("#api?service=recipe&item=" + encodeURIComponent(publish.id));
+  assert.match(visibleText(ui.markup()), /mTLS \+ Basic/);
+  ui.navigate("#api?service=recipe&item=listRecipes");
+  assert.match(visibleText(ui.markup()), /Локальный HTTP :8088/);
+  const flows = ui.data.details.find(d => d.serviceId === "recipe").flows;
+  assert.equal(flows.length, 20);
+  assert.ok(flows.find(flow => flow.id === "recipe-cooking-step").operationIds.includes("updateCookingSessionStep"));
+  for (const flow of flows) assert.ok(flow.nextFlows.length > 0);
 });

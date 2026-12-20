@@ -126,8 +126,9 @@ or update/delete account tombstones. The `dev` profile permits automatic
 migration and local stream/consumer provisioning; it is not a production profile.
 
 Provision stream `COOKIE_EVENTS` with `cookie.events.>` and durable consumer
-`nutrition-account-deletion-v1`, filter
-`cookie.events.account.deletion.requested.v1`, explicit ACK, 30-second ACK wait,
+`nutrition-account-deletion-v1`, filters
+`cookie.events.account.deletion.requested.v1`, `cookie.events.progress.nutrition_cut.requested.v1`,
+`cookie.events.progress.nutrition_replay.requested.v1`, explicit ACK, 30-second ACK wait,
 and max 20 unacknowledged messages. Production runtime must only publish
 the exact subjects `cookie.events.nutrition.media.attached.v1`,
 `cookie.events.nutrition.meal.created.v1`,
@@ -202,3 +203,45 @@ Nutrition cut and replay subjects in `service.yaml`. Publish grants come from
 the descriptor, including the three Nutrition evidence/replay subjects.
 Keep the slot and database position together in recovery. Creating a slot
 after writes or replacing an invalidated slot cannot prove completeness.
+
+По ADR 0022 недавние возвращают последнюю живую позицию по точному eatenAt,
+при равенстве по mealId, внутри приёма с конца обеих коллекций. OFF объединяется
+по значащим цифрам кода независимо от названия. Исходная строка последней
+порции сохраняется. Для остальных источников важны название и идентификаторы
+в каноническом формате UUID. Категория снимка необязательна. Для старых
+записей без категории клиент показывает GENERIC. При чтении JSONB без признака
+canonicalCarbs позиция и её итоги возвращают null для углеводов. Это правило
+совпадает для недавних, дневника за день, точного повтора и сохранённых блюд.
+Чтение не изменяет сохранённый документ или версию.
+JDBC читает по 16 документов в транзакции и хранит до limit разных позиций.
+Полный проход по живым приёмам владельца под блокировкой требует контроля задержки.
+Breaking change в addDishToMeal. Клиент хранит UUIDv4 и команду до результата.
+Ключ действует в рамках владельца и приёма до удаления аккаунта. При создании
+группы 201, при повторе 200 с текущей группой, при расхождении или удалении
+результата 409. Нормализация чисел сохраняет порядок позиций. Повтор не меняет
+версии, события или факты Progress. Для createMeal вложенный DishInput без ключа.
+Команда также принимает до пяти разных mediaIds. Их порядок входит в хэш.
+Проверка новых фото проходит вне транзакции. При повторе возможен запрос
+ссылок с attach=false. Новых событий привязки и изменений дневника нет.
+KMP возвращает успешный ответ 201 или 200 для createMeal и addDishToMeal.
+При 409 с кодом VERSION_OR_IDEMPOTENCY_CONFLICT обе команды возвращают
+клиенту одну ошибку FoodConfirmationFailure с локальным текстом.
+
+### Порядок обновления и откат V003
+
+1. Закрыть добавление групп на входе. Применить V003 и runtime-grants.sql.
+2. Обновить все экземпляры Nutrition, включая обработчики удаления. Оставить
+   COOKIE_NUTRITION_DISH_CONFIRMATIONS_ENABLED=false. Это значение по умолчанию
+   вне тестов и локальной сборки. Новая команда отвечает 503 до включения.
+3. Только после обновления всех серверов выпустить новый KMP. Клиенту нужны
+   baseUnit, nutritionPer100 и nutrition в recent-foods. Старый ответ этих
+   полей не содержит. Проверить чтение дневника и удаление в тестовой среде.
+4. Включить COOKIE_NUTRITION_DISH_CONFIRMATIONS_ENABLED=true на совместимых
+   экземплярах и открыть POST для клиентов с clientGeneratedId.
+
+Минимальная совместимая версия при откате — обработчик V003 из этого PR.
+Закрыть POST и отключить флаг, сохранить V003, подтверждения и потребителя
+удаления. После первой записи возврат обработчика V002 недопустим. Внешний
+ключ заблокирует удаление meals и откатит tombstone вместе с inbox.
+Обработчик V003 сначала ставит tombstone, удаляет подтверждения под RLS,
+затем приёмы. Повтор события безопасен. Проверка — DishConfirmationMigrationTest.

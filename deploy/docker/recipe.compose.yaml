@@ -1,0 +1,71 @@
+services:
+  recipe-postgres:
+    image: postgres:18.6-alpine3.24@sha256:d3e1620b530c944afa6e887d22eb899824da68e19c52024bf98f5220c88a65b2
+    environment: {POSTGRES_DB: recipe, POSTGRES_USER: recipe_owner}
+    env_file: [{path: ../../.cache/recipe-db/postgres.env, required: false}]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U recipe_owner -d recipe"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+    volumes:
+      - recipe-postgres:/var/lib/postgresql
+      - ./recipe.init.sql:/docker-entrypoint-initdb.d/010-runtime.sql:ro
+  recipe-migrate:
+    env_file: [{path: ../../.cache/recipe-db/migrate.env, required: false}]
+    build: {context: ../.., dockerfile: deploy/docker/recipe.Dockerfile}
+    command: ["--cookie.recipe.mode=migrate"]
+    environment:
+      SPRING_FLYWAY_URL: jdbc:postgresql://recipe-postgres:5432/recipe
+      SPRING_FLYWAY_USER: recipe_owner
+    depends_on:
+      recipe-postgres: {condition: service_healthy}
+  recipe-api:
+    env_file: [{path: ../../.cache/recipe-db/api.env, required: false}]
+    ports: ["127.0.0.1:8088:8088"]
+    build: {context: ../.., dockerfile: deploy/docker/recipe.Dockerfile}
+    environment:
+      SPRING_PROFILES_ACTIVE: dev
+      COOKIE_RECIPE_DATABASE_URL: jdbc:postgresql://recipe-postgres:5432/recipe
+      COOKIE_RECIPE_DATABASE_USER: recipe_app
+      COOKIE_IDENTITY_JWKS_URL: http://identity:8080/v1/auth/jwks
+      COOKIE_NATS_URL: nats://nats:4222
+    depends_on:
+      recipe-migrate: {condition: service_completed_successfully}
+      identity: {condition: service_started}
+      nats: {condition: service_started}
+  recipe-provision:
+    profiles: [editorial]
+    build: {context: ../.., dockerfile: deploy/docker/recipe.Dockerfile}
+    env_file: [{path: ../../.cache/recipe-db/provision.env, required: false}]
+    environment:
+      COOKIE_RECIPE_DATABASE_URL: jdbc:postgresql://recipe-postgres:5432/recipe
+    volumes:
+      - ../../.cache/recipe/editor-a.pem:/tls/editor-a.pem:ro
+      - ../../.cache/recipe/editor-b.pem:/tls/editor-b.pem:ro
+    depends_on:
+      recipe-migrate: {condition: service_completed_successfully}
+  recipe-operator:
+    user: "${RECIPE_OPERATOR_UID:-10001}:10001"
+    env_file: [{path: ../../.cache/recipe-db/operator.env, required: false}]
+    build: {context: ../.., dockerfile: deploy/docker/recipe.Dockerfile}
+    profiles: [editorial]
+    ports: ["127.0.0.1:8089:8089"]
+    environment:
+      COOKIE_RECIPE_MODE: operator
+      COOKIE_RECIPE_DATABASE_URL: jdbc:postgresql://recipe-postgres:5432/recipe
+      COOKIE_RECIPE_DATABASE_USER: recipe_operator
+      PORT: 8089
+      SERVER_SSL_ENABLED: "true"
+      SERVER_SSL_CLIENT_AUTH: need
+      SERVER_SSL_CERTIFICATE: file:/tls/server.pem
+      SERVER_SSL_CERTIFICATE_PRIVATE_KEY: file:/tls/server.key
+      SERVER_SSL_TRUST_CERTIFICATE: file:/tls/ca.pem
+    volumes:
+      - ../../.cache/recipe/server.pem:/tls/server.pem:ro
+      - ../../.cache/recipe/server.key:/tls/server.key:ro
+      - ../../.cache/recipe/ca.pem:/tls/ca.pem:ro
+    depends_on:
+      recipe-migrate: {condition: service_completed_successfully}
+volumes:
+  recipe-postgres:
