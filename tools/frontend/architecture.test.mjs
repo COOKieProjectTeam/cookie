@@ -4,9 +4,35 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { ESLint } from "eslint";
+import { build, normalizePath } from "vite";
 
 const lint = new ESLint();
 for (const [filePath, code, rule] of [
+  [
+    "apps/admin/src/app/main.tsx",
+    'export const entries = import.meta.glob("../../../web/src/app/query-cache.tsx", { eager: true });',
+    "ritoma/workspace-imports",
+  ],
+  [
+    "apps/web/src/app/root.tsx",
+    'export const entries = import.meta.glob(["./*.tsx", "../../../admin/src/**/*.tsx"]);',
+    "ritoma/workspace-imports",
+  ],
+  [
+    "apps/admin/src/app/main.tsx",
+    "export const load = (name: string) => import(`../../../web/src/app/${name}-cache.tsx`);",
+    "ritoma/workspace-imports",
+  ],
+  [
+    "apps/web/src/app/root.tsx",
+    'export const entries = import.meta.glob(["./*.tsx", "!./*.test.tsx"]);',
+    null,
+  ],
+  [
+    "apps/admin/src/app/main.tsx",
+    "export const load = (name: string) => import(`./${name}-cache.tsx`);",
+    null,
+  ],
   [
     "apps/admin/src/app/main.tsx",
     "export const lazy = () => import(`../../../web/src/app/query-cache`);",
@@ -55,6 +81,33 @@ for (const [filePath, code, rule] of [
     );
   });
 }
+
+test("Vite rejects resolved site modules even through a glob in admin", async () => {
+  const root = path.resolve("apps/admin");
+  const entry = normalizePath(path.join(root, "src/app/main.tsx"));
+  function bundle(pattern) {
+    return build({
+      root,
+      logLevel: "silent",
+      build: { write: false },
+      plugins: [
+        {
+          name: "test-admin-entry",
+          enforce: "pre",
+          load(id) {
+            if (normalizePath(id) === entry)
+              return `window.entries = import.meta.glob(${JSON.stringify(pattern)}, { eager: true });`;
+          },
+        },
+      ],
+    });
+  }
+  await bundle("./query-cache.tsx");
+  await assert.rejects(
+    bundle("../../../web/src/app/query-cache.tsx"),
+    /Cross-application import/,
+  );
+});
 
 test("Steiger detects upward and same-layer imports", () => {
   const temp = mkdtempSync(path.resolve(".fsd-test-"));

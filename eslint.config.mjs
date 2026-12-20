@@ -23,11 +23,10 @@ const workspaceImports = {
         .slice(0, 2),
     );
     const ui = root === path.join(import.meta.dirname, "packages/ui");
-    function check(node) {
-      const source = node.source;
+    function check(node, source = node.source) {
       const specifier =
-        source.type === "TemplateLiteral" && source.expressions.length === 0
-          ? source.quasis[0].value.cooked
+        source.type === "TemplateLiteral"
+          ? source.quasis.map((part) => part.value.cooked).join("*")
           : source.value;
       if (typeof specifier !== "string") return;
       if (
@@ -67,6 +66,23 @@ const workspaceImports = {
       },
       ImportExpression: check,
       TSImportType: check,
+      CallExpression(node) {
+        const callee = node.callee;
+        if (
+          callee.type !== "MemberExpression" ||
+          callee.object.type !== "MetaProperty" ||
+          callee.object.meta.name !== "import" ||
+          callee.property.name !== "glob"
+        )
+          return;
+        const argument = node.arguments[0];
+        if (!argument) return;
+        const patterns =
+          argument.type === "ArrayExpression" ? argument.elements : [argument];
+        for (const pattern of patterns) {
+          if (pattern) check(pattern, pattern);
+        }
+      },
     };
   },
 };

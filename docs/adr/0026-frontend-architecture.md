@@ -1,4 +1,4 @@
-# ADR 0023. Веб-приложения Ritoma
+# ADR 0026. Веб-приложения Ritoma
 
 - Status: accepted
 - Date: 2026-12-13
