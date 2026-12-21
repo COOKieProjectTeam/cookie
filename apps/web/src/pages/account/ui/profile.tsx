@@ -60,7 +60,11 @@ function EditProfile({
       >
         <label>
           Язык профиля
-          <select name="locale" defaultValue={profile.locale}>
+          <select
+            key={profile.locale}
+            name="locale"
+            defaultValue={profile.locale}
+          >
             <option value="ru">Русский</option>
             <option value="en">English</option>
           </select>

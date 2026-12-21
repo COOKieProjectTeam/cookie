@@ -505,6 +505,105 @@ test("preview a questionnaire and resume the pending account-owned attempt on an
   });
 });
 
+test("late activation between preview and acceptance refreshes the profile and preserves the questionnaire", async ({
+  page,
+}) => {
+  await account(page);
+  let version = 1;
+  const previews: number[] = [];
+  const keys: string[] = [];
+  const pending = {
+    onboardingId: challengeId,
+    status: "PENDING",
+    statusUrl: "/v1/me/goal-attempts/" + challengeId,
+  };
+  await page.route("**/v1/me/profile", (route) =>
+    route.fulfill({
+      json: {
+        userId: user.id,
+        locale: version === 1 ? "ru" : "en",
+        timezone: "Europe/Moscow",
+        dietPreferences: [],
+        allergies: [],
+        sex: null,
+        birthDate: null,
+        heightCm: null,
+        activityLevel: null,
+        onboardingCompleted: false,
+        version,
+      },
+    }),
+  );
+  await page.route("**/v1/me/goal-attempts/current", (route) =>
+    route.fulfill({ status: 404, json: { code: "ATTEMPT_NOT_FOUND" } }),
+  );
+  await page.route("**/v1/health/nutrition-assessments", (route) => {
+    const input = post(route);
+    previews.push(input.profileVersion);
+    expect(input).toMatchObject({
+      birthDate: "1990-04-21",
+      heightCm: 170,
+      currentWeightKg: 70,
+      activity: "ACTIVE",
+      allergies: ["SOY"],
+    });
+    return route.fulfill({
+      json: {
+        outcome: "CALCULATED",
+        policyVersion: "test",
+        assessmentDate: "2026-01-01",
+        waterMl: 1500,
+        calories: { kind: "RANGE", low: 2000, high: 2200 },
+        receipt: "preview-" + input.profileVersion,
+        expiresAt: expiresAt(),
+      },
+    });
+  });
+  await page.route("**/v1/me/onboarding", (route) => {
+    const { receipt, input } = post(route);
+    const key = route.request().headers()["idempotency-key"] ?? "";
+    expect(key).toHaveLength(36);
+    keys.push(key);
+    expect(receipt).toBe("preview-" + input.profileVersion);
+    if (input.profileVersion !== version)
+      return route.fulfill({
+        status: 409,
+        json: { code: "NEEDS_NEW_PREVIEW" },
+      });
+    return route.fulfill({ status: 202, json: pending });
+  });
+  await page.route("**/v1/me/goal-attempts/" + challengeId, (route) =>
+    route.fulfill({ json: pending }),
+  );
+  await button(page, "Настройки профиля").click();
+  await button(page, "Заполнить анкету питания").click();
+  await page.getByLabel("Пол для расчёта").selectOption("MALE");
+  await page.getByLabel("Дата рождения").fill("1990-04-21");
+  await page.getByLabel("Рост, см").fill("170");
+  await page.getByLabel("Вес сейчас, кг").fill("70");
+  await page.getByLabel("Физическая активность").selectOption("ACTIVE");
+  await page.getByText("Аллергены", { exact: true }).click();
+  await page.getByLabel("Соя").check();
+  await page.getByLabel(/Подходит ли вам/).selectOption("yes");
+  await button(page, "Показать расчёт").click();
+  await expect(page.getByText(/Энергия 2000/)).toBeVisible();
+  version = 2;
+  await button(page, "Сохранить анкету и вес").click();
+  await expect(page.getByRole("alert")).toContainText(/повторите расчёт/);
+  await expect(button(page, "Сохранить анкету и вес")).toBeDisabled();
+  await button(page, "Вернуться к анкете").click();
+  await expect(page.getByLabel("Вес сейчас, кг")).toHaveValue("70");
+  await expect(page.getByLabel("Соя")).toBeChecked();
+  await button(page, "Показать расчёт").click();
+  await expect(page.getByText(/Энергия 2000/)).toBeVisible();
+  expect(previews).toEqual([1, 2]);
+  await expect(page.getByLabel("Язык профиля")).toHaveValue("en");
+  expect(keys).toHaveLength(1);
+  await button(page, "Сохранить анкету и вес").click();
+  await expect(page.getByText(/Анкета принята/)).toBeVisible();
+  expect(new Set(keys).size).toBe(2);
+});
+
 test("changing the login address clears a previous factor challenge", async ({
   page,
 }) => {
