@@ -127,6 +127,8 @@ function Questionnaire({
   done: (id: string) => void;
 }) {
   const [preview, setPreview] = useState<Preview>();
+  const [stale, setStale] = useState(false);
+  const cache = useQueryClient();
   const resume =
     nav.draft?.owner === profile.userId ? nav.draft.input : undefined;
   // Only interrupted form values survive reauthentication, in this page mount.
@@ -146,12 +148,25 @@ function Questionnaire({
         <Form
           label="Показать расчёт"
           submit={async (data) => {
-            const input = assessment(data, profile);
+            let input = assessment(data, profile);
+            if (stale) {
+              // Activation may have advanced the account's profile version.
+              // Keep the draft mounted even if this read fails temporarily.
+              const latest = await signed(
+                scope,
+                (api) => api.profile.getProfile(),
+                true,
+              ).catch((error) => interrupted(input, error));
+              cache.setQueryData(["profile", scope], latest);
+              if (latest.onboardingCompleted) return;
+              input = assessment(data, latest);
+            }
             const result = await signed(scope, (api) =>
               api.health.calculateNutritionAssessment({
                 healthAssessmentInput: input,
               }),
             ).catch((error) => interrupted(input, error));
+            setStale(false);
             setPreview({ input, result, key: crypto.randomUUID() });
           }}
         >
@@ -351,6 +366,7 @@ function Questionnaire({
             (seconds > 0 ? (
               <Form
                 label="Сохранить анкету и вес"
+                disabled={stale}
                 submit={async () => {
                   const receipt = result.receipt;
                   if (!receipt) return;
@@ -359,7 +375,15 @@ function Questionnaire({
                       idempotencyKey: preview.key,
                       goalAcceptance: { receipt, input: preview.input },
                     }),
-                  ).catch((error) => interrupted(preview.input, error));
+                  ).catch((error) => {
+                    if (
+                      error instanceof ApiFailure &&
+                      error.status === 409 &&
+                      error.code === "NEEDS_NEW_PREVIEW"
+                    )
+                      setStale(true);
+                    return interrupted(preview.input, error);
+                  });
                   nav.remember(undefined);
                   done(attempt.onboardingId);
                 }}
