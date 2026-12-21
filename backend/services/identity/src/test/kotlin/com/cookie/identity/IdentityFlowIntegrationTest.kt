@@ -5,6 +5,7 @@ import com.cookie.identity.generated.model.EmailLoginRequest
 import com.cookie.identity.generated.model.EmailRegistrationRequest
 import com.cookie.identity.generated.model.EmailVerificationConfirmRequest
 import com.cookie.identity.generated.model.RefreshTokenRequest
+import com.cookie.identity.security.totp
 import com.nimbusds.jose.JWEObject
 import com.nimbusds.jose.JWEAlgorithm
 import com.nimbusds.jose.crypto.ECDSAVerifier
@@ -16,12 +17,14 @@ import com.nimbusds.jwt.SignedJWT
 import io.nats.client.Nats
 import org.assertj.core.api.Assertions.assertThat
 import org.awaitility.Awaitility.await
+import org.bouncycastle.util.encoders.Base32
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.test.web.server.LocalServerPort
+import org.springframework.core.env.Environment
 import org.springframework.http.HttpStatus
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.annotation.DirtiesContext
@@ -1785,6 +1788,442 @@ class IdentityFlowIntegrationTest {
         ).isZero()
     }
 
+    @Test
+    fun `request bodies and SQL parameters have explicit INFO logger overrides`(@Autowired environment: Environment) {
+        for (logger in listOf(
+            "org.springframework.web.method",
+            "org.springframework.web.servlet.mvc.method.annotation",
+            "org.springframework.web.HttpLogging",
+            "org.springframework.jdbc.core.StatementCreatorUtils",
+            "org.postgresql",
+        )) {
+            assertThat(environment.getProperty("logging.level.$logger")).describedAs(logger).isEqualTo("INFO")
+        }
+    }
+
+    @Test
+    fun `authenticator is bound to the setup session and enforces login rotation and one-time recovery`() {
+        val email = "factor-${UUID.randomUUID()}@example.ru"
+        val password = "FactorPassword-${UUID.randomUUID()}"
+        registerAndConfirm(email, password)
+        fun login(code: String? = null) = post(
+            "/v1/auth/email/login", EmailLoginRequest(email, password, "factor-test", secondFactor = code),
+        )
+        val owner = objectMapper.readTree(login().body())
+        val accountId = UUID.fromString(owner.path("user").path("id").stringValue())
+        val other = objectMapper.readTree(login().body())
+        val headers = mapOf("Authorization" to "Bearer ${owner.path("accessToken").stringValue()}")
+        val oldHeaders = mapOf("Authorization" to "Bearer ${other.path("accessToken").stringValue()}")
+        val setupPath = "/v1/auth/two-factor/setup"
+        val auth = mapOf("currentPassword" to password)
+        fun proof(code: String) = auth + ("secondFactor" to code)
+        fun factor(action: String, code: String) = post("/v1/auth/two-factor/$action", proof(code), headers)
+        fun assertChallenge(response: HttpResponse<String>) {
+            assertThat(response.statusCode()).isEqualTo(401)
+            assertThat(objectMapper.readTree(response.body()).path("code").stringValue())
+                .isEqualTo("SECOND_FACTOR_REQUIRED")
+        }
+
+        assertThat(post(setupPath, auth).statusCode()).isEqualTo(401)
+        assertThat(post(setupPath, mapOf("currentPassword" to "wrong"), headers).statusCode()).isEqualTo(401)
+        val setup = post(setupPath, auth, headers)
+        assertThat(setup.statusCode()).isEqualTo(200)
+        assertTokenResponseIsNotCacheable(setup)
+        val body = objectMapper.readTree(setup.body())
+        val secret = body.path("secret").stringValue()
+        assertThat(body.path("provisioningUri").stringValue())
+            .startsWith("otpauth://totp/Ritoma:").contains("?secret=$secret&issuer=Ritoma")
+        val seed = Base32.decode(secret)
+        val step = currentTotpStep()
+        val code = totp(seed, step)
+        assertChallenge(post("/v1/auth/two-factor/confirm", proof(code), oldHeaders))
+        val confirmed = factor("confirm", code)
+        assertThat(confirmed.statusCode()).isEqualTo(200)
+        assertTokenResponseIsNotCacheable(confirmed)
+        val codes = objectMapper.readTree(confirmed.body()).path("recoveryCodes")
+        val recovery = List(codes.size()) { index -> codes.path(index).stringValue() }
+        assertThat(recovery).hasSize(10).doesNotHaveDuplicates()
+        assertThat(recovery.all { it.matches(Regex("[0-9a-f]{32}")) }).isTrue()
+        assertThat(post(setupPath, auth, oldHeaders).statusCode()).isEqualTo(401)
+        assertThat(post(setupPath, auth, headers).statusCode()).isEqualTo(400)
+        assertChallenge(post("/v1/auth/password/change", auth + ("newPassword" to "New-$password"), headers))
+        assertChallenge(post("/v1/auth/sessions/revoke", mapOf("currentPassword" to password, "all" to true), headers))
+        assertChallenge(login())
+        assertChallenge(login(code))
+        assertThat(login(totp(seed, step + 1)).statusCode()).isEqualTo(200)
+
+        val concurrent = simultaneously(listOf({ login(recovery.first()) }, { login(recovery.first().uppercase()) }))
+        assertThat(concurrent.map { it.statusCode() }).containsExactlyInAnyOrder(200, 401)
+        assertChallenge(factor("disable", recovery.first()))
+        val rotated = factor("recovery-codes", recovery[1])
+        assertThat(rotated.statusCode()).isEqualTo(200)
+        assertTokenResponseIsNotCacheable(rotated)
+        assertChallenge(login(recovery[2]))
+        val replacement = objectMapper.readTree(rotated.body()).path("recoveryCodes").path(0).stringValue()
+        assertThat(factor("disable", replacement).statusCode()).isEqualTo(204)
+        assertThat(login().statusCode()).isEqualTo(200)
+        assertFactorErased(accountId)
+    }
+
+    @Test
+    fun `failed second-factor proofs stay rate limited and deletion consumes proof and purges factors atomically`() {
+        val email = "factor-delete-${UUID.randomUUID()}@example.ru"
+        val password = "FactorPassword-${UUID.randomUUID()}"
+        registerAndConfirm(email, password)
+        val login = post("/v1/auth/email/login", EmailLoginRequest(email, password, "factor-delete-test"))
+        val owner = objectMapper.readTree(login.body())
+        val accountId = UUID.fromString(owner.path("user").path("id").stringValue())
+        val headers = mapOf("Authorization" to "Bearer ${owner.path("accessToken").stringValue()}")
+        val auth = mapOf("currentPassword" to password)
+        fun setup(): String {
+            val result = post("/v1/auth/two-factor/setup", auth, headers)
+            val seed = Base32.decode(objectMapper.readTree(result.body()).path("secret").stringValue())
+            return totp(seed, currentTotpStep())
+        }
+        fun confirm(code: String) = post(
+            "/v1/auth/two-factor/confirm", auth + ("secondFactor" to code), headers,
+        )
+        val expired = setup()
+        jdbc.update("UPDATE account_second_factors SET expires_at = now() - interval '1 second' WHERE account_id = ?", accountId)
+        assertThat(confirm(expired).statusCode()).isEqualTo(401)
+        val confirmed = confirm(setup())
+        assertThat(confirmed.statusCode()).isEqualTo(200)
+        val recovery = objectMapper.readTree(confirmed.body()).path("recoveryCodes").path(0).stringValue()
+        repeat(6) { assertThat(confirm(expired).statusCode()).isEqualTo(401) }
+        assertThat(confirm(expired).statusCode()).isEqualTo(429)
+
+        val deletePath = "/v1/auth/account-deletion-requests"
+        val deletionHeaders = headers + ("Idempotency-Key" to UUID.randomUUID().toString())
+        assertThat(post(deletePath, auth, deletionHeaders).statusCode()).isEqualTo(401)
+        val accepted = post(deletePath, auth + ("secondFactor" to recovery), deletionHeaders)
+        assertThat(accepted.statusCode()).isEqualTo(202)
+        assertFactorErased(accountId)
+    }
+
+    private fun currentTotpStep(): Long = requireNotNull(
+        jdbc.queryForObject("SELECT floor(extract(epoch FROM clock_timestamp()) / 30)::bigint", Long::class.java),
+    )
+
+    private fun assertFactorErased(accountId: UUID) {
+        for (table in listOf("account_second_factors", "account_recovery_codes")) {
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM $table WHERE account_id = ?", Int::class.java, accountId))
+                .isZero()
+        }
+    }
+
+    @Test
+    fun `a live domain switch affects only admission and never breaks a prior retry or login`() {
+        val email = "live-${UUID.randomUUID()}@example.com"
+        val password = "synthetic-password"
+        fun config() = objectMapper.readTree(get("/v1/auth/config").body()).required("russianDomainsOnly").booleanValue()
+        fun register(body: EmailRegistrationRequest) = post("/v1/auth/email/register", body)
+        fun signup(domain: String) = post("/v1/auth/email/signup/start", mapOf("email" to "new-${UUID.randomUUID()}@$domain"))
+        assertThat(config()).isFalse()
+        registerAndConfirm(email, password)
+        val pending = EmailRegistrationRequest(UUID.randomUUID(), "pending-$email", password, registrationProof())
+        assertThat(register(pending).statusCode()).isEqualTo(202)
+        try {
+            jdbc.update("UPDATE identity_runtime_config SET russian_domains_only = true")
+            assertThat(config()).isTrue()
+            assertThat(signup("example.com").statusCode()).isEqualTo(400)
+            assertThat(signup("пример.рф").statusCode()).isEqualTo(202)
+            assertThat(signup("example.ru").statusCode()).isEqualTo(202)
+            assertThat(register(pending).statusCode()).isEqualTo(202)
+            assertThat(register(pending.copy(registrationAttemptId = UUID.randomUUID())).statusCode()).isEqualTo(400)
+            assertThat(post("/v1/auth/email/login", EmailLoginRequest(email, password)).statusCode()).isEqualTo(200)
+            assertThat(post("/v1/auth/password/reset/start", mapOf("email" to email)).statusCode()).isEqualTo(202)
+        } finally {
+            jdbc.update("UPDATE identity_runtime_config SET russian_domains_only = false")
+        }
+        assertThat(config()).isFalse()
+        assertThat(signup("example.org").statusCode()).isEqualTo(202)
+    }
+
+    @Test
+    fun `session management is owner scoped and a changed password retires every old session`() {
+        val email = "session-${UUID.randomUUID()}@example.com"
+        val other = "other-$email"
+        val password = "synthetic-password"
+        val replacement = "replacement-password"
+        registerAndConfirm(email, password)
+        registerAndConfirm(other, password)
+        fun login(user: String, device: String, secret: String = password) =
+            post("/v1/auth/email/login", EmailLoginRequest(user, secret, device))
+        fun access(response: HttpResponse<String>): String {
+            assertThat(response.statusCode()).isEqualTo(200)
+            return objectMapper.readTree(response.body()).required("accessToken").stringValue()
+        }
+        val computer = access(login(email, "computer"))
+        val phone = access(login(email, "phone"))
+        val foreign = access(login(other, "phone"))
+        val headers = mapOf("Authorization" to "Bearer $computer")
+        fun sessions(token: String) = objectMapper.readTree(get("/v1/auth/sessions", token).body()).required("sessions")
+        fun account(token: String) = get("/v1/auth/account", token)
+        fun revoke(target: String) = post("/v1/auth/sessions/revoke",
+            mapOf("sessionId" to target, "currentPassword" to password), headers)
+        val mine = sessions(computer)
+        assertThat(mine.size()).isEqualTo(2)
+        assertThat(mine[0].required("current").booleanValue()).isTrue()
+        assertThat(mine[1].required("deviceId").stringValue()).isEqualTo("phone")
+        assertThat(get("/v1/auth/account").statusCode()).isEqualTo(401)
+        val details = account(computer)
+        assertThat(objectMapper.readTree(details.body()).required("email").stringValue()).isEqualTo(email)
+        assertThat(details.headers().firstValue("Cache-Control").orElseThrow()).contains("no-store")
+        assertThat(revoke(sessions(foreign)[0].required("id").stringValue()).statusCode()).isEqualTo(204)
+        assertThat(account(foreign).statusCode()).isEqualTo(200)
+        assertThat(revoke(mine[1].required("id").stringValue()).statusCode()).isEqualTo(204)
+        assertThat(account(phone).statusCode()).isEqualTo(401)
+        assertThat(sessions(computer).size()).isEqualTo(1)
+        val another = access(login(email, "tablet"))
+        fun change(old: String) = post("/v1/auth/password/change",
+            mapOf("currentPassword" to old, "newPassword" to replacement), headers)
+        assertThat(change("wrong").statusCode()).isEqualTo(401)
+        assertThat(account(another).statusCode()).isEqualTo(200)
+        assertThat(change(password).statusCode()).isEqualTo(204)
+        assertThat(account(computer).statusCode()).isEqualTo(401)
+        assertThat(account(another).statusCode()).isEqualTo(401)
+        assertThat(login(email, "stale").statusCode()).isEqualTo(401)
+        val fresh = access(login(email, "fresh", replacement))
+        val freshPhone = access(login(email, "fresh-phone", replacement))
+        assertThat(post("/v1/auth/sessions/revoke", mapOf("all" to true, "currentPassword" to replacement),
+            mapOf("Authorization" to "Bearer $fresh")).statusCode()).isEqualTo(204)
+        assertThat(account(fresh).statusCode()).isEqualTo(401)
+        assertThat(account(freshPhone).statusCode()).isEqualTo(401)
+        assertThat(account(foreign).statusCode()).isEqualTo(200)
+    }
+
+    @Test
+    fun `a lost deletion response is recoverable after logout only with the precommitted status secret`() {
+        val email = "receipt-${UUID.randomUUID()}@example.org"
+        val password = "synthetic-password"
+        registerAndConfirm(email, password)
+        val login = post("/v1/auth/email/login", EmailLoginRequest(email, password))
+        val access = objectMapper.readTree(login.body()).required("accessToken").stringValue()
+        val secret = registrationProof()
+        fun lookup(value: String) = post("/v1/auth/account-deletion-status", mapOf("statusSecret" to value))
+        assertThat(lookup(secret).statusCode()).isEqualTo(404)
+        val response = post("/v1/auth/account-deletion-requests",
+            mapOf("currentPassword" to password, "statusSecret" to secret),
+            mapOf("Authorization" to "Bearer $access", "Idempotency-Key" to UUID.randomUUID().toString()))
+        assertThat(response.statusCode()).isEqualTo(202)
+        assertThat(get("/v1/auth/account", access).statusCode()).isEqualTo(401)
+        assertThat(objectMapper.readTree(response.body()).required("statusAvailable").booleanValue()).isTrue()
+        fun repeatFromDevice(value: String): Boolean {
+            val result = post("/v1/auth/account-deletion-requests",
+                mapOf("currentPassword" to password, "statusSecret" to value),
+                mapOf("Authorization" to "Bearer $access", "Idempotency-Key" to UUID.randomUUID().toString()))
+            assertThat(result.statusCode()).isEqualTo(202)
+            return objectMapper.readTree(result.body()).required("statusAvailable").booleanValue()
+        }
+        val foreignSecret = registrationProof()
+        assertThat(repeatFromDevice(foreignSecret)).isFalse()
+        assertThat(lookup(foreignSecret).statusCode()).isEqualTo(404)
+        assertThat(repeatFromDevice(secret)).isTrue()
+        val restored = lookup(secret)
+        assertThat(restored.statusCode()).isEqualTo(200)
+        assertThat(restored.body()).doesNotContain(secret, email, password)
+        val body = objectMapper.readTree(restored.body())
+        assertThat(body.required("deletionRequestId")).isEqualTo(objectMapper.readTree(response.body()).required("deletionRequestId"))
+        assertThat(body.required("status").stringValue()).isEqualTo("DELETION_PENDING")
+        assertThat(lookup(registrationProof()).statusCode()).isEqualTo(404)
+        assertThat(lookup("invalid").statusCode()).isEqualTo(400)
+    }
+
+    @Test
+    fun `email first registration works on a fresh client once and never authenticates the initiator`() {
+        val email = "signup-${UUID.randomUUID()}@example.ru"
+        val password = "Mailbox-holding-client-984"
+        val firstPassword = "Prior-unverified-registration-762"
+        val legacy = UUID.randomUUID()
+        val legacyProof = registrationProof()
+        assertThat(post("/v1/auth/email/register", EmailRegistrationRequest(
+            legacy, email, firstPassword, legacyProof, "ru",
+        )).statusCode()).isEqualTo(202)
+        val legacyToken = latestVerificationToken(legacy)
+        val signup = "/v1/auth/email/signup"
+        val proof = mailProof(signup, email, "signup")
+        assertThat(post("$signup/start", mapOf("email" to email)).statusCode()).isEqualTo(429)
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM email_credentials WHERE email = ?", Int::class.java, email))
+            .isZero()
+        val body = proof + ("newPassword" to password)
+        assertThat(post("/v1/auth/password/reset/complete", body).statusCode()).isEqualTo(400)
+        val completed = simultaneously(List(2) { { post("$signup/complete", body) } })
+        assertThat(completed.map { it.statusCode() }).containsExactlyInAnyOrder(204, 400)
+        assertThat(completed.single { it.statusCode() == 204 }.body()).isEmpty()
+        assertThat(post("$signup/complete", body).statusCode()).isEqualTo(400)
+        assertThat(post("/v1/auth/email/verification/confirm", EmailVerificationConfirmRequest(
+            legacyToken, legacyProof,
+        )).statusCode()).isEqualTo(400)
+        assertThat(jdbc.queryForObject(
+            """SELECT count(*) FROM refresh_families f JOIN email_credentials e ON e.account_id = f.account_id
+                WHERE e.email = ?""", Int::class.java, email,
+        )).isZero()
+        assertThat(jdbc.queryForObject(
+            """SELECT payload->'accountMetadata'->>'locale' FROM outbox_events o
+                JOIN email_credentials e ON e.account_id::text = o.aggregate_id
+                WHERE e.email = ? AND event_type = 'account.activated'""", String::class.java, email,
+        )).isEqualTo("en-GB")
+        assertThat(jdbc.queryForObject(
+            "SELECT count(*) FROM identity_email_dispatches WHERE event_id = ?",
+            Int::class.java, UUID.fromString(proof.getValue("challengeId")),
+        )).isOne()
+        assertThat(post("/v1/auth/email/login", mapOf("email" to email, "password" to firstPassword)).statusCode()).isEqualTo(401)
+        assertThat(post("/v1/auth/email/login", mapOf("email" to email, "password" to password)).statusCode()).isEqualTo(200)
+    }
+
+    @Test
+    fun `five independent failed guesses exhaust a mailbox code even across clients and expired codes fail closed`() {
+        val path = "/v1/auth/email/signup"
+        val email = "guesses-${UUID.randomUUID()}@example.ru"
+        val proof = mailProof(path, email, "signup") + ("newPassword" to "New-Strong-Password-298")
+        val wrongCode = if (proof["code"] == "00000000") "00000001" else "00000000"
+        repeat(5) {
+            assertThat(post("$path/complete", proof + ("code" to wrongCode)).statusCode()).isEqualTo(400)
+        }
+        assertThat(post("$path/complete", proof).statusCode()).isEqualTo(400)
+        assertThat(jdbc.queryForObject(
+            "SELECT attempts FROM identity_email_challenges WHERE id = ?", Int::class.java, UUID.fromString(proof.getValue("challengeId")),
+        )).isEqualTo(5)
+        val expired = mailProof(path, "expired-$email", "signup") + ("newPassword" to "New-Strong-Password-297")
+        jdbc.update("""UPDATE identity_email_challenges SET issued_at = issued_at - interval '16 minutes',
+            expires_at = expires_at - interval '16 minutes' WHERE id = ?""", UUID.fromString(expired.getValue("challengeId")))
+        assertThat(post("$path/complete", expired).statusCode()).isEqualTo(400)
+    }
+
+    @Test
+    fun `reset and email change revoke all sessions and bind codes to a single owner and credential generation`() {
+        val email = "reset-${UUID.randomUUID()}@example.ru"
+        val changed = "changed-$email"
+        val password = "Test-Owner-Password-783"
+        val replacement = "Test-Changed-Password-923"
+        val reset = "/v1/auth/password/reset"
+        val change = "/v1/auth/email/change"
+        fun login(address: String, secret: String) = post(
+            "/v1/auth/email/login", mapOf("email" to address, "password" to secret),
+        )
+        fun bearer(address: String, secret: String): Map<String, String> {
+            val result = login(address, secret)
+            assertThat(result.statusCode()).isEqualTo(200)
+            return mapOf("Authorization" to "Bearer " + objectMapper.readTree(result.body()).path("accessToken").stringValue())
+        }
+        fun activeFamilies(address: String) = jdbc.queryForObject(
+            """SELECT count(*) FROM refresh_families f JOIN email_credentials e ON f.account_id = e.account_id
+                WHERE e.email = ? AND f.status = 'ACTIVE'""", Int::class.java, address,
+        )
+        val absent = post("$reset/start", mapOf("email" to "absent-$email"))
+        assertThat(absent.statusCode()).isEqualTo(202)
+        val absentId = UUID.fromString(objectMapper.readTree(absent.body()).path("challengeId").stringValue())
+        assertThat(jdbc.queryForObject(
+            "SELECT count(*) FROM outbox_events WHERE event_id = ?", Int::class.java, absentId,
+        )).isZero()
+        registerAndConfirm(email, password)
+        val initial = bearer(email, password)
+        bearer(email, password)
+        assertThat(activeFamilies(email)).isEqualTo(2)
+        val stale = mailProof(change, "stale-$email", "change", initial, password)
+        val resetBody = mailProof(reset, email, "reset") + ("newPassword" to replacement)
+        assertThat(post("$reset/complete", resetBody).statusCode()).isEqualTo(204)
+        assertThat(post("$reset/complete", resetBody).statusCode()).isEqualTo(400)
+        assertThat(activeFamilies(email)).isZero()
+        assertThat(login(email, password).statusCode()).isEqualTo(401)
+        val renewed = bearer(email, replacement)
+        assertThat(post("$change/complete", stale, renewed).statusCode()).isEqualTo(400)
+        assertThat(post("$change/start", mapOf("email" to changed, "currentPassword" to password), renewed)
+            .statusCode()).isEqualTo(401)
+        val update = mailProof(change, changed, "change", renewed, replacement)
+        val other = "other-$email"
+        registerAndConfirm(other, password)
+        assertThat(post("$change/complete", update, bearer(other, password)).statusCode()).isEqualTo(400)
+        assertThat(post("$change/complete", update, initial).statusCode()).isEqualTo(401)
+        assertThat(post("$change/complete", update, renewed).statusCode()).isEqualTo(204)
+        assertThat(activeFamilies(changed)).isZero()
+        assertThat(login(email, replacement).statusCode()).isEqualTo(401)
+        assertThat(login(changed, replacement).statusCode()).isEqualTo(200)
+        val notices = jdbc.query(
+            """SELECT payload->>'encryptedPayload' FROM outbox_events o
+                JOIN identity_email_dispatches d USING(event_id)
+                JOIN email_credentials e ON e.account_id = d.account_id WHERE e.email = ?""",
+            { result, _ -> decryptedAction(result.getString(1)) }, changed,
+        )
+        for (action in listOf("password_changed", "email_changed")) {
+            val notice = notices.single { it.path("action").stringValue() == action }
+            assertThat(notice.path("recipientEmail").stringValue()).isEqualTo(email)
+            assertThat(notice.hasNonNull("code")).isFalse()
+        }
+        assertThat(notices.count { it.path("action").stringValue() == "login" }).isEqualTo(4)
+    }
+
+    @Test
+    fun `authenticator enrollment cancels unprotected email changes and requires a fresh proof for reset`() {
+        val email = "protected-${UUID.randomUUID()}@example.ru"
+        val password = "Protected-Password-215"
+        registerAndConfirm(email, password)
+        val login = post("/v1/auth/email/login", EmailLoginRequest(email, password, "protected-actions"))
+        val token = objectMapper.readTree(login.body()).path("accessToken").stringValue()
+        val headers = mapOf("Authorization" to "Bearer $token")
+        val auth = mapOf("currentPassword" to password)
+        val change = "/v1/auth/email/change"
+        val before = mailProof(change, "old-$email", "change", headers, password)
+        val reset = "/v1/auth/password/reset"
+        val proof = mailProof(reset, email, "reset") + ("newPassword" to "Changed-$password")
+        val setup = post("/v1/auth/two-factor/setup", auth, headers)
+        val seed = Base32.decode(objectMapper.readTree(setup.body()).path("secret").stringValue())
+        val factor = totp(seed, currentTotpStep())
+        val confirmed = post("/v1/auth/two-factor/confirm", auth + ("secondFactor" to factor), headers)
+        val recovery = objectMapper.readTree(confirmed.body()).path("recoveryCodes").path(0).stringValue()
+        assertThat(post("$change/complete", before, headers).statusCode()).isEqualTo(400)
+        val changeBody = auth + ("email" to "new-$email")
+        assertThat(post("$change/start", changeBody, headers).statusCode()).isEqualTo(401)
+        val missing = post("$reset/complete", proof)
+        assertThat(missing.statusCode()).isEqualTo(401)
+        assertThat(objectMapper.readTree(missing.body()).path("code").stringValue()).isEqualTo("SECOND_FACTOR_REQUIRED")
+        assertThat(post("$reset/complete", proof + ("secondFactor" to factor)).statusCode()).isEqualTo(401)
+        assertThat(jdbc.queryForObject(
+            "SELECT attempts FROM identity_email_challenges WHERE id = ?", Int::class.java, UUID.fromString(proof.getValue("challengeId")),
+        )).isEqualTo(2)
+        assertThat(post("$reset/complete", proof + ("secondFactor" to recovery)).statusCode()).isEqualTo(204)
+        assertThat(post("/v1/auth/email/login", EmailLoginRequest(
+            email, "Changed-$password", "retry", secondFactor = recovery,
+        )).statusCode()).isEqualTo(401)
+    }
+
+    private fun mailProof(
+        path: String,
+        email: String,
+        action: String,
+        headers: Map<String, String> = emptyMap(),
+        password: String? = null,
+    ): Map<String, String> {
+        val body = mutableMapOf("email" to email, "locale" to "en-GB")
+        if (password != null) body["currentPassword"] = password
+        val response = post("$path/start", body, headers)
+        assertThat(response.statusCode()).isEqualTo(202)
+        assertThat(response.headers().firstValue("Cache-Control").orElseThrow()).contains("no-store")
+        val receipt = objectMapper.readTree(response.body())
+        assertThat(receipt.size()).isEqualTo(2)
+        val id = receipt.path("challengeId").stringValue()
+        val payload = requireNotNull(jdbc.queryForObject(
+            """SELECT payload::text FROM outbox_events WHERE event_type = 'notification.email.requested'
+                AND event_id = ? AND aggregate_type = 'email_action' AND aggregate_id = ?""",
+            String::class.java, UUID.fromString(id), id,
+        ))
+        assertThat(payload).doesNotContain(email, "recipientEmail", "registrationProof")
+        val delivery = decryptedAction(objectMapper.readTree(payload).path("encryptedPayload").stringValue())
+        assertThat(delivery.path("recipientEmail").stringValue()).isEqualTo(email)
+        assertThat(delivery.path("action").stringValue()).isEqualTo(action)
+        assertThat(delivery.path("registrationAttemptId").stringValue()).isEqualTo(id)
+        assertThat(Instant.parse(delivery.path("expiresAt").stringValue()))
+            .isEqualTo(Instant.parse(receipt.path("expiresAt").stringValue()))
+        val code = delivery.path("code").stringValue()
+        assertThat(code).matches("[0-9]{8}")
+        return mapOf("challengeId" to id, "code" to code)
+    }
+
+    private fun decryptedAction(compact: String): tools.jackson.databind.JsonNode {
+        val jwe = JWEObject.parse(compact).apply { decrypt(RSADecrypter(notificationPrivateKey)) }
+        return objectMapper.readTree(jwe.payload.toString())
+    }
+
     private fun registerAndConfirm(email: String, password: String) {
         val registrationProof = registrationProof()
         val registrationAttemptId = UUID.randomUUID()
@@ -1918,8 +2357,9 @@ class IdentityFlowIntegrationTest {
         return HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString())
     }
 
-    private fun get(path: String): HttpResponse<String> {
-        val request = HttpRequest.newBuilder(URI("http://127.0.0.1:$port$path")).GET().build()
+    private fun get(path: String, token: String? = null): HttpResponse<String> {
+        val request = HttpRequest.newBuilder(URI("http://127.0.0.1:$port$path"))
+            .apply { token?.let { header("Authorization", "Bearer $it") } }.GET().build()
         return HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString())
     }
 

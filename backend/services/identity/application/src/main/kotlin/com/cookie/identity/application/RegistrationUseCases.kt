@@ -43,7 +43,6 @@ class RegisterWithEmailHandler(
         rateLimiter.registerIp(ip)
         val localeTag = LocaleTag.parseOrNull(locale)
         val email = CanonicalEmail.parse(rawEmail)
-        emailAdmissionPolicy.validate(email)
         val normalizedPassword = passwordPolicy.prepareForRegistration(password)
         val proof = RegistrationProof.parse(registrationProof)
         val proofHash = registrationSecrets.hashRegistrationProof(proof)
@@ -64,6 +63,7 @@ class RegisterWithEmailHandler(
             return
         }
 
+        emailAdmissionPolicy.validate(email)
         rateLimiter.registerEmail(email.value)
         val passwordHash = passwordHashing.encode(normalizedPassword.value)
 

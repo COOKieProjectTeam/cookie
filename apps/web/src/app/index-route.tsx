@@ -1,3 +1,1 @@
-export default function IndexRoute() {
-  return <main />;
-}
+export { AccountPage as default } from "@/pages/account";

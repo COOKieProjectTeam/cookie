@@ -15,13 +15,14 @@ Table identity_accounts as IDA {
   status varchar [not null, default: 'ACTIVE', note: 'ACTIVE | DELETION_PENDING; deletion is irreversible in v1']
   created_at timestamptz [not null]
 
-  Note: 'Service: Identity aggregate root. Created only after proof-bound email registration succeeds; v1 transitions only ACTIVE -> DELETION_PENDING'
+  Note: 'Service: Identity aggregate root. Created after email verification. Pending until independently verified erasure'
 }
 
 Table identity_email_credentials as IDE {
   account_id uuid [pk, ref: - IDA.id]
-  email varchar [not null, unique, note: 'canonical structural value: ASCII local part + UTS #46 IDNA lower-case domain; new registrations currently admit ru or xn--p1ai']
-  password_hash varchar [not null, note: 'Argon2id PHC copied from the winning registration attempt']
+  email varchar [not null, unique, note: 'canonical structural value: ASCII local part + UTS #46 IDNA lower-case domain; admission is controlled by the live domain setting']
+  password_hash varchar [not null, note: 'Argon2id PHC of the current credential']
+  credential_version bigint [not null, default: 1, note: 'Increments on password or email change']
   failed_login_count integer [not null, default: 0]
   locked_until timestamptz [null, note: 'Login backoff; account deletion also writes a far-future value so rolling old binaries deny login while they still ignore identity_accounts.status']
   created_at timestamptz [not null]
@@ -34,19 +35,93 @@ Table identity_account_deletion_requests as IDADR {
   id uuid [pk, note: 'Server-generated UUIDv7 returned as deletionRequestId']
   account_id uuid [not null, ref: > IDA.id, note: 'Restrictive/default NO ACTION ownership FK; deletion must never cascade away workflow evidence']
   idempotency_key uuid [not null, note: 'Client-generated RFC 4122 UUIDv4 scoped to the account; never logged or copied into events']
-  status varchar [not null, note: 'DELETION_PENDING is the only state implemented in v1']
+  status varchar [not null, note: 'Only pending requests live here']
   requested_at timestamptz [not null, note: 'PostgreSQL-backed command time returned unchanged on every accepted retry']
   replay_event_id uuid [note: 'Original deletion event ID or the first recovery ID for legacy requests']
+  status_secret_hash varchar(64) [note: 'Optional SHA-256 hex of a client-held 256-bit capability']
   last_reconciled_at timestamptz
 
   indexes {
+    (status_secret_hash) [unique, name: 'uq_identity_deletion_status_secret', note: 'Only non-null digests']
     (account_id, idempotency_key) [unique, name: 'uq_identity_account_deletion_requests_account_key', note: 'One account + one key always identifies the same accepted request']
     (account_id) [unique, name: 'uq_identity_account_deletion_requests_pending_account', note: 'Partial: WHERE status = DELETION_PENDING; prevents concurrent active deletion processes for one account']
     (requested_at, id) [name: 'idx_identity_account_deletion_requests_requested_at', note: 'Supports deterministic lifecycle/reconciliation scans without deleting pending evidence']
     (`COALESCE(last_reconciled_at, requested_at)`, id) [name: 'idx_identity_account_deletion_reconciliation', note: 'Only DELETION_PENDING']
   }
 
-  Note: 'Service: Identity aggregate root. Exact retries and later keys return this row; wrong-password attempts create no row. There is no v1 completion, grace period or cancellation'
+  Note: 'Service: Identity aggregate root. Exact retries and later keys return this row; wrong-password attempts create no row. After verified erasure a minimal receipt replaces this row'
+}
+
+Table identity_runtime_config as IDRCFG {
+  singleton boolean [pk, default: true, note: 'Must be true']
+  russian_domains_only boolean [not null, default: false]
+  Note: 'Identity. Shared live policy for new addresses. Read-only for the application.'
+}
+
+Table identity_account_second_factors as IDASF {
+  account_id uuid [pk, ref: - IDA.id]
+  encrypted_seed bytea [not null, note: 'Account-bound 48-byte AES-GCM ciphertext including nonce and tag']
+  setup_session_id uuid [null, note: 'Only this active session can complete enrollment']
+  expires_at timestamptz [null, note: 'Expires after 10 minutes until setup is confirmed']
+  last_accepted_step bigint [null, note: 'Present only for an active factor, increases on each accepted TOTP']
+
+  indexes {
+    (expires_at) [name: 'idx_account_factor_pending_expiry', note: 'Only pending setups']
+  }
+
+  Note: 'Service: Identity. Pending or active TOTP enrollment is removed when deletion is accepted.'
+}
+
+Table identity_account_recovery_codes as IDARC {
+  account_id uuid [not null, ref: > IDASF.account_id]
+  verifier bytea [not null, note: 'SHA-256 verifier of a 128-bit random code']
+
+  indexes {
+    (account_id, verifier) [pk]
+  }
+
+  Note: 'Service: Identity. Each backup code is consumed once. Removal or replacement of a factor purges all its codes.'
+}
+
+Table identity_email_challenges as IDEC {
+  id uuid [pk]
+  purpose varchar [not null, note: 'SIGNUP, RESET, CHANGE']
+  email varchar [not null]
+  locale varchar
+  account_id uuid [ref: > IDA.id, note: 'ON DELETE CASCADE. Only SIGNUP has no existing owner']
+  credential_version bigint [note: 'Required for RESET and CHANGE']
+  code_verifier char(32) [not null, note: 'Keyed digest scoped by purpose and challenge']
+  issued_at timestamptz [not null]
+  expires_at timestamptz [not null, note: '15 minutes after issue']
+  attempts integer [not null, default: 0, note: 'Five submissions at most']
+  indexes {
+    (expires_at, id) [name: 'idx_identity_email_challenge_expiry']
+    (email) [name: 'idx_identity_email_challenge_email']
+    (account_id) [name: 'idx_identity_email_challenge_owner', note: 'Only challenges for an existing owner']
+  }
+  Note: 'Service: Identity. Single-use email action with a separate purpose and a bounded lifetime'
+}
+
+Table identity_email_dispatches as IDED {
+  event_id uuid [pk, ref: - IDOE.event_id, note: 'ON DELETE CASCADE']
+  account_id uuid [not null, ref: > IDA.id, note: 'ON DELETE CASCADE']
+  indexes {
+    (account_id) [name: 'idx_identity_email_dispatch_owner']
+  }
+  Note: 'Service: Identity. Local owner mapping only for erasure of outstanding email events'
+}
+
+Table identity_account_deletion_receipts as IDDR {
+  id uuid [pk, note: 'Original deletion request ID']
+  status_secret_hash varchar(64) [unique, note: 'SHA-256 hex of the status capability. NULL for legacy clients']
+  requested_at timestamptz [not null]
+  completed_at timestamptz [not null]
+
+  indexes {
+    (completed_at, id) [name: 'idx_deletion_receipts_retention']
+  }
+
+  Note: 'Identity. Immutable completion evidence for 30 days. Contains no account ID, login or event payload. Pending and completed status capabilities share a unique namespace.'
 }
 
 Table identity_registration_attempts as IDRA {

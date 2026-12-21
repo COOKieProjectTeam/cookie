@@ -189,6 +189,25 @@ key outages, quiet hours and water-interval deferrals do not consume that budget
 Provider acceptance does not prove display or reading. Templates never put diary
 details into push payloads, logs or broker headers.
 
+### Identity mailbox actions
+
+The subject remains `cookie.events.notification.email.requested.v1`. Its payload
+contains the existing `EMAIL_VERIFICATION` template family, `encryptedPayload`
+and `expiresAt`. Keep the recipient and action inside the encrypted body. The
+historical field `registrationAttemptId` must match the envelope aggregate ID.
+A legacy `registration_attempt` contains a token with no action. The existing
+`#token` link still requires the original client proof.
+
+New `email_action` events use their event ID as the aggregate ID. An encrypted
+`signup`, `reset` or `change` action requires an eight-digit string code. The link
+places `action`, `challengeId` and `code` in the fragment. The message includes
+the code for manual entry. These jobs expire after 15 minutes. A `login`,
+`password_changed`, `email_changed` or `factor_changed` action is a link-free
+notice with no code and a 24-hour delivery deadline. Reject mixed legacy and
+action proofs, malformed codes and unknown actions. Upgrade all workers before
+Identity begins producing these events and retain the compatible decoder
+through rollback. See [Identity email actions](../../backend/services/identity/EMAIL_ACTIONS.md).
+
 JWE decrypts only in memory, requires the Identity RSA-OAEP-256/A256GCM profile,
 matching attempt/expiry metadata, and accepts active/retiring keys by `kid`.
 An unavailable decryption key defers only the affected job for 60 seconds and

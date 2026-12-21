@@ -77,6 +77,7 @@ validate_secret_layout() {
     "${secret_root}/identity/spring.datasource.password"
     "${secret_root}/identity/spring.flyway.password"
     "${secret_root}/identity/cookie.identity.rate-limit-hmac-key"
+    "${secret_root}/identity/cookie.identity.two-factor-key"
     "${secret_root}/identity/cookie.identity.nats-truststore-password"
     "${secret_root}/identity/identity-jwt-private.jwk"
     "${secret_root}/identity/notification-public.jwk"
@@ -133,6 +134,7 @@ validate_secret_layout() {
     "${secret_root}/identity/spring.datasource.password" \
     "${secret_root}/identity/spring.flyway.password" \
     "${secret_root}/identity/cookie.identity.rate-limit-hmac-key" \
+    "${secret_root}/identity/cookie.identity.two-factor-key" \
     "${secret_root}/identity/cookie.identity.nats-truststore-password" \
     "${secret_root}/identity/identity-jwt-private.jwk" \
     "${secret_root}/identity/notification-public.jwk" \

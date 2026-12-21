@@ -18,12 +18,12 @@
       "description": "Значения application.yaml; TTL family абсолютный, rotation его не продлевает. Production Compose эти сроки не переопределяет.",
       "source": {
         "path": "backend/services/identity/src/main/resources/application.yaml",
-        "line": 46
+        "line": 47
       }
     },
     {
       "id": "identity-registration-ttl",
-      "label": "Регистрация",
+      "label": "Регистрация с исходным секретом устройства",
       "value": "Попытка 24 ч · email token ≤30 мин · resend ≥1 мин",
       "description": "Срок token ограничен также expiresAt самой попытки. Resend добавляет verifier; email event создаётся только для pending попытки. Для abandoned попытки token остаётся неотправленным и не может подтвердить account.",
       "source": {
@@ -38,7 +38,7 @@
       "description": "Именно такие defaults заданы в application.yaml; это не гарантированный срок доставки письма.",
       "source": {
         "path": "backend/services/identity/src/main/resources/application.yaml",
-        "line": 48
+        "line": 49
       }
     },
     {
@@ -65,7 +65,7 @@
       "id": "identity-jwe",
       "label": "Email payload",
       "value": "RSA-OAEP-256 + A256GCM",
-      "description": "Identity шифрует recipientEmail, token, locale, attemptId и expiresAt публичным ключом Notification. RegistrationProof в payload отсутствует; приватный JWE-ключ нужен только Notification.",
+      "description": "Адрес, язык и код действия либо прежний токен шифруются для Notification. В уведомлениях о безопасности нет одноразового кода.",
       "source": {
         "path": "backend/services/identity/src/main/kotlin/com/cookie/identity/security/NotificationPayloadEncryptor.kt",
         "line": 32
@@ -98,7 +98,7 @@
       "description": "Экспоненциальная блокировка хранится в account; одинаковый механизм используется при login и первичном подтверждении удаления паролем.",
       "source": {
         "path": "backend/services/identity/domain/src/main/kotlin/com/cookie/identity/domain/Account.kt",
-        "line": 162
+        "line": 163
       }
     },
     {
@@ -108,7 +108,7 @@
       "description": "IP bucket применяется первым, в том числе к exact retry. Подтверждённый точный повтор не расходует email bucket.",
       "source": {
         "path": "backend/services/identity/application/src/main/kotlin/com/cookie/identity/application/IdentityRateLimiter.kt",
-        "line": 11
+        "line": 24
       }
     },
     {
@@ -118,7 +118,7 @@
       "description": "Готовая/истёкшая попытка и cooldown могут завершиться no-op до email bucket; оба email окна учитываются перед отказом.",
       "source": {
         "path": "backend/services/identity/application/src/main/kotlin/com/cookie/identity/application/IdentityRateLimiter.kt",
-        "line": 17
+        "line": 30
       }
     },
     {
@@ -128,7 +128,7 @@
       "description": "Дополняют account lockout; для неизвестного email вычисляется dummy hash, ответ не раскрывает наличие аккаунта.",
       "source": {
         "path": "backend/services/identity/application/src/main/kotlin/com/cookie/identity/application/IdentityRateLimiter.kt",
-        "line": 27
+        "line": 40
       }
     },
     {
@@ -138,7 +138,7 @@
       "description": "Exact successful retry обходит token bucket, но не IP bucket. Неизвестный/невалидный token не создаёт произвольный token scope.",
       "source": {
         "path": "backend/services/identity/application/src/main/kotlin/com/cookie/identity/application/IdentityRateLimiter.kt",
-        "line": 33
+        "line": 46
       }
     },
     {
@@ -148,7 +148,7 @@
       "description": "Лимит ротаций расходуется только при выдаче нового refresh-токена. При выходе списание лимита семейства откатывается вместе с отзывом. Лимит IP действует отдельно.",
       "source": {
         "path": "backend/services/identity/application/src/main/kotlin/com/cookie/identity/application/IdentityRateLimiter.kt",
-        "line": 40
+        "line": 53
       }
     },
     {
@@ -158,7 +158,7 @@
       "description": "Account scope определяется только после проверки access JWT; limits применяются и к повторному запросу. Возврат существующего receipt дополнительно требует проверки currentPassword.",
       "source": {
         "path": "backend/services/identity/application/src/main/kotlin/com/cookie/identity/application/IdentityRateLimiter.kt",
-        "line": 54
+        "line": 73
       }
     },
     {
@@ -178,7 +178,7 @@
       "description": "BoundedRequestBodyFilter ограничивает тело до domain handler; malformed JSON не достигает application IP limiter.",
       "source": {
         "path": "backend/services/identity/src/main/kotlin/com/cookie/identity/config/IdentityConfiguration.kt",
-        "line": 237
+        "line": 242
       }
     },
     {
@@ -228,7 +228,7 @@
       "description": "Очистка запускается каждую минуту. На один запуск отведено 30 с и до 400 пакетов по 500 строк. Для счётчиков частоты запросов оставлен запас в один день. После успешной повторной публикации срок хранения записи outbox учитывает исходное время события. Заявка DELETION_PENDING хранится отдельно.",
       "source": {
         "path": "backend/services/identity/src/main/resources/application.yaml",
-        "line": 70
+        "line": 71
       }
     },
     {
@@ -340,12 +340,52 @@
         "path": "backend/services/identity/src/main/resources/db/migration/V008__identity_runtime_privileges.sql",
         "line": 41
       }
+    },
+    {
+      "id": "identity-domain",
+      "label": "Допуск адреса",
+      "value": "Все публичные домены по умолчанию",
+      "description": "Общая строка PostgreSQL. При включении флага допускаются новые адреса .ru и .рф. Вход и восстановление остаются доступны.",
+      "source": {
+        "path": "backend/services/identity/src/main/kotlin/com/cookie/identity/config/IdentityLiveConfiguration.kt",
+        "line": 11
+      }
+    },
+    {
+      "id": "identity-mail-action",
+      "label": "Код из письма",
+      "value": "8 цифр · 15 минут · 5 попыток",
+      "description": "Код привязан к действию и запросу. До одного запроса в минуту и пяти в час на адрес и действие.",
+      "source": {
+        "path": "backend/services/identity/src/main/resources/db/migration/V011__email_actions.sql",
+        "line": 46
+      }
+    },
+    {
+      "id": "identity-factor",
+      "label": "Второй фактор",
+      "value": "TOTP и 10 резервных кодов",
+      "description": "Настройка действует 10 минут в одной сессии. Подтверждение закрывает другие сессии. Повторный приём одного шага TOTP запрещён.",
+      "source": {
+        "path": "backend/services/identity/TWO_FACTOR.md",
+        "line": 21
+      }
+    },
+    {
+      "id": "identity-erasure",
+      "label": "Завершение удаления",
+      "value": "Ожидание от 24 часов · квитанция 30 дней",
+      "description": "Требуются подписанные подтверждения восьми владельцев БД и отдельная проверка хранилища Media.",
+      "source": {
+        "path": "backend/services/identity/ops/README.md",
+        "line": 77
+      }
     }
   ],
   "flows": [
     {
       "id": "identity-register",
-      "title": "Регистрация и постановка email в outbox",
+      "title": "Совместимая регистрация с секретом устройства",
       "operationIds": [
         "registerWithEmail"
       ],
@@ -357,7 +397,7 @@
           "detail": "Публичный контракт Identity; поля, security и ответы определяет OpenAPI.",
           "source": {
             "path": "contracts/openapi/public/identity.yaml",
-            "line": 21
+            "line": 25
           }
         },
         {
@@ -424,7 +464,7 @@
           "detail": "Публичный контракт Identity; поля, security и ответы определяет OpenAPI.",
           "source": {
             "path": "contracts/openapi/public/identity.yaml",
-            "line": 148
+            "line": 152
           }
         },
         {
@@ -491,7 +531,7 @@
           "detail": "Публичный контракт Identity; поля, security и ответы определяет OpenAPI.",
           "source": {
             "path": "contracts/openapi/public/identity.yaml",
-            "line": 110
+            "line": 114
           }
         },
         {
@@ -509,7 +549,7 @@
           "detail": "Invalid token/proof даёт400. Точный повтор уже завершённой pair возвращает204; для нового подтверждения применяются token limit и proof check.",
           "source": {
             "path": "backend/services/identity/application/src/main/kotlin/com/cookie/identity/application/AuthenticationUseCases.kt",
-            "line": 42
+            "line": 44
           }
         },
         {
@@ -518,7 +558,7 @@
           "detail": "Lock email и attempt. Проверяется отсутствие другого account; создаётся account с pending password hash, attempt complete, прочие pending attempts того же email abandoned.",
           "source": {
             "path": "backend/services/identity/application/src/main/kotlin/com/cookie/identity/application/AuthenticationUseCases.kt",
-            "line": 74
+            "line": 76
           }
         },
         {
@@ -558,7 +598,7 @@
           "detail": "Публичный контракт Identity; поля, security и ответы определяет OpenAPI.",
           "source": {
             "path": "contracts/openapi/public/identity.yaml",
-            "line": 61
+            "line": 65
           }
         },
         {
@@ -576,7 +616,7 @@
           "detail": "Для неизвестного email используется dummy hash. Password hashing выполняется до row lock; ограничение hash permits может дать503.",
           "source": {
             "path": "backend/services/identity/application/src/main/kotlin/com/cookie/identity/application/AuthenticationUseCases.kt",
-            "line": 123
+            "line": 134
           }
         },
         {
@@ -585,7 +625,7 @@
           "detail": "Под account FOR UPDATE сверяется snapshot password hash. При смене credential — до2 попыток, затем503. Ошибка пароля записывает failure/lockout; неизвестный/неактивный/заблокированный account —401.",
           "source": {
             "path": "backend/services/identity/application/src/main/kotlin/com/cookie/identity/application/AuthenticationUseCases.kt",
-            "line": 135
+            "line": 146
           }
         },
         {
@@ -600,7 +640,7 @@
         {
           "node": "identity",
           "label": "Подписать JWT и вернуть200",
-          "detail": "ES256 access JWT формируется при выдаче; HTTP response идёт после commit. Cache-Control:no-store и Pragma:no-cache. Outbox-событие login не публикуется.",
+          "detail": "После подтверждения пароля и включённого второго фактора выдаётся сессия. Уведомление о входе попадает в outbox в той же транзакции.",
           "source": {
             "path": "backend/services/identity/src/main/kotlin/com/cookie/identity/transport/AuthController.kt",
             "line": 83
@@ -622,7 +662,7 @@
           "detail": "Публичный контракт Identity; поля, security и ответы определяет OpenAPI.",
           "source": {
             "path": "contracts/openapi/public/identity.yaml",
-            "line": 179
+            "line": 183
           }
         },
         {
@@ -640,7 +680,7 @@
           "detail": "Нужен один заголовок Idempotency-Key с полным UUIDv4. Операция принимает строку refreshToken длиной 32–512 символов. При нарушении формата сервис возвращает 400.",
           "source": {
             "path": "backend/services/identity/src/main/kotlin/com/cookie/identity/transport/AuthController.kt",
-            "line": 98
+            "line": 99
           }
         },
         {
@@ -649,7 +689,7 @@
           "detail": "Сервис определяет аккаунт по подтверждённому refresh-токену. Неверный токен даёт 401.",
           "source": {
             "path": "backend/services/identity/application/src/main/kotlin/com/cookie/identity/application/AuthenticationUseCases.kt",
-            "line": 184
+            "line": 197
           }
         },
         {
@@ -658,7 +698,7 @@
           "detail": "Сначала блокируется аккаунт, затем семейство. Повтор погашенного токена с другим ключом отзывает семейство даже при исчерпанном лимите ротаций или переводе часов назад.",
           "source": {
             "path": "backend/services/identity/application/src/main/kotlin/com/cookie/identity/application/AuthenticationUseCases.kt",
-            "line": 199
+            "line": 212
           }
         },
         {
@@ -667,7 +707,7 @@
           "detail": "ROTATE тратит family bucket и пишет successor verifier. RETRY восстанавливает тот же successor без новой rotation. После следующей rotation прежний exact retry stale:401 без отзыва family.",
           "source": {
             "path": "backend/services/identity/application/src/main/kotlin/com/cookie/identity/application/AuthenticationUseCases.kt",
-            "line": 210
+            "line": 223
           }
         },
         {
@@ -695,7 +735,7 @@
           "detail": "Публичный контракт Identity; поля, security и ответы определяет OpenAPI.",
           "source": {
             "path": "contracts/openapi/public/identity.yaml",
-            "line": 246
+            "line": 250
           }
         },
         {
@@ -713,7 +753,7 @@
           "detail": "Операция принимает строку refreshToken длиной 32–512 символов. При нарушении формата сервис возвращает 400.",
           "source": {
             "path": "backend/services/identity/src/main/kotlin/com/cookie/identity/transport/AuthController.kt",
-            "line": 106
+            "line": 107
           }
         },
         {
@@ -722,7 +762,7 @@
           "detail": "Если токен неизвестен или не подтверждён, выход завершается с кодом 204 без изменения сессии.",
           "source": {
             "path": "backend/services/identity/application/src/main/kotlin/com/cookie/identity/application/AuthenticationUseCases.kt",
-            "line": 253
+            "line": 266
           }
         },
         {
@@ -731,7 +771,7 @@
           "detail": "Identity блокирует семейство и заново проверяет токен. Списание лимита семейства и отзыв фиксируются в одной транзакции. При откате лимит IP остаётся списанным.",
           "source": {
             "path": "backend/services/identity/application/src/main/kotlin/com/cookie/identity/application/AuthenticationUseCases.kt",
-            "line": 261
+            "line": 274
           }
         },
         {
@@ -740,7 +780,7 @@
           "detail": "Access JWT уже выпущены и не удаляются этой операцией; offline JWT consumers могут принимать их до exp. Другие refresh families не отзываются.",
           "source": {
             "path": "backend/services/identity/src/main/kotlin/com/cookie/identity/transport/AuthController.kt",
-            "line": 107
+            "line": 108
           }
         }
       ]
@@ -759,7 +799,7 @@
           "detail": "Публичный контракт Identity; поля, security и ответы определяет OpenAPI.",
           "source": {
             "path": "contracts/openapi/public/identity.yaml",
-            "line": 274
+            "line": 278
           }
         },
         {
@@ -777,7 +817,7 @@
           "detail": "Один Authorization:Bearer и canonical UUIDv4 Idempotency-Key. Затем IP limit, JWT signature/iss/aud/expiry/sub/sid/jti, account limiter. Ошибка access JWT —401; accountId берётся только из sub.",
           "source": {
             "path": "backend/services/identity/src/main/kotlin/com/cookie/identity/transport/AuthController.kt",
-            "line": 140
+            "line": 144
           }
         },
         {
@@ -786,7 +826,7 @@
           "detail": "После JWT+limits выполняется Argon2 вне транзакции, включая повтор existing request. Под account lock сверяется credential snapshot; при его изменении проверка повторяется, максимум2 попытки. Existing receipt возвращается только при совпавшем пароле и статусе DELETION_PENDING.",
           "source": {
             "path": "backend/services/identity/application/src/main/kotlin/com/cookie/identity/application/AccountDeletionUseCase.kt",
-            "line": 40
+            "line": 43
           }
         },
         {
@@ -795,7 +835,7 @@
           "detail": "Первый успех одной транзакцией меняет account на DELETION_PENDING, сохраняет request, отзывает все refresh families и записывает account.deletion.requested.v1. Неверный пароль активного account учитывается lockout. Неверный пароль при receipt retry даёт401 без изменения lockout; верный retry не создаёт request/event повторно и не открывает sessions.",
           "source": {
             "path": "backend/services/identity/application/src/main/kotlin/com/cookie/identity/application/AccountDeletionUseCase.kt",
-            "line": 68
+            "line": 75
           }
         },
         {
@@ -804,7 +844,7 @@
           "detail": "deletionRequestId/status/requestedAt; no-store/no-cache. Событие дойдёт до Notification асинхронно; до его ingestion удаление там ещё не применено.",
           "source": {
             "path": "backend/services/identity/src/main/kotlin/com/cookie/identity/transport/AuthController.kt",
-            "line": 126
+            "line": 129
           }
         }
       ],
@@ -815,7 +855,8 @@
         "nutrition-deletion",
         "media-deletion",
         "recipe-account-deletion",
-        "food-catalog-deletion"
+        "food-catalog-deletion",
+        "identity-receipt"
       ]
     },
     {
@@ -839,7 +880,7 @@
           "detail": "Одновременно только одна реплика получает транзакционную блокировку PostgreSQL и выделяет места в очереди. Остальные пропускают этот проход. В очереди допускается до 100 неопубликованных повторов.",
           "source": {
             "path": "backend/services/identity/src/main/kotlin/com/cookie/identity/persistence/JdbcOutboxRepository.kt",
-            "line": 196
+            "line": 207
           }
         },
         {
@@ -848,7 +889,7 @@
           "detail": "Приоритет получают заявки DELETION_PENDING с самой давней проверкой или датой создания. Для повторной обработки должно пройти не менее суток. SKIP LOCKED пропускает заблокированные строки. В выборке до 20 заявок в пределах оставшихся мест очереди.",
           "source": {
             "path": "backend/services/identity/src/main/kotlin/com/cookie/identity/persistence/JdbcOutboxRepository.kt",
-            "line": 213
+            "line": 224
           }
         },
         {
@@ -857,7 +898,7 @@
           "detail": "Для новых заявок Identity сохраняет отдельный event_id в момент создания. Для старой заявки при первой проверке берётся исходный event_id из outbox. Если история уже очищена, сервис один раз создаёт UUIDv7 для дальнейших повторов.",
           "source": {
             "path": "backend/services/identity/src/main/kotlin/com/cookie/identity/persistence/JdbcOutboxRepository.kt",
-            "line": 206
+            "line": 217
           }
         },
         {
@@ -866,7 +907,7 @@
           "detail": "Сервис фиксирует дату проверки и создаёт или повторно ставит в очередь опубликованное событие. Повтор сохраняет исходное время заявки и исключает trace_id, correlation_id и causation_id. У неопубликованных записей сохраняются аренда и задержка повтора.",
           "source": {
             "path": "backend/services/identity/src/main/kotlin/com/cookie/identity/persistence/JdbcOutboxRepository.kt",
-            "line": 225
+            "line": 236
           }
         },
         {
@@ -875,7 +916,7 @@
           "detail": "Время постановки повтора replay_queued_at определяет его место в очереди и возраст в метриках. Старый запрос не получает приоритет только из-за даты удаления.",
           "source": {
             "path": "backend/services/identity/src/main/kotlin/com/cookie/identity/persistence/JdbcOutboxRepository.kt",
-            "line": 64
+            "line": 75
           }
         },
         {
@@ -893,7 +934,7 @@
           "detail": "Очистка outbox учитывает срок хранения от published_at, а для опубликованных повторов также от исходного occurred_at. Заявка DELETION_PENDING остаётся в Identity для следующих проверок.",
           "source": {
             "path": "backend/services/identity/src/main/kotlin/com/cookie/identity/persistence/JdbcOutboxRepository.kt",
-            "line": 138
+            "line": 149
           }
         }
       ],
@@ -926,7 +967,7 @@
           "detail": "Попадает в тот же public /v1/auth/* proxy; специальных приватных endpoint или database lookup не нужно.",
           "source": {
             "path": "contracts/openapi/public/identity.yaml",
-            "line": 335
+            "line": 341
           }
         },
         {
@@ -944,7 +985,7 @@
           "detail": "Контроллер устанавливает public cache5 минут. HTTP handler не обращается к PostgreSQL или NATS.",
           "source": {
             "path": "backend/services/identity/src/main/kotlin/com/cookie/identity/transport/AuthController.kt",
-            "line": 134
+            "line": 138
           }
         },
         {
@@ -970,7 +1011,7 @@
           "detail": "Pending регистрация/resend записывают JWE email event; suppressed/abandoned пути email event не создают. Новый confirm пишет account.activated; первый deletion —account.deletion.requested. Все записи создаются в transaction вызывающего handler.",
           "source": {
             "path": "backend/services/identity/src/main/kotlin/com/cookie/identity/messaging/OutboxIdentityEventRecorder.kt",
-            "line": 20
+            "line": 24
           }
         },
         {
@@ -1017,6 +1058,170 @@
         "media-deletion",
         "recipe-account-deletion"
       ]
+    },
+    {
+      "id": "identity-mail",
+      "title": "Регистрация, восстановление и смена адреса",
+      "operationIds": [
+        "startEmailSignup",
+        "completeEmailSignup",
+        "startPasswordReset",
+        "completePasswordReset",
+        "startEmailChange",
+        "completeEmailChange"
+      ],
+      "description": "Пароль выбирается после получения письма. Открытие ссылки ничего не меняет без явного подтверждения.",
+      "steps": [
+        {
+          "node": "identity",
+          "label": "Проверить адрес и лимиты",
+          "detail": "Запрос привязан к одному из трёх действий.",
+          "source": {
+            "path": "backend/services/identity/application/src/main/kotlin/com/cookie/identity/application/EmailActions.kt",
+            "line": 79
+          }
+        },
+        {
+          "node": "identity_db",
+          "label": "Сохранить проверочное значение",
+          "detail": "В ту же транзакцию входит зашифрованное письмо.",
+          "source": {
+            "path": "backend/services/identity/application/src/main/kotlin/com/cookie/identity/application/EmailActions.kt",
+            "line": 127
+          }
+        },
+        {
+          "node": "notification",
+          "label": "Доставить письмо",
+          "detail": "Код можно переписать вручную или передать клиенту во фрагменте HTTPS-ссылки.",
+          "source": {
+            "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/delivery/NotificationTemplates.kt",
+            "line": 20
+          }
+        },
+        {
+          "node": "identity",
+          "label": "Проверить код и зафиксировать действие",
+          "detail": "Активация не выдаёт сессию. При изменении реквизитов предыдущие сеансы закрываются.",
+          "source": {
+            "path": "backend/services/identity/application/src/main/kotlin/com/cookie/identity/application/EmailActions.kt",
+            "line": 148
+          }
+        }
+      ],
+      "nextFlows": []
+    },
+    {
+      "id": "identity-access",
+      "title": "Адрес и активные сессии",
+      "operationIds": [
+        "getIdentityConfig",
+        "getCurrentAccount",
+        "listAccountSessions",
+        "revokeAccountSessions",
+        "changeAccountPassword"
+      ],
+      "description": "Для личных данных проверяется владелец, срок и состояние сессии.",
+      "steps": [
+        {
+          "node": "identity",
+          "label": "Прочитать правило доменов",
+          "detail": "Показать ограничение до отправки формы.",
+          "source": {
+            "path": "backend/services/identity/src/main/kotlin/com/cookie/identity/config/IdentityLiveConfiguration.kt",
+            "line": 11
+          }
+        },
+        {
+          "node": "identity_db",
+          "label": "Проверить сессию",
+          "detail": "Под блокировкой аккаунта сверить sid из JWT.",
+          "source": {
+            "path": "backend/services/identity/src/main/kotlin/com/cookie/identity/security/AccountSecurity.kt",
+            "line": 35
+          }
+        },
+        {
+          "node": "identity",
+          "label": "Применить изменения",
+          "detail": "Повторная аутентификация для смены пароля и отзыва сессий.",
+          "source": {
+            "path": "backend/services/identity/src/main/kotlin/com/cookie/identity/security/AccountManagement.kt",
+            "line": 93
+          }
+        }
+      ],
+      "nextFlows": []
+    },
+    {
+      "id": "identity-factor-setup",
+      "title": "Двухфакторная защита",
+      "operationIds": [
+        "beginTwoFactorSetup",
+        "confirmTwoFactorSetup",
+        "rotateTwoFactorRecoveryCodes",
+        "disableTwoFactor"
+      ],
+      "description": "Для подключения нужен пароль и код из приложения. Резервные коды видны при выдаче.",
+      "steps": [
+        {
+          "node": "identity",
+          "label": "Запустить настройку",
+          "detail": "Проверить пароль и активную сессию.",
+          "source": {
+            "path": "backend/services/identity/application/src/main/kotlin/com/cookie/identity/application/SecondFactorHandler.kt",
+            "line": 21
+          }
+        },
+        {
+          "node": "identity_db",
+          "label": "Подтвердить код",
+          "detail": "Повторное принятие обработанного шага TOTP или резервного кода исключает блокировка владельца.",
+          "source": {
+            "path": "backend/services/identity/src/main/kotlin/com/cookie/identity/persistence/JdbcSecondFactorStore.kt",
+            "line": 13
+          }
+        }
+      ],
+      "nextFlows": []
+    },
+    {
+      "id": "identity-receipt",
+      "title": "Проверка после выхода и завершение удаления",
+      "operationIds": [
+        "getAccountDeletionStatus"
+      ],
+      "description": "Доступ к статусу даёт отдельный секрет. Повторный ключ запроса его не заменяет.",
+      "steps": [
+        {
+          "node": "identity",
+          "label": "Проверить секрет",
+          "detail": "Для поиска используется SHA-256 от случайных 32 байт.",
+          "source": {
+            "path": "backend/services/identity/application/src/main/kotlin/com/cookie/identity/application/DeletionStatus.kt",
+            "line": 8
+          }
+        },
+        {
+          "node": "identity_db",
+          "label": "Найти запись",
+          "detail": "Одна выборка охватывает исходную заявку и итоговую квитанцию.",
+          "source": {
+            "path": "backend/services/identity/src/main/kotlin/com/cookie/identity/persistence/AccountSettingsRepository.kt",
+            "line": 47
+          }
+        },
+        {
+          "node": "identity_db",
+          "label": "Завершить после сверки",
+          "detail": "Отдельный оператор проверяет доказательства очистки. Приложение не имеет права завершать удаление.",
+          "source": {
+            "path": "backend/services/identity/ops/README.md",
+            "line": 145
+          }
+        }
+      ],
+      "nextFlows": []
     }
   ],
   "operationNotes": {
@@ -1052,7 +1257,7 @@
       "notes": [
         "200 после commit refresh family; access15мин, family30дней по default. Secrets response: no-store/no-cache.",
         "401 INVALID_CREDENTIALS одинаков для неизвестного email, неверного пароля и недоступного account; lockout с5-й неудачи30с…15мин.",
-        "400 validation,413 body,429 IP/email,503 БД/hash capacity или два credential snapshot конфликта. Login не публикует event."
+        "При включённой защите требуется TOTP или одноразовый резервный код. Успешный вход создаёт зашифрованное уведомление."
       ]
     },
     "refreshSession": {
@@ -1074,7 +1279,7 @@
     "requestAccountDeletion": {
       "flowId": "identity-delete",
       "notes": [
-        "Единственная из этих mutation-операций требует access JWT; нужны currentPassword и canonical UUIDv4 Idempotency-Key.",
+        "Первая заявка требует действующей сессии, текущего пароля и включённого второго фактора. Ключ повтора UUIDv4 и секрет статуса создаются до отправки.",
         "Повтор с тем же или новым Idempotency-Key возвращает stable202 только после JWT+limits и повторной проверки currentPassword. Неверный пароль всегда даёт401, включая гонку за account lock; pending receipt path не меняет lockout и не открывает sessions.",
         "Статус DELETION_PENDING не означает, что все сервисы удалили данные. Повтор HTTP-запроса возвращает исходную квитанцию. Отдельная фоновая задача повторно публикует запросы, которые потребители могли пропустить.",
         "Неверный JWT:401 INVALID_ACCESS_TOKEN+WWW-Authenticate; неверный пароль:401 INVALID_CREDENTIALS. Также400/413/429/503. Все refresh families отзываются в том же commit, что event."
@@ -1085,6 +1290,102 @@
       "notes": [
         "GET /v1/auth/jwks публичный;200 public,max-age=300. Не требует БД/NATS в самом handler.",
         "Только public EC/P-256 signing keys; не выдаёт закрытый JWT-ключ или RSA JWE key. Active/retiring keys читаются на старте сервиса."
+      ]
+    },
+    "startEmailSignup": {
+      "flowId": "identity-mail",
+      "notes": [
+        "Ответ 202 не раскрывает, занят ли адрес."
+      ]
+    },
+    "completeEmailSignup": {
+      "flowId": "identity-mail",
+      "notes": [
+        "Код и новый пароль можно отправить с другого устройства. Далее требуется вход."
+      ]
+    },
+    "startPasswordReset": {
+      "flowId": "identity-mail",
+      "notes": [
+        "Для отсутствующего аккаунта ответ также 202. Письмо отправляется только активному владельцу."
+      ]
+    },
+    "completePasswordReset": {
+      "flowId": "identity-mail",
+      "notes": [
+        "Новый пароль и включённый второй фактор. Успех отзывает все сессии."
+      ]
+    },
+    "startEmailChange": {
+      "flowId": "identity-mail",
+      "notes": [
+        "Владелец подтверждает текущий пароль и второй фактор. Код отправляется на новый адрес."
+      ]
+    },
+    "completeEmailChange": {
+      "flowId": "identity-mail",
+      "notes": [
+        "Нужны активная сессия того же владельца и код. На старый адрес отправляется уведомление."
+      ]
+    },
+    "getIdentityConfig": {
+      "flowId": "identity-access",
+      "notes": [
+        "Публичный флаг russianDomainsOnly. Записывает его только оператор."
+      ]
+    },
+    "getCurrentAccount": {
+      "flowId": "identity-access",
+      "notes": [
+        "Подтверждённый адрес и состояние двухфакторной защиты."
+      ]
+    },
+    "listAccountSessions": {
+      "flowId": "identity-access",
+      "notes": [
+        "Только активные сессии владельца. Текущая показана первой."
+      ]
+    },
+    "revokeAccountSessions": {
+      "flowId": "identity-access",
+      "notes": [
+        "Для отзыва одной или всех сессий требуется повторное подтверждение личности."
+      ]
+    },
+    "changeAccountPassword": {
+      "flowId": "identity-access",
+      "notes": [
+        "Пароль проверяется до блокировки. Внутри транзакции сверяется версия, меняется пароль и закрываются сессии."
+      ]
+    },
+    "beginTwoFactorSetup": {
+      "flowId": "identity-factor-setup",
+      "notes": [
+        "Настройка привязана к текущей сессии. Секрет зашифрован независимым ключом."
+      ]
+    },
+    "confirmTwoFactorSetup": {
+      "flowId": "identity-factor-setup",
+      "notes": [
+        "Подтверждение TOTP выдаёт десять резервных кодов и отзывает другие сессии."
+      ]
+    },
+    "rotateTwoFactorRecoveryCodes": {
+      "flowId": "identity-factor-setup",
+      "notes": [
+        "Новый комплект заменяет все ранее выданные коды."
+      ]
+    },
+    "disableTwoFactor": {
+      "flowId": "identity-factor-setup",
+      "notes": [
+        "После проверки пароля и второго фактора удаляются секрет и резервные коды."
+      ]
+    },
+    "getAccountDeletionStatus": {
+      "flowId": "identity-receipt",
+      "notes": [
+        "Доступны состояния DELETION_PENDING и DELETED. Неизвестный секрет и истёкшая квитанция дают 404."
       ]
     }
   }

@@ -29,33 +29,51 @@ class NotificationPayloadEncryptor(
     private val keyMaterial: KeyMaterial,
     private val objectMapper: ObjectMapper,
 ) {
-    fun encrypt(delivery: VerificationDelivery): String {
+    fun encrypt(delivery: VerificationDelivery): String = encryptPayload(
+        VerificationDeliveryPayload(
+            registrationAttemptId = delivery.registrationAttemptId,
+            recipientEmail = delivery.recipientEmail,
+            locale = delivery.locale?.value,
+            token = delivery.token,
+            expiresAt = delivery.expiresAt,
+        ),
+    )
+
+    fun encryptAction(
+        eventId: UUID,
+        recipientEmail: String,
+        locale: LocaleTag?,
+        action: String,
+        code: String?,
+        expiresAt: Instant,
+    ): String = encryptPayload(ActionDeliveryPayload(eventId, recipientEmail, locale?.value, action, code, expiresAt))
+
+    private fun encryptPayload(value: Any): String {
         val jwe = JWEObject(
             JWEHeader.Builder(JWEAlgorithm.RSA_OAEP_256, EncryptionMethod.A256GCM)
                 .contentType("application/json")
                 .keyID(keyMaterial.notificationEncryptionKey.keyID)
                 .build(),
-            Payload(
-                objectMapper.writeValueAsString(
-                    VerificationDeliveryPayload(
-                        registrationAttemptId = delivery.registrationAttemptId,
-                        recipientEmail = delivery.recipientEmail,
-                        locale = delivery.locale?.value,
-                        token = delivery.token,
-                        expiresAt = delivery.expiresAt,
-                    ),
-                ),
-            ),
+            Payload(objectMapper.writeValueAsString(value)),
         )
         jwe.encrypt(RSAEncrypter(keyMaterial.notificationEncryptionKey))
         return jwe.serialize()
     }
 }
 
-private data class VerificationDeliveryPayload(
+private class VerificationDeliveryPayload(
     val registrationAttemptId: UUID,
     val recipientEmail: String,
     val locale: String?,
     val token: String,
+    val expiresAt: Instant,
+)
+
+private class ActionDeliveryPayload(
+    val registrationAttemptId: UUID,
+    val recipientEmail: String,
+    val locale: String?,
+    val action: String,
+    val code: String?,
     val expiresAt: Instant,
 )

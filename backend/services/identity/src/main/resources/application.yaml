@@ -43,6 +43,7 @@ management:
 
 cookie:
   identity:
+    two-factor-key: ${COOKIE_IDENTITY_TWO_FACTOR_KEY:}
     access-token-ttl: PT15M
     refresh-family-ttl: P30D
     registration-attempt-ttl: P1D
@@ -79,5 +80,13 @@ cookie:
       max-run-duration: PT30S
 
 logging:
+  # Broad diagnostic logging must not render generated request/response
+  # models, SQL bind values or PostgreSQL protocol traffic.
+  level:
+    org.springframework.web.method: INFO
+    org.springframework.web.servlet.mvc.method.annotation: INFO
+    org.springframework.web.HttpLogging: INFO
+    org.springframework.jdbc.core.StatementCreatorUtils: INFO
+    org.postgresql: INFO
   pattern:
     level: "%5p [requestId=%X{requestId:-}]"

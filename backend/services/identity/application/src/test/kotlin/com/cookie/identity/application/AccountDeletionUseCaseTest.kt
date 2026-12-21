@@ -456,6 +456,7 @@ class AccountDeletionUseCaseTest {
         ids = ids,
         events = events,
         currentTime = CurrentTimeProvider { NOW },
+        secondFactors = UnenrolledAccount,
     )
 
     private fun command(key: UUID, password: String = PASSWORD) = AccountDeletionCommand(

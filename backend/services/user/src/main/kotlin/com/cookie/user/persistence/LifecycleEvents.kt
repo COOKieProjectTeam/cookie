@@ -24,7 +24,19 @@ class LifecycleEvents(private val store: JdbcUserStore) {
                 store.jdbc.update("DELETE FROM outbox_events WHERE user_id=?",event.userId)
             } else {
                 val created=store.jdbc.update("INSERT INTO profiles(user_id,locale) VALUES (?,?) ON CONFLICT DO NOTHING",event.userId,event.locale)
-                if(created==1) store.profileEvent(store.loadProfile(event.userId),listOf("created"))
+                if (created == 1) {
+                    store.profileEvent(store.loadProfile(event.userId), listOf("created"))
+                } else if (event.locale == "en") {
+                    // A first authorized GET may have bootstrapped the default ru
+                    // before activation arrived. Preserve all explicit profile edits,
+                    // including a deliberate choice of the default language.
+                    val initialized = store.jdbc.update(
+                        """UPDATE profiles SET locale = 'en', profile_version = profile_version + 1,
+                            aggregate_version = aggregate_version + 1, updated_at = now()
+                            WHERE user_id = ? AND locale = 'ru' AND profile_version = 1""", event.userId,
+                    )
+                    if (initialized == 1) store.profileEvent(store.loadProfile(event.userId), listOf("locale"))
+                }
             }
         }
     }

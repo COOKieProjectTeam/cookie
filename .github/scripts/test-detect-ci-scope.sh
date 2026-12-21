@@ -44,7 +44,7 @@ done
 for path in contracts/openapi/public/identity.yaml contracts/openapi/generation.yaml build.gradle.kts; do
   classify "$path"
   expect_flag typescript_client true
-  expect_flag frontend false
+  expect_flag frontend true
 done
 for path in contracts/openapi/planned.yaml apps/admin/AGENTS.md docs/frontend/README.md; do
   classify "$path"

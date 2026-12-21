@@ -105,6 +105,8 @@ class IdentityToNotificationIntegrationTest {
             .isEqualTo(204)
         val login = post(identityPort, "/v1/auth/email/login", mapOf("email" to email, "password" to password, "deviceId" to "notification-integration"))
         assertThat(login.statusCode()).isEqualTo(200)
+        awaitMailCount(2)
+        assertThat(latestMessage(email)).contains("Новый вход", "New sign-in to Ritoma").doesNotContain("https://")
         val jwt = mapper.readTree(login.body()).path("accessToken").stringValue()
         val initial = get(notificationPort, "/v1/notifications/settings", jwt)
         assertThat(initial.statusCode()).isEqualTo(200)
@@ -132,6 +134,7 @@ class IdentityToNotificationIntegrationTest {
         assertThat(post(notificationPort, "/v1/notifications/devices", device, jwt).statusCode()).isEqualTo(200)
 
         val secondJwt = registerAnotherAccount(password)
+        awaitMailCount(4)
         val secondSettings = get(notificationPort, "/v1/notifications/settings", secondJwt)
         assertThat(mapper.readTree(secondSettings.body()).path("food").path("enabled").booleanValue()).isTrue()
         val movedDevice = device + ("deviceId" to "second-device")
@@ -166,7 +169,53 @@ class IdentityToNotificationIntegrationTest {
         assertThat(request(notificationPort, "DELETE", "/v1/notifications/device-registrations/${UUID.randomUUID()}", "", jwt)
             .statusCode()).isEqualTo(403)
         assertThat(get(notificationPort, "/v1/notifications/settings", secondJwt).statusCode()).isEqualTo(200)
-        assertThat(mailCount()).isEqualTo(2)
+        assertThat(mailCount()).isEqualTo(4)
+        verifyMailboxActions(password)
+    }
+
+    private fun latestMessage(email: String): String {
+        val messages = mapper.readTree(get(mailpit.getMappedPort(8025), "/api/v1/messages").body()).path("messages")
+        val id = messages.first { message -> message.path("To").any { it.path("Address").stringValue() == email } }
+            .path("ID").stringValue()
+        return mapper.readTree(get(mailpit.getMappedPort(8025), "/api/v1/message/$id").body()).path("Text").stringValue()
+    }
+
+    private fun verifyMailboxActions(password: String) {
+        val email = "cross-${UUID.randomUUID()}@example.ru"
+        val changed = "new-$email"
+        val newPassword = "Replacement-$password"
+        fun proof(path: String, purpose: String, recipient: String, count: Int, jwt: String? = null): Map<String, String> {
+            val body = mutableMapOf("email" to recipient, "locale" to "en")
+            if (jwt != null) body["currentPassword"] = newPassword
+            val start = post(identityPort, "$path/start", body, jwt)
+            assertThat(start.statusCode()).isEqualTo(202)
+            awaitMailCount(count)
+            val text = latestMessage(recipient)
+            val link = text.lineSequence().single { it.contains("#action=") }
+            val id = mapper.readTree(start.body()).path("challengeId").stringValue()
+            assertThat(link).startsWith("https://cookie.invalid/verify-email#action=$purpose&challengeId=$id&code=")
+            val code = link.substringAfter("&code=").trim()
+            assertThat(code).matches("[0-9]{8}")
+            assertThat(text).contains("enter the code $code", "Ritoma")
+            return mapOf("challengeId" to id, "code" to code)
+        }
+        val signup = "/v1/auth/email/signup"
+        val create = proof(signup, "signup", email, 5) + ("newPassword" to password)
+        assertThat(post(identityPort, "$signup/complete", create).statusCode()).isEqualTo(204)
+        val reset = "/v1/auth/password/reset"
+        val resetBody = proof(reset, "reset", email, 6) + ("newPassword" to newPassword)
+        assertThat(post(identityPort, "$reset/complete", resetBody).statusCode()).isEqualTo(204)
+        awaitMailCount(7)
+        assertThat(latestMessage(email)).contains("Пароль Ritoma изменён", "Your Ritoma password changed")
+        val login = post(identityPort, "/v1/auth/email/login", mapOf("email" to email, "password" to newPassword))
+        assertThat(login.statusCode()).isEqualTo(200)
+        val jwt = mapper.readTree(login.body()).path("accessToken").stringValue()
+        awaitMailCount(8)
+        val change = "/v1/auth/email/change"
+        val update = proof(change, "change", changed, 9, jwt)
+        assertThat(post(identityPort, "$change/complete", update, jwt).statusCode()).isEqualTo(204)
+        awaitMailCount(10)
+        assertThat(latestMessage(email)).contains("Адрес для входа в Ritoma изменён", "Your Ritoma email changed")
     }
 
     private fun checkDeviceRemoval(owner: String, other: String) {
@@ -204,7 +253,7 @@ class IdentityToNotificationIntegrationTest {
         val proof = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(32).also(SecureRandom()::nextBytes))
         assertThat(post(identityPort, "/v1/auth/email/register", mapOf("registrationAttemptId" to attempt,
             "email" to email, "password" to password, "registrationProof" to proof)).statusCode()).isEqualTo(202)
-        awaitMailCount(2)
+        awaitMailCount(3)
         val messages = mapper.readTree(get(mailpit.getMappedPort(8025), "/api/v1/messages").body()).path("messages")
         val id = messages.first { message -> message.path("To").any { it.path("Address").stringValue() == email } }.path("ID").stringValue()
         val text = mapper.readTree(get(mailpit.getMappedPort(8025), "/api/v1/message/$id").body()).path("Text").stringValue()

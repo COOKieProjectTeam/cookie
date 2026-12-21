@@ -41,6 +41,30 @@ class JdbcAccountDeletionRequestRepository(
         )
     }
 
+    override fun hasStatusHash(requestId: UUID, hash: String): Boolean = jdbc.queryForObject(
+        "SELECT EXISTS(SELECT 1 FROM account_deletion_requests WHERE id = ? AND status_secret_hash = ?)",
+        Boolean::class.java, requestId, hash,
+    ) == true
+
+    override fun addWithStatus(request: AccountDeletionRequest, secretHash: String?) {
+        if (secretHash == null) return add(request)
+        requireActiveTransaction("Add deletion with recovery capability")
+        try {
+            requireSingleRow(
+                "Insert recoverable deletion request",
+                jdbc.update(
+                    """INSERT INTO account_deletion_requests
+                        (id, account_id, idempotency_key, status, requested_at, status_secret_hash)
+                        VALUES (?, ?, ?, ?, ?, ?)""",
+                    request.id, request.accountId, request.idempotencyKey, request.status.name,
+                    request.requestedAt.asJdbcTimestamp(), secretHash,
+                ),
+            )
+        } catch (_: org.springframework.dao.DuplicateKeyException) {
+            throw com.cookie.identity.application.InvalidRequestException()
+        }
+    }
+
     private fun mapRequest(
         result: ResultSet,
         @Suppress("UNUSED_PARAMETER") rowNumber: Int,

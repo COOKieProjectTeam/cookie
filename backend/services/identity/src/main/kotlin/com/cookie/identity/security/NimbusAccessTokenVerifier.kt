@@ -46,9 +46,9 @@ class NimbusAccessTokenVerifier(
         claims.notBeforeTime?.toInstant()?.let { notBefore -> require(!notBefore.isAfter(now)) }
 
         val accountId = requireUuidV7(requireNotNull(claims.subject))
-        requireUuidV7(requireNotNull(claims.getStringClaim(SESSION_ID_CLAIM)))
+        val sid = requireUuidV7(requireNotNull(claims.getStringClaim(SESSION_ID_CLAIM)))
         requireUuidV7(requireNotNull(claims.getJWTID()))
-        VerifiedAccessToken(accountId)
+        VerifiedAccessToken(accountId, sid)
     }
 
     private fun requireUuidV7(rawValue: String): UUID = UUID.fromString(rawValue).also { value ->

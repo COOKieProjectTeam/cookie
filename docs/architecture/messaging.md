@@ -97,7 +97,10 @@ create a bounded single-replica stream only in explicit `dev`/`test` profiles.
 
 Verification delivery is a special security boundary: outbox/JetStream contain
 only template, expiry and compact JWE (`RSA-OAEP-256` + `A256GCM`). Recipient,
-locale and raw one-time token exist only inside the encrypted payload.
+locale and a legacy token or purpose-bound email code exist only inside the
+encrypted payload. New security notices omit all action secrets. Roll out the
+Notification decoder before enabling the [new flows](../adr/0027-identity-account-flows.md).
+The account.activated metadata may include a registration locale for User.
 Notification consumers discard a delivery whose payload expiry is not in the
 future. They must also deduplicate `event_id`; broker acknowledgement alone does
 not make the SMTP side effect idempotent.
@@ -123,7 +126,10 @@ Media blocks new access and schedules object erasure.
 Identity remains producer-only. [ADR 0020](../adr/0020-deletion-reconciliation.md)
 defines bounded republication from pending requests after lost broker history.
 An independent Progress reconciliation gate still applies. Without consumer
-completion receipts, the account remains `DELETION_PENDING`.
+completion receipts, the account remains `DELETION_PENDING`. The
+[offline verifier](../../backend/services/identity/ops/README.md) checks
+signed database and object-store evidence before a privileged transaction
+can replace the pending ledger with a 30-day status receipt.
 
 ## Required operational fields
 

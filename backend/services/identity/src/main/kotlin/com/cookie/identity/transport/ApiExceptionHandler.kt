@@ -8,6 +8,7 @@ import com.cookie.identity.application.InvalidRequestException
 import com.cookie.identity.application.InvalidTokenException
 import com.cookie.identity.application.RateLimitExceededException
 import com.cookie.identity.application.RegistrationAttemptConflictException
+import com.cookie.identity.application.ports.SecondFactorRequiredException
 import com.cookie.identity.domain.EmailDomainNotAllowedException
 import com.cookie.identity.domain.InvalidDeviceIdException
 import com.cookie.identity.domain.InvalidEmailException
@@ -139,6 +140,10 @@ class ApiExceptionHandler {
     @ExceptionHandler(InvalidActionTokenException::class)
     fun invalidActionToken(exception: InvalidActionTokenException, request: HttpServletRequest): ResponseEntity<Error> =
         response(HttpStatus.BAD_REQUEST, "INVALID_VERIFICATION_TOKEN", exception.message.orEmpty(), request)
+
+    @ExceptionHandler(SecondFactorRequiredException::class)
+    fun secondFactorRequired(request: HttpServletRequest): ResponseEntity<Error> =
+        response(HttpStatus.UNAUTHORIZED, "SECOND_FACTOR_REQUIRED", "Second factor required", request)
 
     @ExceptionHandler(InvalidCredentialsException::class)
     fun invalidCredentials(request: HttpServletRequest): ResponseEntity<Error> =

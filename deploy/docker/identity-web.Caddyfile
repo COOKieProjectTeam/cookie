@@ -1,0 +1,36 @@
+{
+    admin off
+    auto_https disable_redirects
+    log {
+        exclude http.log.error
+    }
+}
+https://localhost:8443 {
+    tls internal
+    header {
+        Referrer-Policy no-referrer
+        X-Content-Type-Options nosniff
+        X-Frame-Options DENY
+    }
+    handle /v1/auth/* {
+        reverse_proxy identity:8080
+    }
+    handle /v1/notifications/* {
+        reverse_proxy notification:8080
+    }
+    @profile path /v1/me/profile /v1/me/goals/current /v1/me/goal-attempts/* /v1/me/onboarding
+    handle @profile {
+        reverse_proxy host.docker.internal:8083
+    }
+    handle /v1/health/nutrition-assessments {
+        reverse_proxy host.docker.internal:8084
+    }
+    handle /v1/* {
+        respond 404
+    }
+    handle {
+        root * /srv
+        try_files {path}/index.html {path} /__spa-fallback.html
+        file_server
+    }
+}

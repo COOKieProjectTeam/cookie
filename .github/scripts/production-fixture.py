@@ -83,6 +83,7 @@ def generate(root, repository):
         write(secret / service / f"cookie.{service}.nats-truststore-password", "fixture-truststore", 10001)
     write(secret / "operators/notification-db-password", passwords["notification-operator"], 10001)
     write(secret / "identity/cookie.identity.rate-limit-hmac-key", b64(os.urandom(32)), 10001)
+    write(secret / "identity/cookie.identity.two-factor-key", b64(os.urandom(32)), 10001)
     write(secret / "redis/password", passwords["redis"], 999)
     write(secret / "notification/spring.data.redis.password", passwords["redis"], 10001)
     write(secret / "notification/cookie.notification.delivery.smtp.password", passwords["smtp"], 10001)

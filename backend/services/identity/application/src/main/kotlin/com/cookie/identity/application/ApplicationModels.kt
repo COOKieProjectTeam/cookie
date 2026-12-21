@@ -105,6 +105,7 @@ data class RefreshCredentialLookup(
 
 data class VerifiedAccessToken(
     val accountId: UUID,
+    val sid: UUID? = null,
 )
 
 class AccountDeletionCommand(
@@ -112,6 +113,8 @@ class AccountDeletionCommand(
     val currentPassword: String,
     val idempotencyKey: UUID,
     val ip: String,
+    val secondFactor: String? = null,
+    val statusSecret: String? = null,
 ) {
     override fun toString(): String =
         "AccountDeletionCommand(accessToken=[redacted],currentPassword=[redacted]," +
@@ -122,4 +125,5 @@ data class AccountDeletionResult(
     val deletionRequestId: UUID,
     val status: AccountDeletionRequestStatus,
     val requestedAt: Instant,
+    val statusAvailable: Boolean? = null,
 )

@@ -62,10 +62,28 @@ class UserPersistenceIntegrationTest {
     }
     private fun id()=store.newId()
     private fun activate(user:UUID=id()):UUID { events.handle("cookie.events.account.activated.v1",event(user));return user }
-    private fun event(user:UUID,type:String="account.activated",id:UUID=id(),version:Long=1)=mapper.writeValueAsBytes(mapOf(
+    private fun event(user:UUID,type:String="account.activated",id:UUID=id(),version:Long=1,locale:String?=null)=mapper.writeValueAsBytes(mapOf(
         "event_id" to id,"event_type" to type,"event_version" to version,"producer" to "identity","aggregate_type" to "account",
-        "aggregate_id" to user,"occurred_at" to clock.instant(),"payload" to if(type=="account.activated") mapOf("userId" to user,"accountMetadata" to mapOf("registeredWith" to "email"))
+        "aggregate_id" to user,"occurred_at" to clock.instant(),"payload" to if(type=="account.activated") mapOf("userId" to user,"accountMetadata" to mapOf("registeredWith" to "email","locale" to locale).filterValues { it != null })
         else mapOf("accountId" to user,"deletionRequestId" to id(),"requestedAt" to clock.instant())))
+    @Test fun `late registration locale updates a pristine profile but respects explicit language`() {
+        val early = id()
+        events.handle("cookie.events.account.activated.v1", event(early, locale = "en-US"))
+        assertThat(service.profile(early).locale).isEqualTo("en")
+        assertThat(service.profile(early).version).isEqualTo(1)
+        val pristine = id()
+        val chosen = id()
+        assertThat(service.profile(pristine).locale).isEqualTo("ru")
+        service.update(chosen, UUID.randomUUID(), ProfileChange(service.profile(chosen).version, locale = "ru"))
+        for (user in listOf(pristine, chosen)) {
+            val message = event(user, locale = "en-GB")
+            repeat(2) { events.handle("cookie.events.account.activated.v1", message) }
+        }
+        assertThat(service.profile(pristine).locale).isEqualTo("en")
+        assertThat(service.profile(pristine).version).isEqualTo(2)
+        assertThat(service.profile(chosen).locale).isEqualTo("ru")
+        assertThat(owner.queryForObject("SELECT count(*) FROM outbox_events WHERE user_id=?", Int::class.java, pristine)).isEqualTo(2)
+    }
     @Test fun `activation retry and concurrent duplicate create one profile and event`() {
         val user=id();val bytes=event(user)
         val calls=(1..8).map { CompletableFuture.runAsync { events.handle("cookie.events.account.activated.v1",bytes) } }
@@ -437,6 +455,18 @@ class UserPersistenceIntegrationTest {
             "aggregate_id" to attempt, "aggregate_version" to 1,
             "payload" to mapOf("accountId" to user, "attemptId" to attempt, "encryptedPayload" to encrypted),
         ) + extra)
+    }
+
+    @Test fun `another device can find only the signed in owners pending attempt`() {
+        val first = Pending()
+        val second = Pending()
+        val goals = attempts()
+        assertThat(goals.current(first.user)).isEqualTo(goals.read(first.user, first.attempt))
+        assertThat(goals.current(second.user).path("onboardingId").asString()).isEqualTo(second.attempt.toString())
+        assertThatThrownBy { goals.current(activate()) }.hasMessageContaining("ATTEMPT_NOT_FOUND")
+        goals.consume(GoalAttempts.SUBJECT, first.envelope(first.result()))
+        assertThatThrownBy { goals.current(first.user) }.hasMessageContaining("ATTEMPT_NOT_FOUND")
+        assertThat(goals.current(second.user).path("status").asString()).isEqualTo("PENDING")
     }
 
     @Test fun `invalid health results roll back inbox and allow a later valid completion`() {

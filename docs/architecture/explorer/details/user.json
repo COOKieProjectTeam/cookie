@@ -78,7 +78,7 @@
       "description": "User проверяет подписанный расчёт и версии. После 202 клиент читает состояние по Location. Каждые 30 с User берёт до 50 ожидающих попыток. Через 5 минут без результата повторяет уже опубликованную команду. До ACK повтором занимается outbox.",
       "source": {
         "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/GoalAttempts.kt",
-        "line": 131
+        "line": 140
       }
     },
     {
@@ -89,6 +89,16 @@
       "source": {
         "path": "backend/services/user/README.md",
         "line": 89
+      }
+    },
+    {
+      "id": "user-registration-language",
+      "label": "Начальный язык",
+      "value": "ru или en",
+      "description": "Поздняя активация может заменить язык нетронутого профиля. Выбор пользователя сохраняется.",
+      "source": {
+        "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/LifecycleEvents.kt",
+        "line": 33
       }
     }
   ],
@@ -237,7 +247,7 @@
           "detail": "Envelope producer/type/subject/account IDs must agree; malformed input is metadata quarantine.",
           "source": {
             "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/LifecycleEvents.kt",
-            "line": 32
+            "line": 44
           }
         },
         {
@@ -267,7 +277,8 @@
       "operationIds": [
         "completeOnboarding",
         "acceptNutritionAssessment",
-        "getGoalAttempt"
+        "getGoalAttempt",
+        "getCurrentGoalAttempt"
       ],
       "nextFlows": [
         "health-execute"
@@ -305,7 +316,7 @@
           "detail": "User сверяет идентификаторы и хеш расчёта. Неверный конверт или шифротекст отправляет в карантин без тела. При недоступности ключа повторяет обработку.",
           "source": {
             "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/GoalAttempts.kt",
-            "line": 195
+            "line": 204
           }
         },
         {
@@ -314,7 +325,7 @@
           "detail": "Профиль, цель, ответ, inbox и факты Progress фиксируются вместе. Только при первом подтверждении и отсутствии ручной цели User добавляет 1500 мл. Дубликат не создаёт ревизию.",
           "source": {
             "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/GoalAttempts.kt",
-            "line": 271
+            "line": 280
           }
         }
       ],
@@ -497,6 +508,12 @@
         "user-versions"
       ],
       "route": "Локальный клиент → User"
+    },
+    "getCurrentGoalAttempt": {
+      "flowId": "user-assessment-accept",
+      "notes": [
+        "Возвращает только ожидающую попытку текущего владельца. После получения ID продолжать опрос по нему. Если попытки нет, ответ 404."
+      ]
     }
   }
 }

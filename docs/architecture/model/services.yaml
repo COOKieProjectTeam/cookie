@@ -94,7 +94,7 @@ services:
     kind: domain_service
     stateful: true
     purpose: email/password account lifecycle, credentials and access/refresh sessions
-    openapi_tags: [auth]
+    openapi_tags: [auth, account-access, email-actions, two-factor]
     dbml: contracts/dbml/identity.dbml
     publishes:
       - account.activated

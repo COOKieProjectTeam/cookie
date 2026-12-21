@@ -1,5 +1,7 @@
 package com.cookie.identity.persistence
 
+import com.cookie.identity.application.ports.AccountNotices
+import com.cookie.identity.application.ports.SecondFactorGate
 import com.cookie.identity.application.AccountDeletionCommand
 import com.cookie.identity.application.GeneratedSecretToken
 import com.cookie.identity.application.IdentityPolicy
@@ -87,7 +89,8 @@ class JdbcConcurrencyIntegrationTest {
     fun cleanState() {
         jdbc.update(
             "TRUNCATE TABLE outbox_events, rate_limit_buckets, registration_verification_tokens, " +
-                "registration_attempts, " +
+                "registration_attempts, identity_email_challenges, identity_email_dispatches, " +
+                "account_recovery_codes, account_second_factors, account_deletion_receipts, " +
                 "refresh_credentials, refresh_families, account_deletion_requests, " +
                 "email_credentials, accounts",
         )
@@ -1222,6 +1225,8 @@ class JdbcConcurrencyIntegrationTest {
             rateLimiter = testRateLimiter(),
             sessionIssuer = sessionIssuer(families, tokens),
             currentTime = CurrentTimeProvider { now },
+            secondFactors = UnenrolledAccount,
+            notices = TestAccountNotices,
         )
     }
 
@@ -1257,6 +1262,7 @@ class JdbcConcurrencyIntegrationTest {
         ids = RandomIds,
         events = NoOpIdentityEvents,
         currentTime = CurrentTimeProvider { now },
+        secondFactors = UnenrolledAccount,
     )
 
     private fun deletionCommand(password: String = TEST_PASSWORD): AccountDeletionCommand = AccountDeletionCommand(
@@ -1640,6 +1646,17 @@ class JdbcConcurrencyIntegrationTest {
             IssuedAccessToken("test-access-token", 900)
 
         override fun publicKeys(): List<PublicJwk> = emptyList()
+    }
+
+    private object UnenrolledAccount : SecondFactorGate {
+        override fun isEnabled(accountId: UUID) = false
+        override fun requireValid(accountId: UUID, code: String?, now: Instant) = Unit
+    }
+
+    private object TestAccountNotices : AccountNotices {
+        override fun login(email: CanonicalEmail, now: Instant) = Unit
+        override fun passwordChanged(email: CanonicalEmail, now: Instant) = Unit
+        override fun factorChanged(email: CanonicalEmail, now: Instant) = Unit
     }
 
     private object NoOpIdentityEvents : IdentityEventRecorder {

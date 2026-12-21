@@ -3,6 +3,9 @@
 - Status: accepted
 - Date: 2026-12-12
 
+Изменения сценариев Identity и границы совместимости этой версии описаны
+в [ADR 0027](0027-identity-account-flows.md).
+
 ## Контекст
 
 [ADR 0011](0011-account-deletion-lifecycle.md) оставляет единственную принятую

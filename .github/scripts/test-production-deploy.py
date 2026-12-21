@@ -102,7 +102,7 @@ class DeployTest(unittest.TestCase):
             path.mkdir(parents=True, mode=0o700)
         files = {
             "postgres": ["admin-password", "identity-password", "identity-migration-password", "notification-password", "notification-migration-password"],
-            "identity": ["spring.datasource.password", "spring.flyway.password", "cookie.identity.rate-limit-hmac-key", "cookie.identity.nats-truststore-password", "identity-jwt-private.jwk", "notification-public.jwk", "nats-identity.creds", "nats-truststore.jks"],
+            "identity": ["spring.datasource.password", "spring.flyway.password", "cookie.identity.rate-limit-hmac-key", "cookie.identity.two-factor-key", "cookie.identity.nats-truststore-password", "identity-jwt-private.jwk", "notification-public.jwk", "nats-identity.creds", "nats-truststore.jks"],
             "notification": ["spring.datasource.password", "spring.flyway.password", "cookie.notification.nats-truststore-password", "spring.data.redis.password", "cookie.notification.delivery.smtp.password", "notification-private.jwk", "nats-notification.creds", "nats-truststore.jks", "fcm-credentials.json"],
             "nats": ["auth.conf", "ca.crt", "server.crt", "server.key", "stream-admin.creds"],
             "redis": ["password"],

@@ -62,6 +62,9 @@ class ProfileController(private val service:UserService,private val tokens:Ident
         return ResponseEntity.accepted().location(URI.create(response.statusUrl)).cacheControl(CacheControl.noStore()).body(response)
     }
 
+    override fun getCurrentGoalAttempt(): ResponseEntity<GoalAttempt> =
+        ok(mapper.treeToValue(attempts.current(account()), GoalAttempt::class.java))
+
     override fun getGoalAttempt(onboardingId: UUID): ResponseEntity<GoalAttempt> {
         val user = account()
         val path = request.getAttribute(HandlerMapping.URI_TEMPLATE_VARIABLES_ATTRIBUTE) as? Map<*, *>
