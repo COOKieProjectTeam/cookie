@@ -3,9 +3,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "react-router dev",
-    "build": "react-router build",
-    "typecheck": "react-router typegen && tsc --noEmit",
+    "client": "tsc -p tsconfig.client.json",
+    "dev": "pnpm client && react-router dev",
+    "build": "pnpm client && react-router build",
+    "typecheck": "pnpm client && react-router typegen && tsc --noEmit",
     "fsd": "steiger ./src --fail-on-warnings"
   },
   "dependencies": {

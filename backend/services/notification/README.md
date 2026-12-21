@@ -65,6 +65,14 @@ Production requires real SMTP credentials and a verified HTTPS link origin with
 the mobile handler. Provider acceptance is recorded as `ACCEPTED`; it does not
 prove that a message was displayed or read.
 
+## Identity email delivery
+
+Upgrade the consumer before Identity issues new [mailbox actions](../identity/EMAIL_ACTIONS.md).
+The integration task verifies legacy confirmation, fresh-device signup, reset,
+email change and login notices against Mailpit. The configured HTTPS verification
+origin must handle both the legacy token and action fragments. Retain the updated
+decoder during rollback until all new jobs have drained or expired.
+
 ## Key compatibility and recovery isolation
 
 Issuer and consumer share `IdentityAccessKeyPolicy`: nonblank signing kid up to

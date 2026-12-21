@@ -22,6 +22,7 @@ infrastructure_dependencies:
   - signing_key
   - notification_encryption_key
   - rate_limit_hmac_key
+  - two_factor_key
 probes:
   liveness: /healthz
   readiness: /readyz

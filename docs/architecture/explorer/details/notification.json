@@ -168,7 +168,7 @@
       "description": "Compose задаёт pool12 и notification_app только для runtime. Flyway запускается отдельным notification-migrate с notification_migrator; runtime и replay не получают его пароль.",
       "source": {
         "path": "deploy/production/compose.yaml",
-        "line": 298
+        "line": 300
       }
     },
     {
@@ -408,7 +408,7 @@
       "description": "Расшифровка только в worker memory; matching registrationAttemptId и expiresAt, contentType application/json, без compression/crit/token-controlled key URLs. Compact ≤32768 chars, plaintext ≤16384 bytes; locale ru/en с ru fallback.",
       "source": {
         "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/security/VerificationPayloadDecryptor.kt",
-        "line": 44
+        "line": 54
       }
     },
     {
@@ -558,7 +558,7 @@
       "description": "Отдельный короткоживущий процесс получает только PostgreSQL operator LOGIN с notification_replay, operator NATS credential и TLS truststore/password. Flyway, web, workers и provider/JWE credentials отсутствуют. Replay проверяет subject/hash оригинала и вызывает тот же handler без republish/reset UNKNOWN; STREAM.MSG.GET имеет timeout2 s. Контекст закрывается при любом исходе.",
       "source": {
         "path": "deploy/production/compose.yaml",
-        "line": 395
+        "line": 397
       }
     },
     {
@@ -618,7 +618,7 @@
       "description": "decrypt перечитывает active/retiring paths, если последняя загрузка старше 5 s; readiness также проверяет ring через этот интервал. Отсутствие ключа не разрешает расшифровку другим способом.",
       "source": {
         "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/security/VerificationPayloadDecryptor.kt",
-        "line": 44
+        "line": 54
       }
     },
     {
@@ -648,7 +648,7 @@
       "description": "V008 закрывает Flyway history, будущие таблицы и изменение tombstones; RLS ограничивает retention quarantine сроком30 days. notification_replay меняет только bookkeeping. Пароль владельца схемы монтируется только в отдельный notification-migrate после остановки старых workers; runtime/replay не могут использовать его для обхода grants.",
       "source": {
         "path": "deploy/production/compose.yaml",
-        "line": 370
+        "line": 372
       }
     },
     {
@@ -985,26 +985,26 @@
     },
     {
       "id": "notification-verification-email",
-      "title": "Identity → verification email → SMTP",
+      "title": "Письма с кодами, ссылками и уведомления о безопасности",
       "operationIds": [],
       "description": "Реальный реализованный producer — Identity. ACK JetStream означает durable ingestion, а не доставку письма. Email не зависит от timezone/device/quiet.",
       "steps": [
         {
           "node": "identity",
           "label": "Сформировать EMAIL_VERIFICATION",
-          "detail": "Identity шифрует registrationAttemptId,email,locale,raw token,expiry для Notification; outer payload содержит template,encryptedPayload,expiresAt.",
+          "detail": "Identity шифрует адрес, локаль и данные действия, включая код или токен подтверждения. Уведомления о безопасности не содержат кода.",
           "source": {
             "path": "backend/services/identity/src/main/kotlin/com/cookie/identity/messaging/OutboxIdentityEventRecorder.kt",
-            "line": 26
+            "line": 31
           }
         },
         {
           "node": "identity_db",
           "label": "Transactional outbox",
-          "detail": "notification.email.requested v1 с aggregate_type=registration_attempt; eventId используется для dedup.",
+          "detail": "Событие notification.email.requested v1. Тип агрегата registration_attempt для прежнего протокола или email_action для новых писем.",
           "source": {
             "path": "backend/services/identity/src/main/kotlin/com/cookie/identity/messaging/OutboxIdentityEventRecorder.kt",
-            "line": 41
+            "line": 89
           }
         },
         {
@@ -1058,7 +1058,7 @@
           "detail": "Только память worker; RSA-OAEP-256/A256GCM; inner attemptId/expiry должны совпасть с queued metadata; key missing→retry только этой job без SMTP pause, malformed→FAILED.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/security/VerificationPayloadDecryptor.kt",
-            "line": 44
+            "line": 54
           }
         },
         {
@@ -1390,7 +1390,7 @@
           "detail": "Identity помещает в outbox идентификаторы аккаунта и заявки вместе с исходным временем запроса. Identity сохраняет отдельный event_id в заявке для повторных публикаций.",
           "source": {
             "path": "backend/services/identity/src/main/kotlin/com/cookie/identity/messaging/OutboxIdentityEventRecorder.kt",
-            "line": 78
+            "line": 127
           }
         },
         {

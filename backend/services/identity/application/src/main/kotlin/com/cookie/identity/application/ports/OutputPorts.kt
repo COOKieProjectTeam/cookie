@@ -49,6 +49,7 @@ interface RegistrationAttemptRepository {
 interface RefreshFamilyRepository {
     fun findCredentialLookup(id: UUID): RefreshCredentialLookup?
     fun findByCredentialIdForUpdate(credentialId: UUID): RefreshFamily?
+    fun isActiveSession(accountId: UUID, sid: UUID): Boolean = false
     fun revokeAllForAccount(accountId: UUID, now: Instant)
     fun add(family: RefreshFamily)
     fun save(family: RefreshFamily)
@@ -57,6 +58,11 @@ interface RefreshFamilyRepository {
 interface AccountDeletionRequestRepository {
     fun findByAccountId(accountId: UUID): AccountDeletionRequest?
     fun add(request: AccountDeletionRequest)
+    fun hasStatusHash(requestId: UUID, hash: String): Boolean = false
+    fun addWithStatus(request: AccountDeletionRequest, secretHash: String?) {
+        check(secretHash == null)
+        add(request)
+    }
 }
 
 interface RateLimitRepository {

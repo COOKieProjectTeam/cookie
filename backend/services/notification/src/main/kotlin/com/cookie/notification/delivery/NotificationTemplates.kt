@@ -1,5 +1,6 @@
 package com.cookie.notification.delivery
 
+import com.cookie.notification.security.EmailAction
 import com.cookie.notification.security.VerificationEmail
 import java.net.URI
 import java.net.URLEncoder
@@ -17,14 +18,62 @@ class NotificationTemplates(private val verificationBase: URI) {
         require(verificationBase.userInfo == null && verificationBase.query == null && verificationBase.fragment == null)
     }
     fun verification(email: VerificationEmail): EmailContent {
-        val link = verificationBase.toASCIIString() + "#token=" + URLEncoder.encode(email.token, StandardCharsets.UTF_8)
-        val english = email.locale.startsWith("en", ignoreCase = true)
-        val subject = if (english) "Confirm your COOKie email" else "Подтвердите email в COOKie"
-        val instruction = if (english) "Confirm your email using this link:" else "Подтвердите email по ссылке:"
-        val ignore = if (english) "If you did not request this email, you can ignore it." else "Если вы не запрашивали письмо, просто проигнорируйте его."
-        return EmailContent(subject, "$instruction\n$link\n\n$ignore",
-            "<html><body><p>${escape(instruction)}</p><p><a href=\"${escape(link)}\">${escape(subject)}</a></p><p>${escape(ignore)}</p></body></html>")
+        val en = email.locale.startsWith("en", ignoreCase = true)
+        val action = email.action
+        val title = when (action) {
+            null -> if (en) "Confirm your COOKie email" else "Подтвердите email в COOKie"
+            EmailAction.SIGNUP -> if (en) "Finish signing up for Ritoma" else "Завершите регистрацию в Ritoma"
+            EmailAction.RESET -> if (en) "Reset your Ritoma password" else "Восстановите пароль Ritoma"
+            EmailAction.CHANGE -> if (en) "Verify your new Ritoma email" else "Подтвердите новый email в Ritoma"
+            EmailAction.LOGIN -> if (en) "New sign-in to Ritoma" else "Новый вход в Ritoma"
+            EmailAction.PASSWORD_CHANGED -> if (en) "Your Ritoma password changed" else "Пароль Ritoma изменён"
+            EmailAction.EMAIL_CHANGED -> if (en) "Your Ritoma email changed" else "Адрес для входа в Ritoma изменён"
+            EmailAction.FACTOR_CHANGED -> if (en) "Ritoma two-factor settings changed" else "Изменены настройки двухфакторной защиты Ritoma"
+        }
+        val link: String
+        val instruction: String
+        when (action) {
+            null -> {
+                link = verificationBase.toASCIIString() + "#token=" + URLEncoder.encode(email.token, StandardCharsets.UTF_8)
+                instruction = if (en) "Open this link in the browser or app where you signed up."
+                    else "Откройте ссылку в браузере или приложении, где начали регистрацию."
+            }
+            EmailAction.SIGNUP, EmailAction.RESET, EmailAction.CHANGE -> {
+                val code = requireNotNull(email.code)
+                val challenge = requireNotNull(email.challengeId)
+                link = verificationBase.toASCIIString() + "#action=${action.name.lowercase()}&challengeId=$challenge&code=$code"
+                val where = if (action == EmailAction.CHANGE) {
+                    if (en) "Open the link while signed in." else "Откройте ссылку на устройстве, где вы вошли в аккаунт."
+                } else {
+                    if (en) "Open the link on any device." else "Ссылку можно открыть на любом устройстве."
+                }
+                instruction = if (en) "$where Or enter the code $code in Ritoma. It expires in 15 minutes. Never share it."
+                    else "$where Или введите в Ritoma код $code. Он действует 15 минут. Никому его не сообщайте."
+            }
+            else -> {
+                // Security notices may have no language hint. The account owner
+                // can read either supported language without a call to User.
+                val english = when (action) {
+                    EmailAction.LOGIN -> "New sign-in to Ritoma"
+                    EmailAction.PASSWORD_CHANGED -> "Your Ritoma password changed"
+                    EmailAction.EMAIL_CHANGED -> "Your Ritoma email changed"
+                    EmailAction.FACTOR_CHANGED -> "Ritoma two-factor settings changed"
+                }
+                val helpEn = "If this wasn’t you, open Ritoma directly, reset your password and review your sessions. If you lost access, contact support."
+                val helpRu = "Если это были не вы, откройте Ritoma, смените пароль и проверьте сеансы. Если доступ потерян, обратитесь в поддержку."
+                val lines = if (en) listOf(title, helpEn) else listOf(title, helpRu, english, helpEn)
+                val html = lines.joinToString("") { "<p>${escape(it)}</p>" }
+                return EmailContent(title, lines.joinToString("\n\n"), "<html><body>$html</body></html>")
+            }
+        }
+        val ignore = if (en) "If you did not request this email, you can ignore it." else "Если вы не запрашивали письмо, проигнорируйте его."
+        return EmailContent(
+            title,
+            "$instruction\n$link\n\n$ignore",
+            "<html><body><p>${escape(instruction)}</p><p><a href=\"${escape(link)}\">${escape(title)}</a></p><p>${escape(ignore)}</p></body></html>",
+        )
     }
+
     fun push(kind: String, locale: String): PushContent {
         val english = locale.startsWith("en", ignoreCase = true)
         val body = when (kind) {

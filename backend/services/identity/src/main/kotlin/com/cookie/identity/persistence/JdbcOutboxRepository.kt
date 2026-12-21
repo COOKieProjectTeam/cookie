@@ -48,6 +48,17 @@ class JdbcOutboxRepository(
         )
     }
 
+    fun rememberEmailOwner(eventId: UUID, accountId: UUID) {
+        requireActiveTransaction("Associate email with owner for erasure")
+        requireSingleRow(
+            "Associate email with owner for erasure",
+            jdbc.update(
+                "INSERT INTO identity_email_dispatches(event_id, account_id) VALUES (?, ?)",
+                eventId, accountId,
+            ),
+        )
+    }
+
     fun claim(batchSize: Int, lease: Duration, claimId: UUID): List<OutboxRecord> {
         require(batchSize > 0) { "Outbox batch size must be positive" }
         require(!lease.isZero && !lease.isNegative) { "Outbox lease must be positive" }

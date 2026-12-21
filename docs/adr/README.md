@@ -41,3 +41,5 @@ ADR фиксируют долгоживущие технические реше�
 - [0023 — Месячный лимит и время фиксации CHEAT_DAY](0023-calendar-override-commit.md)
 - [0024 — Delegated planning access](0024-delegated-planning-access.md)
 - [0025 — Meal Planner service](0025-meal-planner-service.md)
+- [0026 — Веб-приложения Ritoma](0026-frontend-architecture.md)
+- [0027 — Регистрация, управление доступом и завершение удаления](0027-identity-account-flows.md) (на ревью)

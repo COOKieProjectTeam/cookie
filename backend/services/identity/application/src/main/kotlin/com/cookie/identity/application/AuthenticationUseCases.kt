@@ -1,5 +1,6 @@
 package com.cookie.identity.application
 
+import com.cookie.identity.application.ports.AccountNotices
 import com.cookie.identity.application.ports.AccountRepository
 import com.cookie.identity.application.ports.ConfirmEmailUseCase
 import com.cookie.identity.application.ports.CurrentTimeProvider
@@ -13,6 +14,7 @@ import com.cookie.identity.application.ports.RefreshTokenService
 import com.cookie.identity.application.ports.RefreshSessionUseCase
 import com.cookie.identity.application.ports.RegistrationAttemptRepository
 import com.cookie.identity.application.ports.RegistrationSecretService
+import com.cookie.identity.application.ports.SecondFactorGate
 import com.cookie.identity.application.ports.TransactionRunner
 import com.cookie.identity.domain.Account
 import com.cookie.identity.domain.AccountStatus
@@ -94,6 +96,7 @@ class ConfirmEmailHandler(
                 now,
             )
             accounts.add(registration.account)
+            val locale = attempt.locale
             attempt.complete(
                 tokenId = parsed.tokenId,
                 tokenVerifierMatches = currentTokenMatches,
@@ -103,7 +106,7 @@ class ConfirmEmailHandler(
             )
             attempts.save(attempt)
             attempts.abandonPendingByEmailExcept(attempt.email, attempt.id, now)
-            events.accountActivated(registration.event)
+            events.accountActivated(registration.event.copy(locale = locale))
             true
         }
         if (!confirmed) throw InvalidActionTokenException()
@@ -118,8 +121,16 @@ class LoginWithEmailHandler(
     private val rateLimiter: IdentityRateLimiter,
     private val sessionIssuer: SessionIssuer,
     private val currentTime: CurrentTimeProvider,
+    private val secondFactors: SecondFactorGate,
+    private val notices: AccountNotices,
 ) : LoginWithEmailUseCase {
-    override fun execute(rawEmail: String, password: String, rawDeviceId: String?, ip: String): IssuedTokens {
+    override fun execute(
+        rawEmail: String,
+        password: String,
+        rawDeviceId: String?,
+        ip: String,
+        secondFactor: String?,
+    ): IssuedTokens {
         rateLimiter.loginIp(ip)
         val deviceId = DeviceId.parseOrNull(rawDeviceId)
         val normalizedPassword = passwordPolicy.prepareForAuthentication(password)
@@ -139,7 +150,9 @@ class LoginWithEmailHandler(
                 val now = currentTime.now()
                 when (current.authenticatePassword(passwordMatches, now)) {
                     PasswordAuthenticationResult.AUTHENTICATED -> {
+                        secondFactors.requireValid(current.id, secondFactor, now)
                         accounts.save(current)
+                        notices.login(current.email, now)
                         return@required LoginOutcome.Success(
                             sessionIssuer.createFamily(current.id, deviceId, now),
                         )
@@ -158,7 +171,7 @@ class LoginWithEmailHandler(
     }
 
     private fun sameCredential(observed: com.cookie.identity.domain.Account?, current: com.cookie.identity.domain.Account?): Boolean =
-        observed?.id == current?.id && observed?.passwordHash == current?.passwordHash
+        observed?.id == current?.id && observed?.email == current?.email && observed?.passwordHash == current?.passwordHash
 
     private sealed interface LoginOutcome {
         data class Success(val tokens: IssuedTokens) : LoginOutcome

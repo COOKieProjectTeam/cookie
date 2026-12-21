@@ -87,6 +87,7 @@ class AuthController(
                 emailLoginRequest.password,
                 emailLoginRequest.deviceId,
                 clientIp(),
+                emailLoginRequest.secondFactor,
             ).toTransportWithUser(),
         )
 
@@ -117,6 +118,8 @@ class AuthController(
                 currentPassword = accountDeletionRequest.currentPassword,
                 idempotencyKey = strictIdempotencyKey(idempotencyKey),
                 ip = clientIp(),
+                secondFactor = accountDeletionRequest.secondFactor,
+                statusSecret = accountDeletionRequest.statusSecret,
             ),
         )
         return ResponseEntity.accepted()
@@ -127,6 +130,7 @@ class AuthController(
                     deletionRequestId = result.deletionRequestId,
                     status = AccountDeletionRequestAccepted.Status.valueOf(result.status.name),
                     requestedAt = result.requestedAt.atOffset(ZoneOffset.UTC),
+                    statusAvailable = result.statusAvailable,
                 ),
             )
     }

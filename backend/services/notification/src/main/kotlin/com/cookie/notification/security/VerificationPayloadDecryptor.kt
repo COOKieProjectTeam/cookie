@@ -19,8 +19,18 @@ import java.util.UUID
 class InvalidVerificationPayloadException : RuntimeException("Invalid verification payload")
 class DecryptionKeyUnavailableException : RuntimeException("Decryption key unavailable")
 
+enum class EmailAction { SIGNUP, RESET, CHANGE, LOGIN, PASSWORD_CHANGED, EMAIL_CHANGED, FACTOR_CHANGED }
+
 /** Intentionally not a data class: generated toString would disclose recipient/token. */
-class VerificationEmail(val recipient: String, val token: String, val locale: String, val expiresAt: Instant) {
+class VerificationEmail(
+    val recipient: String,
+    val token: String,
+    val locale: String,
+    val expiresAt: Instant,
+    val action: EmailAction? = null,
+    val challengeId: UUID? = null,
+    val code: String? = null,
+) {
     override fun toString(): String = "VerificationEmail([redacted])"
 }
 
@@ -67,12 +77,29 @@ class VerificationPayloadDecryptor(
             require(expiry == expiresAt && expiry.isAfter(clock.instant()))
             val recipient = body.path("recipientEmail").stringValue()
             require(recipient.length in 3..320 && recipient.none(Char::isISOControl))
-            val token = body.path("token").stringValue()
-            require(token.matches(Regex("v1e\\.${Regex.escape(attemptId.toString())}\\.[0-9a-fA-F-]{36}\\.[A-Za-z0-9_-]{43}")))
             // Identity omits nullable locale fields; Jackson 3 rejects stringValue() on MissingNode.
             val locale = body.path("locale").takeIf { it.isString }?.stringValue()
                 ?.substringBefore('-')?.lowercase()?.takeIf { it == "ru" || it == "en" } ?: "ru"
-            VerificationEmail(recipient, token, locale, expiry)
+            if (!body.has("action")) {
+                require(!body.has("code"))
+                val token = body.path("token").stringValue()
+                require(token.matches(Regex("v1e\\.${Regex.escape(attemptId.toString())}\\.[0-9a-fA-F-]{36}\\.[A-Za-z0-9_-]{43}")))
+                VerificationEmail(recipient, token, locale, expiry)
+            } else {
+                require(!body.has("token"))
+                val action = EmailAction.entries.single { it.name.lowercase() == body.path("action").stringValue() }
+                when (action) {
+                    EmailAction.SIGNUP, EmailAction.RESET, EmailAction.CHANGE -> {
+                        val code = body.path("code").stringValue()
+                        require(code.matches(Regex("[0-9]{8}")))
+                        VerificationEmail(recipient, "", locale, expiry, action, attemptId, code)
+                    }
+                    else -> {
+                        require(!body.hasNonNull("code"))
+                        VerificationEmail(recipient, "", locale, expiry, action)
+                    }
+                }
+            }
         } catch (_: Exception) { throw InvalidVerificationPayloadException() }
     }
 

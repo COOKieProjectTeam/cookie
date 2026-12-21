@@ -59,6 +59,33 @@ class VerificationPayloadDecryptorTest {
         assertThat(template.subject).isEqualTo("Подтвердите email в COOKie")
     }
 
+    @Test fun `mail actions require one purpose and bind the exact code to the receipt fragment`() {
+        val key = key("current")
+        val decryptor = decryptor(key)
+        val templates = NotificationTemplates(URI.create("https://cookie.invalid/verify-email"))
+        for (purpose in listOf("signup", "reset", "change")) {
+            val compact = encrypt(key, action = purpose, code = "00000042")
+            val email = decryptor.decrypt(compact, attempt, now.plusSeconds(300))
+            val content = templates.verification(email)
+            assertThat(content.text).contains("#action=$purpose&challengeId=$attempt&code=00000042", "15 minutes")
+            assertThat(content.html).contains("&amp;challengeId=$attempt&amp;code=00000042")
+            assertThat(content.subject).doesNotContain("00000042", "person@example.test")
+            assertThat(email.toString() + content.toString()).doesNotContain("00000042", "person@example.test")
+        }
+        for (notice in listOf("login", "password_changed", "email_changed", "factor_changed")) {
+            val email = decryptor.decrypt(encrypt(key, action = notice), attempt, now.plusSeconds(300))
+            val content = templates.verification(email)
+            assertThat(content.text + content.html).doesNotContain("https:", "href", "person@example.test")
+            assertThat(content.text).contains("contact support")
+        }
+        for ((action, code) in listOf("login" to "00000042", "change" to null, "reset" to "bad",
+            "signup" to "0123456", "unknown" to null, null to "00000042")) {
+            assertThatThrownBy {
+                decryptor.decrypt(encrypt(key, action = action, code = code), attempt, now.plusSeconds(300))
+            }.isInstanceOf(InvalidVerificationPayloadException::class.java)
+        }
+    }
+
     @Test fun `rejects expiry aggregate or encryption profile substitution`() {
         val key = key("current")
         val decryptor = decryptor(key)
@@ -125,10 +152,12 @@ class VerificationPayloadDecryptorTest {
         keys.map { Files.writeString(directory.resolve("${it.keyID}.jwk"), it.toJSONString()) }, mapper,
         Clock.fixed(now, ZoneOffset.UTC), true)
     private fun encrypt(key: RSAKey, encryption: EncryptionMethod = EncryptionMethod.A256GCM,
-                        localeJson: String? = "\"en-GB\""): String {
+                        localeJson: String? = "\"en-GB\"", action: String? = null, code: String? = null): String {
         val body = mapper.createObjectNode().put("registrationAttemptId", attempt.toString())
-            .put("recipientEmail", "person@example.test").put("token", token)
+            .put("recipientEmail", "person@example.test")
             .put("expiresAt", now.plusSeconds(300).toString())
+        if (action == null) body.put("token", token) else body.put("action", action)
+        if (code != null) body.put("code", code)
         if (localeJson != null) body.set("locale", mapper.readTree(localeJson))
         return JWEObject(JWEHeader.Builder(JWEAlgorithm.RSA_OAEP_256, encryption).contentType("application/json")
             .keyID(key.keyID).build(), Payload(mapper.writeValueAsString(body))).apply { encrypt(RSAEncrypter(key)) }.serialize()

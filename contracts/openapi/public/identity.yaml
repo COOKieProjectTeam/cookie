@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: COOKie Identity Public API
-  version: 0.7.0
+  version: 0.8.0
   description: >-
     Public email/password authentication, session and account lifecycle owned
     by Identity Service.
@@ -13,6 +13,10 @@ servers:
 tags:
   - name: auth
     description: Email/password authentication, session and account lifecycle.
+
+  - name: account-access
+  - name: email-actions
+  - name: two-factor
 
 paths:
   /auth/email/register:
@@ -92,7 +96,7 @@ paths:
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
-          description: Неверные учётные данные
+          description: Неверные учётные данные или требуется второй фактор (SECOND_FACTOR_REQUIRED)
           content:
             application/json:
               schema:
@@ -277,8 +281,10 @@ paths:
         Повторно подтверждает личность текущим паролем, немедленно переводит
         аккаунт в DELETION_PENDING, отзывает все refresh-сессии и атомарно
         записывает integration event для владельцев распределённых данных.
-        Физическое удаление и статус завершения не имитируются: до появления
-        downstream acknowledgements запрос остаётся DELETION_PENDING. После
+        Для первой заявки нужна активная сессия и второй фактор, если он включён.
+        Статус DELETION_PENDING сохраняется до подтверждения удаления всеми владельцами
+        данных. Клиент сохраняет statusSecret до отправки и проверяет statusAvailable
+        перед последующим запросом статуса. После
         прохождения authentication, validation, rate-limit и availability gates
         один account и один Idempotency-Key возвращают исходные id, status и
         requestedAt; другой ключ после принятия удаления возвращает тот же
@@ -352,6 +358,387 @@ paths:
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
 
+  /auth/config:
+    get:
+      tags: [account-access]
+      operationId: getIdentityConfig
+      summary: Read current domain admission policy
+      security: []
+      responses:
+        "200":
+          description: Current state
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/IdentityConfig"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+
+  /auth/account:
+    get:
+      tags: [account-access]
+      operationId: getCurrentAccount
+      summary: Read the signed-in account and verified email
+      security: [{accessToken: []}]
+      responses:
+        "200":
+          description: Current state
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CurrentAccount"}
+        "401":
+          description: Invalid authentication or second factor required
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+
+  /auth/sessions:
+    get:
+      tags: [account-access]
+      operationId: listAccountSessions
+      summary: List active sessions for this account
+      security: [{accessToken: []}]
+      responses:
+        "200":
+          description: Current state
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AccountSessions"}
+        "401":
+          description: Invalid authentication or second factor required
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+
+  /auth/sessions/revoke:
+    post:
+      tags: [account-access]
+      operationId: revokeAccountSessions
+      summary: Close one owned session or all sessions
+      security: [{accessToken: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/SessionRevocation"}
+      responses:
+        "204": {description: Completed}
+        "401":
+          description: Invalid authentication or second factor required
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "413": {$ref: "#/components/responses/PayloadTooLarge"}
+        "429": {$ref: "#/components/responses/TooManyRequests"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+
+  /auth/password/change:
+    post:
+      tags: [account-access]
+      operationId: changeAccountPassword
+      summary: Change the password and revoke every refresh session
+      security: [{accessToken: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/PasswordChange"}
+      responses:
+        "204": {description: Completed}
+        "401":
+          description: Invalid authentication or second factor required
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "413": {$ref: "#/components/responses/PayloadTooLarge"}
+        "429": {$ref: "#/components/responses/TooManyRequests"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+
+  /auth/account-deletion-status:
+    post:
+      tags: [account-access]
+      operationId: getAccountDeletionStatus
+      summary: Retrieve the status using the original secret after sign-out
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/DeletionStatusLookup"}
+      responses:
+        "200":
+          description: Current state
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/DeletionReceipt"}
+        "404": {description: No receipt for the supplied capability}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "413": {$ref: "#/components/responses/PayloadTooLarge"}
+        "429": {$ref: "#/components/responses/TooManyRequests"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+
+  /auth/email/signup/start:
+    post:
+      tags: [email-actions]
+      operationId: startEmailSignup
+      summary: Request a signup code before choosing the password
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/EmailChallengeStart"}
+      responses:
+        "202":
+          description: A neutral receipt does not guarantee delivery. A code is valid for 15 minutes. Request a new one after 60 seconds.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/EmailChallengeReceipt"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "413": {$ref: "#/components/responses/PayloadTooLarge"}
+        "429": {$ref: "#/components/responses/TooManyRequests"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+  /auth/email/signup/complete:
+    post:
+      tags: [email-actions]
+      operationId: completeEmailSignup
+      summary: Verify the email code and choose the initial password without creating a session
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/EmailSignupCompletion"}
+      responses:
+        "204":
+          description: Completed. Use the regular login operation to obtain a session.
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "413": {$ref: "#/components/responses/PayloadTooLarge"}
+        "429": {$ref: "#/components/responses/TooManyRequests"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+  /auth/password/reset/start:
+    post:
+      tags: [email-actions]
+      operationId: startPasswordReset
+      summary: Request a one-time password reset code without disclosing whether the email is registered
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/EmailChallengeStart"}
+      responses:
+        "202":
+          description: A neutral receipt does not guarantee delivery. A code is valid for 15 minutes. Request a new one after 60 seconds.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/EmailChallengeReceipt"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "413": {$ref: "#/components/responses/PayloadTooLarge"}
+        "429": {$ref: "#/components/responses/TooManyRequests"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+  /auth/password/reset/complete:
+    post:
+      tags: [email-actions]
+      operationId: completePasswordReset
+      summary: Verify the reset code and second factor if enabled, replace the password and revoke sessions
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/PasswordResetCompletion"}
+      responses:
+        "204":
+          description: Completed. Use the regular login operation to obtain a session.
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401":
+          description: Missing or invalid authentication or second factor
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "413": {$ref: "#/components/responses/PayloadTooLarge"}
+        "429": {$ref: "#/components/responses/TooManyRequests"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+  /auth/email/change/start:
+    post:
+      tags: [email-actions]
+      operationId: startEmailChange
+      summary: Reauthenticate and request a code at the proposed address
+      security: [{accessToken: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/EmailChangeStart"}
+      responses:
+        "202":
+          description: A neutral receipt does not guarantee delivery. A code is valid for 15 minutes. Request a new one after 60 seconds.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/EmailChallengeReceipt"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401":
+          description: Missing or invalid authentication or second factor
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "413": {$ref: "#/components/responses/PayloadTooLarge"}
+        "429": {$ref: "#/components/responses/TooManyRequests"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+  /auth/email/change/complete:
+    post:
+      tags: [email-actions]
+      operationId: completeEmailChange
+      summary: Verify the new address as the authenticated owner, notify the old address and revoke sessions
+      security: [{accessToken: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/EmailChangeCompletion"}
+      responses:
+        "204":
+          description: Completed. Use the regular login operation to obtain a session.
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401":
+          description: Missing or invalid authentication or second factor
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "413": {$ref: "#/components/responses/PayloadTooLarge"}
+        "429": {$ref: "#/components/responses/TooManyRequests"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+
+  /auth/two-factor/setup:
+    post:
+      tags: [two-factor]
+      operationId: beginTwoFactorSetup
+      summary: Начать настройку приложения-аутентификатора
+      security: [{accessToken: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/TwoFactorSetupRequest"}
+      responses:
+        "200":
+          description: Секрет настройки действителен 10 минут в текущей сессии. Новый запрос заменяет незавершённую настройку.
+          headers:
+            Cache-Control:
+              schema: {type: string, example: no-store}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/TwoFactorSetup"}
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          description: Требуется действующая сессия, текущий пароль и запрошенный второй фактор (SECOND_FACTOR_REQUIRED)
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /auth/two-factor/confirm:
+    post:
+      tags: [two-factor]
+      operationId: confirmTwoFactorSetup
+      summary: Подтвердить настройку одноразовым кодом
+      security: [{accessToken: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/TwoFactorProof"}
+      responses:
+        "200":
+          description: Второй фактор включён, остальные сессии отозваны. Сохраните коды сейчас, повторно получить их нельзя.
+          headers:
+            Cache-Control:
+              schema: {type: string, example: no-store}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/TwoFactorRecoveryCodes"}
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          description: Требуется действующая сессия, текущий пароль и запрошенный второй фактор (SECOND_FACTOR_REQUIRED)
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /auth/two-factor/recovery-codes:
+    post:
+      tags: [two-factor]
+      operationId: rotateTwoFactorRecoveryCodes
+      summary: Заменить резервные коды
+      security: [{accessToken: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/TwoFactorProof"}
+      responses:
+        "200":
+          description: Новые резервные коды доступны только в этом ответе. Все прежние коды отозваны.
+          headers:
+            Cache-Control:
+              schema: {type: string, example: no-store}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/TwoFactorRecoveryCodes"}
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          description: Требуется действующая сессия, текущий пароль и запрошенный второй фактор (SECOND_FACTOR_REQUIRED)
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /auth/two-factor/disable:
+    post:
+      tags: [two-factor]
+      operationId: disableTwoFactor
+      summary: Отключить второй фактор
+      security: [{accessToken: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/TwoFactorProof"}
+      responses:
+        "204":
+          description: Второй фактор отключён, резервные коды удалены.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          description: Требуется действующая сессия, текущий пароль и запрошенный второй фактор (SECOND_FACTOR_REQUIRED)
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+
 components:
   securitySchemes:
     accessToken:
@@ -406,7 +793,11 @@ components:
           schema:
             $ref: "#/components/schemas/Error"
     AccountDeletionUnauthorized:
-      description: Access JWT отсутствует/недействителен либо текущий пароль не подтверждён
+      description: >-
+        Требуется действующий JWT и верный текущий пароль. Для первой заявки
+        сессия должна быть активна. SECOND_FACTOR_REQUIRED означает, что нужен
+        код приложения или резервный код. Для получения ранее принятой
+        квитанции повторно расходовать код не требуется.
       headers:
         WWW-Authenticate:
           description: Bearer challenge; присутствует при отсутствующем/недействительном access JWT
@@ -419,6 +810,149 @@ components:
             $ref: "#/components/schemas/Error"
 
   schemas:
+    IdentityConfig:
+      type: object
+      required: [russianDomainsOnly]
+      properties:
+        russianDomainsOnly: {type: boolean, default: false}
+    CurrentAccount:
+      type: object
+      required: [id, email, twoFactorEnabled]
+      properties:
+        id: {type: string, format: uuid}
+        email: {$ref: "#/components/schemas/EmailAddress"}
+        twoFactorEnabled: {type: boolean}
+    AccountSession:
+      type: object
+      required: [id, createdAt, lastActivityAt, expiresAt, current]
+      properties:
+        id: {type: string, format: uuid}
+        deviceId: {type: string, maxLength: 255}
+        createdAt: {type: string, format: date-time}
+        lastActivityAt: {type: string, format: date-time}
+        expiresAt: {type: string, format: date-time}
+        current: {type: boolean}
+    AccountSessions:
+      type: object
+      required: [sessions]
+      properties:
+        sessions:
+          type: array
+          items: {$ref: "#/components/schemas/AccountSession"}
+    PasswordChange:
+      type: object
+      required: [currentPassword, newPassword]
+      properties:
+        currentPassword: {$ref: "#/components/schemas/LoginPassword"}
+        newPassword: {$ref: "#/components/schemas/Password"}
+        secondFactor: {type: string, writeOnly: true}
+    SessionRevocation:
+      type: object
+      description: Choose sessionId or all=true, never both.
+      required: [currentPassword]
+      properties:
+        currentPassword: {$ref: "#/components/schemas/LoginPassword"}
+        secondFactor: {type: string, writeOnly: true}
+        sessionId: {type: string, format: uuid}
+        all: {type: boolean}
+    DeletionStatusLookup:
+      type: object
+      required: [statusSecret]
+      properties:
+        statusSecret: {type: string, pattern: '^[A-Za-z0-9_-]{43}$', writeOnly: true}
+    DeletionReceipt:
+      type: object
+      required: [deletionRequestId, status, requestedAt]
+      properties:
+        deletionRequestId: {type: string, format: uuid}
+        status: {type: string, enum: [DELETION_PENDING, DELETED]}
+        requestedAt: {type: string, format: date-time}
+        completedAt: {type: string, format: date-time}
+
+    EmailChallengeStart:
+      type: object
+      required: [email]
+      properties:
+        email: {$ref: "#/components/schemas/EmailAddress"}
+        locale: {$ref: "#/components/schemas/LocaleTag"}
+    EmailChangeStart:
+      type: object
+      required: [email, currentPassword]
+      properties:
+        email: {$ref: "#/components/schemas/RegistrationEmailAddress"}
+        currentPassword: {$ref: "#/components/schemas/LoginPassword"}
+        secondFactor: {type: string, writeOnly: true}
+        locale: {$ref: "#/components/schemas/LocaleTag"}
+    EmailChallengeReceipt:
+      type: object
+      required: [challengeId, expiresAt]
+      properties:
+        challengeId: {type: string, format: uuid}
+        expiresAt: {type: string, format: date-time}
+    EmailSignupCompletion:
+      type: object
+      required: [challengeId, code, newPassword]
+      properties:
+        challengeId: {type: string, format: uuid}
+        code: {type: string, pattern: '^[0-9]{8}$', writeOnly: true}
+        newPassword: {$ref: "#/components/schemas/Password"}
+    PasswordResetCompletion:
+      type: object
+      required: [challengeId, code, newPassword]
+      properties:
+        challengeId: {type: string, format: uuid}
+        code: {type: string, pattern: '^[0-9]{8}$', writeOnly: true}
+        newPassword: {$ref: "#/components/schemas/Password"}
+        secondFactor: {type: string, writeOnly: true}
+    EmailChangeCompletion:
+      type: object
+      required: [challengeId, code]
+      properties:
+        challengeId: {type: string, format: uuid}
+        code: {type: string, pattern: '^[0-9]{8}$', writeOnly: true}
+
+    TwoFactorSetupRequest:
+      type: object
+      required: [currentPassword]
+      properties:
+        currentPassword:
+          $ref: "#/components/schemas/LoginPassword"
+    TwoFactorProof:
+      type: object
+      required: [currentPassword, secondFactor]
+      properties:
+        currentPassword:
+          $ref: "#/components/schemas/LoginPassword"
+        secondFactor:
+          type: string
+          writeOnly: true
+          description: При подключении только шестизначный код TOTP. Для остальных действий подходит также одноразовый резервный код из 32 шестнадцатеричных цифр.
+          pattern: '^(?:[0-9]{6}|[A-Fa-f0-9]{32})$'
+    TwoFactorSetup:
+      type: object
+      required: [secret, provisioningUri, expiresAt]
+      properties:
+        secret:
+          type: string
+          description: Секрет Base32. Не отправлять в журналы, резервные копии или внешние генераторы QR.
+        provisioningUri:
+          type: string
+          description: Значение otpauth для локального добавления в приложение-аутентификатор.
+        expiresAt:
+          type: string
+          format: date-time
+    TwoFactorRecoveryCodes:
+      type: object
+      required: [recoveryCodes]
+      properties:
+        recoveryCodes:
+          type: array
+          minItems: 10
+          maxItems: 10
+          items:
+            type: string
+            description: Резервный код для однократного использования. Хранить отдельно от устройства с TOTP.
+
     EmailAddress:
       type: string
       format: email
@@ -427,7 +961,7 @@ components:
         Перед сравнением пробелы по краям удаляются, домен проходит
         non-transitional UTS #46 IDNA-преобразование, а весь адрес приводится к
         нижнему регистру. Лимит 254 символа проверяется для канонической ASCII-формы,
-        а не для исходной JSON-строки. Ограничение новых регистраций доменами .ru и .рф не
+        а не для исходной JSON-строки. Опциональное ограничение доменами .ru и .рф не
         применяется к login/resend, чтобы сохранённые credentials оставались
         доступны после изменения admission policy.
 
@@ -437,8 +971,8 @@ components:
       description: >-
         Email для новой регистрации: ASCII local-part, Unicode- или ASCII-домен
         и максимум 254 символа в канонической ASCII-форме после IDNA-преобразования.
-        Итоговый домен верхнего
-        уровня должен быть .ru или .рф (xn--p1ai).
+        Все публичные домены разрешены по умолчанию. При russianDomainsOnly=true
+        для новых адресов допустимы только .ru и .рф (xn--p1ai).
 
     Password:
       type: string
@@ -520,6 +1054,7 @@ components:
           description: >-
             Opaque id установки клиента; непустой, не blank и без control,
             format, line/paragraph separator или malformed surrogate code points.
+        secondFactor: {type: string, writeOnly: true, description: TOTP or an unused recovery code when enabled}
 
     EmailActionRequest:
       type: object
@@ -559,6 +1094,12 @@ components:
       type: object
       required: [currentPassword]
       properties:
+        secondFactor: {type: string, writeOnly: true}
+        statusSecret:
+          type: string
+          writeOnly: true
+          pattern: '^[A-Za-z0-9_-]{43}$'
+          description: A client-generated random 32-byte status capability encoded in canonical unpadded base64url. Preserve before sending and reuse on retries.
         currentPassword:
           $ref: "#/components/schemas/LoginPassword"
 
@@ -566,6 +1107,9 @@ components:
       type: object
       required: [deletionRequestId, status, requestedAt]
       properties:
+        statusAvailable:
+          type: boolean
+          description: Present when a status secret was supplied. Only the original secret can query this receipt, including after a retry from another device.
         deletionRequestId:
           type: string
           format: uuid
