@@ -62,6 +62,13 @@ vertical slice является Identity Service из ADR 0008 и ADR 0009. Lega
 репозитории `cookie-product`. Одноразовые проверки внешних API — в
 `cookie-labs`.
 
+## Аккаунт Ritoma
+
+[Сценарии Identity](docs/adr/0027-identity-account-flows.md) включают
+подтверждение почты с другого устройства, управление паролем, почтой,
+сессиями и 2FA. По умолчанию доступны все корректные публичные домены.
+[Настройка ограничения и проверка статуса удаления](backend/services/identity/README.md).
+
 ## Локальный стек
 
 ```bash
@@ -75,6 +82,26 @@ Compose запускает PostgreSQL с изолированными БД, NATS
 Identity, Notification и Mailpit. Identity публикует compact JWE; Notification
 атомарно сохраняет inbox/delivery intent, расшифровывает payload в памяти и
 доставляет письмо в Mailpit. Порты привязаны к `127.0.0.1`.
+
+Для проверки ссылок из Mailpit в веб-клиенте соберите сайт и включите
+дополнительный локальный профиль после установки зависимостей по
+[инструкции фронтенда](docs/frontend/README.md).
+
+```bash
+./gradlew generateTypeScriptPublicClient
+pnpm build
+docker-compose -f deploy/docker/compose.yaml --profile web up -d
+```
+
+Сайт доступен по `https://localhost:8443/`. Для доверия к HTTPS используется
+локальный центр сертификации Caddy. При регистрации и восстановлении
+пароля ссылка из письма открывает `/verify`.
+Через `COOKIE_NOTIFICATION_VERIFICATION_LINK_BASE_URL` можно задать HTTPS-ссылку
+с доверенным доменом для отдельного устройства. Для проверки кода на ноутбуке
+достаточно открыть Mailpit и переписать шесть цифр. При смене адреса
+введите код с новой почты в настройках аккаунта. User и Health для анкеты
+запускаются отдельно на портах 8083 и 8084. В профиле web шлюз
+обращается к ним через host.docker.internal. Сборка не меняет production-вход.
 
 Notification предоставляет `/v1/notifications/devices` и
 `/v1/notifications/settings`. JWT подписывает Identity; первым PATCH настроек

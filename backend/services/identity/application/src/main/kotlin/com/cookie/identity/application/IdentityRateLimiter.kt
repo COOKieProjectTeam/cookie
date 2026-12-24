@@ -8,6 +8,19 @@ class IdentityRateLimiter(
     private val repository: RateLimitRepository,
     private val scopeHasher: RateLimitScopeHasher,
 ) {
+    fun emailActionIp(ip: String) =
+        check("email-action:ip:${digest(IP_NAMESPACE, ip)}", 30, Duration.ofHours(1))
+
+    fun emailActionOwner(ownerId: String) =
+        check("email-action:owner:${digest(ACCOUNT_NAMESPACE, ownerId)}", 10, Duration.ofMinutes(15))
+
+    fun emailActionRecipient(purpose: EmailPurpose, email: String) {
+        val scope = "email-action:${purpose.name}:${digest(EMAIL_NAMESPACE, email)}"
+        // A rejection during the cooldown must not postpone the hourly allowance.
+        check("$scope:minute", 1, Duration.ofMinutes(1))
+        check("$scope:hour", 5, Duration.ofHours(1))
+    }
+
     fun registerIp(ip: String) =
         check("register:ip:${digest(IP_NAMESPACE, ip)}", 20, Duration.ofHours(1))
 
@@ -50,6 +63,12 @@ class IdentityRateLimiter(
     fun logout(familyId: String) {
         check("logout:family:${digest(FAMILY_NAMESPACE, familyId)}", 30, Duration.ofMinutes(1))
     }
+
+    fun factorManagementIp(ip: String) =
+        check("factor:ip:${digest(IP_NAMESPACE, ip)}", 50, Duration.ofMinutes(15))
+
+    fun factorManagementAccount(accountId: String) =
+        check("factor:account:${digest(ACCOUNT_NAMESPACE, accountId)}", 10, Duration.ofMinutes(15))
 
     fun accountDeletionIp(ip: String) =
         check("account-deletion:ip:${digest(IP_NAMESPACE, ip)}", 30, Duration.ofHours(1))

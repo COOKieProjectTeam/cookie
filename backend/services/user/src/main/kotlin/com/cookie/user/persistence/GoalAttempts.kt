@@ -111,6 +111,15 @@ class GoalAttempts(private val store: JdbcUserStore, private val keys: Assessmen
             status(load(account, attempt)!!)
         }
 
+    /** Recovery after changing devices. The requester never supplies an owner. */
+    fun current(account: UUID): JsonNode = store.read(account) {
+        val active = db.query(
+            "SELECT * FROM goal_attempts WHERE user_id = ? AND status = 'PENDING'",
+            row, account,
+        ).singleOrNull() ?: throw UserFailure("ATTEMPT_NOT_FOUND", 404)
+        status(active)
+    }
+
     fun read(account: UUID, attempt: UUID): JsonNode =
         store.read(account) { status(load(account, attempt) ?: throw UserFailure("ATTEMPT_NOT_FOUND", 404)) }
 

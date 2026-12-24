@@ -86,6 +86,7 @@ path in the table is relative to `/srv/cookie/secrets`.
 | `postgres/identity-password`, `postgres/identity-migration-password` | `70:70` | Identity runtime/migrator passwords |
 | `postgres/notification-password`, `postgres/notification-migration-password` | `70:70` | Notification runtime/migrator passwords |
 | `identity/spring.datasource.password`, `identity/spring.flyway.password` | `10001:10001` | Exact copies of corresponding PostgreSQL credentials |
+| `identity/cookie.identity.two-factor-key` | `10001:10001` | Independent canonical unpadded base64url 32-byte key for TOTP seed encryption. Preserve across restarts and restores. |
 | `identity/cookie.identity.rate-limit-hmac-key` | `10001:10001` | Canonical base64url 32-byte HMAC key |
 | `identity/identity-jwt-private.jwk` | `10001:10001` | Active private ES256 P-256 signing JWK |
 | `identity/notification-public.jwk` | `10001:10001` | Public half of Notification's active RSA-OAEP-256 key |
@@ -374,3 +375,22 @@ sudo --preserve-env=GITHUB_ACTIONS,PATH \
   --identity-image cookie/identity-ci:<commit> \
   --notification-image cookie/notification-ci:<commit>
 ```
+
+
+### Identity credential rollout
+
+Provision the dedicated two-factor secret before deploying either service with
+this Compose file. Generate 32 random bytes independently of the HMAC and signing
+keys. Never put the key in an image, the release journal or a command argument.
+Back it up in the secret store. Replacing it without re-encrypting the seeds
+would prevent enrolled users from using their authenticator.
+
+Upgrade Notification first so it understands both generations of encrypted
+mail. Drain old Identity writers before accepting enrollments. Apply Identity
+V009–V012 through the migration job, then roll out the API and finally the web
+client on the configured verification origin. Test login, an email code and
+recovery using synthetic accounts in staging. Keep the new schema and keys
+when rolling back. After the first enrollment, restore only a factor-aware
+release. If automated recovery restores an older binary, fence authentication
+traffic and roll forward before admitting users. Keep Notification compatible
+until queued messages have drained. See [Identity operations](../../backend/services/identity/README.md).

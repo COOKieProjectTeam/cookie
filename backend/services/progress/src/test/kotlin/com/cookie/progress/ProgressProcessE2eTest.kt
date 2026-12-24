@@ -21,6 +21,11 @@ class ProgressProcessE2eTest : ServiceProcesses() {
         val account = UUID.fromString(SignedJWT.parse(token).jwtClaimsSet.subject)
         val now = Instant.now().truncatedTo(ChronoUnit.MICROS)
         val day = now.atOffset(ZoneOffset.UTC).toLocalDate()
+        // The first GET can bootstrap a profile before account.activated
+        // arrives. The signed assessment must use the converged version.
+        eventually("User applies the registration language before the version-bound preview") {
+            assertThat(json(call("user", "/v1/me/profile", token)).path("locale").stringValue()).isEqualTo("en")
+        }
         val profile = json(call("user", "/v1/me/profile", token))
         val input = mapOf(
             "purpose" to "INITIAL", "profileVersion" to profile.path("version").longValue(), "goalRevision" to 0,

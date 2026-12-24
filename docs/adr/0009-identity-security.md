@@ -6,6 +6,9 @@
 - Account deletion amendment: ADR 0011 supersedes the earlier decision to defer
   the delete flow; the remaining Identity security profile stays in force.
 
+Изменения сценариев Identity и границы совместимости этой версии описаны
+в [ADR 0027](0027-identity-account-flows.md).
+
 ## Context
 
 Identity v1 реализует только email/password. Контракт должен исключать

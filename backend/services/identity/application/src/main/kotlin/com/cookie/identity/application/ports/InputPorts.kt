@@ -25,8 +25,14 @@ fun interface ConfirmEmailUseCase {
     fun execute(rawToken: String, registrationProof: String, ip: String)
 }
 
-fun interface LoginWithEmailUseCase {
-    fun execute(rawEmail: String, password: String, rawDeviceId: String?, ip: String): IssuedTokens
+interface LoginWithEmailUseCase {
+    fun execute(
+        rawEmail: String,
+        password: String,
+        rawDeviceId: String?,
+        ip: String,
+        secondFactor: String? = null,
+    ): IssuedTokens
 }
 
 fun interface RefreshSessionUseCase {

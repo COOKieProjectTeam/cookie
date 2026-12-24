@@ -175,6 +175,8 @@ services:
         target: spring.flyway.password
       - source: identity_rate_limit_hmac_key
         target: cookie.identity.rate-limit-hmac-key
+      - source: identity_two_factor_key
+        target: cookie.identity.two-factor-key
       - source: identity_nats_truststore_password
         target: cookie.identity.nats-truststore-password
       - source: identity_jwt_private_key
@@ -449,6 +451,8 @@ secrets:
     file: ${COOKIE_SECRET_ROOT:-/srv/cookie/secrets}/identity/spring.flyway.password
   identity_rate_limit_hmac_key:
     file: ${COOKIE_SECRET_ROOT:-/srv/cookie/secrets}/identity/cookie.identity.rate-limit-hmac-key
+  identity_two_factor_key:
+    file: ${COOKIE_SECRET_ROOT:-/srv/cookie/secrets}/identity/cookie.identity.two-factor-key
   identity_nats_truststore_password:
     file: ${COOKIE_SECRET_ROOT:-/srv/cookie/secrets}/identity/cookie.identity.nats-truststore-password
   identity_jwt_private_key:

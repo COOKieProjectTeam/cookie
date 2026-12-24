@@ -1,0 +1,320 @@
+.ritoma {
+  --ink: #2f2241;
+  --muted: #625c6b;
+  --link: #604099;
+  --line: #d3ccdb;
+  --warn: #a43239;
+  --paper: #fffdf8;
+  color: var(--ink);
+  background: var(--paper);
+  min-height: 100svh;
+  display: grid;
+  grid-template-columns: minmax(0, 51fr) minmax(0, 49fr);
+  font-family: "Avenir Next", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  font-size: 1rem;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+  overflow-wrap: anywhere;
+
+  & .paper {
+    display: flex;
+    flex-direction: column;
+    padding: clamp(28px, 5vh, 64px) clamp(36px, 6vw, 120px);
+  }
+  & details summary {
+    cursor: pointer;
+    font-weight: 600;
+    color: var(--link);
+  }
+  & details label {
+    margin-top: 0.75rem;
+  }
+  & .art {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    background: #e4e0fa;
+    position: sticky;
+    top: 0;
+    height: 100svh;
+    overflow: hidden;
+    & svg {
+      width: min(100%, 760px);
+      max-height: 90svh;
+    }
+  }
+  & header,
+  & main {
+    width: 100%;
+    max-width: 424px;
+    margin-inline: auto;
+  }
+  & main {
+    margin-block: auto;
+    outline: none;
+    padding-block: 4.7rem 7rem;
+  }
+  & .wordmark {
+    display: flex;
+    gap: 0.4rem;
+    align-items: center;
+    font:
+      800 2.15rem/1 "Trebuchet MS",
+      Arial,
+      sans-serif;
+    letter-spacing: -0.07em;
+    & svg {
+      width: 32px;
+    }
+  }
+  & section,
+  & fieldset,
+  & form {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    gap: 1.25rem;
+  }
+  & button,
+  & select {
+    cursor: pointer;
+  }
+  & button {
+    font-weight: 600;
+    line-height: 1.32;
+  }
+  & button:disabled {
+    cursor: default;
+    opacity: 0.62;
+  }
+  & button:focus-visible,
+  & input:focus-visible,
+  & select:focus-visible {
+    outline: 3px solid #8165c6;
+    outline-offset: 3px;
+  }
+  & h1 {
+    font-size: clamp(2rem, 3.2vw, 3rem);
+    font-weight: 700;
+    letter-spacing: -0.045em;
+    line-height: 1.1;
+    text-wrap: balance;
+  }
+  & h2 {
+    font-size: 1.125rem;
+    font-weight: 650;
+    line-height: 1.35;
+  }
+  & h2 + p {
+    margin-top: -0.8rem;
+  }
+  & p,
+  & small {
+    color: var(--muted);
+  }
+  & p strong {
+    color: var(--ink);
+  }
+  & .intro {
+    margin-top: -0.45rem;
+    margin-bottom: 0.6rem;
+  }
+  & .link {
+    align-self: flex-start;
+    text-align: left;
+    min-height: 28px;
+    color: var(--link);
+    &:hover:not(:disabled) {
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+  }
+  & .back {
+    margin-bottom: 0.55rem;
+  }
+  & .help {
+    align-self: center;
+    font-size: 0.95rem;
+    margin-top: 0.4rem;
+  }
+  & label,
+  & .label-line {
+    font-size: 0.94rem;
+    font-weight: 600;
+  }
+  & .label-line {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+  }
+  & input:not([type="checkbox"]),
+  & select {
+    display: block;
+    width: 100%;
+    margin-top: 0.42rem;
+    border: 1px solid #aca4b4;
+    border-radius: 0.85rem;
+    background: white;
+    min-height: 3.38rem;
+    padding: 0.75rem 1rem;
+    font-size: 1rem;
+    font-weight: 400;
+    &:focus {
+      border-color: var(--link);
+    }
+    &::placeholder {
+      color: #78717e;
+    }
+  }
+  & .check {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.75rem;
+    line-height: 1.4;
+    font-weight: 400;
+    cursor: pointer;
+    & input {
+      margin-top: 2px;
+      flex-shrink: 0;
+      width: 20px;
+      height: 20px;
+      accent-color: var(--link);
+    }
+  }
+  & .forgot {
+    margin-top: -0.7rem;
+    font-size: 0.94rem;
+  }
+  & small {
+    display: block;
+    font-weight: 400;
+    font-size: 0.88rem;
+    line-height: 1.46;
+    margin-top: 0.4rem;
+  }
+  & .primary,
+  & .outline {
+    width: 100%;
+    padding: 1rem;
+    min-height: 3.38rem;
+    border-radius: 0.88rem;
+    color: white;
+    background: var(--ink);
+    &:hover:not(:disabled) {
+      background: var(--link);
+    }
+  }
+  & .outline {
+    color: var(--ink);
+    background: transparent;
+    border: 1px solid var(--line);
+    &:hover:not(:disabled) {
+      background: #f3eefb;
+    }
+  }
+  & .danger {
+    background: var(--warn);
+    &:hover:not(:disabled) {
+      background: #801e28;
+    }
+  }
+  & .warn {
+    color: var(--warn);
+  }
+  & .feedback,
+  & .key,
+  & .codes {
+    font-size: 0.94rem;
+    color: #3e2d61;
+    padding: 1rem;
+    border-radius: 0.88rem;
+    background: #f0ebfb;
+    &.error {
+      color: #941b2e;
+      background: #fff0ee;
+    }
+  }
+  & code {
+    font-size: clamp(0.8rem, 2.4vw, 1rem);
+    user-select: all;
+    display: block;
+  }
+  & .codes li + li {
+    margin-top: 0.6rem;
+  }
+  & .rows {
+    border-block: 1px solid var(--line);
+    & li + li {
+      border-top: 1px solid var(--line);
+    }
+    & button:not(.link) {
+      display: flex;
+      width: 100%;
+      align-items: center;
+      justify-content: space-between;
+      text-align: left;
+      gap: 12px;
+      padding: 1.1rem 0;
+    }
+    & button:hover {
+      color: var(--link);
+    }
+    & .session {
+      padding-block: 1.2rem;
+      & .link {
+        margin-top: 0.65rem;
+      }
+    }
+  }
+  & .actions {
+    display: flex;
+    gap: 1rem 2rem;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 820px) {
+  .ritoma {
+    display: flex;
+    flex-direction: column;
+    & .paper {
+      flex-grow: 1;
+      padding: 1.5rem clamp(1.25rem, 6vw, 3rem);
+    }
+    & main {
+      padding-block: 3rem 4rem;
+    }
+    & header {
+      position: relative;
+    }
+    & .art {
+      position: absolute;
+      top: 6px;
+      right: max(0px, calc(50vw - 245px));
+      width: 122px;
+      height: 104px;
+      background: none;
+      pointer-events: none;
+      & svg {
+        width: 92px;
+        transform: rotate(6deg);
+      }
+    }
+    & .wordmark {
+      font-size: 1.95rem;
+    }
+  }
+}
+@media (max-height: 700px) {
+  .ritoma main {
+    padding-bottom: 2rem;
+  }
+}
+@media (max-width: 320px) {
+  .ritoma .art {
+    display: none;
+  }
+}

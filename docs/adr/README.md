@@ -38,3 +38,5 @@ ADR фиксируют долгоживущие технические реше�
 - [0020 — Восстановление пропущенных заявок на удаление](0020-deletion-reconciliation.md)
 - [0021 — Recipe Service](0021-recipe-service.md)
 - [0022 — Open Food Facts и подтверждение группы дневника](0022-food-catalog-off-and-diary-confirmation.md)
+- [0026 — Веб-приложения Ritoma](0026-frontend-architecture.md)
+- [0027 — Регистрация, управление доступом и завершение удаления](0027-identity-account-flows.md) (на ревью)

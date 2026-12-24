@@ -710,6 +710,46 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/UserError'}
 
+  /me/goal-attempts/current:
+    get:
+      tags: [profile]
+      security: [{accessToken: []}]
+      operationId: getCurrentGoalAttempt
+      summary: Resume the current pending assessment for this account
+      responses:
+        '200':
+          description: Current attempt state
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GoalAttempt'}
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UserError'}
+        '401':
+          description: Invalid access token
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UserError'}
+        '403':
+          description: Account deletion received
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UserError'}
+        '404':
+          description: Attempt not found
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UserError'}
+        '503':
+          description: Dependency unavailable
+          headers:
+            Retry-After:
+              schema: {type: integer, minimum: 1}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UserError'}
   /me/goal-attempts/{onboardingId}:
     get:
       tags: [profile]

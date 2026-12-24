@@ -7,6 +7,14 @@ import org.junit.jupiter.api.Test
 
 class CanonicalEmailTest {
     @Test
+    fun `international public domains are admitted by default`() {
+        val policy = RussianEmailAdmissionPolicy()
+        for (domain in listOf("example.com", "example.org", "bücher.de", "пример.рф")) {
+            assertThatCode { policy.validate(CanonicalEmail.parse("user@$domain")) }.doesNotThrowAnyException()
+        }
+    }
+
+    @Test
     fun `canonicalizes local part and idn domain`() {
         assertThat(CanonicalEmail.parse("  User.Name+tag@пример.РФ  ").value)
             .isEqualTo("user.name+tag@xn--e1afmkfd.xn--p1ai")
@@ -18,7 +26,8 @@ class CanonicalEmailTest {
     fun `structural parsing is independent from domain admission policy`() {
         assertThat(CanonicalEmail.parse("user@example.com").value).isEqualTo("user@example.com")
 
-        val policy = RussianEmailAdmissionPolicy()
+        var restricted = true
+        val policy = RussianEmailAdmissionPolicy { restricted }
         assertThatCode { policy.validate(CanonicalEmail.parse("user@example.ru")) }.doesNotThrowAnyException()
         assertThatCode { policy.validate(CanonicalEmail.parse("user@пример.рф")) }.doesNotThrowAnyException()
         assertThatThrownBy { policy.validate(CanonicalEmail.parse("user@example.com")) }
@@ -26,6 +35,10 @@ class CanonicalEmailTest {
         assertThatThrownBy { policy.validate(CanonicalEmail.parse("user@ru")) }
             .isInstanceOf(EmailDomainNotAllowedException::class.java)
         assertThatThrownBy { policy.validate(CanonicalEmail.parse("user@xn--p1ai")) }
+            .isInstanceOf(EmailDomainNotAllowedException::class.java)
+        restricted = false
+        assertThatCode { policy.validate(CanonicalEmail.parse("user@example.com")) }.doesNotThrowAnyException()
+        assertThatThrownBy { policy.validate(CanonicalEmail.parse("user@localhost")) }
             .isInstanceOf(EmailDomainNotAllowedException::class.java)
     }
 

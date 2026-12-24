@@ -134,6 +134,12 @@ jobs:
           ./gradlew
           :backend:services:identity:check
           :backend:services:identity:integrationTest
+      - name: Verify erasure in a disposable PostgreSQL cluster
+        run: |
+          python3 -m venv .cache/erasure
+          .cache/erasure/bin/python -m pip install -r backend/services/identity/ops/requirements.txt
+          export PATH="$(pg_config --bindir):$PATH"
+          .cache/erasure/bin/python backend/services/identity/ops/test_erasure.py -v
 
   notification:
     name: Notification service
@@ -432,6 +438,15 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-frontend
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: temurin
+          java-version: "25"
+      - uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
+        with:
+          cache-provider: basic
+      - run: ./gradlew generateTypeScriptPublicClient
+      - run: pnpm check:client
       - run: pnpm check
       - run: pnpm build
       - run: pnpm exec playwright install --with-deps chromium --only-shell

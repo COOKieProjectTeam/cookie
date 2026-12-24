@@ -37,6 +37,9 @@ events:
     producer: identity
     consumers: [user, notification, health]
     payload: [userId, accountMetadata]
+    implementation_note: >-
+      The optional accountMetadata.locale supplies an initial language to User.
+      Existing profiles keep their chosen settings.
 
   - type: account.deletion.requested
     version: 1
@@ -50,8 +53,9 @@ events:
       Progress still requires operator reconciliation after loss of stream history.
       Recipe erases its account data and retains a minimal tombstone before ACK.
       Food Catalog blocks deleted accounts while retaining the shared OFF cache.
-      No acknowledgement/finalization protocol exists. The account
-      therefore remains DELETION_PENDING. event_id and
+      Requests remain DELETION_PENDING until the offline operator verifies
+      signed erasure evidence from all implemented owners. The Identity
+      finalization transaction retains a limited status receipt. event_id and
       occurred_at are mandatory envelope fields and are intentionally not
       duplicated in this PII-free business payload.
 
@@ -62,9 +66,10 @@ events:
     payload: [template, encryptedPayload, expiresAt]
     security_note: >-
       encryptedPayload is compact JWE using RSA-OAEP-256 and A256GCM. Only the
-      Notification Service decrypts registrationAttemptId, recipientEmail, locale
-      and the one-time token;
-      raw delivery secrets never enter outbox rows, JetStream or logs.
+      Notification Service decrypts the recipient and locale, and either the
+      legacy registration identifier and token or a purpose-bound challenge ID
+      and code. Security notices contain no action secret. Plaintext delivery
+      secrets never enter outbox rows, JetStream or logs.
 
   - type: user.profile.updated
     version: 1

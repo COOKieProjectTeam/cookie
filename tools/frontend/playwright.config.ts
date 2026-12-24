@@ -5,7 +5,7 @@ const root = path.resolve(import.meta.dirname, "../..");
 
 export default defineConfig({
   testDir: ".",
-  testMatch: "smoke.spec.ts",
+  testMatch: ["smoke.spec.ts", "account.spec.ts"],
   use: { browserName: "chromium", trace: "retain-on-failure" },
   projects: [
     { name: "mobile", use: { viewport: { width: 390, height: 844 } } },

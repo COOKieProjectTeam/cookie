@@ -1,5 +1,7 @@
 package com.cookie.identity.persistence
 
+import com.cookie.identity.application.ports.AccountNotices
+import com.cookie.identity.application.ports.SecondFactorGate
 import com.cookie.identity.application.AccountDeletionCommand
 import com.cookie.identity.application.GeneratedSecretToken
 import com.cookie.identity.application.IdentityPolicy
@@ -8,6 +10,7 @@ import com.cookie.identity.application.InvalidCredentialsException
 import com.cookie.identity.application.InvalidTokenException
 import com.cookie.identity.application.IssuedAccessToken
 import com.cookie.identity.application.LoginWithEmailHandler
+import com.cookie.identity.application.LogoutHandler
 import com.cookie.identity.application.ParsedSecretToken
 import com.cookie.identity.application.PublicJwk
 import com.cookie.identity.application.RateLimitWindow
@@ -24,6 +27,7 @@ import com.cookie.identity.application.ports.IdentityEventRecorder
 import com.cookie.identity.application.ports.PasswordHashing
 import com.cookie.identity.application.ports.RateLimitRepository
 import com.cookie.identity.application.ports.RateLimitScopeHasher
+import com.cookie.identity.application.ports.RefreshFamilyRepository
 import com.cookie.identity.application.ports.RefreshTokenService
 import com.cookie.identity.application.ports.TransactionRunner
 import com.cookie.identity.domain.Account
@@ -85,7 +89,8 @@ class JdbcConcurrencyIntegrationTest {
     fun cleanState() {
         jdbc.update(
             "TRUNCATE TABLE outbox_events, rate_limit_buckets, registration_verification_tokens, " +
-                "registration_attempts, " +
+                "registration_attempts, identity_email_challenges, identity_email_dispatches, " +
+                "account_recovery_codes, account_second_factors, account_deletion_receipts, " +
                 "refresh_credentials, refresh_families, account_deletion_requests, " +
                 "email_credentials, accounts",
         )
@@ -123,6 +128,44 @@ class JdbcConcurrencyIntegrationTest {
             val duplicate=nats.jetStream().publish("cookie.events.test.event.v1",io.nats.client.impl.Headers().add("Nats-Msg-Id",bad.toString()),"{}".toByteArray())
             assertThat(duplicate.isDuplicate).isTrue()
         } finally { nats.close() }
+    }
+
+    @Test
+    fun `failed revocation rolls back the logout family debit and permits a healthy retry`() {
+        val now = Instant.parse("2026-09-04T12:00:00Z")
+        val families = JdbcRefreshFamilyRepository(jdbc)
+        val tokens = TestRefreshTokens()
+        val token = seedRefreshFamily(insertAccount(now), families, tokens, now)
+        val familyId = requireNotNull(families.findCredentialLookup(tokens.parse(token).id)).familyId
+        val limits = IdentityRateLimiter(JdbcRateLimitRepository(jdbc), RateLimitScopeHasher { _, value -> value })
+        repeat(29) { limits.logout(familyId.toString()) }
+        fun logout(repository: RefreshFamilyRepository) = LogoutHandler(
+            repository, TemplateTransactionRunner(transactions), tokens, limits, CurrentTimeProvider { now },
+        ).execute(token, "192.0.2.1")
+
+        val faulty = object : RefreshFamilyRepository by families {
+            override fun save(family: RefreshFamily) {
+                families.save(family)
+                error("synthetic rollback")
+            }
+        }
+        assertThatThrownBy { logout(faulty) }.hasMessage("synthetic rollback")
+        assertThat(refreshFamilyState(familyId).first()).isEqualTo("ACTIVE")
+        logout(families)
+        assertThat(refreshFamilyState(familyId).first()).isEqualTo("REVOKED")
+        assertThat(jdbc.queryForObject(
+            "SELECT attempt_count FROM rate_limit_buckets WHERE scope_key LIKE 'logout:ip:%'", Int::class.java,
+        )).isEqualTo(2)
+    }
+
+    @Test
+    fun `database rejects revoked families without a reason`() {
+        val now = Instant.parse("2026-09-04T12:00:00Z")
+        val family = activeRefreshFamily(insertAccount(now), UUID.randomUUID(), now)
+        transactions.executeWithoutResult { JdbcRefreshFamilyRepository(jdbc).add(family) }
+        assertThatThrownBy {
+            jdbc.update("UPDATE refresh_families SET status = 'REVOKED', revoked_at = last_activity_at WHERE id = ?", family.id)
+        }.isInstanceOf(DataIntegrityViolationException::class.java)
     }
 
     @Test
@@ -1182,6 +1225,8 @@ class JdbcConcurrencyIntegrationTest {
             rateLimiter = testRateLimiter(),
             sessionIssuer = sessionIssuer(families, tokens),
             currentTime = CurrentTimeProvider { now },
+            secondFactors = UnenrolledAccount,
+            notices = TestAccountNotices,
         )
     }
 
@@ -1217,6 +1262,7 @@ class JdbcConcurrencyIntegrationTest {
         ids = RandomIds,
         events = NoOpIdentityEvents,
         currentTime = CurrentTimeProvider { now },
+        secondFactors = UnenrolledAccount,
     )
 
     private fun deletionCommand(password: String = TEST_PASSWORD): AccountDeletionCommand = AccountDeletionCommand(
@@ -1600,6 +1646,17 @@ class JdbcConcurrencyIntegrationTest {
             IssuedAccessToken("test-access-token", 900)
 
         override fun publicKeys(): List<PublicJwk> = emptyList()
+    }
+
+    private object UnenrolledAccount : SecondFactorGate {
+        override fun isEnabled(accountId: UUID) = false
+        override fun requireValid(accountId: UUID, code: String?, now: Instant) = Unit
+    }
+
+    private object TestAccountNotices : AccountNotices {
+        override fun login(email: CanonicalEmail, now: Instant) = Unit
+        override fun passwordChanged(email: CanonicalEmail, now: Instant) = Unit
+        override fun factorChanged(email: CanonicalEmail, now: Instant) = Unit
     }
 
     private object NoOpIdentityEvents : IdentityEventRecorder {

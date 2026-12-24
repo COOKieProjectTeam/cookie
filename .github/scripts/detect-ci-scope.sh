@@ -461,6 +461,11 @@ if [[ "$public_client" == "true" ]]; then
   typescript_client=true
 fi
 
+# The web build imports generated API methods and models. Compiling only
+# the generated index cannot detect a broken call site.
+if [[ "$typescript_client" == "true" ]]; then
+  frontend=true
+fi
 emit_output frontend "$frontend"
 emit_output typescript_client "$typescript_client"
 emit_output go_api "$go_api"

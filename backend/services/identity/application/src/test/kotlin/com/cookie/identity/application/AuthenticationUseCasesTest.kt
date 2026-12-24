@@ -50,6 +50,8 @@ class AuthenticationUseCasesTest {
             rateLimiter = IdentityRateLimiter(rateLimits, TEST_RATE_LIMIT_SCOPE_HASHER),
             sessionIssuer = unusedSessionIssuer(),
             currentTime = currentTime,
+            secondFactors = UnenrolledAccount,
+            notices = TestAccountNotices,
         )
 
         assertThatThrownBy { handler.execute("not-an-email", "", null, "127.0.0.1") }
@@ -72,6 +74,8 @@ class AuthenticationUseCasesTest {
             rateLimiter = IdentityRateLimiter(rateLimits, TEST_RATE_LIMIT_SCOPE_HASHER),
             sessionIssuer = unusedSessionIssuer(),
             currentTime = currentTime,
+            secondFactors = UnenrolledAccount,
+            notices = TestAccountNotices,
         )
 
         assertThatThrownBy {
@@ -104,6 +108,8 @@ class AuthenticationUseCasesTest {
             rateLimiter = rateLimiter(),
             sessionIssuer = unusedSessionIssuer(),
             currentTime = currentTime,
+            secondFactors = UnenrolledAccount,
+            notices = TestAccountNotices,
         )
 
         assertThatThrownBy {
@@ -383,6 +389,7 @@ class AuthenticationUseCasesTest {
         val handler = LoginWithEmailHandler(
             accounts, ImmediateTransactions(), PasswordPolicy(), hashing, rateLimiter(),
             sessionIssuer(loginFamilies, loginTokens, UUID.randomUUID()), currentTime,
+            UnenrolledAccount, TestAccountNotices,
         )
 
         val rawDeviceId = "ios-installation-123"
@@ -407,6 +414,7 @@ class AuthenticationUseCasesTest {
                 override fun encode(password: String) = error("Not used")
                 override fun matches(password: String, encoded: String) = true
             }, rateLimiter(), unusedSessionIssuer(), currentTime,
+            UnenrolledAccount, TestAccountNotices,
         )
 
         assertThatThrownBy {
