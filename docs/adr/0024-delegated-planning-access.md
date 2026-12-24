@@ -15,10 +15,16 @@ Only the activation-scoped user.planning.calendar grant omits the job and dates.
 Verify before entering the transaction. Recheck the earliest token or cache expiry after the account lock.
 Never persist bearer tokens, raw requests, private issuer keys or claims in job logs.
 
-Only the test fixture issues grants today. Its operator-owned manifest lists synthetic period revisions
-and preauthorized duties. Read the current revision again before publication. Previously issued tokens
-remain usable until expiry unless an online revision check is available. Production has no issuer yet.
-No public Planner ingress is authorized by this decision.
+Pro access and grant issuance have separate contracts. A Pro snapshot never assigns a job.
+Planner chooses the cycle, job, grant ID and week. The issuer must independently authorize the
+account, current revision, requested scope and window before signing. Recheck the local revision
+and request a fresh publication grant before publishing. Previously issued tokens remain usable
+until expiry unless an online revision check is available.
+
+Only the dev/test fixture issues grants today. It checks the period against an operator-owned
+manifest, limits dates by its own clock and binds a job to its first authorized request in memory.
+Production still requires durable duty authorization against the effective User calendar.
+No public Planner ingress is authorized by this decision. See ADR 0025 for Pro event delivery.
 
 A shared account lock and a separate tombstone read guard each provider snapshot.
 User reads accepted goals by effective date even during a pending assessment. Missing, legacy or

@@ -31,3 +31,27 @@ The deletion durable uses explicit acknowledgement after commit. A missing durab
 history gap or stale retention observation closes personal operations until reconciliation. Repeated
 Identity publication per ADR 0020 cannot independently prove completeness. Recovery is documented
 in backend/services/meal_planner/ops/recovery.md. No production ingress is enabled by this ADR.
+
+## Pro access and scheduling
+
+Planner maintains one versioned Pro snapshot per account in its own PostgreSQL. Expiration by
+clock blocks access, job claims and publication even if no expiry event arrives. Preserve the
+cycle and edited menu until an explicit revocation or a confirmed gap. Renewing a continuous
+period can change the billing reference without changing the cycle. Compare revisions across
+periods, including before the first job. A duplicate has no effect, a conflicting payload for
+the same version fails and an older withdrawal cannot overwrite a renewal.
+
+The future Subscription Service will send full snapshots via NATS JetStream. The proposed subject
+is `cookie.events.subscription.pro.changed.v1`. Its standard envelope will identify the account
+as aggregate and its monotonic state revision as aggregate_version. The payload contains accountId,
+subscriptionPeriodId, validFrom, validUntil, revision and status. ACTIVE covers activation and
+renewal, EXPIRED is the natural end and REVOKED terminates early. Keep the start of continuous
+coverage on renewal. Use UTC instants and a half-open interval. No duty, token or calendar dates
+belong in this event. Verify the envelope and matching identifiers and version. Apply the snapshot
+and inbox entry under one account lock, respect the deletion tombstone and acknowledge after commit.
+Reconcile from trusted snapshots before reopening access after lost history.
+
+The producer, consumer, durable and event registry entry will land together in the subscription PR.
+Until then the local fixture delivers synthetic snapshots through a separate dev/test adapter.
+The scheduler uses indexed PostgreSQL deadlines. Only Planner computes weeks and creates jobs.
+Grant issuance for User, Recipe and publication follows ADR 0024.

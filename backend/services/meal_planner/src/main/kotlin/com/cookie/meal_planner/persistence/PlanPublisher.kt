@@ -29,6 +29,7 @@ class PlanPublisher(
             context.days.last().localDate==claim.duty.weekEnd && PlanValidator.valid(week,menu))
         val inputs=json(pool.cards.values)
         return db.forAccount(a,true) {
+            jobs.checkCurrent(period)
             preferences.checkRevision(a,context.preferences.revision)
             val current=jobs.active(a)
             if (current?.get("cycle_id")!=claim.duty.cycleId || current["status"]!="ACTIVE" ||
@@ -81,11 +82,12 @@ class PlanPublisher(
                 WHERE job_id=? AND account_id=? AND state='RUNNING' AND fencing_token=? AND lease_until>clock_timestamp()""",
                 plan,Timestamp.from(now),claim.id,a,claim.fence)
             if (done!=1) conflict("STALE_LEASE")
+            db.wakeAt(a,PlanningCalendar.next(start,zone))
             notifications.resolved(a,claim.id)
             notifications.published(a,claim.id,start,zone,claim.week==0,fresh.notify,period.validUntil,now)
             sql.execute("SET CONSTRAINTS ALL IMMEDIATE")
             if (clock.instant()>=context.calendar.nextBoundary) conflict("INPUT_CHANGED")
-            if (clock.instant()>=validUntil) conflict("ENTITLEMENT_EXPIRED")
+            if (clock.instant()>=validUntil || !period.covers(clock.instant())) conflict("ENTITLEMENT_EXPIRED")
             plan
         }
     }

@@ -35,7 +35,8 @@ class CookingReservationsController(
                 JOIN planning_cycles y ON p.account_id=y.account_id AND p.cycle_id=y.cycle_id
                 JOIN subscription_periods s ON y.account_id=s.account_id AND y.period_id=s.period_id
                 WHERE c.account_id=? AND c.planned_cook_id=? AND p.status<>'ARCHIVED' AND y.status='ACTIVE'
-                AND s.status='ACTIVE' AND EXISTS (SELECT FROM plan_items i WHERE i.account_id=c.account_id
+                AND s.status='ACTIVE' AND (s.valid_from,s.valid_from_submicro_ns)<=(statement_timestamp(),0)
+                AND EXISTS (SELECT FROM plan_items i WHERE i.account_id=c.account_id
                 AND i.planned_cook_id=c.planned_cook_id AND i.active)""",accountId,plannedCookId).singleOrNull() ?: missing()
             val until=row.periodEnd()
             if (clock.instant()>=until) throw MealPlannerFailure("PRO_REQUIRED",403)

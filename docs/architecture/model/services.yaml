@@ -275,7 +275,7 @@ services:
     name: Meal Planner Service
     kind: domain_service
     stateful: true
-    purpose: planning preferences, 7-day plans, planned cooks and per-meal allocations
+    purpose: local Pro access projection, weekly scheduling, planning preferences, 7-day plans, planned cooks and per-meal allocations
     openapi_tags: [meal-plan, plan-changes, plan-recalculation, purchases, planningPreferences]
     dbml: contracts/dbml/meal-planner.dbml
     consumes: [account.deletion.requested]

@@ -36,5 +36,5 @@ ports = services["planning-tls"]["ports"]
 assert len(ports)==1 and ports[0]["host_ip"]=="127.0.0.1" and ports[0]["target"]==8091
 public = Path("deploy/docker/meal-planner.Caddyfile").read_text().split("https://localhost:8091 {", 1)[1]
 assert "respond 404" in public and "meal-planner-api:8090" in public
-assert all(path not in public for path in ("/internal", "/operator", "/healthz", "/readyz", "/grant", "/periods"))
+assert all(path not in public for path in ("/internal", "/operator", "/healthz", "/readyz", "/grant", "/changes", "/planned-start"))
 print("Planner overlay roles, credential mounts, origins and public listener verified")

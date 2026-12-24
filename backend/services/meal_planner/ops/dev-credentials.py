@@ -1,4 +1,4 @@
-"""Bootstrap an isolated dev overlay. Existing credentials and assignments are immutable on retry."""
+"""Bootstrap an isolated dev overlay. Existing credentials and synthetic Pro snapshots are immutable on retry."""
 import base64
 import json
 import os

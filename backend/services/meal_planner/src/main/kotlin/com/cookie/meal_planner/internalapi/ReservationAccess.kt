@@ -20,8 +20,10 @@ import java.util.UUID
 @ConditionalOnProperty(name=["cookie.meal-planner.mode"],havingValue="api",matchIfMissing=true)
 class ReservationAccess(
     private val request: HttpServletRequest,private val identity: IdentityTokens,private val db: MealPlannerDatabase,
-    settings: MealPlannerProperties,private val clock: Clock,
+    settings: MealPlannerProperties,private val clock: Clock,environment: org.springframework.core.env.Environment,
 ) {
+    private val local = environment.activeProfiles.isNotEmpty() &&
+        environment.activeProfiles.all { it in setOf("dev","test") }
     private val verifier=settings.workloadIssuer.takeIf { it.isNotBlank() }?.let {
         require(it!=settings.issuer && it!=settings.planningIssuer && settings.workloadJwksPath.isNotEmpty())
         WorkloadTokenVerifier(URI.create(it),"meal_planner",Path.of(settings.workloadJwksPath),clock)
@@ -76,6 +78,7 @@ class ReservationAccess(
     fun <T:Any> run(account: UUID,action: ()->T): T {
         val (principal,user)=request.getAttribute("planner.authority") as? Authority ?: invalid()
         if (user!=null && user.accountId!=account) denied()
+        if (user!=null && !local) throw MealPlannerFailure("ENTITLEMENT_UNAVAILABLE",503)
         return db.forAccount(account,true) {
             val now=clock.instant()
             if(now>=principal.validUntil) invalid()

@@ -4,12 +4,15 @@ import java.time.Instant
 import java.time.LocalDate
 import java.util.UUID
 
+enum class ProStatus { ACTIVE, EXPIRED, REVOKED }
+
+/** Full access snapshot. Revision increases across all periods of the account. */
 data class PlanningPeriod(
     val accountId: UUID, val subscriptionPeriodId: UUID, val validFrom: Instant,
-    val validUntil: Instant, val revision: Long, val active: Boolean, val assignments: List<Duty>,
+    val validUntil: Instant, val revision: Long, val status: ProStatus,
 ) {
     init { require(validFrom < validUntil && revision > 0) }
-    fun covers(now: Instant) = active && now >= validFrom && now < validUntil
+    fun covers(now: Instant) = status == ProStatus.ACTIVE && now >= validFrom && now < validUntil
 }
 
 data class Duty(
@@ -18,11 +21,10 @@ data class Duty(
     init { require(weekEnd == weekStart.plusDays(6)) }
 }
 
-interface PlanningEntitlementProvider {
-    fun periods(): List<PlanningPeriod>
-    fun period(account: UUID) = periods().singleOrNull { it.accountId == account }
+fun interface PlanningEntitlementProvider {
+    fun period(account: UUID): PlanningPeriod?
 }
 
 fun interface PlanningGrantProvider {
-    fun grant(period: PlanningPeriod, job: UUID?, scope: String): String
+    fun grant(period: PlanningPeriod, duty: Duty?, scope: String): String
 }

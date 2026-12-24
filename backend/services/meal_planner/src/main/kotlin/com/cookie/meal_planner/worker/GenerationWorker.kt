@@ -30,7 +30,7 @@ class GenerationWorker(
 
     @Scheduled(fixedDelay=500)
     fun poll() {
-        if (!settings.combined && settings.mode!="worker") return
+        if ((!settings.combined && settings.mode!="worker") || settings.fixtureOrigin.isBlank()) return
         if (!permits.tryAcquire()) return
         pool.submit {
             try { claim()?.let(::process) }
@@ -42,9 +42,15 @@ class GenerationWorker(
     fun claim(): Job? {
         // Discover candidates without holding a row lock. After the account lock, repeat the predicate
         // inside SKIP LOCKED. A race or deletion simply loses this attempt.
-        val entries=sql.queryForList("""SELECT account_id,job_id,state FROM generation_jobs WHERE
-            (state='PENDING' AND next_attempt_at<=clock_timestamp()) OR (state='RUNNING' AND lease_until<=clock_timestamp())
-            ORDER BY next_attempt_at,created_at LIMIT 64""")
+        val entries=sql.queryForList("""SELECT j.account_id,j.job_id,j.state FROM generation_jobs j
+            JOIN planning_cycles c USING(account_id,cycle_id)
+            JOIN subscription_periods s USING(account_id,period_id)
+            WHERE c.status='ACTIVE' AND s.status='ACTIVE'
+            AND (s.valid_from,s.valid_from_submicro_ns)<=(statement_timestamp(),0)
+            AND (s.valid_until,s.valid_until_submicro_ns)>(statement_timestamp(),0)
+            AND ((j.state='PENDING' AND j.next_attempt_at<=clock_timestamp())
+                OR (j.state='RUNNING' AND j.lease_until<=clock_timestamp()))
+            ORDER BY j.next_attempt_at,j.created_at LIMIT 64""")
         for (row in entries) {
             val a=row["account_id"] as UUID
             val id=row["job_id"] as UUID
@@ -53,7 +59,8 @@ class GenerationWorker(
                     Boolean::class.java,a.toString())==true
                 if (!acquired || db.deleted(a)) return@transact emptyList<Job>()
                 sql.execute("SELECT pg_advisory_xact_lock_shared(91,3)")
-                if (!db.deliverySafe()) return@transact emptyList<Job>()
+                if (!db.deliverySafe() || db.currentPeriod(a)?.covers(clock.instant()) != true)
+                    return@transact emptyList<Job>()
                 val affected=sql.update("""UPDATE generation_jobs SET state='RUNNING',phase='CONTEXT',
                     attempt_number=attempt_number+1,fencing_token=fencing_token+1,heartbeat_at=clock_timestamp(),
                     lease_until=clock_timestamp()+interval '30 seconds',retryable=false,error_code=NULL
@@ -86,13 +93,13 @@ class GenerationWorker(
             if (!heartbeat(job,name)) conflict("STALE_LEASE")
         }
         var until: Instant?=null
+        var attemptedRevision = job.revision
         val pulse=timers.scheduleAtFixedRate({ if (System.nanoTime()-start<60_000_000_000L) heartbeat(job) },10,10,TimeUnit.SECONDS)
         try {
             if (job.attempt>3) conflict("DEPENDENCY_UNAVAILABLE")
             val period=jobs.requireCoverage(provider.period(job.account))
-            jobs.synchronize(period)
             until=period.validUntil
-            if (job.duty !in period.assignments) conflict("INPUT_CHANGED")
+            attemptedRevision=period.revision
             val context=sources.context(period,job.duty)
             if (context.calendar.lastStartedDay>=job.duty.weekStart) conflict("MISSED_WEEK")
             val week=context.week()
@@ -128,18 +135,24 @@ class GenerationWorker(
             db.metrics.counter("cookie.meal_planner.jobs.completed").increment()
         } catch (e: Exception) {
             val code=(e as? MealPlannerFailure)?.code ?: "DEPENDENCY_UNAVAILABLE"
-            fail(job,code,until)
+            fail(job,code,until,attemptedRevision)
         } finally {
             pulse.cancel(false)
             db.metrics.timer("cookie.meal_planner.generation.duration").record(System.nanoTime()-start,TimeUnit.NANOSECONDS)
         }
     }
 
-    private fun fail(job: Job,code: String,until: Instant?) {
-        val retryable=code in setOf("DEPENDENCY_UNAVAILABLE","INPUT_CHANGED","ENTITLEMENT_UNAVAILABLE")
-        val retry=retryable && job.attempt<3
+    private fun fail(job: Job,failure: String,until: Instant?,attemptedRevision: Long) {
         val delay=(1L shl minOf(3,job.attempt))*1000+ThreadLocalRandom.current().nextLong(1000)
         db.forAccount(job.account,true) {
+            val current = db.currentPeriod(job.account)
+            val code = when {
+                current?.covers(clock.instant()) != true -> "ENTITLEMENT_EXPIRED"
+                current.revision != attemptedRevision -> "INPUT_CHANGED"
+                else -> failure
+            }
+            val retryable=code in setOf("DEPENDENCY_UNAVAILABLE","INPUT_CHANGED","ENTITLEMENT_UNAVAILABLE","GRANT_DENIED")
+            val retry=retryable && job.attempt<3
             val updated=sql.update("""UPDATE generation_jobs SET state=?,lease_until=NULL,error_code=?,retryable=?,
                 completed_at=CASE WHEN ? THEN NULL ELSE clock_timestamp() END,
                 next_attempt_at=clock_timestamp()+(? * interval '1 millisecond')
@@ -148,6 +161,12 @@ class GenerationWorker(
             if(updated==0) db.metrics.counter("cookie.meal_planner.jobs.stale.completions").increment()
             else if (!retry) {
                 db.metrics.counter("cookie.meal_planner.jobs.failed").increment()
+                if (retryable && job.source == null) {
+                    // The job exhausted its attempts. Reconsider the automatic week while it is still upcoming.
+                    sql.update("""UPDATE subscription_periods SET check_after=least(check_after,?)
+                        WHERE account_id=? AND status='ACTIVE'""",
+                        java.sql.Timestamp.from(clock.instant().plusSeconds(300)),job.account)
+                }
                 if(until!=null && code in setOf("NO_ELIGIBLE_RECIPES","TARGETS_NOT_REACHED"))
                     notifications.failed(job.account,job.id,until)
             }

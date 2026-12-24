@@ -2,6 +2,9 @@ package com.cookie.meal_planner
 
 import com.cookie.meal_planner.persistence.*
 import com.cookie.meal_planner.application.NutritionPlanningPort
+import com.cookie.meal_planner.application.PlanningPeriod
+import com.cookie.meal_planner.application.ProStatus
+import com.cookie.meal_planner.integration.FixtureAccessFeed
 import com.cookie.meal_planner.domain.DayFacts
 import com.cookie.meal_planner.domain.Nutrition
 import org.springframework.context.ApplicationContextInitializer
@@ -52,6 +55,8 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
         "RECALC" -> "60"
         "PROFILE" -> "61"
         "PRESENTATION" -> "62"
+        "BACKOFF" -> "63"
+        "EXPIRY" -> "64"
         else -> "44"
     })
     private val internalKey=ECKeyGenerator(Curve.P_256).keyID("workload").generate()
@@ -70,10 +75,14 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
     private val grantRequested = java.util.concurrent.CountDownLatch(1)
     private val resumeRequest = java.util.concurrent.CountDownLatch(1)
     private val expireBeforeCommit = java.util.concurrent.atomic.AtomicBoolean()
-    private val job=UUID.randomUUID()
-    private val cycle=UUID.randomUUID()
-    private val duty=mapOf("jobId" to job,"grantId" to UUID.randomUUID(),"cycleId" to cycle,
-        "weekStart" to start.toString(),"weekEnd" to start.plusDays(6).toString())
+    private val initialPeriod=PlanningPeriod(account,UUID.randomUUID(),now,now.plusSeconds(345600),1,ProStatus.ACTIVE)
+    private lateinit var feed: FixtureAccessFeed
+    private val changeReads=java.util.concurrent.atomic.AtomicInteger()
+    // The test observes the first locally scheduled job, including after process restart and erasure.
+    private val job by lazy {
+        requireNotNull(sql.queryForObject("""SELECT job_id FROM generation_jobs WHERE account_id=?
+            AND week_index=0 AND kind IN ('INITIAL','RECOVERY')""",UUID::class.java,account))
+    }
     private val manifest=dir.resolve("periods.json")
     private val fixture=com.cookie.planning.fixture.Fixture(manifest,grantKey,Clock.systemUTC())
     private val client=HttpClient.newHttpClient()
@@ -193,9 +202,7 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
         Files.writeString(dir.resolve("internal.json"),JWKSet(internalKey.toPublicJWK()).toString())
         Files.writeString(dir.resolve("grant.json"),JWKSet(grantKey.toPublicJWK()).toString())
         Files.writeString(dir.resolve("workload"),"synthetic-token")
-        Files.write(manifest,mapper.writeValueAsBytes(listOf(mapOf("accountId" to account,"subscriptionPeriodId" to cycle,
-            "revision" to 1,"active" to true,"validFrom" to now.toString(),"validUntil" to now.plusSeconds(345600).toString(),
-            "assignments" to listOf(duty)))))
+        writePeriod(initialPeriod)
         val server=HttpServer.create(InetSocketAddress("127.0.0.1",0),0)
         val responses = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()
         server.executor = responses
@@ -206,13 +213,9 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
             var statusCode=200
             val result: Any=when {
                 path=="/v1/auth/jwks" -> mapper.readTree(JWKSet(key.toPublicJWK()).toString())
-                path=="/periods" -> {
-                    if (revoking && sql.queryForList("""SELECT job_id FROM generation_jobs WHERE account_id=?
-                            AND state='RUNNING' AND phase=?""",account,checkpoint).isNotEmpty()) {
-                        simulatePeriod(2, false)
-                        revoking=false
-                    }
-                    fixture.periods()
+                path=="/changes" -> {
+                    changeReads.incrementAndGet()
+                    fixture.changes(exchange.requestURI.rawQuery.orEmpty().removePrefix("after="))
                 }
                 path=="/grant" -> {
                     val request = mapper.readTree(exchange.requestBody)
@@ -222,6 +225,12 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
                     }
                     val signed = fixture.issue(request)
                     issued.add(signed)
+                    // Commit the revocation after signature but before returning the token to the worker.
+                    if (revoking && sql.queryForList("""SELECT job_id FROM generation_jobs WHERE account_id=?
+                            AND state='RUNNING' AND phase=?""",account,checkpoint).isNotEmpty()) {
+                        deliver(initialPeriod.copy(revision=2,status=ProStatus.REVOKED))
+                        revoking=false
+                    }
                     if (request.path("scope").asString() == "meal_planner.publish" &&
                         expireBeforeCommit.compareAndSet(true, false)) {
                         check(sql.update("""UPDATE generation_jobs SET lease_until=clock_timestamp()-interval '1 second'
@@ -284,6 +293,9 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
                 val worker=ctx.getBean(GenerationWorker::class.java)
                 val scheduler=ctx.getBean(com.cookie.meal_planner.worker.PlanningScheduler::class.java)
                 val periods=ctx.getBean(com.cookie.meal_planner.application.PlanningEntitlementProvider::class.java)
+                feed=ctx.getBean(FixtureAccessFeed::class.java)
+                feed.refresh()
+                check(periods.period(account)==initialPeriod)
                 schedule={
                     scheduler.schedulePeriod(requireNotNull(periods.period(account)))?.let { mapper.valueToTree<JsonNode>(it) }
                 }
@@ -296,8 +308,8 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
                     "default" -> verify(worker)
                     else -> try { review(worker) } finally {
                         // Failed assertions must not leave a runnable job for the next case.
-                        simulatePeriod(2,false)
-                        status(403)
+                        deliver(initialPeriod.copy(revision=10,status=ProStatus.REVOKED))
+                        calendar(code=403)
                     }
                 }
             }
@@ -348,10 +360,16 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
     fun status(code:Int=200)=call(jobPath,code=code)
     fun optIn()=call("$jobPath/notification",mapOf("enabled" to true),method="PUT")
 
-    private fun simulatePeriod(revision:Int, active:Boolean, id:UUID=cycle) {
-        Files.write(manifest,mapper.writeValueAsBytes(listOf(mapOf("accountId" to account,
-            "subscriptionPeriodId" to id,"revision" to revision,"validFrom" to now.toString(),
-            "validUntil" to now.plusSeconds(432000).toString(),"active" to active,"assignments" to listOf(duty)))))
+    private fun writePeriod(period:PlanningPeriod) {
+        Files.write(manifest,mapper.writeValueAsBytes(listOf(mapOf("accountId" to period.accountId,
+            "subscriptionPeriodId" to period.subscriptionPeriodId,"revision" to period.revision,
+            "validFrom" to period.validFrom.toString(),"validUntil" to period.validUntil.toString(),
+            "status" to period.status.name))))
+    }
+
+    private fun deliver(period:PlanningPeriod) {
+        writePeriod(period)
+        feed.refresh()
     }
 
     private fun verifyWeekConstraints(worker: GenerationWorker) {
@@ -406,6 +424,35 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
     }
 
     private fun review(worker:GenerationWorker) {
+        if (checkpoint=="BACKOFF") {
+            generate()
+            sql.update("UPDATE generation_jobs SET attempt_number=2 WHERE job_id=?",job)
+            contextOffline=true
+            worker.process(requireNotNull(worker.claim()))
+            check(status().path("status").asString()=="FAILED" && status().path("retryable").asBoolean())
+            val due=sql.queryForObject("SELECT check_after FROM subscription_periods WHERE account_id=?",
+                java.sql.Timestamp::class.java,account)!!.toInstant()
+            check(due>Instant.now() && due<=Instant.now().plusSeconds(300)) { "Temporary outage skipped next retry" }
+            contextOffline=false
+            check(generate().path("jobId").asString()!=job.toString())
+            worker.process(requireNotNull(worker.claim()))
+            check(calendar().path("plans").size()==1)
+            return
+        }
+        if (checkpoint=="EXPIRY") {
+            generate()
+            // The provider emitted no terminal event. Time alone must fence both the API and worker.
+            sql.update("""UPDATE subscription_periods SET valid_from=now()-interval '1 hour',valid_until=now()
+                WHERE account_id=?""",account)
+            check(worker.claim()==null)
+            calendar(code=403)
+            check(sql.queryForObject("SELECT attempt_number FROM generation_jobs WHERE job_id=?",
+                Int::class.java,job)==0)
+            deliver(initialPeriod.copy(revision=2,validUntil=now.plusSeconds(864000)))
+            worker.process(requireNotNull(worker.claim()))
+            check(status().path("status").asString()=="COMPLETED")
+            return
+        }
         if (checkpoint=="PROFILE") {
             calendarOffline=true
             val outage=runCatching { schedule() }.exceptionOrNull()
@@ -439,7 +486,7 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
         }
         if (checkpoint=="KEY") {
             val key=UUID.randomUUID()
-            val request=HttpRequest.newBuilder(URI.create("$base$jobPath/notification"))
+            val request=HttpRequest.newBuilder(URI.create("$base/meal-plan-generations/${UUID.randomUUID()}/notification"))
                 .header("Authorization","Bearer $token").header("Content-Type","application/json")
                 .header("Idempotency-Key",key.toString()).header("Idempotency-Key",UUID.randomUUID().toString())
                 .PUT(HttpRequest.BodyPublishers.ofString("""{"enabled":true}""")).build()
@@ -768,29 +815,32 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
         check(sql.queryForList("SELECT cycle_id FROM planning_cycles WHERE account_id=? AND status<>'CLOSED'",account).isEmpty()) {
             "Worker ignored confirmed revocation during $checkpoint"
         }
-        simulatePeriod(3,true,UUID.randomUUID())
+        check(sql.queryForList("SELECT plan_id FROM plans WHERE account_id=?",account).isEmpty())
+        check(sql.queryForObject("SELECT state FROM generation_jobs WHERE job_id=?",String::class.java,job)=="FAILED")
+        deliver(initialPeriod.copy(subscriptionPeriodId=UUID.randomUUID(),revision=3,validFrom=now.plusMillis(2)))
         call("$jobPath/notification",mapOf("enabled" to false),409,key,"PUT")
     }
 
     private fun verifyNewerPeriod(jobs:GenerationJobs,db:MealPlannerDatabase) {
-        val period=com.cookie.meal_planner.application.PlanningPeriod(account,cycle,now,now.plusSeconds(86400),
-            1,true,listOf(com.cookie.meal_planner.application.Duty(job,duty["grantId"] as UUID,cycle,start,start.plusDays(6))))
-        val window=RequestWindow(period.assignments.single(),0,ZoneOffset.UTC,"INITIAL")
-        db.forAccount(account,true) { jobs.period(period,window,true) }
-        val renewed=period.copy(subscriptionPeriodId=UUID.randomUUID(),revision=2)
-        jobs.synchronize(renewed)
+        val period=initialPeriod
+        val window=db.forAccount(account,true) {
+            requireNotNull(jobs.window(period,today,ZoneOffset.UTC,null,null)).also { jobs.period(period,it,true) }
+        }
+        val renewed=period.copy(subscriptionPeriodId=UUID.randomUUID(),revision=2,validUntil=now.plusSeconds(432000))
+        deliver(renewed)
         val stale=runCatching { db.forAccount(account,true) {
             jobs.enqueue(period,window)
             error("Stale grant restored previous period")
         } }.exceptionOrNull()
         check((stale as? MealPlannerFailure)?.code=="INPUT_CHANGED") { "Stale grant restored previous period" }
-        jobs.withdraw(renewed.copy(active=false,revision=3))
+        deliver(renewed.copy(status=ProStatus.REVOKED,revision=3))
         check(jobs.active(account)==null)
     }
 
     private fun verify(worker: GenerationWorker) {
         val key=UUID.randomUUID()
         val endpoint="/meal-plan-generations"
+        val reads=changeReads.get()
         val accepted=generate()
         check(accepted.path("jobId").asString()==job.toString())
         check(!status().path("notifyWhenReady").asBoolean())
@@ -802,6 +852,7 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
         calendar(start,start.minusDays(1),400)
         calendar(start,start.plusDays(31),400)
         check(calendar(start,start.plusDays(30)).path("missingDays").size()==31)
+        check(changeReads.get()==reads) { "Scheduling and API reads fetched the subscription feed" }
         val first=worker.claim()!!
         check(worker.claim()==null)
         sql.update("UPDATE generation_jobs SET lease_until=now()-interval '1 second' WHERE job_id=?",job)
@@ -817,7 +868,8 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
         val third = worker.claim()!!
         check(third.fence > second.fence && !worker.heartbeat(second))
         // A second scheduler sees the same job. It finishes before the grant arrives.
-        simulatePeriod(2,true) // continuous renewal between enqueue and publication
+        val extension=initialPeriod.copy(revision=2,validUntil=now.plusSeconds(432000))
+        deliver(extension) // continuous renewal between enqueue and publication
         holdRequest.set(true)
         val concurrent = java.util.concurrent.CompletableFuture.supplyAsync { generate() }
         try {
@@ -868,19 +920,17 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
             }
         }
         purchases(planId)
-        val newJob=UUID.randomUUID()
         val excluded=UUID.randomUUID()
         call(preferencesPath,mapOf("expectedRevision" to 2,
             "avoidedIngredientIds" to listOf(excluded)),method="PATCH")
         check(plan(planId).path("week").path("revision").longValue()==1L)
-        Files.write(manifest,mapper.writeValueAsBytes(listOf(mapOf("accountId" to account,"subscriptionPeriodId" to cycle,
-            "revision" to 2,"active" to true,"validFrom" to now.toString(),"validUntil" to now.plusSeconds(432000).toString(),
-            "assignments" to listOf(duty,duty+mapOf("jobId" to newJob,"grantId" to UUID.randomUUID()))))))
         val regenerate="/meal-plans/$planId/regenerate"
         val payload=mapOf("expectedRevision" to 1,"confirmDiscardChanges" to true)
         val regenerateKey=UUID.randomUUID()
         call(regenerate,payload+("confirmDiscardChanges" to false),400)
         val acceptedAgain=call(regenerate,payload,202,regenerateKey)
+        val newJob=UUID.fromString(acceptedAgain.path("jobId").asString())
+        check(newJob!=job)
         check(calendar().path("jobs").single().path("jobId").asString()==newJob.toString())
         val replacement=worker.claim()!!
         check(replacement.id==newJob)
@@ -901,20 +951,21 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
         edits(planId)
         reserves(planId)
         diary(planId)
-        fun renew(revision:Int,from:Instant,id:UUID=UUID.randomUUID(),active:Boolean=true) {
-            Files.write(manifest,mapper.writeValueAsBytes(listOf(mapOf("accountId" to account,
-                "subscriptionPeriodId" to id,"revision" to revision,"validFrom" to from.toString(),
-                "validUntil" to now.plusSeconds(864000).toString(),"active" to active,"assignments" to listOf(duty)))))
-        }
-        val renewed=UUID.randomUUID()
-        renew(3,now,renewed)
-        check(plan(planId).path("week").path("renewalConfirmed").asBoolean())
+        val edited=plan(planId)
+        val renewed=extension.copy(subscriptionPeriodId=UUID.randomUUID(),revision=4,validUntil=now.plusSeconds(864000))
+        deliver(renewed)
+        // A delayed withdrawal for the previous period must not discard the edited menu.
+        deliver(extension.copy(revision=3,status=ProStatus.REVOKED))
+        val afterRenewal=plan(planId)
+        check(afterRenewal.path("week").path("renewalConfirmed").asBoolean())
+        check(afterRenewal.path("week").path("revision")==edited.path("week").path("revision"))
+        check(afterRenewal.path("days")==edited.path("days") && afterRenewal.path("cooks")==edited.path("cooks"))
         check(call("$jobPath/notification",mapOf("enabled" to true),key=key,method="PUT")==receipt)
-        renew(4,now,renewed,false)
+        deliver(renewed.copy(revision=5,status=ProStatus.REVOKED))
         plan(planId,code=403)
         if(firstIntent()!=0L) regressions.add("explicit revocation preserved active intents")
         check(regressions.isEmpty()) { regressions.toString() }
-        renew(5,now.plusMillis(2))
+        deliver(renewed.copy(subscriptionPeriodId=UUID.randomUUID(),revision=6,validFrom=now.plusMillis(2)))
         check(calendar().path("plans").isEmpty)
         call("$jobPath/notification",mapOf("enabled" to true),409,key,"PUT")
         check(firstIntent()==0L)
@@ -928,6 +979,8 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
     private fun purchases(plan:String) {
         val path="/meal-plan-ingredients/preview"
         val first=UUID.fromString(plan)
+        val cycle=requireNotNull(sql.queryForObject("SELECT cycle_id FROM plans WHERE account_id=? AND plan_id=?",
+            UUID::class.java,account,first))
         val next=UUID.randomUUID()
         val second=start.plusDays(7)
         fun input(from:LocalDate,to:LocalDate,both:Boolean=false,revision:Int=1)=mapOf(

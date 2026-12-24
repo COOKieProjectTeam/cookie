@@ -82,6 +82,9 @@ class MealPlannerProcessE2eTest {
                 fun role(mode:String)=start(mode,dir,origin,scenario.flags())
                 val (first,address)=role("api")
                 until("first delivery proof") { probe(address,"readyz")==200 }
+                until("local Pro projection") {
+                    sql.queryForObject("SELECT count(*) FROM subscription_periods WHERE status='ACTIVE'",Long::class.java)==1L
+                }
                 scenario.processCheck(address) { configureTemplate("LUNCH","DINNER") }
                 val (worker,workerUrl)=role("worker")
                 until("automatic generation accepted") {
@@ -122,7 +125,7 @@ class MealPlannerProcessE2eTest {
                     until("consumer drained") { connection.jetStreamManagement().getConsumerInfo("COOKIE_EVENTS",
                         MealPlannerDeletion.CONSUMER).let { it.numPending==0L && it.numAckPending==0L } }
                     scenario.status(404)
-                    for(table in listOf("plans","planner_accounts","outbox_events","generation_jobs","planner_commands")) {
+                    for(table in listOf("plans","planner_accounts","subscription_periods","outbox_events","generation_jobs","planner_commands")) {
                         check(sql.queryForObject("SELECT count(*) FROM $table",Long::class.java)==0L)
                     }
                     check(sql.queryForObject("SELECT count(*) FROM inbox_events",Long::class.java)==1L)

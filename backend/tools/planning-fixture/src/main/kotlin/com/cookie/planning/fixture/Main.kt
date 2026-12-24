@@ -14,6 +14,7 @@ import java.nio.file.Path
 import java.security.MessageDigest
 import java.time.*
 import java.util.Date
+import java.util.HexFormat
 import java.util.UUID
 
 /** Dev-only issuer. The operator owns the manifest, not the caller. Re-read it at every use. */
@@ -25,31 +26,94 @@ class Fixture(private val manifest: Path, private val key: ECKey, private val cl
         "meal_planner.publish" to "meal_planner",
     )
 
-    fun periods(): JsonNode = mapper.readTree(Files.readAllBytes(manifest)).also { require(it.isArray) }
+    private data class Binding(val account: UUID, val cycle: UUID, val grant: UUID, val start: LocalDate)
+    private val bindings = mutableMapOf<UUID, Binding>()
+    private val calendarFields = setOf("accountId", "subscriptionPeriodId", "revision", "scope")
+    private val jobFields = calendarFields + setOf("jobId", "cycleId", "grantId", "weekStart", "weekEnd")
+    private val accessFields = setOf("accountId", "subscriptionPeriodId", "revision", "status", "validFrom", "validUntil")
+
+    private fun JsonNode.uuid(field: String): UUID {
+        val raw = path(field).asString("")
+        return UUID.fromString(raw).also { require(it.variant() == 2 && it.toString() == raw) }
+    }
+
+    private fun periods(bytes: ByteArray): JsonNode {
+        val entries = mapper.readTree(bytes)
+        require(entries.isArray)
+        val accounts = mutableSetOf<UUID>()
+        for (entry in entries) {
+            require(entry.propertyNames().toSet() == accessFields)
+            val account = entry.uuid("accountId")
+            require(account.version() == 7 && accounts.add(account))
+            entry.uuid("subscriptionPeriodId")
+            require(entry.path("revision").let { it.isIntegralNumber && it.canConvertToLong() && it.longValue() > 0 })
+            require(entry.path("status").asString() in setOf("ACTIVE", "EXPIRED", "REVOKED"))
+            require(Instant.parse(entry.path("validFrom").asString()) < Instant.parse(entry.path("validUntil").asString()))
+        }
+        return entries
+    }
+
+    fun changes(after: String): Map<String, Any> {
+        require(after.isEmpty() || after.matches(Regex("[0-9a-f]{64}")))
+        val bytes = Files.readAllBytes(manifest)
+        val cursor = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
+        return mapOf("cursor" to cursor, "changes" to if (cursor == after) mapper.createArrayNode() else periods(bytes))
+    }
+
+    private fun active(account: UUID, period: UUID, now: Instant): JsonNode {
+        val entry = periods(Files.readAllBytes(manifest)).single { it.uuid("accountId") == account }
+        require(entry.uuid("subscriptionPeriodId") == period && entry.path("status").asString() == "ACTIVE")
+        require(Instant.parse(entry.path("validFrom").asString()) <= now && now < Instant.parse(entry.path("validUntil").asString()))
+        return entry
+    }
+
+    fun plannedStart(input: JsonNode): Instant {
+        val now = clock.instant()
+        val entry = active(input.uuid("accountId"), input.uuid("periodId"), now)
+        return minOf(Instant.parse(entry.path("validUntil").asString()), now.plusSeconds(30))
+    }
+
+    @Synchronized
+    private fun bind(request: JsonNode, account: UUID, now: Instant) {
+        val job = request.uuid("jobId")
+        val start = LocalDate.parse(request.path("weekStart").asString())
+        require(start.plusDays(6) == LocalDate.parse(request.path("weekEnd").asString()))
+        val earliest = now.atOffset(ZoneOffset.ofHours(-12)).toLocalDate().plusDays(1)
+        val latest = now.atOffset(ZoneOffset.ofHours(14)).toLocalDate().plusDays(3)
+        require(start in earliest..latest)
+        val binding = Binding(account, request.uuid("cycleId"), request.uuid("grantId"), start)
+        val existing = bindings[job]
+        if (existing != null) {
+            require(existing == binding)
+        } else {
+            if (bindings.size >= 10_000) bindings.entries.removeIf { it.value.start < earliest }
+            require(bindings.size < 10_000)
+            bindings[job] = binding
+        }
+    }
 
     fun issue(request: JsonNode): String {
         val now = clock.instant()
-        val account = request.path("accountId").asString()
-        val period = periods().single { it.path("accountId").asString() == account }
+        val account = request.uuid("accountId")
+        val periodId = request.uuid("subscriptionPeriodId")
+        val period = active(account, periodId, now)
         val end = Instant.parse(period.path("validUntil").asString())
-        require(period.path("active").booleanValue() && Instant.parse(period.path("validFrom").asString()) <= now && now < end)
-        require(period.path("revision").longValue() > 0 && period.path("revision") == request.path("revision"))
+        require(period.path("revision") == request.path("revision"))
         val scope = request.path("scope").asString()
-        val audience = audiences.getValue(scope)
-        val claims = JWTClaimsSet.Builder().subject(account).audience(audience).issuer("https://planning.fixture.test")
+        val audience = requireNotNull(audiences[scope])
+        val calendar = scope == "user.planning.calendar"
+        require(request.propertyNames().toSet() == if (calendar) calendarFields else jobFields)
+        val claims = JWTClaimsSet.Builder().subject(account.toString()).audience(audience).issuer("https://planning.fixture.test")
             .jwtID(UUID.randomUUID().toString()).issueTime(Date.from(now))
             .expirationTime(Date.from(minOf(now.plusSeconds(240), end)))
             .claim("azp", "meal_planner").claim("scope", listOf(scope))
             .claim("grantRevision", period.path("revision").longValue())
-            .claim("subscriptionPeriodId", period.path("subscriptionPeriodId").asString())
-        if (scope == "user.planning.calendar") {
-            claims.claim("grantId", period.path("subscriptionPeriodId").asString())
+            .claim("subscriptionPeriodId", periodId.toString())
+        if (calendar) {
+            claims.claim("grantId", periodId.toString())
         } else {
-            val duty = period.path("assignments").single { it.path("jobId") == request.path("jobId") }
-            val start = LocalDate.parse(duty.path("weekStart").asString())
-            require(start.plusDays(6) == LocalDate.parse(duty.path("weekEnd").asString()))
-            for (field in listOf("jobId","cycleId","weekStart","weekEnd","grantId"))
-                claims.claim(field, duty.path(field).asString())
+            bind(request, account, now)
+            for (field in jobFields - calendarFields) claims.claim(field, request.path(field).asString())
         }
         val header = JWSHeader.Builder(JWSAlgorithm.ES256).keyID(key.keyID).type(JOSEObjectType("planning-grant+jwt")).build()
         return SignedJWT(header, claims.build()).also { it.sign(ECDSASigner(key)) }.serialize()
@@ -88,8 +152,12 @@ fun main() {
     val key = ECKey.parse(Files.readString(path("FIXTURE_SIGNING_JWK")))
     check(key.isPrivate && !key.keyID.isNullOrBlank())
     val service = Fixture(path("FIXTURE_MANIFEST"), key, Clock.systemUTC())
+    serve(service, credential, recipeCredential, System.getenv("PORT")?.toInt() ?: 8099)
+}
+
+internal fun serve(service: Fixture, credential: String, recipeCredential: String?, port: Int): HttpServer {
     val mapper = JsonMapper.builder().build()
-    val server = HttpServer.create(InetSocketAddress("127.0.0.1", System.getenv("PORT")?.toInt() ?: 8099), 16)
+    val server = HttpServer.create(InetSocketAddress("127.0.0.1", port), 16)
     server.createContext("/") { exchange ->
         exchange.use { http ->
             val authorization = http.requestHeaders["Authorization"]?.singleOrNull().orEmpty()
@@ -104,14 +172,13 @@ fun main() {
                         val body=http.requestBody.readNBytes(2049)
                         require(body.size<=2048)
                         val input=mapper.readTree(body)
-                        val period=service.periods().single { it.path("accountId")==input.path("accountId") }
-                        val until=Instant.parse(period.path("validUntil").asString())
-                        val now=Instant.now()
-                        require(period.path("subscriptionPeriodId")==input.path("periodId") && period.path("active").booleanValue()
-                            && Instant.parse(period.path("validFrom").asString())<=now && now<until)
-                        mapOf("validUntil" to minOf(until,now.plusSeconds(30)).toString())
+                        mapOf("validUntil" to service.plannedStart(input).toString())
                     }
-                    "GET" to "/periods" -> service.periods()
+                    "GET" to "/changes" -> {
+                        val query = http.requestURI.rawQuery.orEmpty()
+                        require(query.isEmpty() || query.startsWith("after="))
+                        service.changes(query.removePrefix("after="))
+                    }
                     "POST" to "/grant" -> {
                         val bytes = http.requestBody.readNBytes(4097)
                         require(bytes.size <= 4096)
@@ -130,4 +197,5 @@ fun main() {
         }
     }
     server.start()
+    return server
 }

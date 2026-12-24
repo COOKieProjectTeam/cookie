@@ -9,7 +9,6 @@ import com.cookie.meal_planner.messaging.PlannerNotifications
 import org.springframework.stereotype.Repository
 import java.sql.Timestamp
 import java.time.*
-import java.time.temporal.ChronoUnit
 import java.util.UUID
 
 data class Job(
@@ -62,49 +61,19 @@ class GenerationJobs(
     /** Called under the account lock, including the final commit after remote checks. */
     fun checkCurrent(period: PlanningPeriod) {
         if (!period.covers(clock.instant())) throw MealPlannerFailure("ENTITLEMENT_EXPIRED",403)
-        if (sql.queryForObject("""SELECT EXISTS(SELECT FROM subscription_periods WHERE account_id=?
-                AND (revision>? OR (revision=? AND (period_id<>? OR status='CLOSED'))))""",
-                Boolean::class.java,period.accountId,period.revision,period.revision,period.subscriptionPeriodId)==true)
-            conflict("INPUT_CHANGED")
+        if (db.currentPeriod(period.accountId) != period) conflict("INPUT_CHANGED")
     }
 
-    /** Persist an explicit withdrawal before returning an error to the worker or caller. */
     fun requireCoverage(period: PlanningPeriod?): PlanningPeriod {
-        if (period==null) conflict("ENTITLEMENT_EXPIRED")
-        if (!period.covers(clock.instant())) {
-            withdraw(period)
-            conflict("ENTITLEMENT_EXPIRED")
-        }
+        if (period == null || !period.covers(clock.instant())) conflict("ENTITLEMENT_EXPIRED")
         return period
     }
 
-    // Execute before User/Recipe requests. A broken dependency must not preserve old access.
-    fun synchronize(period: PlanningPeriod, waiting: Boolean=false) {
-        val account=period.accountId
-        db.forAccount(account,true) {
-            checkCurrent(period)
-            val previous=active(account)
-            if (previous!=null) {
-                val revision=previous["period_revision"] as Long
-                if (revision>period.revision) conflict("INPUT_CHANGED")
-                if (previous.periodEnd()<period.validFrom) close(account,true)
-                else {
-                    if (previous["period_id"]!=period.subscriptionPeriodId || revision!=period.revision) {
-                        recordPeriod(period)
-                        sql.update("UPDATE planning_cycles SET period_id=?,version=version+1 WHERE cycle_id=?",
-                            period.subscriptionPeriodId,previous["cycle_id"])
-                    }
-                    return@forAccount
-                }
-            }
-            // A concurrent first request must also see the newest revision before a cycle exists.
-            sql.update("INSERT INTO planner_accounts(account_id) VALUES(?) ON CONFLICT DO NOTHING",account)
-            recordPeriod(period)
-            if (waiting) {
-                sql.update("""INSERT INTO planning_cycles(account_id,cycle_id,period_id,status)
-                    VALUES(?,?,?,'WAITING_FOR_INPUT')""",account,UUID.randomUUID(),period.subscriptionPeriodId)
-            }
-        }
+    fun waitForProfile(period: PlanningPeriod) {
+        checkCurrent(period)
+        if (active(period.accountId) == null)
+            sql.update("""INSERT INTO planning_cycles(account_id,cycle_id,period_id,status)
+                VALUES(?,?,?,'WAITING_FOR_INPUT')""",period.accountId,UUID.randomUUID(),period.subscriptionPeriodId)
     }
 
     fun reschedule(period: PlanningPeriod,zone: ZoneId,today: LocalDate) {
@@ -135,7 +104,7 @@ class GenerationJobs(
         }
     }
 
-    fun window(period: PlanningPeriod,today: LocalDate,zone: ZoneId,source: UUID?,expected: Long?): RequestWindow? {
+    fun window(period: PlanningPeriod,today: LocalDate,zone: ZoneId,source: UUID?,expected: Long?,proposal: Duty?=null): RequestWindow? {
         val account=period.accountId
         val current=active(account)?.takeIf { it.periodEnd()>=period.validFrom }
         val cycle=current?.get("cycle_id") as UUID?
@@ -160,16 +129,22 @@ class GenerationJobs(
             index=if (due.newCycle) 0 else (last!!["week_index"] as Int)+1
             reuse= !due.newCycle || current?.get("anchor_date")==java.sql.Date.valueOf(date)
         }
-        val used = sql.queryForList("""SELECT job_id,state,kind FROM generation_jobs
-            WHERE account_id=? AND week_start=?""",account,date)
-        val options=period.assignments.filter { duty ->
-            duty.weekStart==date && (if (reuse) duty.cycleId==cycle else duty.cycleId!=cycle) &&
-                used.none { it["job_id"]==duty.jobId && it["state"] in setOf("FAILED","COMPLETED") }
-        }
-        val running=used.singleOrNull { it["state"] in setOf("PENDING","RUNNING") }
-        if (running!=null && running["kind"]!=kind) conflict("GENERATION_IN_PROGRESS")
-        val duty=if (running!=null) options.singleOrNull { it.jobId==running["job_id"] } else options.firstOrNull()
-        return RequestWindow(duty ?: throw MealPlannerFailure("GRANT_UNAVAILABLE",503),index,zone,kind,source,expected)
+        val latest=sql.query("""SELECT * FROM generation_jobs WHERE account_id=? AND week_start=?
+            ORDER BY created_at DESC,job_id DESC LIMIT 1""",{ rs,_ -> readJob(rs) },account,date).singleOrNull()
+        val running=latest?.takeIf { it.state in setOf("PENDING","RUNNING") }
+        if (running!=null && (running.kind!=kind || running.source!=source || running.sourceRevision!=expected))
+            conflict("GENERATION_IN_PROGRESS")
+        // Keep the proposed identity across preflight and commit. A competing scheduler may have
+        // persisted its own job first. Never choose IDs or week dates from a subscription message.
+        val cycleId = if (reuse) requireNotNull(cycle) else UUID.randomUUID()
+        // While waiting for input, retries of the same window reuse the same grant binding.
+        // A terminal attempt changes the namespace for its successor.
+        fun identity(field: String) = if (source != null) UUID.randomUUID()
+            else UUID.nameUUIDFromBytes("$cycleId/$date/${latest?.id}/$field".toByteArray())
+        val duty=running?.duty ?: proposal?.takeIf {
+            it.weekStart==date && (if (reuse) it.cycleId==cycle else it.cycleId!=cycle)
+        } ?: Duty(identity("job"),identity("grant"),cycleId,date,date.plusDays(6))
+        return RequestWindow(duty,index,zone,kind,source,expected)
     }
 
     fun regeneration(a: UUID,plan: UUID,expected: Long,today: LocalDate): Map<String,Any?> {
@@ -191,29 +166,15 @@ class GenerationJobs(
         return row
     }
 
-    fun withdraw(period: PlanningPeriod) {
-        val account=period.accountId
-        db.forAccount(account,true) {
-            if (period.active && clock.instant()<period.validUntil) return@forAccount
-            val known=sql.queryForList("""SELECT period_id,revision,status FROM subscription_periods
-                WHERE account_id=? ORDER BY revision DESC LIMIT 1""",account).singleOrNull()
-            if (known!=null) {
-                val revision=known["revision"] as Long
-                if (period.revision<revision || (period.revision==revision &&
-                    (known["period_id"]!=period.subscriptionPeriodId || known["status"]=="CLOSED"))) return@forAccount
-                if (active(account)!=null) close(account,true)
-            } else {
-                sql.update("INSERT INTO planner_accounts(account_id) VALUES(?) ON CONFLICT DO NOTHING",account)
-            }
-            recordPeriod(period,closed=true)
-        }
+    fun expireJobs(account: UUID) {
+        sql.update("""UPDATE generation_jobs SET state='FAILED',lease_until=NULL,error_code='ENTITLEMENT_EXPIRED',
+            completed_at=clock_timestamp() WHERE account_id=? AND state IN ('PENDING','RUNNING')""",account)
     }
 
     fun close(account: UUID,gap: Boolean) {
         sql.update("""UPDATE generation_jobs SET state='FAILED',lease_until=NULL,error_code=?,completed_at=clock_timestamp()
             WHERE account_id=? AND state IN ('PENDING','RUNNING')""",if(gap) "ENTITLEMENT_EXPIRED" else "MISSED_WEEK",account)
         sql.update("UPDATE planning_cycles SET status='CLOSED',version=version+1 WHERE account_id=? AND status<>'CLOSED'",account)
-        sql.update("UPDATE subscription_periods SET status='CLOSED' WHERE account_id=?",account)
         if (gap) {
             sql.update("UPDATE planner_accounts SET state_version=state_version+1 WHERE account_id=?",account)
             notifications.cancel(account)
@@ -236,31 +197,15 @@ class GenerationJobs(
         return version
     }
 
-    private fun recordPeriod(period: PlanningPeriod,closed: Boolean=false) {
-        // Truncate before JDBC rounds the timestamp, then store the remaining 0..999 ns.
-        val end=period.validUntil.truncatedTo(ChronoUnit.MICROS)
-        if (sql.update("""INSERT INTO subscription_periods AS s
-                (account_id,period_id,valid_from,valid_until,revision,status,valid_until_submicro_ns)
-                VALUES(?,?,?,?,?,?,?)
-                ON CONFLICT(account_id,period_id) DO UPDATE SET valid_from=excluded.valid_from,
-                    valid_until=excluded.valid_until,valid_until_submicro_ns=excluded.valid_until_submicro_ns,
-                    revision=excluded.revision,status=excluded.status
-                WHERE s.revision<=excluded.revision""",period.accountId,period.subscriptionPeriodId,
-                Timestamp.from(period.validFrom.truncatedTo(ChronoUnit.MICROS)),Timestamp.from(end),period.revision,
-                if (closed) "CLOSED" else "ACTIVE",period.validUntil.nano-end.nano)!=1) conflict("INPUT_CHANGED")
-    }
-
     fun period(period: PlanningPeriod,window: RequestWindow,ready: Boolean) {
         val account=period.accountId
         checkCurrent(period)
-        sql.update("INSERT INTO planner_accounts(account_id) VALUES(?) ON CONFLICT DO NOTHING",account)
         val previous=active(account)
         if (previous!=null && previous["cycle_id"]!=window.duty.cycleId) {
             val gap=previous.periodEnd()<period.validFrom
             if (!gap && window.kind!="RECOVERY" && previous["status"]!="WAITING_FOR_INPUT") conflict("PLAN_CHANGED")
             close(account,gap)
         }
-        recordPeriod(period)
         val changed=sql.update("""INSERT INTO planning_cycles AS c
             (account_id,cycle_id,period_id,anchor_date,zone_id,status,next_due_at)
             VALUES(?,?,?,?,?,?,?) ON CONFLICT(cycle_id) DO UPDATE SET period_id=excluded.period_id,
@@ -270,6 +215,7 @@ class GenerationJobs(
             account,window.duty.cycleId,period.subscriptionPeriodId,window.duty.weekStart.minusWeeks(window.week.toLong()),
             window.zone.id,if(ready) "ACTIVE" else "WAITING_FOR_INPUT",Timestamp.from(PlanningCalendar.next(window.duty.weekStart,window.zone)))
         if(changed!=1) conflict("PLAN_CHANGED")
+        if (ready && window.source==null) db.wakeAt(account,window.duty.weekStart.atStartOfDay(window.zone).toInstant())
     }
 
     fun enqueue(period: PlanningPeriod,window: RequestWindow): Job {

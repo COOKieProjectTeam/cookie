@@ -144,7 +144,7 @@ class PlanningSources(
 
     fun context(period: PlanningPeriod, duty: Duty, jwt: String? = null, trace: String? = outgoingTrace()): PlannerContext = remote {
         val account = period.accountId
-        val token = jwt ?: grants.grant(period,duty.jobId,"user.planning.scheduled")
+        val token = jwt ?: grants.grant(period,duty,"user.planning.scheduled")
         (users ?: unavailable()).call(workload(settings.userWorkloadPath)) {
             if (jwt!=null) it.getUserPlanningContext(token,PlanningWindow(account,duty.weekStart,duty.weekEnd),trace)
             else it.getScheduledUserPlanningContext(token,
@@ -192,7 +192,7 @@ class PlanningSources(
 
     fun candidates(period: PlanningPeriod,duty: Duty,input: WeekInput,budget: AttemptBudget,
                    jwt: String?=null,explicit: UUID?=null,trace: String?=outgoingTrace()): Pool = remote {
-        val token = jwt ?: grants.grant(period,duty.jobId,"recipe.planning.candidates")
+        val token = jwt ?: grants.grant(period,duty,"recipe.planning.candidates")
         val query = query(period,duty,input,explicit)
         val cards = linkedMapOf<String,RecipeCandidate>()
         var cursor: String? = null
@@ -220,7 +220,7 @@ class PlanningSources(
 
     fun exact(period: PlanningPeriod,duty: Duty,pool: Pool,menu: Menu,budget: AttemptBudget,
               jwt: String?=null,trace: String?=outgoingTrace()): VerifiedWeek? = remote {
-        val token = jwt ?: grants.grant(period,duty.jobId,"recipe.planning.resolve")
+        val token = jwt ?: grants.grant(period,duty,"recipe.planning.resolve")
         val result = mutableMapOf<String,RecipePreview>()
         val pending = ArrayDeque(menu.cooks.chunked(10))
         while (pending.isNotEmpty()) {
@@ -270,9 +270,8 @@ class PlanningSources(
 
     fun publication(period: PlanningPeriod,duty: Duty): Instant = remote {
         val current=jobs.requireCoverage(provider.period(period.accountId))
-        if (current.revision!=period.revision || current.subscriptionPeriodId!=period.subscriptionPeriodId ||
-            duty !in current.assignments) changed()
-        val token = grants.grant(period,duty.jobId,"meal_planner.publish")
+        if (current != period) changed()
+        val token = grants.grant(period,duty,"meal_planner.publish")
         val assignment = Assignment(period.accountId,duty.jobId,duty.cycleId,duty.weekStart,duty.weekEnd)
         val grant = (verifier ?: unavailable()).verify(token,"meal_planner.publish",period.accountId,assignment,period.subscriptionPeriodId)
         if (grant.grantId!=duty.grantId || grant.revision!=period.revision) changed()

@@ -1,6 +1,9 @@
 package com.cookie.meal_planner
 
 import com.cookie.meal_planner.persistence.*
+import com.cookie.meal_planner.application.PlanningPeriod
+import com.cookie.meal_planner.application.ProStatus
+import com.cookie.meal_planner.config.MealPlannerProperties
 import com.cookie.meal_planner.messaging.*
 import org.flywaydb.core.Flyway
 import org.junit.jupiter.api.*
@@ -200,13 +203,80 @@ class PlannerMigrationIntegrationTest {
         }
     }
 
+    private fun projection(at: Instant, jobs: GenerationJobs): ProAccessProjection =
+        ProAccessProjection(db,jobs,Clock.fixed(at,ZoneOffset.UTC),MealPlannerProperties().apply {
+            fixtureOrigin = "http://127.0.0.1"
+        })
+
+    @Test fun delayedContinuousRenewalPreservesEditedPlan() {
+        val account = UUID.randomUUID()
+        val plan = UUID.randomUUID()
+        val cycle = seed(account,plan)
+        try {
+            val now = Instant.now()
+            val until = now.plusSeconds(864000)
+            val access = PlanningPeriod(account, UUID.randomUUID(),
+                now.minusSeconds(1),until,2,ProStatus.ACTIVE)
+            fun jobs(at:Instant):GenerationJobs {
+                val clock=Clock.fixed(at,ZoneOffset.UTC)
+                return GenerationJobs(db,PlannerNotifications(db,mapper,clock),clock)
+            }
+            projection(now,jobs(now)).accept(access)
+            db.forAccount(account,true) { jobs(now).revise(account,plan,"PUBLISHED","EDIT") }
+            val late=jobs(until)
+            assertThrows<MealPlannerFailure> { late.requireCoverage(access) }
+            val renewed=access.copy(revision=4,subscriptionPeriodId=UUID.randomUUID(),validUntil=until.plusSeconds(5000))
+            val projected=projection(until,late)
+            check(account !in projected.dueAccounts())
+            check(projected.claimDue(account)==null)
+            projected.accept(access.copy(revision=3,status=ProStatus.EXPIRED))
+            projected.accept(renewed)
+            projected.accept(renewed)
+            projected.accept(access.copy(revision=3,status=ProStatus.REVOKED))
+            check(projected.period(account)==renewed)
+            assertThrows<MealPlannerFailure> { projected.accept(renewed.copy(status=ProStatus.REVOKED)) }
+            check(late.active(account)?.get("cycle_id")==cycle) { "Delayed renewal lost the cycle" }
+            check(sql.queryForObject("SELECT revision FROM plans WHERE plan_id=? AND status='PUBLISHED'",
+                Long::class.java,plan)==2L)
+        } finally { erase(account) }
+    }
+
+    @Test fun onlyDueAccountsAreClaimedOnceAndNeverAfterExpiryOrDeletion() {
+        val now=Instant.parse("2026-12-14T01:00:00.123456789Z")
+        val clock=Clock.fixed(now,ZoneOffset.UTC)
+        val jobs=GenerationJobs(db,PlannerNotifications(db,mapper,clock),clock)
+        val projected=projection(now,jobs)
+        val first=PlanningPeriod(UUID.randomUUID(),UUID.randomUUID(),now,now.plusSeconds(600),1,ProStatus.ACTIVE)
+        val later=first.copy(accountId=UUID.randomUUID(),validFrom=now.plusSeconds(60))
+        val expired=first.copy(accountId=UUID.randomUUID(),validFrom=now.minusSeconds(1),validUntil=now)
+        val revoked=first.copy(accountId=UUID.randomUUID(),status=ProStatus.REVOKED)
+        val snapshots=listOf(first,later,expired,revoked)
+        val accounts=snapshots.map { it.accountId }
+        snapshots.forEach(projected::accept)
+        check(projected.dueAccounts().filter { it in accounts }==listOf(first.accountId))
+        val claims=List(2) { java.util.concurrent.CompletableFuture.supplyAsync { projected.claimDue(first.accountId) } }
+        check(claims.mapNotNull { it.get() }==listOf(first))
+        projected.accept(first)
+        check(projected.dueAccounts().none { it in accounts })
+        check(projection(now.plusSeconds(60),jobs).dueAccounts().intersect(accounts.toSet())==
+            setOf(first.accountId,later.accountId))
+        check(projection(first.validUntil,jobs).dueAccounts().none { it in accounts })
+        check(db.forAccount(first.accountId) { db.currentPeriod(first.accountId)==first })
+        val prod=ProAccessProjection(db,jobs,clock,MealPlannerProperties())
+        check(assertThrows<MealPlannerFailure> { prod.period(first.accountId) }.status==503)
+        accounts.forEach(::erase)
+        check(assertThrows<MealPlannerFailure> { projected.accept(first.copy(revision=2)) }.status==404)
+    }
+
     @Test fun withdrawalBeforeFirstJobFencesOlderGrant() {
         val now = Instant.now()
         val jobs = GenerationJobs(db, PlannerNotifications(db, mapper, Clock.systemUTC()), Clock.systemUTC())
-        val active = com.cookie.meal_planner.application.PlanningPeriod(UUID.randomUUID(), UUID.randomUUID(),
-            now.minusSeconds(30), now.plusSeconds(86400), 1, true, emptyList())
-        jobs.synchronize(active)
-        jobs.withdraw(active.copy(active=false, revision=2))
+        val active = PlanningPeriod(UUID.randomUUID(), UUID.randomUUID(),
+            now.minusSeconds(30), now.plusSeconds(86400), 1, ProStatus.ACTIVE)
+        val projected=projection(now,jobs)
+        projected.accept(active)
+        projected.accept(active.copy(status=ProStatus.REVOKED, revision=2))
+        projected.accept(active)
         val error = assertThrows<MealPlannerFailure> { db.forAccount(active.accountId) { jobs.checkCurrent(active) } }
         check(error.code=="INPUT_CHANGED")
     }
@@ -225,8 +295,8 @@ class PlannerMigrationIntegrationTest {
 
     private fun verifyPeriodBoundary(nanos:Long,gapNanos:Long) {
         val now = Instant.parse("2026-12-14T01:00:00Z").plusNanos(nanos)
-        val current = com.cookie.meal_planner.application.PlanningPeriod(UUID.randomUUID(), UUID.randomUUID(),
-            now.minusSeconds(60), now.plusSeconds(3600), 1, true, emptyList())
+        val current = PlanningPeriod(UUID.randomUUID(), UUID.randomUUID(),
+            now.minusSeconds(60), now.plusSeconds(3600), 1, ProStatus.ACTIVE)
         val next = current.copy(subscriptionPeriodId=UUID.randomUUID(),revision=2,validFrom=current.validUntil.plusNanos(gapNanos),
             validUntil=now.plusSeconds(7200))
         fun jobs(time:Instant):GenerationJobs {
@@ -234,12 +304,13 @@ class PlannerMigrationIntegrationTest {
             return GenerationJobs(db,PlannerNotifications(db,mapper,clock),clock)
         }
         val before=jobs(now)
-        before.synchronize(current,waiting=true)
+        projection(now,before).accept(current)
+        db.forAccount(current.accountId,true) { before.waitForProfile(current) }
         val cycle=before.active(current.accountId)?.get("cycle_id") as UUID
-        before.withdraw(next)
+        assertThrows<MealPlannerFailure> { projection(now,before).accept(next) }
         check(before.active(current.accountId)?.get("period_id")==current.subscriptionPeriodId)
         val after=jobs(next.validFrom)
-        after.synchronize(next)
+        projection(next.validFrom,after).accept(next)
         val active=after.active(current.accountId)
         if (gapNanos==0L) {
             check(active?.get("period_id")==next.subscriptionPeriodId)
@@ -320,20 +391,10 @@ class PlannerMigrationIntegrationTest {
                     .jwtID(other.toString()).claim("sid",account.toString()).claim("isPro",true).build()
             ).apply { sign(ECDSASigner(key)) }.serialize()
         }
-        val allowed = java.util.concurrent.atomic.AtomicBoolean(true)
         val server = HttpServer.create(InetSocketAddress("127.0.0.1",0),0)
         server.createContext("/") { exchange ->
             val body = when (exchange.requestURI.path) {
                 "/v1/auth/jwks" -> JWKSet(key.toPublicJWK()).toString().toByteArray()
-                "/periods" -> {
-                    check(exchange.requestHeaders.getFirst("Authorization") == "Bearer $secret")
-                    mapper.writeValueAsBytes(listOf(account,other).map { who ->
-                        mapOf("accountId" to who,"subscriptionPeriodId" to (if(who==account) seededPeriod else who),"active" to allowed.get(),
-                            "revision" to 1,"assignments" to emptyList<String>(),
-                            "validFrom" to Instant.now().minusSeconds(10).toString(),
-                            "validUntil" to Instant.now().plusSeconds(120).toString())
-                    })
-                }
                 else -> error("unknown fixture path")
             }
             exchange.responseHeaders.set("Content-Type","application/json")
@@ -357,6 +418,11 @@ class PlannerMigrationIntegrationTest {
                     check(result.statusCode()==code) { result.statusCode().toString()+" "+result.body() }
                     return result.body()
                 }
+                val projection=ctx.getBean(ProAccessProjection::class.java)
+                val ownedAccess=PlanningPeriod(account,requireNotNull(seededPeriod),Instant.now().minusSeconds(10),
+                    Instant.now().plusSeconds(120),2,ProStatus.ACTIVE)
+                projection.accept(ownedAccess)
+                projection.accept(ownedAccess.copy(accountId=other,subscriptionPeriodId=UUID.randomUUID()))
                 val owned = token(account)
                 get(owned,"/healthz")
                 get(owned,"/readyz",503) // Workload trust is deliberately absent in this fixture.
@@ -364,9 +430,9 @@ class PlannerMigrationIntegrationTest {
                 check(mapper.readTree(get(owned)).path("plans").single().path("week").path("planId").asString()==plan.toString())
                 val empty = get(token(other))
                 check(plan.toString() !in empty && "NO_PLAN" in empty)
-                allowed.set(false)
+                projection.accept(ownedAccess.copy(status=ProStatus.REVOKED,revision=3))
                 get(owned,code=403)
-                allowed.set(true)
+                projection.accept(ownedAccess.copy(revision=4))
                 erase(account)
                 get(owned,code=404)
             }
@@ -375,7 +441,7 @@ class PlannerMigrationIntegrationTest {
 
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings=["CONTEXT","PUBLISH","ROLLOVER","STORAGE","EXCLUSIONS","ZONE",
-        "WAITING","LARGE","INTERNAL","FRESH","TRAVEL","AUTH","FRACTION","KEY","TRACE","RECALC","PROFILE","PRESENTATION"])
+        "WAITING","LARGE","INTERNAL","FRESH","TRAVEL","AUTH","FRACTION","KEY","TRACE","RECALC","PROFILE","PRESENTATION","BACKOFF","EXPIRY"])
     fun periodFencing(checkpoint:String, @org.junit.jupiter.api.io.TempDir dir: java.nio.file.Path) {
         owner.update("UPDATE meal_planner_delivery_guard SET checked_at=clock_timestamp()")
         GenerationScenario(pg.jdbcUrl,sql,dir,checkpoint).run()
@@ -391,8 +457,8 @@ class PlannerMigrationIntegrationTest {
         val plan = UUID.randomUUID()
         val cycle = seed(account,plan)
         try {
-            val current = com.cookie.meal_planner.application.PlanningPeriod(account, UUID.randomUUID(),
-                Instant.EPOCH, Instant.parse("2030-01-01T00:00:00Z"),1,true,emptyList())
+            val current = PlanningPeriod(account, UUID.randomUUID(),
+                Instant.EPOCH, Instant.parse("2030-01-01T00:00:00Z"),1,ProStatus.ACTIVE)
             val repo = PlanRepository(db,mapper)
             val pending = UUID.randomUUID()
             sql.update("""INSERT INTO generation_jobs(account_id,job_id,cycle_id,week_index,week_start,kind,state,

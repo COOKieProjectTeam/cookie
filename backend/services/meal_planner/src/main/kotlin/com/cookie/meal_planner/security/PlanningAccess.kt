@@ -33,9 +33,7 @@ class PlanningAccess(
         request.validateCommandKey()
         val entitlement = provider.period(principal.accountId) ?: throw MealPlannerFailure("PRO_REQUIRED",403)
         return Access(entitlement,jwt,principal.validUntil).also {
-            if (!entitlement.covers(clock.instant())) jobs.withdraw(entitlement)
             it.check(clock.instant())
-            jobs.synchronize(entitlement)
         }
     }
 

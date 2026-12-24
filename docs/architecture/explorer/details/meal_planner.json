@@ -13,7 +13,7 @@
         {
           "node": "meal_planner",
           "label": "Проверить JWT и Pro",
-          "detail": "Проверить Identity, единственность ключа команды и действующий Pro. После блокировки сверить срок и ревизию права.",
+          "detail": "Проверить Identity и единственность ключа команды. Прочитать Pro для одного аккаунта из PostgreSQL. После блокировки сверить срок и ревизию.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/security/PlanningAccess.kt",
             "line": 32
@@ -151,6 +151,54 @@
       ]
     },
     {
+      "id": "planner-access",
+      "nextFlows": [
+        "planner-activation",
+        "planner-schedule"
+      ],
+      "title": "Обновить право Pro",
+      "description": "В dev/test API получает изменения от локального источника. Доставка будущим Subscription Service через JetStream предусмотрена в ADR 0025.",
+      "operationIds": [],
+      "steps": [
+        {
+          "node": "meal_planner",
+          "label": "Принять изменения",
+          "detail": "В dev/test передать курсор предыдущего чтения. После перезапуска получить все снимки и сверить версии.",
+          "source": {
+            "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/integration/FixtureAccessFeed.kt",
+            "line": 25
+          }
+        },
+        {
+          "node": "meal_planner_db",
+          "label": "Сравнить версии",
+          "detail": "Под блокировкой аккаунта проверить удаление и проигнорировать поздние отзывы прежних периодов.",
+          "source": {
+            "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/persistence/ProAccessProjection.kt",
+            "line": 39
+          }
+        },
+        {
+          "node": "meal_planner_db",
+          "label": "Сохранить право",
+          "detail": "Сохранить интервал и ревизию. С истечением validUntil запретить новые запуски до подтверждения продления.",
+          "source": {
+            "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/persistence/ProAccessProjection.kt",
+            "line": 67
+          }
+        },
+        {
+          "node": "planner_worker",
+          "label": "Запросить разрешение",
+          "detail": "Отдельно запросить подписанное разрешение на рассчитанное Planner задание. Сверить привязку к аккаунту, периоду, неделе и ревизии.",
+          "source": {
+            "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/integration/PlanningSources.kt",
+            "line": 271
+          }
+        }
+      ]
+    },
+    {
       "id": "planner-activation",
       "nextFlows": [
         "planner-publication",
@@ -163,12 +211,12 @@
       ],
       "steps": [
         {
-          "node": "meal_planner",
+          "node": "meal_planner_db",
           "label": "Проверить период",
-          "detail": "Сохранить ревизию права даже до первого задания. Сравнить конец периода с началом следующего до наносекунды. При разрыве архивировать планы и исключить повторы по старым квитанциям.",
+          "detail": "Принять более новую версию для аккаунта. Сохранить правки при непрерывном продлении. Отзыв или подтверждённый разрыв закрывает цикл и старые квитанции.",
           "source": {
-            "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/persistence/GenerationJobs.kt",
-            "line": 82
+            "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/persistence/ProAccessProjection.kt",
+            "line": 39
           }
         },
         {
@@ -177,16 +225,16 @@
           "detail": "Для перегенерации проверить дату, ревизию, отсутствие резервов, готовок и подтверждённых записей дневника. Повторить проверку при публикации.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/persistence/GenerationJobs.kt",
-            "line": 175
+            "line": 150
           }
         },
         {
           "node": "planner_worker",
-          "label": "Найти поручение",
-          "detail": "Сопоставить рассчитанные сервером даты с разрешённым заданием.",
+          "label": "Создать поручение",
+          "detail": "Рассчитать неделю и выбрать идентификаторы задания и цикла в Planner. Уже принятое задание той же недели можно использовать повторно.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/persistence/GenerationJobs.kt",
-            "line": 138
+            "line": 107
           }
         },
         {
@@ -201,10 +249,10 @@
         {
           "node": "meal_planner_db",
           "label": "Принять задание",
-          "detail": "Сохранить задание. При ручной перегенерации записать квитанцию той же транзакцией.",
+          "detail": "Под блокировкой перепроверить доступ, срок и окно. При ручной перегенерации сохранить квитанцию той же транзакцией.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/worker/PlanningScheduler.kt",
-            "line": 79
+            "line": 81
           }
         }
       ]
@@ -219,27 +267,27 @@
       "operationIds": [],
       "steps": [
         {
-          "node": "planner_worker",
-          "label": "Проверить сроки",
-          "detail": "Обработать независимые периоды подписки.",
+          "node": "meal_planner_db",
+          "label": "Выбрать наступившие сроки",
+          "detail": "Индекс check_after ограничивает выборку 64 аккаунтами с действующим Pro. Повторно проверить срок и версию перед расчётом.",
           "source": {
-            "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/worker/PlanningScheduler.kt",
-            "line": 97
+            "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/persistence/ProAccessProjection.kt",
+            "line": 83
           }
         },
         {
           "node": "meal_planner",
           "label": "Рассчитать дату",
-          "detail": "Сохранить цикл при непрерывном продлении.",
+          "detail": "После наступления пятого дня в 10 часов по местной зоне подготовить следующую неделю. Если её начало уже пропущено, начать новый цикл завтра.",
           "source": {
             "path": "backend/services/meal_planner/domain/src/main/kotlin/com/cookie/meal_planner/domain/PlanningCalendar.kt",
             "line": 15
           }
         },
         {
-          "node": "meal_planner_db",
+          "node": "planner_worker",
           "label": "Захватить задание",
-          "detail": "Обновить аренду и номер владельца.",
+          "detail": "Пропустить периоды за пределами срока действия. Под блокировкой повторить проверку и обновить аренду.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/worker/GenerationWorker.kt",
             "line": 42
@@ -291,13 +339,13 @@
           "detail": "Повторить чтение условий и подтвердить право публикации.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/worker/GenerationWorker.kt",
-            "line": 119
+            "line": 126
           }
         },
         {
           "node": "meal_planner_db",
           "label": "Зафиксировать неделю",
-          "detail": "Проверить аренду, сохранить семь дат, задания, назначения и уведомления.",
+          "detail": "Проверить аренду, ревизию Pro и validUntil. Сохранить семь дат, задания, назначения и уведомления. Назначить срок следующей подготовки.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/persistence/PlanPublisher.kt",
             "line": 22
@@ -476,7 +524,7 @@
           "detail": "Проверить workload Recipe до связывания параметров. Резерв требует Identity пользователя. После блокировки повторно проверить сроки.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/internalapi/ReservationAccess.kt",
-            "line": 55
+            "line": 57
           }
         },
         {
@@ -503,7 +551,7 @@
           "detail": "Разрешить ранний ABORTED. COMMITTED требует существующего резерва.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/internalapi/CookingReservationsController.kt",
-            "line": 52
+            "line": 53
           }
         },
         {
@@ -512,7 +560,7 @@
           "detail": "Сравнить время завершения с точностью PostgreSQL до микросекунды. Применить только новую версию сессии, сохранить исходный выход.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/internalapi/CookingReservationsController.kt",
-            "line": 85
+            "line": 86
           }
         }
       ]
@@ -542,7 +590,7 @@
           "detail": "Подтверждённая запись исключает полную перегенерацию недели. Ранний отказ запрещает поздний резерв.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/internalapi/DiaryReservationsController.kt",
-            "line": 63
+            "line": 64
           }
         },
         {
@@ -551,7 +599,7 @@
           "detail": "Перенос меняет обе даты. Действующие записи защищают назначение до удаления последней связи.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/internalapi/DiaryReservationsController.kt",
-            "line": 100
+            "line": 101
           }
         }
       ]
@@ -679,7 +727,7 @@
           "detail": "Сначала календарь и подтверждённое поручение, затем принятая цель.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/worker/PlanningScheduler.kt",
-            "line": 65
+            "line": 67
           }
         },
         {
@@ -688,16 +736,16 @@
           "detail": "WAITING_FOR_INPUT сохраняется без потока заведомо невыполнимых заданий.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/persistence/GenerationJobs.kt",
-            "line": 103
+            "line": 72
           }
         },
         {
           "node": "planner_worker",
           "label": "Повторить обход",
-          "detail": "Проверить период и готовность профиля заново.",
+          "detail": "Проверить актуальный период и готовность профиля при следующем сроке.",
           "source": {
-            "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/worker/PlanningScheduler.kt",
-            "line": 97
+            "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/persistence/ProAccessProjection.kt",
+            "line": 93
           }
         }
       ]

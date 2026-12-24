@@ -11,13 +11,12 @@ import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.time.Duration
-import java.util.UUID
 
-/** Dev-only external issuer. The signing key and approved job windows stay outside the service. */
+/** Dev-only external issuer. Access delivery and the issuance of scoped credentials are independent. */
 @Component
 class FixtureEntitlements(
     properties: MealPlannerProperties, environment: Environment, private val mapper: ObjectMapper,
-) : PlanningEntitlementProvider, PlanningGrantProvider {
+) : PlanningGrantProvider {
     private val secret = properties.fixtureCredential
     private val origin = properties.fixtureOrigin.takeIf(String::isNotBlank)?.let(URI::create)
     private val timeout = Duration.ofSeconds(3)
@@ -52,15 +51,24 @@ class FixtureEntitlements(
         }
     }
 
-    override fun periods() = read("/periods",null) { bytes ->
-        mapper.readValue(bytes,Array<PlanningPeriod>::class.java).toList().also { periods ->
-            require(periods.distinctBy { it.accountId }.size == periods.size)
+    data class Batch(val cursor: String, val changes: List<PlanningPeriod>)
+
+    fun changes(after: String) = read("/changes?after=$after",null) { bytes ->
+        mapper.readValue(bytes,Batch::class.java).also {
+            require(it.cursor.matches(Regex("[0-9a-f]{64}")))
+            require(it.changes.distinctBy(PlanningPeriod::accountId).size == it.changes.size)
         }
     }
 
-    override fun grant(period: PlanningPeriod, job: UUID?, scope: String) =
-        read("/grant",mapOf("accountId" to period.accountId,"revision" to period.revision,
-            "jobId" to job,"scope" to scope)) { bytes ->
+    override fun grant(period: PlanningPeriod, duty: Duty?, scope: String): String {
+        val request = mutableMapOf<String, Any>("accountId" to period.accountId,
+            "subscriptionPeriodId" to period.subscriptionPeriodId,"revision" to period.revision,"scope" to scope)
+        if (duty != null) {
+            request.putAll(mapOf("jobId" to duty.jobId,"grantId" to duty.grantId,"cycleId" to duty.cycleId,
+                "weekStart" to duty.weekStart.toString(),"weekEnd" to duty.weekEnd.toString()))
+        }
+        return read("/grant",request) { bytes ->
             mapper.readTree(bytes).path("token").asString("").also { require(it.isNotBlank()) }
         }
+    }
 }

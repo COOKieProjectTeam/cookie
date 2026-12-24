@@ -19,6 +19,9 @@ erDiagram
         uuid period_id
         timestamptz valid_from
         timestamptz valid_until
+        smallint valid_from_submicro_ns
+        smallint valid_until_submicro_ns
+        timestamptz check_after
         bigint revision
         text status
     }

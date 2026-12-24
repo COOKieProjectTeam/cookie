@@ -15,7 +15,7 @@ import java.util.UUID
 @Component
 class PlanningScheduler(
     private val db: MealPlannerDatabase,private val jobs: GenerationJobs,private val commands: PlannerCommands,
-    private val provider: PlanningEntitlementProvider,private val sources: PlanningSources,
+    private val projection: ProAccessProjection,private val sources: PlanningSources,
     private val settings: MealPlannerProperties,private val clock: Clock,
 ) {
     fun regenerate(caller: Access,key: UUID,id: UUID,input: MealPlanGenerationInput): MealPlanJob {
@@ -24,11 +24,8 @@ class PlanningScheduler(
         return request(caller.period,caller,command,id,input.expectedRevision) ?: conflict("WEEK_NOT_DUE")
     }
 
-    internal fun schedulePeriod(period: PlanningPeriod): MealPlanJob? {
-        if (period.covers(clock.instant())) return request(period)
-        jobs.withdraw(period)
-        return null
-    }
+    internal fun schedulePeriod(period: PlanningPeriod): MealPlanJob? =
+        if (period.covers(clock.instant())) request(period) else null
 
     private fun request(period: PlanningPeriod,caller: Access?=null,command: PlannerCommands.Command?=null,
                         source: UUID?=null,expected: Long?=null): MealPlanJob? {
@@ -38,7 +35,6 @@ class PlanningScheduler(
             jobs.checkCurrent(period)
             return command?.let { commands.replay(it,MealPlanJob::class.java) }
         }
-        if (caller==null) jobs.synchronize(period)
         val replay=db.forAccount(a) { listOfNotNull(receipt()) }.firstOrNull()
         if (replay!=null) return replay
         val calendar=try {
@@ -46,17 +42,23 @@ class PlanningScheduler(
         } catch (e: MealPlannerFailure) {
             // No zone yet. Leave the automatic cycle waiting without inventing a local date.
             if (caller==null && e.code=="PROFILE_INCOMPLETE") {
-                jobs.synchronize(period,waiting=true)
+                db.forAccount(a,true) { jobs.waitForProfile(period) }
                 return null
             }
             throw e
         }
         val zone=ZoneId.of(calendar.timezone)
-        db.forAccount(a,true) { jobs.reschedule(period,zone,calendar.lastStartedDay) }
-        fun window()=jobs.window(period,calendar.lastStartedDay,zone,source,expected)
-        val (prior,selected)=db.forAccount(a) {
+        fun window(proposal: Duty? = null) = jobs.window(period,calendar.lastStartedDay,zone,source,expected,proposal)
+        val (prior,selected)=db.forAccount(a,true) {
             val saved=receipt()
-            saved to if (saved==null) window() else null
+            if (saved!=null) return@forAccount saved to null
+            jobs.reschedule(period,zone,calendar.lastStartedDay)
+            val candidate=window()
+            if (candidate == null && source == null) {
+                val next = jobs.active(a)?.get("next_due_at") as? java.sql.Timestamp
+                if (next != null && next.toInstant()>clock.instant()) db.wakeAt(a,next.toInstant())
+            }
+            null to candidate
         }
         if (prior!=null) return prior
         if (selected==null) return null
@@ -65,7 +67,7 @@ class PlanningScheduler(
             sources.context(period,duty,caller?.jwt).week()
         } catch (e: MealPlannerFailure) {
             if (caller==null && e.code in setOf("NO_CALORIE_GOAL","PROFILE_INCOMPLETE")) {
-                db.forAccount(a,true) { if (window()==selected) jobs.period(period,selected,false) }
+                db.forAccount(a,true) { if (window(duty)==selected) jobs.period(period,selected,false) }
                 return null
             }
             throw e
@@ -74,9 +76,15 @@ class PlanningScheduler(
         return db.forAccount(a,true) {
             receipt()?.let { return@forAccount it }
             if (clock.instant()>=until || clock.instant()>=calendar.nextBoundary) conflict("INPUT_CHANGED")
-            val current = window()
+            val current = window(duty)
             val result = when {
                 current == selected -> jobs.enqueue(period,selected)
+                current != null && current.copy(duty=duty)==selected && current.duty.weekStart==duty.weekStart -> {
+                    // A concurrent preflight won the account lock. Only join an already persisted job.
+                    val winner=jobs.job(a,current.duty.jobId)
+                    if (winner.state !in setOf("PENDING","RUNNING")) conflict("PLAN_CHANGED")
+                    winner
+                }
                 current == null && source == null -> {
                     // Another worker may publish this exact job while the scheduler waits for the grant.
                     val finished = jobs.job(a,duty.jobId)
@@ -96,12 +104,12 @@ class PlanningScheduler(
     @Scheduled(fixedDelay=30000)
     fun schedule() {
         if ((!settings.combined && settings.mode!="worker") || settings.fixtureOrigin.isBlank()) return
-        val periods=runCatching { provider.periods() }.getOrElse {
+        val accounts=runCatching { projection.dueAccounts() }.getOrElse {
             db.metrics.counter("cookie.meal_planner.scheduler.failures").increment()
             return
         }
-        for (period in periods) runCatching {
-            schedulePeriod(period)
+        for (account in accounts) runCatching {
+            projection.claimDue(account)?.let { schedulePeriod(it) }
         }.onFailure { db.metrics.counter("cookie.meal_planner.scheduler.failures").increment() }
     }
 }

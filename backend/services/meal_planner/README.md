@@ -71,9 +71,13 @@ its own assessment decryption key. Only Health can sign a receipt. The Planner r
 only the accepted goal through User. The first run creates an
 empty manifest under .cache/meal-planner/manifest/periods.json. Use the separate
 [fixture format](../../tools/planning-fixture/README.md) with a test Identity account, completed
-User onboarding, accepted targets and reviewed Recipe configurations. A fixture assignment must
-match the server's seven-date window. Use a new job ID for each distinct attempt and keep the
-cycle ID across uninterrupted weeks. For a missed start, authorize a new cycle starting tomorrow.
+User onboarding, accepted targets and reviewed Recipe configurations. Only supply Pro state and its
+account revision. The API process imports changes from the dev fixture into PostgreSQL. Use a newer
+revision for every activation, extension, expiry or revocation. Keep validFrom on continuous renewals.
+Planner derives dates, job IDs and cycle IDs locally. Its worker selects due accounts in batches of
+up to 64 and requests scoped grants separately. See [ADR 0025](../../../docs/adr/0025-meal-planner-service.md)
+for the planned JetStream delivery contract and [ADR 0024](../../../docs/adr/0024-delegated-planning-access.md)
+for the grant boundary.
 Dev Recipe access also needs the same account in COOKIE_RECIPE_LOCAL_PRO before starting Compose. Never copy real account
 data into this environment. Provisioning preserves generated secrets and database volumes.
 
