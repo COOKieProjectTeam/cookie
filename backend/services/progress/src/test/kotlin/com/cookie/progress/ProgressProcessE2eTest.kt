@@ -69,8 +69,10 @@ class ProgressProcessE2eTest : ServiceProcesses() {
             }
         }
 
-        val overridePath = "/v1/me/goals/overrides/$day"
-        expect(call("user", overridePath, token, "PUT", mapOf("type" to "CHEAT_DAY", "unlimitedCalories" to true), keyed = true), 200)
+        val created = call("user", "/v1/me/cheat-days", token, "POST", mapOf("localDate" to day), keyed = true)
+        expect(created, 201)
+        val cheat = mapper.readTree(created.body())
+        val overridePath = "/v1/me/cheat-days/${cheat.path("id").stringValue()}?expectedRevision=${cheat.path("revision").longValue()}"
         val extra = BigDecimal("301")
         postMeal(token, day, mapOf("calories" to extra, "proteinG" to BigDecimal.ZERO, "fatG" to BigDecimal.ZERO,
             "totalCarbohydrateG" to BigDecimal.ZERO, "fiberG" to BigDecimal.ZERO))

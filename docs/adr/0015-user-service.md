@@ -58,8 +58,8 @@ neither goal nor override mutations invalidate the client's profile version.
 Migration V003 preserves existing profile versions and revision rows and seeds
 each new counter above its existing history. Current
 manual goals use the account-local current date; newest revision breaks date
-ties. Historical revisions cannot be updated. A generated nullable cheat_month
-and unique `(user_id,cheat_month)` enforce the monthly cheat-day rule in SQL.
+ties. Historical revisions cannot be updated. ADR 0023 supersedes the original single-date
+constraint with three monthly slots and commit-time enforcement.
 
 User is both publisher and consumer. Inbox/lifecycle/state/outbox commit once;
 ACK occurs afterwards. Outbox claims one event at a time with SKIP LOCKED,

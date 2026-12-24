@@ -13,6 +13,7 @@ import com.cookie.recipe.domain.Selection
 import com.cookie.recipe.security.Cursors
 import com.cookie.recipe.security.IdentityTokens
 import jakarta.servlet.http.HttpServletRequest
+import com.cookie.platform.web.validateCommandKey
 import org.springframework.http.CacheControl
 import org.springframework.http.ResponseEntity
 import org.springframework.stereotype.Controller
@@ -24,11 +25,15 @@ class RecipesController(
     private val db: RecipeDatabase,
     private val tokens: IdentityTokens,
     private val commands: com.cookie.recipe.persistence.Commands,
+    private val planned: com.cookie.recipe.persistence.PlannedStarts,
     private val cooking: com.cookie.recipe.persistence.Cooking,
     private val catalog: Catalog,
     private val request: HttpServletRequest,
     private val cursors: Cursors,
 ) : RecipesApi {
+    @org.springframework.web.bind.annotation.ModelAttribute
+    fun validateHeaders() = request.validateCommandKey()
+
     private fun account(): UUID {
         val header = request.getHeaders("Authorization").toList().singleOrNull()
         if (header == null || !header.startsWith("Bearer ")) throw RecipeFailure("INVALID_ACCESS_TOKEN", 401)
@@ -84,6 +89,16 @@ class RecipesController(
             .body(catalog.mapper.convertValue(receipt.result,RecipeCookingSession::class.java))
 
     override fun startCookingSession(recipeId: UUID, idempotencyKey: UUID, recipeStartInput: RecipeStartInput): ResponseEntity<RecipeCookingSession> {
+        recipeStartInput.plannedCookId?.let { cook ->
+            val header=request.getHeaders("Authorization").toList().singleOrNull()
+            if(header==null || !header.startsWith("Bearer ")) throw RecipeFailure("INVALID_ACCESS_TOKEN",401)
+            val jwt=header.drop(7)
+            val principal=tokens.authenticate(jwt)
+            val selected=catalog.mapper.convertValue(recipeStartInput.selection,Selection::class.java)
+            require(recipeId==selected.recipeId)
+            return created(planned.start(principal.accountId,jwt,principal.validUntil,idempotencyKey,cook,selected,
+                recipeStartInput.servings,com.cookie.platform.web.outgoingTrace()))
+        }
         val user = account()
         return created(cooking.start(user,idempotencyKey,recipeId,
             catalog.mapper.convertValue(recipeStartInput.selection,Selection::class.java),recipeStartInput.servings,null))

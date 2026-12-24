@@ -12,10 +12,11 @@ erDiagram
     uuid id PK
     uuid cart_id
     uuid recipe_id
-    integer recipe_version
+    bigint recipe_version
     uuid variant_id
     jsonb selection
     uuid planned_cook_id
+    uuid purchase_family_id
     jsonb available_group_ids
     varchar recipe_title_snapshot
     numeric servings
@@ -28,7 +29,6 @@ erDiagram
     uuid user_id
     uuid client_generated_id
     varchar request_hash
-    uuid meal_plan_id
     date from_date
     date to_date
     varchar status
@@ -38,11 +38,19 @@ erDiagram
     timestamptz completed_at
   }
 
+  CartImportJobPlans {
+    uuid job_id PK
+    uuid plan_id PK
+    bigint plan_revision
+  }
+
   CartImportJobCooks {
     uuid job_id PK
+    uuid plan_id
+    uuid purchase_family_id
     uuid planned_cook_id PK
     uuid recipe_id
-    integer recipe_version
+    bigint recipe_version
     uuid variant_id
     jsonb selection
     jsonb purchase_snapshot
@@ -70,6 +78,8 @@ erDiagram
 
   Carts ||--o{ CartRecipeItems : "cart_id"
   Carts |o--o{ CartImportJobs : "cart_id"
+  CartImportJobs ||--o{ CartImportJobPlans : "job_id"
+  CartImportJobPlans ||--o{ CartImportJobCooks : "job_id, plan_id"
   CartImportJobs ||--o{ CartImportJobCooks : "job_id"
   CartRecipeItems ||--o{ CartRecipeIngredients : "cart_recipe_item_id"
   Carts ||--o{ Adjustments : "cart_id"

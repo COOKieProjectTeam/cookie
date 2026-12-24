@@ -34,14 +34,23 @@ calls:
 
   - caller: meal_planner
     callee: shopping
+    implementation: planned
     purpose: look up an import by account and request key, submit pinned cooks with full servings, and poll job status
   - caller: meal_planner
     callee: recipe
-    implementation: planned
+    implementation: implemented
+    operations: [listRecipePlanningCandidates, resolveRecipePlanningBatch, checkRecipePlanningPins, listScheduledRecipeCandidates, resolveScheduledRecipeBatch]
     purpose: resolve versioned author variants and filter candidates for plan generation
   - caller: meal_planner
     callee: user
-    purpose: retrieve current profile, goals, diet and allergies
+    implementation: implemented
+    operations: [getUserPlanningContext, getScheduledUserPlanningContext, getPlanningCalendarContext]
+    purpose: retrieve a consistent calendar and reviewed weekly constraints
+  - caller: recipe
+    callee: user
+    implementation: implemented
+    operations: [getCookingRestrictions]
+    purpose: recheck current restrictions before starting a pinned cook
 
   - caller: nutrition
     callee: recipe
@@ -50,12 +59,18 @@ calls:
     purpose: resolve immutable catalog selection or owned completed cook for diary import
   - caller: nutrition
     callee: meal_planner
-    purpose: validate owned plan-item assignment against selection and planned cook before linked import
+    purpose: reserve linked diary assignments and settle Nutrition decisions
+    implementation: provider_ready
+    provider_operations: [reserveDiaryAssignment, settleDiaryAssignment, updateDiaryFactLink]
+  - caller: meal_planner
+    callee: nutrition
     implementation: planned
+    purpose: read versioned diary facts by actual date for remaining-day recalculation
   - caller: recipe
     callee: meal_planner
-    purpose: validate owned planned cook and pinned selection when starting a linked cooking session
-    implementation: planned
+    purpose: reserve the pinned batch, confirm the local decision and project session corrections
+    implementation: implemented
+    operations: [reservePlannedCook, settlePlannedCook, updatePlannedCookSession]
   - caller: nutrition
     callee: media
     implementation: implemented
@@ -115,6 +130,12 @@ calls:
     user_context: none
     implementation: fixed-origin bounded JWKS cache
   - caller: recipe
+    callee: identity
+    purpose: public signing-key discovery at /v1/auth/jwks
+    authentication: public_jwks_over_tls
+    user_context: none
+    implementation: implemented
+  - caller: meal_planner
     callee: identity
     purpose: public signing-key discovery at /v1/auth/jwks
     authentication: public_jwks_over_tls

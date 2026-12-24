@@ -103,8 +103,12 @@ changes to a session denominator. They follow the session lifetime and are remov
 The history endpoint reads the current measurement. No public audit endpoint is exposed.
 
 The card owns one preference. FAVORITE and DO_NOT_RECOMMEND replace each other. Manual search
-keeps both visible. The agreed MVP uses protein sorting, exposes difficulty as metadata and defers
-photos to Media. A quick completed session supports “already cooked” in one request. These are server
+keeps both visible. The catalog supports protein sorting and exposes difficulty as metadata.
+Photo uploads and private URL resolution remain deferred to Media. An editor may supply a stable,
+public HTTPS image for Planner in v2 metadata. The operator checks its host against
+`cookie.recipe.photo-hosts` at save, review and publication. Recipe copies the URL into the
+immutable candidate alongside its reviewed timing and makes no network request for the image.
+A quick completed session supports “already cooked” in one request. These are server
 contracts. A mobile screen, plan start and store checkout remain separate integrations.
 
 ## Account transaction
@@ -135,3 +139,55 @@ The PostgreSQL guard persists a suspected gap across restarts. A security-define
 verifies the erased parent is absent even if a changed row policy hides it from the caller.
 See [operator recovery](../../backend/services/recipe/ops/recovery.md) and
 [review evidence](../reviews/recipe-service.md).
+
+## Редакционные профили планирования
+
+Документы v1 остаются читаемыми. Только v2 может содержать planningProfiles. Каждая конфигурация
+ссылается на один вариант и явный набор ключей OPTIONAL, CHOICE и шагов. Recipe переводит ключи
+в идентификаторы публикации, применяет RecipeResolver и проверяет точное совпадение аллергенов.
+Редактор подтверждает ограничения и условия распределения для каждого состава. Доступны исходные
+варианты и до четырёх дополнительных конфигураций на публикацию. Метка mealPrep не даёт разрешения
+на распределение по разным дням.
+
+При создании или замене учётных данных provisioner явно указывает --confirm-planning
+и/или --revoke-versions. Без флага соответствующее полномочие снято. Права проверяются после
+блокировки и при повторе команды. Отзыв применяется к конкретной опубликованной версии навсегда.
+Команда CLI revoke требует --path с редакционным ключом, --version с редакционной ревизией
+и --recipe-version с номером публикации. В каталоге отозванная версия недоступна.
+Сессия сохраняет исторические количества, а ответы и повторные квитанции скрывают инструкции.
+
+## Внутренний подбор
+
+У Planner пять операций. Пользовательские candidates, resolve и pins требуют workload и пользовательский
+токен с действующим Pro. Фоновые операции требуют workload и отдельное подписанное поручение для Recipe
+с конкретной неделей, аккаунтом, циклом, задачей и областью чтения. Смешанные заголовки запрещены.
+При отсутствии доверенного источника разрешений доступ закрыт.
+
+Оба POST-запроса подбора только читают каталог. До ограничения страницы Recipe ищет
+подстроку titleContains в нормализованном названии с теми же правилами, что и каталог.
+В режиме ручного поиска alternativeScope связывает запрос с планом, ревизией, позицией
+и контекстом пользователя. Для ручного поиска доступно до 15 конфигураций на страницу,
+для остальных запросов до 50. В каждом случае просматривается до 100 конфигураций
+и возвращается до 512 КиБ. При наличии nextCursor следует повторить тот же запрос
+с cursor даже после пустой страницы. Курсор подписан для фильтров, режима и scope.
+При смене каталога, предпочтений или через 15 минут Recipe возвращает 409 CANDIDATE_SET_STALE.
+Поиск нужно начать заново. Изменённый курсор или другие фильтры дают 400 INVALID_CURSOR.
+Ручной поиск и прямой запрос по explicitRecipeId сохраняют DO_NOT_RECOMMEND с пометкой.
+Оба режима запрещены для фонового планирования. При изменении объёма Planner запрашивает
+рецепт по ID и сверяет версию, выбранный состав и редакционную проверку до точного расчёта.
+Пакет точного расчёта содержит 1–10 приготовлений, максимум 1 МиБ в ответе. Ошибка допуска
+одной конфигурации не отменяет остальные результаты. Значения для половин порций получены из
+исходных рациональных количеств с округлением каждой строки до трёх знаков.
+
+Редакция ингредиента меняет его версию. Новые применения требуют совпадения всех использованных
+версий с подтверждённым составом. После восстановления старой публикации редактор заново
+привязывает актуальные профили перед подтверждением для планирования.
+
+## Плановый старт
+
+Поле plannedCookId доступно только для обычного старта. См. [протокол резервирования](meal-planner.md).
+Проверяемая локальная подписка нужна для новых операций. Перед фиксацией планового старта
+Recipe также проверяет период у отдельного издателя. Для повтора с сохранённой квитанцией
+достаточно локального состояния и действующего JWT. Включение планового старта требует настройки
+plannerOrigin, plannerWorkloadPath, userOrigin, userWorkloadPath, fixtureOrigin и fixtureCredentialPath.
+Фоновая доставка использует только workload identity.

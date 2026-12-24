@@ -18,7 +18,7 @@ cheat-day overrides. The asynchronous assessment request itself does
 not change these Progress projections. See [ADR 0017](../../../docs/adr/0017-progress-day-boundaries.md).
 
 User owns profile, dietary preferences,
-allergies, immutable nutrition/hydration goal revisions and daily goal overrides.
+allergies, mandatory ingredient exclusions, immutable nutrition/hydration goal revisions and daily goal overrides.
 Identity owns accounts and credentials; Health owns weight measurements.
 
 ## Behavioral invariants (implementation contract)
@@ -41,12 +41,22 @@ Identity owns accounts and credentials; Health owns weight measurements.
    and break ties by revision. Revisions are independent of each other and of
    profile and event versions. A zone change can make a stored target temporarily
    ineligible. A manual water goal survives onboarding and recalculation.
-5. A daily override belongs only to its account/date; at most one CHEAT_DAY exists
-   per account/calendar month, enforced by PostgreSQL under competing requests.
+5. Each account can mark up to three distinct CHEAT_DAY dates per calendar month.
+   The immutable SQL function user_cheat_day_limit() sets the same limit for
+   reads, reservations and constraints. A move within a full month reuses the
+   original slot. Only one concurrent request can reserve the last free slot.
+   After each account lock, reads, changes and retries recheck the token and signing
+   key expiry before accessing the calendar or command receipt.
+   The list includes both spent and future days. A move keeps its ID and uses the
+   current revision, as does cancellation. A full destination, stale revision,
+   duplicate date or late commit leaves every original date and quota intact.
+   A pending month returns 503 until WAL capture decides the whole change.
+   Run the capture worker before serving mutations and retry 503 with the same key.
+   See [ADR 0023](../../../docs/adr/0023-calendar-override-commit.md).
 6. Retried commands with the same account, operation and idempotency key return
    the original response. A changed payload with that key conflicts. Evidence is
    deleted with the account. Tombstones still reject subsequent replay.
-   Current override receipts take precedence over pre-V004 names. Archived
+   Archived
    LOW, MODERATE and HIGH values replay as null, as in the migrated profile.
 7. Inbox, lifecycle effects and resulting events share one PostgreSQL transaction;
    broker ACK follows commit. Invalid envelopes are quarantined as metadata only.
@@ -197,7 +207,7 @@ and must never remove tombstones. No retention claim implies unlimited broker re
 
 User domain events use aggregate_type=user, aggregate_id=userId and positive
 monotonic aggregate_version. Progress commit, cut and replay envelopes carry
-protocol cursors or a placeholder version. They do not advance the profile. Accepted goals and cheat-day changes publish v2 subjects. The
+protocol cursors or a placeholder version. They do not advance the profile. Accepted goals publish v2 events and cheat-day changes publish v3 events. The
 assessment command, profile and water use v1. `user.profile.updated` contains only userId,
 changedFields, timezone, locale, onboardingCompleted, baseline, goalRevision,
 hasAcceptedGoal and sourceSeq. Birth date, diet and allergies stay off this event.
@@ -232,3 +242,26 @@ request/response schemas with the domain, including redundant trailing zeros.
 `GoalAcceptanceIntegrationTest` runs separate Identity, Notification, User and
 Health processes. The Progress process test covers the independent downstream
 path. See ADRs 0015 through 0017 for the ownership and delivery rules.
+
+## Обязательные исключения ингредиентов
+
+GET /v1/me/ingredient-exclusions возвращает planningRevision и excludedIngredientIds.
+PATCH по тому же адресу заменяет список целиком. Передавайте текущую ревизию
+в expectedRevision, новый список из максимум 256 разных UUID ингредиентов Recipe
+и UUIDv4 Idempotency-Key. Пустой список снимает все исключения. Порядок ID не влияет
+на результат повтора. При конфликте ревизии обновите снимок перед новой командой.
+
+В одной транзакции под блокировкой аккаунта User проверяет срок доступа и версию,
+сохраняет список, повышает ревизию и записывает ответ для повторов. Ревизия общая
+с профилем, принятыми целями и подтверждёнными читдеями. Изменение исключений
+сохраняет версию профиля. Удаление аккаунта очищает список и квитанции.
+
+Один и тот же список входит в safety для обычного и фонового планирования
+и в getCookingRestrictions для Recipe. Исключения действуют и при ручном выборе.
+Шаблон приёмов пищи и предпочтения для подбора блюд хранит Meal Planner.
+
+Внутренние операции требуют COOKIE_WORKLOAD_ISSUER и COOKIE_WORKLOAD_JWKS_PATH.
+Для фонового чтения дополнительно нужны COOKIE_PLANNING_ISSUER и COOKIE_PLANNING_JWKS_PATH.
+Используйте разные HTTPS issuer и отдельные файлы открытых ключей. При отсутствии конфигурации
+соответствующее чтение закрыто. Получение снимка не создаёт профиль и не публикует событие.
+При CALENDAR_PENDING повторите чтение после подтверждения журнала WAL.

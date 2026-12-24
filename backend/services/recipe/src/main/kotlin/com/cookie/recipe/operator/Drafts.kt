@@ -25,6 +25,9 @@ class DraftStore(private val editors: Editors, private val schema: EditorialSche
     fun card(key: String) = jdbc.queryForList("SELECT * FROM recipes WHERE editorial_key=?", key).singleOrNull()
         ?: throw RecipeFailure("NOT_FOUND", 404)
 
+    // Recheck the current photo host policy at review and publication, even for an older draft.
+    fun validatedDocument(draft: Document) = (draft.getValue("document") as JsonNode).also(schema::validate)
+
     fun draft(key: String): Document {
         val recipe = card(key)
         val id = recipe.getValue("id") as UUID

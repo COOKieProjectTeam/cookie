@@ -14,6 +14,7 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import java.time.Clock
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.ZoneId
@@ -22,7 +23,11 @@ import java.util.UUID
 
 @Repository
 class JdbcUserStore(val jdbc: JdbcTemplate, val transactions: TransactionTemplate,
-                    val mapper: ObjectMapper, val clock: Clock) : UserStore {
+                    val mapper: ObjectMapper, val clock: Clock,
+                    private val calendarClock: () -> Instant = {
+                        jdbc.queryForObject("SELECT clock_timestamp()", java.time.OffsetDateTime::class.java)!!.toInstant()
+                    }) : UserStore {
+    internal fun calendarNow(): Instant = calendarClock()
     internal val progress = ProgressSourceJournal(jdbc, transactions, { lock(it) }, UserProgressEvents(this)::evidence)
 
     /** Shared readers run concurrently; mutations and lifecycle use the exclusive form. */
@@ -40,9 +45,14 @@ class JdbcUserStore(val jdbc: JdbcTemplate, val transactions: TransactionTemplat
         val created=jdbc.update("INSERT INTO profiles(user_id,locale) VALUES (?,'ru') ON CONFLICT DO NOTHING",userId)
         if(created==1) profileEvent(loadProfile(userId),listOf("created"))
     }
-    internal fun <T : Any> read(userId: UUID, block: () -> T): T {
+    internal fun checkAccess(until: Instant?) {
+        if (until != null && calendarNow() >= until) throw UserFailure("INVALID_ACCESS_TOKEN", 401)
+    }
+
+    internal fun <T : Any> read(userId: UUID, until: Instant? = null, block: () -> T): T {
         val result = transactions.execute {
             lock(userId, shared = true)
+            checkAccess(until)
             val exists = jdbc.query("""SELECT
                 EXISTS(SELECT 1 FROM account_tombstones WHERE user_id=?) AS deleted,
                 EXISTS(SELECT 1 FROM profiles WHERE user_id=?) AS present""", { row, _ ->
@@ -54,21 +64,18 @@ class JdbcUserStore(val jdbc: JdbcTemplate, val transactions: TransactionTemplat
         if (result != null) return result
         // Release the shared lock before acquiring exclusive ownership: concurrent
         // first reads must not deadlock while upgrading. Recheck tombstones under it.
-        return requireNotNull(transactions.execute { lock(userId); active(userId); block() })
+        return requireNotNull(transactions.execute { lock(userId); checkAccess(until); active(userId); block() })
     }
     internal fun <T : Any> command(userId: UUID, key: UUID, operation: String, input: Any, type: Class<T>,
-                                   legacyOperation: String? = null, block: () -> T): T =
+                                   until: Instant? = null, block: () -> T): T =
         requireNotNull(transactions.execute {
-            lock(userId); active(userId)
+            lock(userId); checkAccess(until); active(userId)
             ensure(key.version() == 4 && key.variant() == 2)
             val fingerprint = MessageDigest.getInstance("SHA-256").digest(canonical(mapper.valueToTree(input)).toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
-            // V004 changed the command names without changing the route or the fingerprint.
-            // Prefer a receipt issued under the current API if both namespaces were used.
-            fun lookup(name: String) = jdbc.query(
+            val previous = jdbc.query(
                 "SELECT fingerprint,response::text FROM idempotency_commands WHERE user_id=? AND operation=? AND key=?",
-                { rs, _ -> rs.getString(1) to rs.getString(2) }, userId, name, key,
+                { rs, _ -> rs.getString(1) to rs.getString(2) }, userId, operation, key,
             ).singleOrNull()
-            val previous = lookup(operation) ?: legacyOperation?.let(::lookup)
             if (previous != null) {
                 if(previous.first != fingerprint) throw UserFailure("IDEMPOTENCY_CONFLICT",409)
                 if (type == Profile::class.java) {
@@ -175,32 +182,31 @@ class JdbcUserStore(val jdbc: JdbcTemplate, val transactions: TransactionTemplat
             "effectiveFrom" to goal.effectiveFrom, "id" to goal.id, "revision" to goal.revision))
         goal
     }
-    override fun override(userId: UUID,date: LocalDate) = read(userId) { loadOverride(userId,date) ?: throw UserFailure("OVERRIDE_NOT_FOUND",404) }
-    private fun loadOverride(userId: UUID,date: LocalDate) = jdbc.query("SELECT * FROM daily_goal_overrides WHERE user_id=? AND local_date=?",{ r,_ ->
-        DailyOverride(r.getObject("id",UUID::class.java),date,OverrideCommand(OverrideType.valueOf(r.getString("type")),r.getBigDecimal("calorie_target"),
-            r.getBigDecimal("protein_g"),r.getBigDecimal("fat_g"),r.getBigDecimal("carbs_g"),r.getBigDecimal("fiber_g"),r.getBoolean("unlimited_calories"))) },userId,date).singleOrNull()
-    override fun setOverride(userId: UUID,key: UUID,date: LocalDate,value: OverrideCommand): DailyOverride =
-        command(userId,key,"cheat-day:$date",value,DailyOverride::class.java, "override:$date") {
-            if (value.type != OverrideType.CHEAT_DAY) invalid()
-            if(value.type==OverrideType.CHEAT_DAY && jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM daily_goal_overrides WHERE user_id=? AND cheat_month=? AND local_date<>?)",
-                    Boolean::class.java,userId,date.withDayOfMonth(1),date)==true) throw UserFailure("CHEAT_DAY_LIMIT_REACHED",409)
-            val id=loadOverride(userId,date)?.id ?: newId()
-            jdbc.update("""INSERT INTO daily_goal_overrides(id,user_id,local_date,calorie_target,protein_g,fat_g,carbs_g,fiber_g,unlimited_calories,type)
-                VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id,local_date) DO UPDATE SET calorie_target=EXCLUDED.calorie_target,
-                protein_g=EXCLUDED.protein_g,fat_g=EXCLUDED.fat_g,carbs_g=EXCLUDED.carbs_g,fiber_g=EXCLUDED.fiber_g,
-                unlimited_calories=EXCLUDED.unlimited_calories,type=EXCLUDED.type,updated_at=now()""",id,userId,date,value.calories,value.proteinG,value.fatG,value.carbsG,value.fiberG,value.unlimitedCalories,value.type.name)
-            val result=DailyOverride(id,date,value)
-            event(userId,"user.goal_override.changed",bump(userId),mapOf("userId" to userId,"localDate" to date,"override" to "CHEAT_DAY"),2)
-            result
-        }
-    override fun deleteOverride(userId: UUID,key: UUID,date: LocalDate) {
-        command(userId,key,"delete-cheat-day:$date",date,String::class.java, "delete-override:$date") {
-            val count=jdbc.update("DELETE FROM daily_goal_overrides WHERE user_id=? AND local_date=?",userId,date)
-            if(count==0) throw UserFailure("OVERRIDE_NOT_FOUND",404)
-            event(userId,"user.goal_override.changed",bump(userId),mapOf("userId" to userId,"localDate" to date,"override" to null),2)
-            "deleted"
+
+    private val slots = CheatMonthSlots(this)
+
+    override fun cheatDays(userId: UUID, month: YearMonth, until: Instant) = read(userId, until) { slots.list(userId, month) }
+
+    override fun createCheatDay(userId: UUID, key: UUID, date: LocalDate, until: Instant) =
+        changeCheatDay(userId, key, "create-cheat-day", until, target = date)
+
+    override fun moveCheatDay(userId: UUID, key: UUID, id: UUID, target: LocalDate, expected: Long, until: Instant) =
+        changeCheatDay(userId, key, "move-cheat-day", until, id, target, expected)
+
+    override fun deleteCheatDay(userId: UUID, key: UUID, id: UUID, expected: Long, until: Instant) {
+        changeCheatDay(userId, key, "delete-cheat-day", until, id, null, expected)
+    }
+
+    private fun changeCheatDay(
+        user: UUID, key: UUID, operation: String, until: Instant,
+        id: UUID? = null, target: LocalDate?, expected: Long? = null,
+    ) = slots.confirm(user, key, operation, until) {
+        // Check the receipt before resolving the ID. A retry can follow a later move or deletion.
+        command(user, key, operation, listOf(id, target, expected), CheatDayRecord::class.java, until) {
+            slots.reserve(user, key, operation, id, target, expected)
         }
     }
+
     fun newId(): UUID {
         val random=SecureRandom()
         val high=(clock.millis() shl 16) or 0x7000L or (random.nextLong() and 0xfff)

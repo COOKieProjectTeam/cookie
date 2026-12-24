@@ -19,8 +19,10 @@ class IdentityTokens(source: () -> String, issuer: String, audience: String, clo
     @Scheduled(fixedDelay = 240_000)
     fun refresh() = verifier.refresh()
     fun ready() = verifier.ready()
-    fun verify(token: String): UUID = try {
-        verifier.verify(token)
+    fun trustedKeys() = verifier.trustedKeys()
+    fun verify(token: String): UUID = authenticate(token).accountId
+    fun authenticate(token: String) = try {
+        verifier.authenticate(token)
     } catch (_: InvalidIdentityAccessToken) {
         throw RecipeFailure("INVALID_ACCESS_TOKEN", 401)
     } catch (_: IdentityAuthenticationUnavailable) {

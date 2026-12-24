@@ -105,7 +105,7 @@ class RecipeHttpScenarios(
         val source = call(user,internal,body=mapOf("selection" to selected))
         check(source.text("sourceType")=="CATALOG" && source.rows("lines")==preview.rows("lines"))
         check(source.path("nutritionTotal")==preview.path("nutritionTotal"))
-        check(call(user,start,400,input+("plannedCookId" to UUID.randomUUID())).text("code")=="INVALID_REQUEST")
+        check(call(user,start,503,input+("plannedCookId" to UUID.randomUUID())).text("code")=="PLANNER_UNAVAILABLE")
         check(call(user,start,400,input+("servings" to 1.5)).text("code")=="INVALID_SERVINGS")
         val key = UUID.randomUUID()
         val active = call(user,start,201,custom,key).id("sessionId")

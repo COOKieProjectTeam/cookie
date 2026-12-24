@@ -83,7 +83,55 @@ Table allergies as Allergies {
   Note: 'Service: User'
 }
 
+Table planning_constraints as PlanningConstraints {
+  user_id uuid [pk, ref: > Profiles.user_id]
+  planning_revision bigint [not null, default: 1]
+  override_revision bigint [not null, default: 0]
+  calendar_revision bigint [not null, default: 1]
+  excluded_ingredient_ids uuid[] [not null, default: '{}', note: 'Up to 256 distinct Recipe ingredient IDs, including manual choices']
+}
+
+Table override_changes as OverrideChanges {
+  user_id uuid [not null, ref: > Profiles.user_id]
+  change_id uuid [not null]
+  operation text [not null]
+  command_key uuid [not null]
+  old_date date
+  new_date date
+  override_id uuid [not null]
+  revision bigint [not null]
+  first_seq bigint [not null]
+  last_seq bigint [not null]
+  valid_before timestamptz [not null]
+  decision text [not null, note: 'PENDING | APPLIED | REJECTED']
+  indexes {
+    (user_id, change_id) [pk]
+    (user_id, operation, command_key) [unique]
+    (user_id, first_seq) [unique]
+  }
+}
+
+Table cheat_month_slots as CheatMonthSlots {
+  user_id uuid [not null, ref: > Profiles.user_id]
+  calendar_month date [not null]
+  slot_no smallint [not null, note: '1..user_cheat_day_limit() (currently 3)']
+  override_date date
+  state text [not null, note: 'AVAILABLE | RESERVED | PENDING_CHANGE | SPENT']
+  version bigint [not null]
+  pending_change_id uuid
+  consumed_at timestamptz
+  indexes {
+    (user_id, calendar_month, slot_no) [pk]
+    (user_id, override_date) [unique]
+    (user_id, calendar_month, pending_change_id) [unique]
+  }
+}
+
+Ref: CheatMonthSlots.(user_id,pending_change_id) > OverrideChanges.(user_id,change_id)
+
 Table daily_goal_overrides as DailyGoalOverrides {
+  slot_no smallint [not null, default: 1, note: '1..user_cheat_day_limit() (currently 3)']
+  revision bigint [not null, default: 1]
   id uuid [pk]
   user_id uuid [not null, ref: > Profiles.user_id]
   local_date date [not null]
@@ -100,7 +148,7 @@ Table daily_goal_overrides as DailyGoalOverrides {
 
   indexes {
     (user_id, local_date) [unique]
-    (user_id, cheat_month) [unique, note: 'Generated nullable cheat_month enforces one cheat day per account/month']
+    (user_id, cheat_month, slot_no) [unique]
   }
 
   Note: 'Service: User'

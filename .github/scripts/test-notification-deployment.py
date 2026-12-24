@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 import time
@@ -130,7 +131,7 @@ class DeploymentContractTest(unittest.TestCase):
         for directory in (ROOT / "deploy/production", ROOT / "deploy/production/scripts"):
             for path in directory.glob("*.sh"):
                 shell = "bash" if "bash" in path.read_text().splitlines()[0] else "sh"
-                result = subprocess.run([shell, "-n", str(path)], capture_output=True, text=True)
+                result = subprocess.run([shutil.which(shell) or shell, "-n", path.as_posix()], capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, f"{path}: {result.stderr}")
 
 

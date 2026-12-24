@@ -50,6 +50,10 @@ class IdentityAccessTokenVerifier(
     )
     private val state = AtomicReference(State())
 
+    /** Local only. Contains public verification keys, never signing material. */
+    fun trustedKeys(): Set<ECPublicKey> = state.get().snapshot
+        ?.takeIf { it.expiresAt > clock.instant() }?.keys?.values?.toSet().orEmpty()
+
     fun ready(): Boolean = state.get().snapshot?.expiresAt?.isAfter(clock.instant()) == true
 
     fun refresh() {
@@ -84,7 +88,11 @@ class IdentityAccessTokenVerifier(
         }
     }
 
-    fun verify(rawToken: String): UUID {
+    data class Principal(val accountId: UUID, val validUntil: Instant)
+
+    fun verify(rawToken: String): UUID = authenticate(rawToken).accountId
+
+    fun authenticate(rawToken: String): Principal {
         val token = try {
             require(rawToken.length in 1..maximumTokenLength)
             require(!rejectWhitespace || rawToken.none(Char::isWhitespace))
@@ -117,7 +125,7 @@ class IdentityAccessTokenVerifier(
             claims.notBeforeTime?.toInstant()?.let { require(!it.isAfter(checkedAt)) }
             uuidV7(requireNotNull(claims.getStringClaim("sid")))
             uuidV7(requireNotNull(claims.getJWTID()))
-            uuidV7(requireNotNull(claims.subject))
+            Principal(uuidV7(requireNotNull(claims.subject)), minOf(expires, snapshot.expiresAt))
         } catch (unavailable: IdentityAuthenticationUnavailable) {
             throw unavailable
         } catch (_: Exception) { throw InvalidIdentityAccessToken() }

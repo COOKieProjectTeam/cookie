@@ -91,19 +91,6 @@ class UserPersistenceIntegrationTest {
         assertThat(calls.count { it.join().isSuccess }).isEqualTo(1)
         assertThat(calls.mapNotNull { it.join().exceptionOrNull()?.message }).containsExactly("VERSION_CONFLICT")
     }
-    @Test fun `hydration and cheat day writes preserve profile version`() {
-        val user=activate(); val profile=service.profile(user)
-        val first=service.setHydration(user,UUID.randomUUID(),2000)
-        val date=LocalDate.parse("2026-10-23")
-        service.setOverride(user,UUID.randomUUID(),date,OverrideCommand(OverrideType.CHEAT_DAY,unlimitedCalories=true))
-        service.deleteOverride(user,UUID.randomUUID(),date)
-        val second=service.setHydration(user,UUID.randomUUID(),2100)
-        val updated=service.update(user,UUID.randomUUID(),ProfileChange(profile.version,locale="en"))
-        assertThat(updated.version).isEqualTo(profile.version+1)
-        assertThat(listOf(first.revision,second.revision)).containsExactly(1L,2L)
-        assertThat(owner.queryForList("SELECT aggregate_version FROM outbox_events WHERE user_id=? ORDER BY aggregate_version",Long::class.java,user))
-            .containsExactly(1L,2L,3L,4L,5L,6L)
-    }
     @Test fun `water goal follows the effective date before and after New York midnight`() {
         fun serviceAt(instant: String): UserService {
             val fixed = Clock.fixed(Instant.parse(instant), ZoneOffset.UTC)
@@ -132,7 +119,8 @@ class UserPersistenceIntegrationTest {
         val user = activate()
         val hydration = requireNotNull(store.transactions.execute {
             val target = service.setHydration(user, UUID.randomUUID(), 1800)
-            service.setOverride(user, UUID.randomUUID(), LocalDate.parse("2026-10-23"), OverrideCommand(OverrideType.CHEAT_DAY, unlimitedCalories = true))
+            store.event(user, "user.goal_override.changed", store.bump(user), mapOf(
+                "userId" to user, "localDate" to "2026-10-23", "override" to "CHEAT_DAY"), 2)
             target
         })
         val initialFacts = owner.query(
@@ -147,7 +135,11 @@ class UserPersistenceIntegrationTest {
             "SELECT date_trunc('second',clock_timestamp()) + interval '1 second'", OffsetDateTime::class.java,
         )!!
         owner.query("SELECT pg_sleep_until(?::timestamptz + interval '20 milliseconds')", { _, _ -> Unit }, boundary)
-        service.deleteOverride(user, UUID.randomUUID(), LocalDate.parse("2026-10-23"))
+        store.transactions.executeWithoutResult {
+            store.lock(user)
+            store.event(user, "user.goal_override.changed", store.bump(user), mapOf(
+                "userId" to user, "localDate" to "2026-10-23", "override" to null), 2)
+        }
         val request = mapper.writeValueAsBytes(mapOf(
             "event_id" to UUID.randomUUID(), "event_type" to "progress.user_cut.requested", "event_version" to 1,
             "occurred_at" to Instant.now().toString(), "producer" to "progress", "aggregate_type" to "progress_source",
@@ -169,6 +161,57 @@ class UserPersistenceIntegrationTest {
         UserProgressEvents(store).handle("cookie.events.progress.user_cut.requested.v1", request)
         assertThat(owner.queryForObject("SELECT count(*) FROM progress_source_facts", Int::class.java)).isZero()
     }
+    @Test fun concurrentExclusionUpdatesCannotLoseAChangeOrRewriteTheRevision() {
+        val user = activate()
+        val repo = PlanningContextRepository(store)
+        val barrier = CyclicBarrier(2)
+        val calls = Executors.newFixedThreadPool(2).use { pool ->
+            listOf(id(), id()).map { ingredient ->
+                CompletableFuture.supplyAsync({
+                    barrier.await(5, TimeUnit.SECONDS)
+                    runCatching { repo.replaceExclusions(user, UUID.randomUUID(), 1, setOf(ingredient), Instant.MAX) }
+                }, pool)
+            }.map { it.get(10, TimeUnit.SECONDS) }
+        }
+        assertThat(calls.mapNotNull { it.exceptionOrNull()?.message }).containsExactly("VERSION_CONFLICT")
+        val winner = calls.single { it.isSuccess }.getOrThrow()
+        assertThat(winner.planningRevision).isEqualTo(2)
+        assertThat(repo.exclusions(user, Instant.MAX)).isEqualTo(winner)
+        assertThatThrownBy { store.jdbc.update("UPDATE planning_constraints SET planning_revision=1 WHERE user_id=?", user) }
+            .isInstanceOf(org.springframework.dao.DataAccessException::class.java)
+        events.handle("cookie.events.account.deletion.requested.v1", event(user, "account.deletion.requested"))
+        assertThat(owner.queryForObject("SELECT count(*) FROM planning_constraints WHERE user_id=?", Int::class.java, user)).isZero()
+        assertThatThrownBy { repo.exclusions(user, Instant.MAX) }.hasMessage("ACCOUNT_DELETED")
+    }
+
+    @Test fun expiredPlanningAccessCannotReadWriteOrReplayAfterLockWait() {
+        val user = activate()
+        val repo = com.cookie.user.persistence.PlanningContextRepository(store)
+        val excluded = setOf(id())
+        val key = UUID.randomUUID()
+        val saved = repo.replaceExclusions(user, key, 1, excluded, java.time.Instant.MAX)
+        owner.dataSource!!.connection.use { blocker ->
+            blocker.autoCommit = false
+            blocker.prepareStatement("SELECT pg_advisory_xact_lock(?)").use {
+                it.setLong(1, user.mostSignificantBits xor user.leastSignificantBits)
+                it.execute()
+            }
+            val until = store.calendarNow().plusMillis(500)
+            val attempts = listOf(
+                CompletableFuture.supplyAsync { repo.exclusions(user, until) },
+                CompletableFuture.supplyAsync { repo.replaceExclusions(user, key, 1, excluded, until) },
+                CompletableFuture.supplyAsync { repo.replaceExclusions(user, UUID.randomUUID(), 2, emptySet(), until) },
+            )
+            try {
+                assertThatThrownBy { attempts.first().get(150, TimeUnit.MILLISECONDS) }.isInstanceOf(TimeoutException::class.java)
+                owner.query("SELECT pg_sleep_until(?)", { _, _ -> Unit }, until.atOffset(java.time.ZoneOffset.UTC))
+            } finally { blocker.commit() }
+            for (call in attempts) assertThatThrownBy { call.get(3, TimeUnit.SECONDS) }
+                .hasRootCauseMessage("INVALID_ACCESS_TOKEN")
+        }
+        assertThat(repo.exclusions(user, java.time.Instant.MAX)).isEqualTo(saved)
+    }
+
     @Test fun `existing account reads share locks while deletion waits for readers`() {
         val user=activate()
         val source=DriverManagerDataSource(postgres.jdbcUrl,postgres.username,postgres.password)
@@ -223,17 +266,6 @@ class UserPersistenceIntegrationTest {
         assertThat(results.distinct()).hasSize(1)
         assertThat(service.hydration(a).revision).isEqualTo(1)
         assertThat(owner.queryForObject("SELECT count(*) FROM outbox_events WHERE event_type='user.hydration_goal.changed'",Int::class.java)).isEqualTo(1)
-    }
-    @Test fun `one cheat day per calendar month under contention and deletion permits replacement`() {
-        val a=activate();val barrier=CyclicBarrier(2);val value=OverrideCommand(OverrideType.CHEAT_DAY,unlimitedCalories=true)
-        val results=listOf("2026-10-10","2026-10-11").map { raw -> CompletableFuture.supplyAsync {
-            barrier.await();runCatching { service.setOverride(a,UUID.randomUUID(),LocalDate.parse(raw),value) }
-        } }.map { it.join() }
-        assertThat(results.count { it.isSuccess }).isEqualTo(1)
-        assertThat(results.mapNotNull { it.exceptionOrNull()?.message }).containsExactly("CHEAT_DAY_LIMIT_REACHED")
-        val winner=results.single { it.isSuccess }.getOrThrow();val key=UUID.randomUUID()
-        service.deleteOverride(a,key,winner.localDate);service.deleteOverride(a,key,winner.localDate)
-        assertThat(service.setOverride(a,UUID.randomUUID(),LocalDate.parse("2026-10-12"),value).value.type).isEqualTo(OverrideType.CHEAT_DAY)
     }
     @Test fun `deletion erases owned data and late activation cannot resurrect`() {
         val a=activate();service.setHydration(a,UUID.randomUUID(),2000)
@@ -300,27 +332,6 @@ class UserPersistenceIntegrationTest {
         assertThatThrownBy { store.jdbc.update("UPDATE profiles SET user_id=? WHERE user_id=?",id(),user) }.isInstanceOf(org.springframework.dao.DataAccessException::class.java)
         assertThat(service.profile(user).userId).isEqualTo(user)
     }
-    @Test fun `legacy override command replays cannot restore or delete a replacement`() {
-        val account = activate()
-        val date = LocalDate.parse("2026-03-08")
-        val key = UUID.randomUUID()
-        val cheat = OverrideCommand(OverrideType.CHEAT_DAY, unlimitedCalories = true)
-        val original = service.setOverride(account, key, date, cheat)
-        service.deleteOverride(account, key, date)
-        // V003 used these names with exactly the same canonical fingerprints.
-        owner.update("UPDATE idempotency_commands SET operation=replace(operation, 'cheat-day:', 'override:') WHERE user_id=?", account)
-        val replay = service.setOverride(account, key, date, cheat)
-        val count = owner.queryForObject("SELECT count(*) FROM daily_goal_overrides", Int::class.java)
-        val replacement = service.setOverride(account, UUID.randomUUID(), date, cheat)
-        service.deleteOverride(account, key, date)
-        assertAll(
-            { assertThat(replay).isEqualTo(original) },
-            { assertThat(count).isZero() },
-            { assertThat(service.override(account, date)).isEqualTo(replacement) },
-            { assertThat(owner.queryForObject("SELECT count(*) FROM outbox_events", Int::class.java)).isEqualTo(4) },
-        )
-    }
-
     @Test fun `retired activity in cached profile is replayed as unset without rewriting evidence`() {
         val account = activate()
         val key = UUID.randomUUID()
@@ -373,17 +384,19 @@ class UserPersistenceIntegrationTest {
         assertThat(owner.queryForObject("SELECT count(*) FROM progress_source_facts", Int::class.java)).isOne()
     }
 
-    @Test fun `monthly uniqueness holds even for direct competing SQL and is scoped to the account`() {
+    @Test fun `direct SQL admits only one contender for the last slot of an account month`() {
         val account = activate()
+        val insert = """INSERT INTO daily_goal_overrides(id,user_id,local_date,unlimited_calories,type,slot_no)
+            VALUES (?,?,?,true,'CHEAT_DAY',?)"""
+        for (slot in 1..2) owner.update(insert, id(), account, LocalDate.of(2026, 3, slot), slot)
         val barrier = CyclicBarrier(2)
         val errors = Executors.newFixedThreadPool(2).use { pool ->
             val calls = listOf("2026-03-08", "2026-03-31").map { day ->
                 pool.submit<Throwable?> {
                     runCatching {
-                        store.transactions.executeWithoutResult {
+                        TransactionTemplate(DataSourceTransactionManager(owner.dataSource!!)).executeWithoutResult {
                             barrier.await(5, TimeUnit.SECONDS)
-                            store.jdbc.update("""INSERT INTO daily_goal_overrides(id,user_id,local_date,unlimited_calories,type)
-                                VALUES (?,?,?,true,'CHEAT_DAY')""", id(), account, LocalDate.parse(day))
+                            owner.update(insert, id(), account, LocalDate.parse(day), 3)
                         }
                     }.exceptionOrNull()
                 }
@@ -391,9 +404,13 @@ class UserPersistenceIntegrationTest {
             calls.mapNotNull { it.get(10, TimeUnit.SECONDS) }
         }
         assertThat(errors.single()).isInstanceOf(org.springframework.dao.DuplicateKeyException::class.java)
-        val value = OverrideCommand(OverrideType.CHEAT_DAY, unlimitedCalories = true)
-        service.setOverride(account, UUID.randomUUID(), LocalDate.parse("2026-04-01"), value)
-        service.setOverride(activate(), UUID.randomUUID(), LocalDate.parse("2026-03-08"), value)
+        assertThat(owner.queryForList("SELECT slot_no FROM daily_goal_overrides WHERE user_id=? ORDER BY slot_no",
+            Int::class.java, account)).containsExactly(1, 2, 3)
+        val day = LocalDate.parse("2026-04-01")
+        assertThatThrownBy { store.jdbc.update(insert, id(), account, day, 3) }
+            .isInstanceOf(org.springframework.dao.DataAccessException::class.java)
+        assertThat(owner.update(insert, id(), account, day, 3)).isOne()
+        assertThat(owner.update(insert, id(), activate(), LocalDate.parse("2026-03-08"), 3)).isOne()
         val key = UUID.randomUUID()
         service.setHydration(account, key, 1800)
         assertThatThrownBy { service.setHydration(account, key, 1900) }.hasMessage("IDEMPOTENCY_CONFLICT")

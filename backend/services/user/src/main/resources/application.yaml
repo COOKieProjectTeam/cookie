@@ -31,6 +31,10 @@ management:
         exclude: "*"
 cookie:
   user:
+    workload-issuer: ${COOKIE_WORKLOAD_ISSUER:}
+    workload-jwks-path: ${COOKIE_WORKLOAD_JWKS_PATH:}
+    planning-issuer: ${COOKIE_PLANNING_ISSUER:}
+    planning-jwks-path: ${COOKIE_PLANNING_JWKS_PATH:}
     jwks-url: ${COOKIE_IDENTITY_JWKS_URL:https://api.cookie.app/v1/auth/jwks}
     issuer: ${COOKIE_IDENTITY_ISSUER:https://api.cookie.app}
     audience: ${COOKIE_IDENTITY_AUDIENCE:cookie-api}

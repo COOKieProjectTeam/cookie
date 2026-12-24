@@ -20,6 +20,10 @@ import java.time.Duration
 
 @ConfigurationProperties("cookie.user")
 class UserProperties {
+    var workloadIssuer = ""
+    var workloadJwksPath = ""
+    var planningIssuer = ""
+    var planningJwksPath = ""
     var jwksUrl="https://api.cookie.app/v1/auth/jwks"
     var issuer="https://api.cookie.app"
     var audience="cookie-api"

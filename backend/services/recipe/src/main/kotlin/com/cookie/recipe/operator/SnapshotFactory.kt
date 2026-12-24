@@ -78,13 +78,17 @@ class SnapshotFactory(private val editors: Editors, private val drafts: DraftSto
         val draft = drafts.draft(key)
         expect(draft["editVersion"] as Long,expected)
         require(draft["validationState"] in setOf("READY_FOR_REVIEW","REVIEWED"))
-        val doc = draft["document"] as JsonNode
+        val doc = drafts.validatedDocument(draft)
         require(doc.rows("variants").count { it.path("default").asBoolean() } == 1)
         require(doc.path("activeSeconds").asInt() in 0..doc.path("totalSeconds").asInt() && doc.rows("mealTypes").isNotEmpty())
         require(doc.rows("dietTags").all { tag ->
             com.cookie.recipe.generated.model.RecipeDietType.entries.any { it.value == tag.asString() }
         })
         val recipe = draft["recipeId"] as UUID
+        // Restoring an old publication freezes its lines. A new review for planning needs live bindings.
+        if (doc.rows("planningProfiles").isNotEmpty() && editors.jdbc.queryForObject(
+                "SELECT EXISTS(SELECT FROM draft_ingredient_bindings WHERE recipe_id=? AND frozen IS NOT NULL)",
+                Boolean::class.java, recipe) == true) throw RecipeFailure("STALE_MAPPING",409)
         val version = (drafts.card(key)["current_version"] as? Long ?: 0L)+1
         return Publication(recipe,version,doc,BoundVariants(editors).load(recipe,doc).map { variant ->
             val resolver = RecipeResolver(variant)

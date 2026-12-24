@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: COOKie User API
-  version: 2.0.0
+  version: 3.0.0
   description: User-owned profile, accepted nutrition goals, hydration and cheat days. Identity
     activation is asynchronous; the first verified request also initializes an incomplete
     profile when needed. Runtime/probes are private.
@@ -10,7 +10,100 @@ servers:
 tags:
 - name: profile
   description: Profile and goals
+- name: ingredientExclusions
+  description: Mandatory ingredient exclusions for all recipes, including manual choices
 paths:
+  /me/ingredient-exclusions:
+    get:
+      operationId: getIngredientExclusions
+      summary: Получить обязательные исключения ингредиентов
+      tags: [ingredientExclusions]
+      security: [{accessToken: []}]
+      responses:
+        '200':
+          description: Current account snapshot
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/IngredientExclusions'}
+        '400':
+          description: Malformed request
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UserError'}
+        '401':
+          description: Invalid access token
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UserError'}
+        '403':
+          description: Denied
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UserError'}
+        '503':
+          description: Unavailable
+          headers:
+            Retry-After:
+              schema: {type: integer, minimum: 1}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UserError'}
+    patch:
+      operationId: updateIngredientExclusions
+      summary: Заменить список исключённых ингредиентов
+      description: Use the current planningRevision as expectedRevision. An empty array clears exclusions.
+      tags: [ingredientExclusions]
+      security: [{accessToken: []}]
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        description: Reuse the same UUIDv4 when retrying the same change.
+        schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/IngredientExclusionsPatch'}
+      responses:
+        '200':
+          description: Current account snapshot
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/IngredientExclusions'}
+        '400':
+          description: Malformed request
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UserError'}
+        '401':
+          description: Invalid access token
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UserError'}
+        '403':
+          description: Denied
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UserError'}
+        '409':
+          description: Version or idempotency conflict
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UserError'}
+        '413':
+          description: Request exceeds 16 KiB
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UserError'}
+        '503':
+          description: Unavailable
+          headers:
+            Retry-After:
+              schema: {type: integer, minimum: 1}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UserError'}
   /me/profile:
     get:
       security:
@@ -262,203 +355,207 @@ paths:
               schema:
                 type: integer
                 minimum: 1
-  /me/goals/overrides/{date}:
-    parameters:
-    - $ref: '#/components/parameters/DatePath'
-    put:
-      security:
-      - accessToken: []
-      tags:
-      - profile
-      operationId: setDailyGoalOverride
-      summary: Назначить CHEAT_DAY (один день в календарном месяце)
-      requestBody:
+  /me/cheat-days:
+    get:
+      tags: [profile]
+      security: [{accessToken: []}]
+      operationId: listCheatDays
+      summary: Читдеи и остаток за календарный месяц с учётом будущих и прошедших дат
+      parameters:
+      - name: month
+        in: query
         required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/DailyGoalOverrideInput'
+        schema: {$ref: '#/components/schemas/CheatDayYearMonth'}
       responses:
         '200':
-          description: Override создан/обновлён
+          description: Confirmed dates in ascending order
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/DailyGoalOverride'
+              schema: {$ref: '#/components/schemas/CheatDayMonth'}
         '400':
           description: Invalid input
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/UserError'
+              schema: {$ref: '#/components/schemas/UserError'}
         '401':
           description: Invalid Identity access token
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/UserError'
-        '409':
-          description: Version/idempotency/cheat-day conflict
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/UserError'
+              schema: {$ref: '#/components/schemas/UserError'}
         '403':
           description: Account deletion received
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/UserError'
-        '404':
-          description: Goal or override not found
+              schema: {$ref: '#/components/schemas/UserError'}
+        '503':
+          description: Awaiting WAL capture or dependency unavailable. Retry with the same key for writes.
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/UserError'
+              schema: {$ref: '#/components/schemas/UserError'}
+          headers:
+            Retry-After:
+              schema: {type: integer, minimum: 1}
+    post:
+      tags: [profile]
+      security: [{accessToken: []}]
+      operationId: createCheatDay
+      summary: Назначить читдей на открытую или будущую дату (до трёх за календарный месяц)
+      parameters:
+      - $ref: '#/components/parameters/CheatDayCommandKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateCheatDayInput'}
+      responses:
+        '201':
+          description: Confirmed cheat day
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CheatDay'}
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UserError'}
+        '401':
+          description: Invalid Identity access token
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UserError'}
+        '403':
+          description: Account deletion received
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UserError'}
+        '409':
+          description: Closed day, duplicate date, monthly limit, revision or idempotency conflict
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UserError'}
         '413':
           description: Request body exceeds 16 KiB
           content:
             application/json:
               schema: {$ref: '#/components/schemas/UserError'}
         '503':
-          description: Dependency unavailable; retry with the same key
+          description: Awaiting WAL capture or dependency unavailable. Retry with the same key for writes.
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/UserError'
+              schema: {$ref: '#/components/schemas/UserError'}
           headers:
             Retry-After:
-              description: Delay in seconds before retrying a temporarily unavailable dependency
-              schema:
-                type: integer
-                minimum: 1
+              schema: {type: integer, minimum: 1}
+  /me/cheat-days/{id}:
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+    patch:
+      tags: [profile]
+      security: [{accessToken: []}]
+      operationId: moveCheatDay
+      summary: Атомарно перенести читдей с сохранением ID
+      description: Перенос в том же месяце сохраняет остаток. Если другой месяц заполнен, исходная дата и ревизия сохраняются.
       parameters:
-      - name: Idempotency-Key
-        in: header
+      - $ref: '#/components/parameters/CheatDayCommandKey'
+      requestBody:
         required: true
-        description: UUIDv4 for one logical command; keep the key across retries.
-          Changed payload with the same operation/key conflicts. Evidence retained
-          until account deletion.
-        schema:
-          type: string
-          format: uuid
-    delete:
-      security:
-      - accessToken: []
-      tags:
-      - profile
-      operationId: deleteDailyGoalOverride
-      summary: Удалить override на день
-      responses:
-        '204':
-          description: Override удалён
-        '401':
-          description: Invalid Identity access token
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/UserError'
-        '404':
-          description: Goal or override not found
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/UserError'
-        '400':
-          description: Invalid input
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/UserError'
-        '403':
-          description: Account deletion received
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/UserError'
-        '409':
-          description: Version/idempotency/cheat-day conflict
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/UserError'
-        '503':
-          description: Dependency unavailable; retry with the same key
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/UserError'
-          headers:
-            Retry-After:
-              description: Delay in seconds before retrying a temporarily unavailable dependency
-              schema:
-                type: integer
-                minimum: 1
-      parameters:
-      - name: Idempotency-Key
-        in: header
-        required: true
-        description: UUIDv4 for one logical command; keep the key across retries.
-          Changed payload with the same operation/key conflicts. Evidence retained
-          until account deletion.
-        schema:
-          type: string
-          format: uuid
-    get:
-      security:
-      - accessToken: []
-      tags:
-      - profile
-      operationId: getDailyGoalOverride
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/MoveCheatDayInput'}
       responses:
         '200':
-          description: Daily override
+          description: Confirmed move
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/DailyGoalOverride'
+              schema: {$ref: '#/components/schemas/CheatDay'}
         '400':
           description: Invalid input
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/UserError'
+              schema: {$ref: '#/components/schemas/UserError'}
         '401':
           description: Invalid Identity access token
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/UserError'
+              schema: {$ref: '#/components/schemas/UserError'}
         '403':
           description: Account deletion received
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/UserError'
+              schema: {$ref: '#/components/schemas/UserError'}
         '404':
-          description: Goal or override not found
+          description: Cheat day not found
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/UserError'
+              schema: {$ref: '#/components/schemas/UserError'}
         '409':
-          description: Version/idempotency/cheat-day conflict
+          description: Closed day, duplicate date, monthly limit, revision or idempotency conflict
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/UserError'
+              schema: {$ref: '#/components/schemas/UserError'}
+        '413':
+          description: Request body exceeds 16 KiB
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UserError'}
         '503':
-          description: Dependency unavailable; retry with the same key
+          description: Awaiting WAL capture or dependency unavailable. Retry with the same key for writes.
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/UserError'
+              schema: {$ref: '#/components/schemas/UserError'}
           headers:
             Retry-After:
-              description: Delay in seconds before retrying a temporarily unavailable dependency
-              schema:
-                type: integer
-                minimum: 1
+              schema: {type: integer, minimum: 1}
+    delete:
+      tags: [profile]
+      security: [{accessToken: []}]
+      operationId: deleteCheatDay
+      summary: Отменить читдей по текущей ревизии
+      parameters:
+      - $ref: '#/components/parameters/CheatDayCommandKey'
+      - name: expectedRevision
+        in: query
+        required: true
+        schema: {type: integer, format: int64, minimum: 1}
+      responses:
+        '204':
+          description: Confirmed cancellation
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UserError'}
+        '401':
+          description: Invalid Identity access token
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UserError'}
+        '403':
+          description: Account deletion received
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UserError'}
+        '404':
+          description: Cheat day not found
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UserError'}
+        '409':
+          description: Closed day, duplicate date, monthly limit, revision or idempotency conflict
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UserError'}
+        '503':
+          description: Awaiting WAL capture or dependency unavailable. Retry with the same key for writes.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UserError'}
+          headers:
+            Retry-After:
+              schema: {type: integer, minimum: 1}
   /me/goals/hydration:
     get:
       security:
@@ -764,12 +861,12 @@ components:
         Identity access JWT: ES256, typ=at+jwt, expected issuer and audience,
         and mandatory valid sub, sid, jti, iat and exp claims.
   parameters:
-    DatePath:
-      name: date
-      in: path
+    CheatDayCommandKey:
+      name: Idempotency-Key
+      in: header
       required: true
-      schema:
-        $ref: '#/components/schemas/DiaryLocalDate'
+      description: UUIDv4 for one logical command. Keep the key across retries.
+      schema: {type: string, format: uuid}
     Cursor:
       name: cursor
       in: query
@@ -784,6 +881,30 @@ components:
         maximum: 100
         default: 20
   schemas:
+    IngredientExclusions:
+      type: object
+      additionalProperties: false
+      required: [planningRevision, excludedIngredientIds]
+      properties:
+        planningRevision: {type: integer, format: int64, minimum: 1}
+        excludedIngredientIds:
+          type: array
+          description: Mandatory exclusions for automatic and manual recipe selection.
+          maxItems: 256
+          uniqueItems: true
+          items: {type: string, format: uuid}
+    IngredientExclusionsPatch:
+      type: object
+      additionalProperties: false
+      required: [expectedRevision, excludedIngredientIds]
+      properties:
+        expectedRevision: {type: integer, format: int64, minimum: 1}
+        excludedIngredientIds:
+          type: array
+          description: Full replacement set of canonical, lower-case Recipe ingredient UUIDs.
+          maxItems: 256
+          uniqueItems: true
+          items: {type: string, format: uuid}
     DiaryLocalDate:
       type: string
       format: date
@@ -956,58 +1077,43 @@ components:
         fiberG: {$ref: '#/components/schemas/HealthNutritionTarget'}
         targetWeightKg: {type: number}
         weeklyChangeKg: {type: number}
-    DailyGoalOverrideInput:
+    CreateCheatDayInput:
       type: object
-      required: [type, unlimitedCalories]
-      properties:
-        type: {type: string, enum: [CHEAT_DAY]}
-        unlimitedCalories: {type: boolean, description: Must be true for CHEAT_DAY.}
       additionalProperties: false
-    DailyGoalOverride:
+      required: [localDate]
+      properties:
+        localDate: {$ref: '#/components/schemas/DiaryLocalDate'}
+    MoveCheatDayInput:
       type: object
-      required:
-      - id
-      - localDate
-      - type
-      - unlimitedCalories
-      properties:
-        id:
-          type: string
-          format: uuid
-        localDate:
-          $ref: '#/components/schemas/DiaryLocalDate'
-        type:
-          type: string
-          enum:
-          - CHEAT_DAY
-        unlimitedCalories:
-          type: boolean
-        calories:
-          type: number
-          minimum: 0
-          maximum: 999999.99
-          multipleOf: 0.01
-        proteinG:
-          type: number
-          minimum: 0
-          maximum: 999999.99
-          multipleOf: 0.01
-        fatG:
-          type: number
-          minimum: 0
-          maximum: 999999.99
-          multipleOf: 0.01
-        carbsG:
-          type: number
-          minimum: 0
-          maximum: 999999.99
-          multipleOf: 0.01
-        fiberG:
-          type: number
-          minimum: 0
-          maximum: 999999.99
-          multipleOf: 0.01
       additionalProperties: false
+      required: [targetDate, expectedRevision]
+      properties:
+        targetDate: {$ref: '#/components/schemas/DiaryLocalDate'}
+        expectedRevision: {type: integer, format: int64, minimum: 1}
+    CheatDay:
+      type: object
+      additionalProperties: false
+      required: [id, localDate, revision]
+      properties:
+        id: {type: string, format: uuid}
+        localDate: {$ref: '#/components/schemas/DiaryLocalDate'}
+        revision: {type: integer, format: int64, minimum: 1}
+    CheatDayYearMonth:
+      type: string
+      pattern: '^(?!0000)[0-9]{4}-(0[1-9]|1[0-2])$'
+      example: '2026-12'
+    CheatDayMonth:
+      type: object
+      additionalProperties: false
+      required: [month, days, limit, remaining]
+      properties:
+        month: {$ref: '#/components/schemas/CheatDayYearMonth'}
+        days:
+          type: array
+          maxItems: 3
+          items: {$ref: '#/components/schemas/CheatDay'}
+        limit: {type: integer, minimum: 3, maximum: 3}
+        remaining: {type: integer, minimum: 0, maximum: 3}
     HydrationGoalInput:
       type: object
       required:

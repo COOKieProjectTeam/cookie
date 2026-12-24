@@ -41,13 +41,45 @@ class Catalog(
 
     fun current(id: UUID, version: Long? = null): Publication {
         db.revision()
-        val document = jdbc.queryForList("""SELECT v.document::text FROM recipes r JOIN recipe_versions v
+        val document = jdbc.queryForList("""SELECT v.document::text,v.snapshot_schema_version,
+            EXISTS (SELECT FROM recipe_version_revocations q WHERE q.recipe_id=r.id AND q.version_number=v.version_number) revoked
+            FROM recipes r JOIN recipe_versions v
             ON r.id=v.recipe_id AND v.version_number=r.current_version
             WHERE r.id=? AND r.status='PUBLISHED' AND v.document#>>'{metadata,catalogVisible}'='true'""",
-            String::class.java,id).singleOrNull() ?: throw RecipeFailure("NOT_FOUND",404)
-        val card = mapper.readValue(document,Publication::class.java)
+            id).singleOrNull() ?: throw RecipeFailure("NOT_FOUND",404)
+        if (document["revoked"] == true) throw RecipeFailure("RECIPE_REVOKED",409)
+        val card = mapper.readValue(document["document"] as String, Publication::class.java)
+        if (document["snapshot_schema_version"] != 1 || card.algorithm != 1)
+            throw RecipeFailure("UNSUPPORTED_SNAPSHOT",500)
         if (version!=null && version!=card.version)
             throw RecipeFailure("RECIPE_VERSION_CONFLICT",409,mapOf("currentVersion" to card.version.toString()))
+        return card
+    }
+
+    internal fun resolveForVerifiedPlan(batch: VerifiedBatch, selection: Selection): Publication {
+        db.lockCatalog()
+        val reservation=batch.reservation
+        val constraints=batch.restrictions
+        val row=jdbc.queryForList("""SELECT v.document::text,v.snapshot_schema_version,p.profile::text,p.ingredient_ids,
+            EXISTS(SELECT FROM recipe_version_revocations q WHERE q.recipe_id=p.recipe_id
+                AND q.version_number=p.version_number) AS revoked
+            FROM recipe_planning_candidates p JOIN recipe_versions v USING(recipe_id,version_number)
+            WHERE p.recipe_id=? AND p.version_number=? AND p.variant_id=? AND p.selection_digest=? AND p.review_digest=?
+              AND p.algorithm=1 AND $freshPlanningConfiguration""",selection.recipeId,selection.recipeVersion,
+            selection.variantId,reservation.selectionDigest,reservation.reviewDigest).singleOrNull()
+            ?: throw RecipeFailure("PLANNING_UNAVAILABLE",409)
+        if (row["revoked"]==true) throw RecipeFailure("RECIPE_REVOKED",409)
+        val card=mapper.readValue(row["document"] as String,Publication::class.java)
+        if (row["snapshot_schema_version"]!=1 || card.algorithm!=1) throw RecipeFailure("UNSUPPORTED_SNAPSHOT",500)
+        val verified=card.planningProfiles(mapper).singleOrNull {
+            it.reviewDigest==reservation.reviewDigest && it.selectionDigest==reservation.selectionDigest &&
+                it.composition.selection==selection
+        } ?: throw RecipeFailure("INVALID_SELECTION",409)
+        val profile=verified.profile
+        if (!profile.verifiedRestrictions.containsAll(constraints.restrictions) ||
+            profile.confirmedAllergens.any(constraints.allergies::contains) ||
+            verified.composition.lines.any { it.ingredientId in constraints.excludedIngredientIds })
+            throw RecipeFailure("RESTRICTIONS_CHANGED",409)
         return card
     }
 
@@ -155,7 +187,9 @@ class Catalog(
                     CASE WHEN i.normalized_title=? THEN 0 WHEN starts_with(i.normalized_title,?) THEN 1 ELSE 2 END AS relevance
                 FROM recipe_variant_index i JOIN recipes r ON i.recipe_id=r.id AND i.version_number=r.current_version
                 LEFT JOIN recipe_preferences p ON p.account_id=? AND p.recipe_id=i.recipe_id
-                WHERE r.status='PUBLISHED' AND i.catalog_visible AND (i.recipe_type='STANDARD' OR i.is_default)
+                WHERE NOT EXISTS (SELECT FROM recipe_version_revocations q WHERE q.recipe_id=r.id
+                    AND q.version_number=i.version_number)
+                    AND r.status='PUBLISHED' AND i.catalog_visible AND (i.recipe_type='STANDARD' OR i.is_default)
                     AND (?::boolean IS NULL OR ?=(coalesce(p.preference,'NONE')='FAVORITE'))
                     AND NOT EXISTS(SELECT FROM unnest(string_to_array(?,' ')) token WHERE strpos(i.normalized_title || ' ' || i.normalized_label,token)=0)
                     AND (?::text IS NULL OR jsonb_exists(i.meal_types,?)) AND i.diet_tags @> ?::jsonb

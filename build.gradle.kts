@@ -86,6 +86,26 @@ abstract class BundlePublicOpenApiTask : DefaultTask() {
         val documents = sources.map { source ->
             source to stringMap(yaml.load<Any>(source.readText()), source.path)
         }
+        // A bundled contract no longer has the source documents' relative path. Resolve only
+        // exact, named component schemas owned by another active file in this directory.
+        val owners = documents.associate { (source, document) ->
+            val components = document["components"] as? Map<*, *>
+            source.name to ((components?.get("schemas") as? Map<*, *>)?.keys.orEmpty())
+        }
+        fun normalizeRefs(value: Any?): Any? = when (value) {
+            is List<*> -> value.map(::normalizeRefs)
+            is Map<*, *> -> value.mapValues { (key, child) ->
+                if (key == "\$ref" && child is String && !child.startsWith("#/")) {
+                    val match = requireNotNull(Regex("""(?:[.]/)?([a-z0-9_]+[.]yaml)#/components/schemas/([a-zA-Z0-9_]+)""").matchEntire(child)) {
+                        "Unsupported public contract reference $child"
+                    }
+                    val (owner, schema) = match.destructured
+                    require(schema in owners[owner].orEmpty()) { "Unknown public schema owner for $child" }
+                    "#/components/schemas/$schema"
+                } else normalizeRefs(child)
+            }
+            else -> value
+        }
         val openApiVersions = documents.map { (_, document) -> document["openapi"] }.distinct()
         require(openApiVersions.size == 1) { "Public service contracts must use one OpenAPI version: $openApiVersions" }
 
@@ -118,7 +138,7 @@ abstract class BundlePublicOpenApiTask : DefaultTask() {
                     "${source.path} declares reserved runtime route $route; " +
                         "component probes must not enter the public API bundle"
                 }
-                require(paths.putIfAbsent(route, pathItem) == null) {
+                require(paths.putIfAbsent(route, normalizeRefs(pathItem)) == null) {
                     "Public route $route is owned by more than one service contract"
                 }
                 stringMap(pathItem, "${source.path} path $route")
@@ -154,7 +174,7 @@ abstract class BundlePublicOpenApiTask : DefaultTask() {
                 stringMap(componentsValue, "${source.path} components").forEach { (category, entriesValue) ->
                     val target = components.getOrPut(category) { linkedMapOf() }
                     stringMap(entriesValue, "${source.path} components.$category").forEach { (name, value) ->
-                        mergeNamed(target, name, value, "component $category")
+                        mergeNamed(target, name, normalizeRefs(value), "component $category")
                     }
                 }
             }
@@ -839,7 +859,12 @@ abstract class ValidateInternalAccessPolicies : DefaultTask() {
                 val userContext = operation["x-cookie-user-context"]
                 require(authentication["workload_identity"] == "required" && userContext in setOf("required", "optional", "forbidden") &&
                     authentication["user_context"] == userContext) { "Inconsistent user context for $id" }
+                val grant = operation["x-cookie-planning-grant"] ?: "forbidden"
+                require(grant in setOf("forbidden", "required") &&
+                    (authentication["planning_grant"] ?: "forbidden") == grant &&
+                    (grant != "required" || userContext == "forbidden")) { "Invalid planning context for $id" }
                 val callers = list(policy["callers"]).map { map(it)["service"] as? String ?: error("Invalid caller for $id") }
+                if (grant == "required") require(callers == listOf("meal_planner") && callee in setOf("recipe", "user"))
                 require(callers.isNotEmpty() && callers.distinct() == callers) { "Invalid callers for $id" }
                 for (caller in callers) {
                     val edge = edges[caller to callee]
@@ -847,7 +872,9 @@ abstract class ValidateInternalAccessPolicies : DefaultTask() {
                     // It never authorizes a client dependency in the future caller.
                     val allowed = when (edge?.get("implementation")) {
                         "implemented" -> true
-                        "provider_ready" -> userContext == "required" &&
+                        "provider_ready" -> (userContext == "required" || grant == "required" ||
+                            (callee == "meal_planner" && caller == "nutrition" && userContext == "forbidden" &&
+                                id in setOf("settleDiaryAssignment", "updateDiaryFactLink"))) &&
                             (edge["provider_operations"] as? List<*>)?.contains(id) == true
                         else -> false
                     }
@@ -1053,5 +1080,5 @@ abstract class ValidateRecipeSchema : DefaultTask() {
 tasks.register<ValidateRecipeSchema>("validateRecipeSchema") {
     publicSource.set(layout.projectDirectory.file("contracts/openapi/public/recipe.yaml"))
     source.set(layout.projectDirectory.file("contracts/openapi/operator/recipe.yaml"))
-    schema.set(layout.projectDirectory.file("contracts/recipe/recipe-document-v1.schema.json"))
+    schema.set(layout.projectDirectory.file("contracts/recipe/recipe-document-v2.schema.json"))
 }
