@@ -153,6 +153,20 @@ class PlannerMigrationIntegrationTest {
         }
     }
 
+    @Test fun rejectsMalformedPreferenceArrays() {
+        val account=UUID.randomUUID()
+        sql.update("INSERT INTO planner_accounts(account_id) VALUES(?)",account)
+        try {
+            for (value in listOf("ARRAY[NULL]::uuid[]","ARRAY[[gen_random_uuid()]]")) {
+                assertThrows<DataAccessException> {
+                    sql.update("""INSERT INTO planner_preferences
+                        (account_id,revision,meal_template,avoided_ingredients,batch_cooking_preference)
+                        VALUES(?,2,ARRAY['LUNCH','DINNER'],$value,'FRESH')""",account)
+                }
+            }
+        } finally { erase(account) }
+    }
+
     @Test fun permissionsAndGuard() {
         for (statement in listOf("UPDATE account_tombstones SET deleted_at=now()","DELETE FROM account_tombstones",
             "TRUNCATE planner_accounts","UPDATE planner_commands SET result='{}'","DROP TABLE generation_jobs",

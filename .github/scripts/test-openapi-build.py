@@ -131,7 +131,17 @@ tasks.register("inspectContracts") {
         diary_method = client.partition("fun getDiaryDay(")[2].partition("localVariableBody")[0]
         self.assertIn('"accessToken"', diary_method, "Diary API lost inherited security")
         bundle_text = json.dumps(bundle)
-        self.assertIn("fun getMealPlan(", client)
+        for operation in ("listMealPlans", "regenerateMealPlan", "getPlanningPreferences",
+                          "getMealPlanGenerationStatus", "changeMealPlanAllocations", "getMealPlanIngredients"):
+            self.assertTrue(f"fun {operation}(" in client, f"Missing generated public API: {operation}")
+        for removed in ("getMealPlan", "getMealPlanByDate", "startMealPlanGeneration",
+                        "replaceMealPlanItem", "updateMealPlanSettings"):
+            self.assertFalse(f"fun {removed}(" in client, f"Obsolete operation exposed: {removed}")
+        calendar = bundle["paths"]["/meal-plans"]["get"]
+        self.assertEqual("listMealPlans", calendar["operationId"])
+        self.assertEqual({"from", "to"}, {item["name"] for item in calendar["parameters"]
+                                          if item["in"] == "query" and item.get("required")})
+        self.assertEqual({"from", "to"}, set(bundle["components"]["schemas"]["PurchasePreviewInput"]["required"]))
         self.assertIn("#/components/schemas/RecipeSelection", bundle_text)
         self.assertNotIn("./recipe.yaml#", bundle_text)
         private_ids = {op["operationId"] for spec in (operator, internal) for route in spec["paths"].values()

@@ -38,14 +38,17 @@ class PlanningScheduler(
             jobs.checkCurrent(period)
             return command?.let { commands.replay(it,MealPlanJob::class.java) }
         }
-        if (caller==null) jobs.synchronize(period,waiting=true)
+        if (caller==null) jobs.synchronize(period)
         val replay=db.forAccount(a) { listOfNotNull(receipt()) }.firstOrNull()
         if (replay!=null) return replay
         val calendar=try {
             sources.calendar(period)
         } catch (e: MealPlannerFailure) {
             // No zone yet. Leave the automatic cycle waiting without inventing a local date.
-            if (caller==null && e.code=="PROFILE_INCOMPLETE") return null
+            if (caller==null && e.code=="PROFILE_INCOMPLETE") {
+                jobs.synchronize(period,waiting=true)
+                return null
+            }
             throw e
         }
         val zone=ZoneId.of(calendar.timezone)

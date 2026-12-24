@@ -111,6 +111,12 @@ class GenerationJobs(
         checkCurrent(period)
         val a=period.accountId
         val current=active(a) ?: return
+        // A successful calendar read supersedes the earlier missing-profile response.
+        if (current["status"]=="WAITING_FOR_INPUT" && current["anchor_date"]==null) {
+            sql.update("UPDATE planning_cycles SET status='CLOSED',version=version+1 WHERE account_id=? AND cycle_id=?",
+                a,current["cycle_id"])
+            return
+        }
         if (current["status"]!="ACTIVE") return
         val cycle=current["cycle_id"] as UUID
         val entries=sql.queryForList("""SELECT p.start_date,p.status,j.job_id,j.week_index,j.notify_ready,j.completed_at

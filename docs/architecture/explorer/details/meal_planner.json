@@ -177,7 +177,7 @@
           "detail": "Сопоставить рассчитанные сервером даты с разрешённым заданием.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/persistence/GenerationJobs.kt",
-            "line": 132
+            "line": 138
           }
         },
         {
@@ -195,7 +195,7 @@
           "detail": "Сохранить задание. При ручной перегенерации записать квитанцию той же транзакцией.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/worker/PlanningScheduler.kt",
-            "line": 76
+            "line": 79
           }
         }
       ]
@@ -215,7 +215,7 @@
           "detail": "Обработать независимые периоды подписки.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/worker/PlanningScheduler.kt",
-            "line": 94
+            "line": 97
           }
         },
         {
@@ -322,7 +322,7 @@
           "detail": "Записать ревизию и отменить напоминание.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/persistence/GenerationJobs.kt",
-            "line": 212
+            "line": 218
           }
         }
       ]
@@ -700,7 +700,7 @@
           "detail": "Сначала календарь и подтверждённое поручение, затем принятая цель.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/worker/PlanningScheduler.kt",
-            "line": 62
+            "line": 65
           }
         },
         {
@@ -718,7 +718,7 @@
           "detail": "Проверить период и готовность профиля заново.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/worker/PlanningScheduler.kt",
-            "line": 94
+            "line": 97
           }
         }
       ]

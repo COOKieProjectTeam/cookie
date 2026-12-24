@@ -2,7 +2,9 @@ CREATE TABLE planner_preferences (
     account_id uuid PRIMARY KEY REFERENCES planner_accounts ON DELETE CASCADE,
     revision bigint NOT NULL CHECK (revision > 1),
     meal_template text[] NOT NULL,
-    avoided_ingredients uuid[] NOT NULL CHECK (cardinality(avoided_ingredients)<=256),
+    avoided_ingredients uuid[] NOT NULL CHECK (cardinality(avoided_ingredients)<=256 AND
+        (cardinality(avoided_ingredients)=0 OR array_ndims(avoided_ingredients)=1) AND
+        array_position(avoided_ingredients,NULL) IS NULL),
     weekday_active_minutes integer CHECK (weekday_active_minutes>0),
     weekend_active_minutes integer CHECK (weekend_active_minutes>0),
     preferred_difficulty text CHECK (preferred_difficulty IN ('EASY','MEDIUM','HARD')),

@@ -62,6 +62,9 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
     private val secret=UUID.randomUUID().toString()
     private val issued = java.util.concurrent.ConcurrentLinkedQueue<String>()
     @Volatile private var revoking = false
+    @Volatile private var calendarOffline = false
+    @Volatile private var missingProfile = checkpoint=="PROFILE"
+    @Volatile private var contextOffline = false
     private val holdRequest = java.util.concurrent.atomic.AtomicBoolean()
     private val grantRequested = java.util.concurrent.CountDownLatch(1)
     private val resumeRequest = java.util.concurrent.CountDownLatch(1)
@@ -224,7 +227,11 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
                     }
                     mapOf("token" to signed)
                 }
-                path.endsWith("/calendar") && checkpoint=="PROFILE" -> {
+                (path.endsWith("/calendar") && calendarOffline) || (path.endsWith("/context") && contextOffline) -> {
+                    statusCode=503
+                    mapOf("code" to "UNAVAILABLE","message" to "Temporarily unavailable")
+                }
+                path.endsWith("/calendar") && missingProfile -> {
                     statusCode=409
                     mapOf("code" to "PROFILE_INCOMPLETE","message" to "No profile")
                 }
@@ -398,10 +405,24 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
 
     private fun review(worker:GenerationWorker) {
         if (checkpoint=="PROFILE") {
+            calendarOffline=true
+            val outage=runCatching { schedule() }.exceptionOrNull()
+            check((outage as? MealPlannerFailure)?.code=="DEPENDENCY_UNAVAILABLE")
+            check(calendar().path("missingDays").all { it.path("reason").asString()=="NO_PLAN" }) {
+                "User outage misreported as an incomplete profile"
+            }
+            calendarOffline=false
             repeat(2) { check(schedule()==null) }
             val response=calendar()
             check(response.path("jobs").isEmpty && response.path("missingDays").size()==7)
             check(response.path("missingDays").all { it.path("reason").asString()=="PROFILE_INCOMPLETE" })
+            missingProfile=false
+            contextOffline=true
+            val contextOutage=runCatching { schedule() }.exceptionOrNull()
+            check((contextOutage as? MealPlannerFailure)?.code=="DEPENDENCY_UNAVAILABLE")
+            check(calendar().path("missingDays").all { it.path("reason").asString()=="NO_PLAN" })
+            contextOffline=false
+            check(schedule()!=null)
             return
         }
         if (checkpoint=="AUTH") {
