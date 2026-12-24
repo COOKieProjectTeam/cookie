@@ -6,7 +6,12 @@ import java.util.UUID
 
 enum class ProStatus { ACTIVE, EXPIRED, REVOKED }
 
-/** Full access snapshot. Revision increases across all periods of the account. */
+/**
+ * Full access snapshot. [revision] increases across all periods of the account.
+ * [validFrom] identifies the start of uninterrupted access. Renewals retain it to the
+ * nanosecond even if [subscriptionPeriodId] changes. A new purchase after any break
+ * has a new [validFrom], including when the preceding revocation has not arrived.
+ */
 data class PlanningPeriod(
     val accountId: UUID, val subscriptionPeriodId: UUID, val validFrom: Instant,
     val validUntil: Instant, val revision: Long, val status: ProStatus,

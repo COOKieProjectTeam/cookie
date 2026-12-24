@@ -2,7 +2,7 @@ package com.cookie.meal_planner
 
 import com.cookie.meal_planner.messaging.MealPlannerBroker
 import com.cookie.meal_planner.messaging.MealPlannerDeletion
-
+import com.cookie.meal_planner.messaging.PlannerCalendarUpdates
 import io.nats.client.Connection
 import io.nats.client.ErrorListener
 import io.nats.client.JetStreamOptions
@@ -31,18 +31,14 @@ import java.util.concurrent.TimeUnit
 @Testcontainers
 class PlannerBrokerPermissionsTest {
     @Test
-    fun runtimeCanReadAndAcknowledgeOnlyItsOwnDurable() {
-        val stream = manifest.path("stream").asString()
-        val durable = manifest.path("durable").asString()
-        val filters = manifest.path("filter_subjects").values().map { it.asString() }
+    fun runtimeCanReadAndAcknowledgeOnlyItsOwnDurables() {
+        val stream = MealPlannerBroker.STREAM
         val host = "${broker.host}:${broker.getMappedPort(4222)}"
-        val ownerSubject = MealPlannerDeletion.SUBJECT
-        val ownerData = "synthetic owner event".toByteArray()
-        assertThat(stream).isEqualTo(MealPlannerBroker.STREAM)
-        assertThat(durable).isEqualTo(MealPlannerDeletion.CONSUMER)
-        assertThat(filters.toSet()).isEqualTo(setOf(MealPlannerDeletion.SUBJECT))
-        assertThat(manifest.path("ack_policy").asString()).isEqualTo("explicit")
-        assertThat(manifest.path("deliver_policy").asString()).isEqualTo("all")
+        val consumers = listOf(
+            Triple("jetstream.json", MealPlannerDeletion.CONSUMER, MealPlannerDeletion.SUBJECT),
+            Triple("calendar-jetstream.json", PlannerCalendarUpdates.CONSUMER, PlannerCalendarUpdates.SUBJECT),
+        )
+        assertThat(PlannerCalendarUpdates.CONSUMER).isNotEqualTo(MealPlannerDeletion.CONSUMER)
 
         val trust = java.security.KeyStore.getInstance("PKCS12").apply {
             load(null,null)
@@ -64,11 +60,24 @@ class PlannerBrokerPermissionsTest {
         Nats.connect(secure("admin").build()).use { admin ->
             val management = admin.jetStreamManagement()
             management.addStream(StreamConfiguration.builder().name(stream).subjects("cookie.events.>").build())
-            management.addOrUpdateConsumer(stream, ConsumerConfiguration.builder().durable(durable)
-                .filterSubjects(filters).ackPolicy(AckPolicy.Explicit).deliverPolicy(DeliverPolicy.All)
-                .ackWait(Duration.ofSeconds(manifest.path("ack_wait_seconds").asLong()))
-                .maxAckPending(manifest.path("max_ack_pending").asLong()).build())
-            val source = admin.jetStream().publish(ownerSubject, ownerData)
+            for ((file, durable, subject) in consumers) {
+                val manifest = JsonMapper.builder().build().readTree(Files.readString(Path.of("ops", file)))
+                val filters = manifest.path("filter_subjects").values().map { it.asString() }
+                assertThat(manifest.path("stream").asString()).isEqualTo(stream)
+                assertThat(manifest.path("durable").asString()).isEqualTo(durable)
+                assertThat(filters).containsExactly(subject)
+                assertThat(manifest.path("ack_policy").asString()).isEqualTo("explicit")
+                assertThat(manifest.path("deliver_policy").asString()).isEqualTo("all")
+                assertThat(manifest.path("max_deliver").asLong()).isEqualTo(-1L)
+                management.addOrUpdateConsumer(stream, ConsumerConfiguration.builder().durable(durable)
+                    .filterSubjects(filters).ackPolicy(AckPolicy.Explicit).deliverPolicy(DeliverPolicy.All)
+                    .ackWait(Duration.ofSeconds(manifest.path("ack_wait_seconds").asLong()))
+                    .maxDeliver(-1)
+                    .maxAckPending(manifest.path("max_ack_pending").asLong()).build())
+            }
+            val sequences = consumers.associate { (_, durable, subject) ->
+                durable to admin.jetStream().publish(subject, subject.toByteArray()).seqno
+            }
 
             val errors = LinkedBlockingQueue<String>()
             val runtime = secure("meal_planner")
@@ -80,18 +89,23 @@ class PlannerBrokerPermissionsTest {
                 val timeout = Duration.ofSeconds(3)
                 val options = JetStreamOptions.builder().requestTimeout(timeout).build()
                 val info = connection.jetStreamManagement(options)
-                assertThat(info.getConsumerInfo(stream, durable).name).isEqualTo(durable)
                 val js = connection.jetStream(options)
-                val subscription = js.subscribe(null, PullSubscribeOptions.bind(stream, durable))
-                val message = subscription.fetch(1, timeout).single()
-                assertThat(message.subject).isEqualTo(ownerSubject)
-                assertThat(message.data).isEqualTo(ownerData)
-                message.ackSync(timeout)
-                val acknowledged = info.getConsumerInfo(stream, durable)
-                assertThat(acknowledged.ackFloor.streamSequence).isGreaterThanOrEqualTo(source.seqno)
-                assertThat(acknowledged.numAckPending).isZero()
+                for ((_, durable, subject) in consumers) {
+                    val pending = info.getConsumerInfo(stream, durable)
+                    assertThat(pending.name).isEqualTo(durable)
+                    assertThat(pending.numPending).isEqualTo(1L)
+                    val subscription = js.subscribe(null, PullSubscribeOptions.bind(stream, durable))
+                    val message = subscription.fetch(1, timeout).single()
+                    assertThat(message.subject).isEqualTo(subject)
+                    assertThat(message.data).isEqualTo(subject.toByteArray())
+                    message.ackSync(timeout)
+                    val acknowledged = info.getConsumerInfo(stream, durable)
+                    assertThat(acknowledged.ackFloor.streamSequence).isGreaterThanOrEqualTo(sequences.getValue(durable))
+                    assertThat(acknowledged.numAckPending).isZero()
+                    assertThat(acknowledged.numPending).isZero()
+                }
 
-                val forbidden = listOf(MealPlannerDeletion.SUBJECT, "cookie.events.meal_planner.changed.v1",
+                val forbidden = listOf(MealPlannerDeletion.SUBJECT, PlannerCalendarUpdates.SUBJECT, "cookie.events.meal_planner.changed.v1",
                     "\$JS.API.STREAM.INFO.$stream", "\$JS.API.CONSUMER.INFO.$stream.other",
                     "\$JS.ACK.$stream.other.1.1.1.1.0", "\$JS.ACK.domain.account.$stream.other.1.1.1.1.0")
                 for (subject in forbidden) {
@@ -104,11 +118,11 @@ class PlannerBrokerPermissionsTest {
                     connection.flush(timeout)
                     assertThat(errors.poll(3, TimeUnit.SECONDS)).contains("Permissions Violation", subject)
                 }
-                assertThat(management.getStreamInfo(stream).streamState.lastSequence).isEqualTo(source.seqno)
+                assertThat(management.getStreamInfo(stream).streamState.lastSequence).isEqualTo(sequences.values.max())
                 val published=js.publish("cookie.events.meal.plan.notification.changed.v1","intent".toByteArray())
                 assertThat(published.stream).isEqualTo(stream)
                 val deniedRequests = mapOf(
-                    "\$JS.API.STREAM.MSG.GET.$stream" to """{"seq":${source.seqno}}""",
+                    "\$JS.API.STREAM.MSG.GET.$stream" to """{"seq":${sequences.values.max()}}""",
                     "\$JS.API.CONSUMER.NAMES.$stream" to "{}",
                 )
                 for ((subject, body) in deniedRequests) {
@@ -120,7 +134,6 @@ class PlannerBrokerPermissionsTest {
     }
 
     companion object {
-        private val manifest = JsonMapper.builder().build().readTree(Files.readString(Path.of("ops", "jetstream.json")))
         private val permissions = JsonMapper.builder().build().readTree(Files.readString(Path.of("ops", "nats-permissions.json")))
         private val config = """
             jetstream {}

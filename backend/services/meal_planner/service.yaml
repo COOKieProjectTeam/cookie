@@ -57,6 +57,7 @@ messaging:
     - {type: meal.plan.notification.changed, version: 1}
   consumes:
     - {type: account.deletion.requested, version: 1}
+    - {type: user.profile.updated, version: 1}
 synchronous_dependencies: [identity, user, recipe]
 infrastructure_dependencies: [postgresql, nats_jetstream, identity_jwks]
 probes:

@@ -2,6 +2,7 @@ package com.cookie.meal_planner.transport
 
 import com.cookie.meal_planner.MealPlannerFailure
 import com.cookie.meal_planner.generated.model.MealPlan
+import com.cookie.meal_planner.generated.model.PlannerWeek
 import com.cookie.meal_planner.integration.*
 import com.cookie.meal_planner.persistence.*
 import com.cookie.meal_planner.security.*
@@ -29,7 +30,35 @@ internal class PlanAvailability(
                 a.localDate==b.localDate && a.travelSkipped==b.travelSkipped && a.targets==b.targets
             }
 
-    fun read(a:Access,id:UUID):MealPlan {
+    private data class Snapshot(val menu:MealPlan,val state:CurrentPlan,val original:PlannerContext?)
+
+    fun read(a:Access,weeks:List<PlannerWeek>):List<MealPlan> {
+        readRange(a,weeks)?.let { return it }
+        val refreshed=access.authenticate()
+        if (refreshed.period!=a.period) conflict("INPUT_CHANGED")
+        return readRange(refreshed,weeks) ?: conflict("INPUT_CHANGED")
+    }
+
+    // Moving a marker across weeks changes only the account-wide User revision.
+    // Stop at the first mismatch. Recipe checks run once, after User snapshots agree.
+    private fun readRange(a:Access,weeks:List<PlannerWeek>):List<MealPlan>? {
+        var overrideRevision:Long?=null
+        val inputs=weeks.map { week ->
+            val snapshot=load(a,week.planId)
+            val context=try {
+                sources.context(a.period,snapshot.state.job.duty,a.jwt)
+            } catch (failure:MealPlannerFailure) {
+                if (weeks.size>1) throw failure
+                return listOf(snapshot.menu)
+            }
+            if (overrideRevision!=null && context.user.overrideRevision!=overrideRevision) return null
+            overrideRevision=context.user.overrideRevision
+            snapshot to context
+        }
+        return inputs.map { (snapshot,context) -> present(a,snapshot,context) }
+    }
+
+    private fun load(a:Access,id:UUID):Snapshot {
         val (plan,state,original)=access.transact(a) {
             val plan=plans.plan(a.period,id)
             val state=repo.load(a,id,plan.week.revision)
@@ -39,10 +68,15 @@ internal class PlanAvailability(
             Triple(plan,state,original)
         }
         val estimates=plan.copy(preferences=original?.preferences,days=plan.days.withEstimates(state.items.associateBy { it.id }))
-        val context=try { sources.context(a.period,state.job.duty,a.jwt) } catch (_: MealPlannerFailure) { null }
-        val checked=if (context==null) estimates else try {
+        return Snapshot(estimates,state,original)
+    }
+
+    private fun present(a:Access,snapshot:Snapshot,context:PlannerContext):MealPlan {
+        val (estimates,state,original)=snapshot
+        access.transact(a) { repo.version(a.account,state.plan,state.revision) }
+        return try {
             val pins=PinChecks(sources).check(a,state,state.items.distinctBy { it.cook })
-            val view=PlanPresentation(context,pins).project(estimates.days,plan.cooks,state.items,clock.instant())
+            val view=PlanPresentation(context,pins).project(estimates.days,estimates.cooks,state.items,clock.instant())
             val freshness=when {
                 view.blocked -> "REQUIRES_REVIEW"
                 original?.sameInputs(context)!=true -> "INPUT_CHANGED"
@@ -51,10 +85,6 @@ internal class PlanAvailability(
             estimates.copy(cooks=view.cooks,freshness=freshness,days=view.days)
         } catch (_: MealPlannerFailure) {
             estimates.copy(days=context.presentDays(estimates.days))
-        }
-        return access.transact(a) {
-            repo.version(a.account,id,state.revision)
-            checked
         }
     }
 }

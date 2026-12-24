@@ -45,9 +45,17 @@ The future Subscription Service will send full snapshots via NATS JetStream. The
 is `cookie.events.subscription.pro.changed.v1`. Its standard envelope will identify the account
 as aggregate and its monotonic state revision as aggregate_version. The payload contains accountId,
 subscriptionPeriodId, validFrom, validUntil, revision and status. ACTIVE covers activation and
-renewal, EXPIRED is the natural end and REVOKED terminates early. Keep the start of continuous
-coverage on renewal. Use UTC instants and a half-open interval. No duty, token or calendar dates
-belong in this event. Verify the envelope and matching identifiers and version. Apply the snapshot
+renewal, EXPIRED is the natural end and REVOKED terminates early. Use UTC instants and a
+half-open interval. No duty, token or calendar dates belong in this event.
+
+For each account, validFrom identifies the start of uninterrupted access. Every renewal,
+including one effective exactly at the prior validUntil, retains the original validFrom with
+nanosecond precision. A purchase after any interruption must carry a new validFrom. A changed
+start therefore closes the old cycle, archives its plans and invalidates receipts even when
+the new start falls before the previously announced validUntil. This lets Planner apply the
+latest snapshot safely when the intermediate revocation is delayed or skipped.
+
+Verify the envelope and matching identifiers and version. Apply the snapshot
 and inbox entry under one account lock, respect the deletion tombstone and acknowledge after commit.
 Reconcile from trusted snapshots before reopening access after lost history.
 

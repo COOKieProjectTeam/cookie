@@ -35,7 +35,7 @@ class PlanningScheduler(
             jobs.checkCurrent(period)
             return command?.let { commands.replay(it,MealPlanJob::class.java) }
         }
-        val replay=db.forAccount(a) { listOfNotNull(receipt()) }.firstOrNull()
+        val (replay,signal)=db.forAccount(a) { receipt() to db.calendarSignal(a) }
         if (replay!=null) return replay
         val calendar=try {
             sources.calendar(period)
@@ -47,16 +47,20 @@ class PlanningScheduler(
             }
             throw e
         }
+        fun checkCalendar() {
+            if (clock.instant()>=calendar.nextBoundary || db.calendarSignal(a)!=signal) conflict("INPUT_CHANGED")
+        }
         val zone=ZoneId.of(calendar.timezone)
         fun window(proposal: Duty? = null) = jobs.window(period,calendar.lastStartedDay,zone,source,expected,proposal)
         val (prior,selected)=db.forAccount(a,true) {
             val saved=receipt()
             if (saved!=null) return@forAccount saved to null
+            checkCalendar()
             jobs.reschedule(period,zone,calendar.lastStartedDay)
             val candidate=window()
             if (candidate == null && source == null) {
                 val next = jobs.active(a)?.get("next_due_at") as? java.sql.Timestamp
-                if (next != null && next.toInstant()>clock.instant()) db.wakeAt(a,next.toInstant())
+                if (next != null && next.toInstant()>clock.instant()) db.wakeAt(a,calendar.nextCheck(next.toInstant()))
             }
             null to candidate
         }
@@ -67,7 +71,11 @@ class PlanningScheduler(
             sources.context(period,duty,caller?.jwt).week()
         } catch (e: MealPlannerFailure) {
             if (caller==null && e.code in setOf("NO_CALORIE_GOAL","PROFILE_INCOMPLETE")) {
-                db.forAccount(a,true) { if (window(duty)==selected) jobs.period(period,selected,false) }
+                db.forAccount(a,true) {
+                    jobs.checkCurrent(period)
+                    checkCalendar()
+                    if (window(duty)==selected) jobs.period(period,selected,false)
+                }
                 return null
             }
             throw e
@@ -75,10 +83,13 @@ class PlanningScheduler(
         val until=sources.publication(period,duty)
         return db.forAccount(a,true) {
             receipt()?.let { return@forAccount it }
-            if (clock.instant()>=until || clock.instant()>=calendar.nextBoundary) conflict("INPUT_CHANGED")
+            checkCalendar()
+            if (clock.instant()>=until) conflict("INPUT_CHANGED")
             val current = window(duty)
             val result = when {
-                current == selected -> jobs.enqueue(period,selected)
+                current == selected -> jobs.enqueue(period,selected).also {
+                    if (source == null) db.wakeAt(a,calendar.nextCheck(duty.weekStart.atStartOfDay(zone).toInstant()))
+                }
                 current != null && current.copy(duty=duty)==selected && current.duty.weekStart==duty.weekStart -> {
                     // A concurrent preflight won the account lock. Only join an already persisted job.
                     val winner=jobs.job(a,current.duty.jobId)

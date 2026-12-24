@@ -17,11 +17,17 @@ import java.util.UUID
 class PlannerNotifications(private val db: MealPlannerDatabase,private val mapper: ObjectMapper,private val clock: Clock) {
     private val sql get()=db.jdbc
 
+    private fun readyDeadline(start: LocalDate,zone: ZoneId,until: Instant) =
+        minOf(until,start.plusDays(1).atStartOfDay(zone).toInstant())
+
+    fun canEnableReady(start: LocalDate,zone: ZoneId,until: Instant) =
+        clock.instant() < readyDeadline(start,zone,until)
+
     fun published(account: UUID,job: UUID,start: LocalDate,zone: ZoneId,first: Boolean,optIn: Boolean,
                   until: Instant,ready: Instant) {
         if (!first || optIn) {
             val kind = if (first) "FIRST_PLAN_READY" else "NEXT_PLAN_READY"
-            set(account,job,kind,ready,minOf(until,start.plusDays(1).atStartOfDay(zone).toInstant()),true)
+            set(account,job,kind,ready,readyDeadline(start,zone,until),true)
         } else cancel(account,job,"FIRST_PLAN_READY")
     }
 

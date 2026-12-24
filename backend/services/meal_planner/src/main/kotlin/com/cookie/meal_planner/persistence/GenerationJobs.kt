@@ -215,7 +215,6 @@ class GenerationJobs(
             account,window.duty.cycleId,period.subscriptionPeriodId,window.duty.weekStart.minusWeeks(window.week.toLong()),
             window.zone.id,if(ready) "ACTIVE" else "WAITING_FOR_INPUT",Timestamp.from(PlanningCalendar.next(window.duty.weekStart,window.zone)))
         if(changed!=1) conflict("PLAN_CHANGED")
-        if (ready && window.source==null) db.wakeAt(account,window.duty.weekStart.atStartOfDay(window.zone).toInstant())
     }
 
     fun enqueue(period: PlanningPeriod,window: RequestWindow): Job {

@@ -174,8 +174,12 @@ internal class PlanChangeRepository(
             plans.cooks(a,plan),current,clock.instant())
         val days=view.days.filter { it.date in affected }
         val items=days.flatMap { it.items }
-        val ids=items.map { it.plannedCookId }.toSet()+edit.cooks
-        val cooks=view.cooks.filter { it.plannedCookId in ids }
+        val attached=items.mapTo(hashSetOf()) { it.plannedCookId }
+        // Only a started batch can have released portions to display after its last item is removed.
+        val cooks=view.cooks.filter {
+            it.plannedCookId in attached ||
+                (it.plannedCookId in edit.cooks && (it.status=="IN_PROGRESS" || it.status=="COMPLETED"))
+        }
         val changed=items.filter { it.plannedCookId in edit.cooks }
         val details=edit.after.sortedWith(compareBy<Entry> { it.day }.thenBy { it.position }).map { row ->
             PlanAdjustmentDetail(date=state.days[row.day].date,mealType=row.meal.name,

@@ -109,7 +109,9 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
     @Volatile private var travel=false
     private val trace="00-11111111111111111111111111111111-2222222222222222-01"
     private val traced=java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    @Volatile private var markerForWeek: ((LocalDate) -> Int)?=null
     private fun context(start:LocalDate): Any {
+        val markedDay=markerForWeek?.invoke(start) ?: this.markedDay
         val revision=if (changedSecondWeek && start!=this.start) 2 else 1
         val energy=if (revisedGoal) 110 else if (checkpoint=="STORAGE" || checkpoint=="PRESENTATION") 200 else 100
         val range=mapOf("low" to energy,"center" to energy,"high" to energy,"kind" to "RANGE")
@@ -442,7 +444,7 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
         if (checkpoint=="EXPIRY") {
             generate()
             // The provider emitted no terminal event. Time alone must fence both the API and worker.
-            sql.update("""UPDATE subscription_periods SET valid_from=now()-interval '1 hour',valid_until=now()
+            sql.update("""UPDATE subscription_periods SET valid_until=now(),valid_until_submicro_ns=0
                 WHERE account_id=?""",account)
             check(worker.claim()==null)
             calendar(code=403)
@@ -1097,6 +1099,79 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
             check(changed.path("status").asString()=="APPLIED")
             check(plan(uri.substringAfterLast('/')).path("days").path(3).path("items").first().path("plannedCookId")==moving.path("plannedCookId"))
         } finally { hideCurrent=false; revoked=false }
+        // Moving the first item left a single independent cook on day three.
+        verifyRetryCook(uri,second.plusDays(2))
+        verifyMarkerMove(second)
+    }
+
+    private fun verifyRetryCook(uri:String,date:LocalDate) {
+        fun current()=calendar(date,date).path("plans").single()
+        val item=current().path("days").single().path("items").single()
+        val cook=item.path("plannedCookId").asString()
+        val attempt=UUID.randomUUID()
+        val session=UUID.randomUUID()
+        internal("planned-cooks/$cook/start-reservations",mapOf("accountId" to account,"attemptId" to attempt),true)
+        internal("cook-start-attempts/$attempt/decision",mapOf("accountId" to account,"plannedCookId" to cook,
+            "sessionId" to session,"outcome" to "COMMITTED"),false)
+        internal("planned-cooks/$cook/session",mapOf("accountId" to account,"sessionId" to session,"version" to 2,
+            "status" to "CANCELLED"),false)
+        val cancelled=current()
+        check(cancelled.path("cooks").single().path("status").asString()=="CANCELLED")
+        val body=mapOf("expectedRevision" to cancelled.path("week").path("revision").longValue(),
+            "changes" to listOf(mapOf("action" to "RETRY_COOK","itemId" to item.path("planItemId").asString())))
+        val reply=call("$uri/changes",body)
+        val receipt=if (reply.path("status").asString()=="PROPOSAL") {
+            call("$uri/changes",body+("confirmationDigest" to reply.path("confirmationDigest").asString()))
+        } else reply
+        val after=current()
+        val replacement=after.path("cooks").single()
+        check(replacement.path("plannedCookId").asString()!=cook && replacement.path("status").asString()=="PLANNED")
+        check(sql.queryForObject("SELECT status FROM planned_cooks WHERE account_id=? AND planned_cook_id=?",
+            String::class.java,account,UUID.fromString(cook))=="CANCELLED")
+        if (receipt.path("cooks")!=after.path("cooks") ||
+            receipt.path("affectedCooks").toList()!=listOf(replacement.path("plannedCookId"))) {
+            regressions.add("RETRY_COOK returned a detached cancelled cook")
+        } else checkAppliedCards(receipt,after)
+    }
+
+    private fun verifyMarkerMove(second:LocalDate) {
+        val reads=java.util.concurrent.atomic.AtomicInteger()
+        val last=second.minusDays(1)
+        try {
+            // User moves the only marker across the week boundary after the first response.
+            markerForWeek={ week ->
+                val read=reads.incrementAndGet()
+                if (read==2) markerRevision++
+                when {
+                    week==start && read==1 -> 6
+                    week==second && read>=2 -> 0
+                    else -> -1
+                }
+            }
+            val marked=calendar(last,second).path("plans").toList().flatMap { it.path("days").toList() }
+                .filter { it.path("cheatDay").asBoolean() }.map { it.path("date").asString() }
+            if (marked!=listOf(second.toString())) {
+                regressions.add("Calendar mixed User override revisions")
+                return
+            }
+            check(reads.get()==4)
+            reads.set(0)
+            markerForWeek={ reads.incrementAndGet(); markerRevision++; -1 }
+            check(calendar(last,second,409).path("code").asString()=="INPUT_CHANGED")
+            check(reads.get()==4)
+            reads.set(0)
+            markerForWeek={
+                if (reads.incrementAndGet()==2) {
+                    markerRevision++
+                    contextOffline=true
+                }
+                -1
+            }
+            check(calendar(last,second,503).path("code").asString()=="DEPENDENCY_UNAVAILABLE")
+        } finally {
+            markerForWeek=null
+            contextOffline=false
+        }
     }
 
     private fun edits(planId: String) {

@@ -11,7 +11,10 @@ Use https://planning.fixture.test as the grant issuer. Never commit signing mate
 FIXTURE_MANIFEST contains a JSON array with one snapshot per account. Each snapshot contains
 accountId (UUIDv7), subscriptionPeriodId (UUID), validFrom and validUntil (UTC instants),
 revision (positive integer, increasing across periods for this account) and status
-(ACTIVE, EXPIRED or REVOKED). Keep the original validFrom when extending access without a gap.
+(ACTIVE, EXPIRED or REVOKED). Preserve the exact original validFrom when renewing without a
+gap, even when the billing reference changes. After an interruption use the actual new start,
+including when a revoked period was originally due to end later. Changing validFrom closes
+the old cycle, archives its menu and invalidates its receipts.
 Replace the file atomically. Keep an explicit terminal snapshot for ended access.
 Omitting an account does not signal revocation.
 

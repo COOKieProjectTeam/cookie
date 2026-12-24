@@ -26,6 +26,7 @@ Table subscription_periods {
   valid_until_submicro_ns smallint [not null, default: 0]
   valid_from_submicro_ns smallint [not null, default: 0]
   check_after timestamptz [not null, default: '-infinity', note: 'Local scheduler deadline. One current Pro snapshot per account.']
+  calendar_signal bigint [not null, default: 0, note: 'Latest relevant user.profile.updated aggregate version for scheduling.']
   indexes {
     (account_id,period_id) [pk]
   }

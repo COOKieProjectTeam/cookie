@@ -46,8 +46,10 @@ class ProAccessProjection(
                 // A future activation cannot displace today's access. Retry at its effective time.
                 if (snapshot.status == ProStatus.ACTIVE && snapshot.validFrom > clock.instant() &&
                     current.covers(clock.instant())) conflict("INPUT_CHANGED")
+                // A skipped revocation can leave the previous paid-through date in the future.
+                // Only the start of uninterrupted access survives a continuous renewal.
                 if (current.status != ProStatus.REVOKED &&
-                    (snapshot.status == ProStatus.REVOKED || current.validUntil < snapshot.validFrom)) {
+                    (snapshot.status == ProStatus.REVOKED || current.validFrom != snapshot.validFrom)) {
                     jobs.close(account,true)
                 }
                 if (snapshot.subscriptionPeriodId != current.subscriptionPeriodId)
@@ -102,6 +104,11 @@ class ProAccessProjection(
         if (claimed == 1) listOf(p) else emptyList()
     }.singleOrNull()
 }
+
+/** Compare under the account lock on both sides of the remote User read. */
+internal fun MealPlannerDatabase.calendarSignal(account: UUID): Long =
+    jdbc.queryForObject("SELECT calendar_signal FROM subscription_periods WHERE account_id=? AND status='ACTIVE'",
+        Long::class.java,account)!!
 
 /** Called only under the account lock, after checking the snapshot or publication fence. */
 internal fun MealPlannerDatabase.wakeAt(account: UUID, at: Instant) {

@@ -17,12 +17,17 @@ Mandatory exclusions remain in User under /v1/me/ingredient-exclusions and apply
 Read 1–31 inclusive dates with GET /v1/meal-plans?from=…&to=…. Each week contains only the requested
 days and their cooks, with preparation times and an optional public photo. Check missingDays and jobs
 for outstanding work. Use recalculationAvailable before offering a remaining-day recalculation.
+Multi-week reads retry once when User override revisions differ. Expect 409 INPUT_CHANGED
+if the retry still disagrees and 503 when User is unavailable. A single week can still return
+the menu without a current cheat-day marker.
 The scheduler starts the first and subsequent weeks automatically. POST /v1/meal-plans/{planId}/regenerate
 accepts an expected revision and explicit confirmation. No caller-supplied generation dates are accepted.
 
 First-week push is off unless the user opts in. Recover the job ID and choice in the calendar
 from jobs[].notifyWhenReady while pending or running, then from week.firstWeekNotification.
 Only send PUT /v1/meal-plan-generations/{jobId}/notification when the user changes that choice.
+New opt-ins for a published week close at the earlier of Pro expiry and the start of day two
+in the plan zone. A late opt-in returns 409 NOTIFICATION_UNAVAILABLE.
 Set enabled=false with a fresh command key to withdraw consent. The latest intent cancels queued
 delivery once consumed. A push accepted by the external provider cannot be recalled.
 Subsequent weeks follow the Notification category settings.

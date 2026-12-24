@@ -123,6 +123,10 @@ class GenerationWorker(
             if (result.error=="SEARCH_BUDGET_EXHAUSTED") db.metrics.counter("cookie.meal_planner.solver.budget.exhausted").increment()
             result.error?.let { conflict(it) }
             phase("VALIDATE")
+            val signal=db.forAccount(job.account) {
+                jobs.checkCurrent(period)
+                db.calendarSignal(job.account)
+            }
             val fresh=sources.context(period,job.duty)
             if (context.contextDigest!=fresh.contextDigest || context.planningRevision!=fresh.planningRevision)
                 conflict("INPUT_CHANGED")
@@ -131,7 +135,7 @@ class GenerationWorker(
             phase("PUBLISH")
             val valid=sources.publication(period,job.duty)
             budget.check()
-            publisher.publish(job,fresh,candidates,exact,period,valid)
+            publisher.publish(job,fresh,candidates,exact,period,valid,signal)
             db.metrics.counter("cookie.meal_planner.jobs.completed").increment()
         } catch (e: Exception) {
             val code=(e as? MealPlannerFailure)?.code ?: "DEPENDENCY_UNAVAILABLE"

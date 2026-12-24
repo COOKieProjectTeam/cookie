@@ -1,6 +1,17 @@
 package com.cookie.meal_planner
 
 import com.cookie.meal_planner.persistence.*
+import com.cookie.meal_planner.application.PlanningEntitlementProvider
+import com.cookie.meal_planner.generated.model.GenerationNotificationInput
+import com.cookie.meal_planner.security.IdentityTokens
+import com.cookie.meal_planner.security.PlanningAccess
+import com.cookie.meal_planner.transport.MealPlansController
+import com.cookie.meal_planner.transport.PlanAvailability
+import com.cookie.meal_planner.worker.PlanningScheduler
+import com.cookie.meal_planner.integration.PlanningSources
+import com.cookie.user.client.generated.model.PlanningCalendar
+import com.cookie.platform.web.security.IdentityAccessTokenVerifier
+import org.springframework.mock.web.MockHttpServletRequest
 import com.cookie.meal_planner.application.PlanningPeriod
 import com.cookie.meal_planner.application.ProStatus
 import com.cookie.meal_planner.config.MealPlannerProperties
@@ -156,6 +167,54 @@ class PlannerMigrationIntegrationTest {
         }
     }
 
+    @Test fun firstWeekOptInClosesAtStartOfSecondPlanDay() {
+        val account=UUID.randomUUID()
+        val plan=UUID.randomUUID()
+        val job=UUID.randomUUID()
+        val cycle=seed(account,plan)
+        try {
+            val cutoff=start.plusDays(1).atStartOfDay(ZoneId.of("Europe/Moscow")).toInstant()
+            val ready=cutoff.minusSeconds(90000)
+            sql.update("UPDATE subscription_periods SET valid_from=?,valid_until=? WHERE account_id=?",
+                java.sql.Timestamp.from(ready),java.sql.Timestamp.from(cutoff.plusSeconds(86400)),account)
+            sql.update("""INSERT INTO generation_jobs(account_id,job_id,cycle_id,week_index,week_start,kind,state,
+                grant_id,grant_revision,algorithm_version,seed,result_plan_id,result_revision,completed_at)
+                VALUES(?,?,?,0,?,'INITIAL','COMPLETED',gen_random_uuid(),1,'fixture',1,?,1,?)""",
+                account,job,cycle,start,plan,java.sql.Timestamp.from(ready))
+
+            val clock=mock(Clock::class.java)
+            doReturn(cutoff.minusSeconds(1)).`when`(clock).instant()
+            val notifications=PlannerNotifications(db,mapper,clock)
+            val jobs=GenerationJobs(db,notifications,clock)
+            val tokens=mock(IdentityTokens::class.java)
+            doReturn(IdentityAccessTokenVerifier.Principal(account,cutoff.plusSeconds(120)))
+                .`when`(tokens).authenticate("identity")
+            val request=MockHttpServletRequest().apply { addHeader("Authorization","Bearer identity") }
+            val access=PlanningAccess(tokens,PlanningEntitlementProvider(db::currentPeriod),clock,jobs,db,request)
+            val controller=MealPlansController(null,mock(PlanAvailability::class.java),mock(PlanningScheduler::class.java),
+                jobs,PlannerCommands(db,mapper),notifications,db,access,PlanRepository(db,mapper))
+            fun notify(enabled:Boolean,key:UUID=UUID.randomUUID()) =
+                controller.setMealPlanGenerationNotification(job,key,GenerationNotificationInput(enabled)).body!!
+            fun count(table:String)=sql.queryForObject("SELECT count(*) FROM $table WHERE account_id=?",
+                Long::class.java,account)
+
+            val consent=UUID.randomUUID()
+            val receipt=notify(true,consent)
+            check(receipt.enabled && jobs.job(account,job).notify)
+            check(sql.queryForObject("SELECT expires_at FROM notification_intents WHERE job_id=?",
+                java.sql.Timestamp::class.java,job)!!.toInstant()==cutoff)
+            doReturn(cutoff).`when`(clock).instant()
+            check(!notify(false).enabled)
+            check(notify(true,consent)==receipt)
+            val failure=assertThrows<MealPlannerFailure> { notify(true) }
+            check(failure.status==409 && failure.code=="NOTIFICATION_UNAVAILABLE")
+            check(!jobs.job(account,job).notify)
+            check(count("outbox_events")==2L && count("planner_commands")==2L)
+            check(sql.queryForObject("SELECT NOT active AND revision=2 FROM notification_intents WHERE job_id=?",
+                Boolean::class.java,job)==true)
+        } finally { erase(account) }
+    }
+
     @Test fun rejectsMalformedPreferenceArrays() {
         val account=UUID.randomUUID()
         sql.update("INSERT INTO planner_accounts(account_id) VALUES(?)",account)
@@ -208,6 +267,48 @@ class PlannerMigrationIntegrationTest {
             fixtureOrigin = "http://127.0.0.1"
         })
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(longs=[0,1,432_000_000_000_000])
+    fun reorderedAccessSnapshotsDistinguishRepurchaseFromRenewal(startShiftNanos:Long) {
+        val account=UUID.randomUUID()
+        val plan=UUID.randomUUID()
+        val cycle=seed(account,plan,withCook=true)
+        try {
+            val first=db.forAccount(account) { requireNotNull(db.currentPeriod(account)) }
+            val now=first.validFrom.plus(Duration.ofDays(6))
+            val clock=Clock.fixed(now,ZoneOffset.UTC)
+            val jobs=GenerationJobs(db,PlannerNotifications(db,mapper,clock),clock)
+            val projected=projection(now,jobs)
+            val commands=PlannerCommands(db,mapper)
+            val edit=commands.intent(account,UUID.randomUUID(),"EDIT",plan)
+            db.forAccount(account,true) {
+                commands.save(edit,jobs.revise(account,plan,"PUBLISHED","EDIT"))
+            }
+            // The new access can start before the old paid-through date if a revocation was missed.
+            val latest=first.copy(subscriptionPeriodId=UUID.randomUUID(),revision=3,
+                validFrom=first.validFrom.plusNanos(startShiftNanos),validUntil=first.validUntil.plus(Duration.ofDays(30)))
+            check(latest.validFrom<first.validUntil)
+            projected.accept(latest)
+            projected.accept(first.copy(revision=2,status=ProStatus.REVOKED))
+            projected.accept(latest)
+            check(projected.period(account)==latest)
+            db.forAccount(account) {
+                val row=sql.queryForMap("SELECT status,revision FROM plans WHERE account_id=? AND plan_id=?",account,plan)
+                if (startShiftNanos==0L) {
+                    check(jobs.active(account)?.get("cycle_id")==cycle)
+                    check(row["status"]=="PUBLISHED" && row["revision"]==2L)
+                    check(commands.replay(edit,Long::class.java)==2L)
+                } else {
+                    check(row["status"]=="ARCHIVED" && row["revision"]==3L) { "Repurchase retained previous menu" }
+                    check(jobs.active(account)==null)
+                    check(sql.queryForList("SELECT FROM active_plan_dates WHERE account_id=?",account).isEmpty())
+                    val failure=assertThrows<MealPlannerFailure> { commands.replay(edit,Long::class.java) }
+                    check(failure.code=="SUBSCRIPTION_CHANGED")
+                }
+            }
+        } finally { erase(account) }
+    }
+
     @Test fun delayedContinuousRenewalPreservesEditedPlan() {
         val account = UUID.randomUUID()
         val plan = UUID.randomUUID()
@@ -215,8 +316,8 @@ class PlannerMigrationIntegrationTest {
         try {
             val now = Instant.now()
             val until = now.plusSeconds(864000)
-            val access = PlanningPeriod(account, UUID.randomUUID(),
-                now.minusSeconds(1),until,2,ProStatus.ACTIVE)
+            val access = db.forAccount(account) { requireNotNull(db.currentPeriod(account)) }
+                .copy(subscriptionPeriodId=UUID.randomUUID(),validUntil=until,revision=2)
             fun jobs(at:Instant):GenerationJobs {
                 val clock=Clock.fixed(at,ZoneOffset.UTC)
                 return GenerationJobs(db,PlannerNotifications(db,mapper,clock),clock)
@@ -297,8 +398,9 @@ class PlannerMigrationIntegrationTest {
         val now = Instant.parse("2026-12-14T01:00:00Z").plusNanos(nanos)
         val current = PlanningPeriod(UUID.randomUUID(), UUID.randomUUID(),
             now.minusSeconds(60), now.plusSeconds(3600), 1, ProStatus.ACTIVE)
-        val next = current.copy(subscriptionPeriodId=UUID.randomUUID(),revision=2,validFrom=current.validUntil.plusNanos(gapNanos),
-            validUntil=now.plusSeconds(7200))
+        val effectiveAt=current.validUntil.plusNanos(gapNanos)
+        val next=current.copy(subscriptionPeriodId=UUID.randomUUID(),revision=2,
+            validFrom=if (gapNanos==0L) current.validFrom else effectiveAt,validUntil=now.plusSeconds(7200))
         fun jobs(time:Instant):GenerationJobs {
             val clock=Clock.fixed(time, ZoneOffset.UTC)
             return GenerationJobs(db,PlannerNotifications(db,mapper,clock),clock)
@@ -307,10 +409,11 @@ class PlannerMigrationIntegrationTest {
         projection(now,before).accept(current)
         db.forAccount(current.accountId,true) { before.waitForProfile(current) }
         val cycle=before.active(current.accountId)?.get("cycle_id") as UUID
-        assertThrows<MealPlannerFailure> { projection(now,before).accept(next) }
+        val futurePurchase=next.copy(validFrom=effectiveAt)
+        assertThrows<MealPlannerFailure> { projection(now,before).accept(futurePurchase) }
         check(before.active(current.accountId)?.get("period_id")==current.subscriptionPeriodId)
-        val after=jobs(next.validFrom)
-        projection(next.validFrom,after).accept(next)
+        val after=jobs(effectiveAt)
+        projection(effectiveAt,after).accept(next)
         val active=after.active(current.accountId)
         if (gapNanos==0L) {
             check(active?.get("period_id")==next.subscriptionPeriodId)
@@ -380,7 +483,6 @@ class PlannerMigrationIntegrationTest {
             grant_id,grant_revision,algorithm_version,seed,result_plan_id,result_revision,completed_at)
             VALUES(?,?,?,0,?,'INITIAL','COMPLETED',gen_random_uuid(),1,'fixture',1,?,1,now())""",
             account,UUID.randomUUID(),cycle,start,plan)
-        val seededPeriod=sql.queryForObject("SELECT period_id FROM subscription_periods WHERE account_id=?",UUID::class.java,account)
         val secret = UUID.randomUUID().toString()
         val key = ECKeyGenerator(Curve.P_256).keyID("identity").keyUse(KeyUse.SIGNATURE).algorithm(JWSAlgorithm.ES256).generate()
         fun token(subject: UUID): String {
@@ -419,8 +521,7 @@ class PlannerMigrationIntegrationTest {
                     return result.body()
                 }
                 val projection=ctx.getBean(ProAccessProjection::class.java)
-                val ownedAccess=PlanningPeriod(account,requireNotNull(seededPeriod),Instant.now().minusSeconds(10),
-                    Instant.now().plusSeconds(120),2,ProStatus.ACTIVE)
+                val ownedAccess=requireNotNull(projection.period(account)).copy(revision=2,validUntil=Instant.now().plusSeconds(120))
                 projection.accept(ownedAccess)
                 projection.accept(ownedAccess.copy(accountId=other,subscriptionPeriodId=UUID.randomUUID()))
                 val owned = token(account)
@@ -432,7 +533,7 @@ class PlannerMigrationIntegrationTest {
                 check(plan.toString() !in empty && "NO_PLAN" in empty)
                 projection.accept(ownedAccess.copy(status=ProStatus.REVOKED,revision=3))
                 get(owned,code=403)
-                projection.accept(ownedAccess.copy(revision=4))
+                projection.accept(ownedAccess.copy(revision=4,validFrom=Instant.now()))
                 erase(account)
                 get(owned,code=404)
             }
@@ -450,6 +551,77 @@ class PlannerMigrationIntegrationTest {
     @Test fun firstWeekThroughHttpAndLeaseRecovery(@org.junit.jupiter.api.io.TempDir dir: java.nio.file.Path) {
         owner.update("UPDATE meal_planner_delivery_guard SET checked_at=clock_timestamp()")
         GenerationScenario(pg.jdbcUrl,sql,dir).run()
+    }
+
+    @Test fun profileSignalMovesFifthDayToTenInTheNextEffectiveZone() {
+        val account=UUID.randomUUID()
+        val plan=UUID.randomUUID()
+        val cycle=seed(account,plan)
+        val dayTwo=Instant.parse("2026-12-15T09:00:00Z")
+        val close=Instant.parse("2026-12-15T21:00:00Z")
+        val due=Instant.parse("2026-12-18T00:00:00Z")
+        val moscow="Europe/Moscow"
+        val east="Asia/Vladivostok"
+        val updates=PlannerCalendarUpdates(db,mapper,Clock.fixed(dayTwo,ZoneOffset.UTC))
+        fun event(revision:Long,field:String)=mapper.writeValueAsBytes(mapOf(
+            "event_id" to UUID.randomUUID(),"event_type" to "user.profile.updated","event_version" to 1,
+            "aggregate_id" to account,"aggregate_version" to revision,"aggregate_type" to "user",
+            "producer" to "user","occurred_at" to dayTwo,
+            "payload" to mapOf("userId" to account,"timezone" to east,"changedFields" to listOf(field))))
+        fun jobs(at:Instant):GenerationJobs {
+            val clock=Clock.fixed(at,ZoneOffset.UTC)
+            return GenerationJobs(db,PlannerNotifications(db,mapper,clock),clock)
+        }
+        fun isDue(at:Instant)=account in projection(at,jobs(at)).dueAccounts()
+        fun schedule(now:Instant, calendar:PlanningCalendar, duringRead:()->Unit={}) {
+            val jobs=jobs(now)
+            val access=projection(now,jobs)
+            val period=requireNotNull(access.claimDue(account))
+            val sources=mock(PlanningSources::class.java)
+            doAnswer { duringRead(); calendar }.`when`(sources).calendar(period)
+            val scheduler=PlanningScheduler(db,jobs,PlannerCommands(db,mapper),access,sources,
+                MealPlannerProperties(),Clock.fixed(now,ZoneOffset.UTC))
+            check(scheduler.schedulePeriod(period)==null)
+        }
+        try {
+            sql.update("""UPDATE subscription_periods SET valid_from='2026-12-13T10:00Z',valid_until='2027-01-15T10:00Z',
+                check_after='2026-12-18T07:00Z' WHERE account_id=?""",account)
+            sql.update("UPDATE planning_cycles SET next_due_at='2026-12-18T07:00Z' WHERE cycle_id=?",cycle)
+            sql.update("""INSERT INTO generation_jobs(account_id,job_id,cycle_id,week_index,week_start,kind,state,
+                grant_id,grant_revision,algorithm_version,seed,result_plan_id,result_revision,completed_at)
+                VALUES(?,?,?,0,?,'INITIAL','COMPLETED',gen_random_uuid(),1,'fixture',1,?,1,'2026-12-13T11:00Z')""",
+                account,UUID.randomUUID(),cycle,start,plan)
+            updates.handle(event(1,"locale"))
+            check(!isDue(due))
+            val signal=event(2,"timezone")
+            check(updates.handle(signal) && !updates.handle(signal))
+            check(isDue(dayTwo))
+            val pinned=PlanningCalendar(account,2,moscow,start.plusDays(1),
+                close.minusSeconds(86400).atOffset(ZoneOffset.UTC),close.atOffset(ZoneOffset.UTC),east,false)
+            // A newer change arriving during the HTTP call must not lose its earlier wake-up.
+            val race=assertThrows<MealPlannerFailure> {
+                schedule(dayTwo,pinned.copy(nextTimezone=moscow)) { updates.handle(event(3,"assessmentInputs")) }
+            }
+            check(race.code=="INPUT_CHANGED" && isDue(dayTwo))
+            schedule(dayTwo,pinned)
+            check(jobs(dayTwo).active(account)?.get("zone_id")==moscow)
+            updates.handle(event(2,"timezone"))
+            check(!isDue(close.minusSeconds(1)) && isDue(close))
+            schedule(close,PlanningCalendar(account,3,east,start.plusDays(2),close.atOffset(ZoneOffset.UTC),
+                OffsetDateTime.parse("2026-12-16T14:00Z"),east,false))
+            check(!isDue(due.minusSeconds(1)) && isDue(due))
+            val jobs=jobs(due)
+            val period=requireNotNull(projection(due,jobs).claimDue(account))
+            db.forAccount(account) {
+                val current=requireNotNull(jobs.active(account))
+                check(current["zone_id"]==east && current["cycle_id"]==cycle && current["period_revision"]==1L)
+                check((current["next_due_at"] as java.sql.Timestamp).toInstant()==due)
+                val window=requireNotNull(jobs.window(period,start.plusDays(4),ZoneId.of(east),null,null))
+                check(window.kind=="NEXT_WEEK" && window.duty.weekStart==start.plusWeeks(1))
+            }
+        } finally { erase(account) }
+        updates.handle(event(4,"timezone"))
+        check(sql.queryForList("SELECT account_id FROM subscription_periods WHERE account_id=?",account).isEmpty())
     }
 
     @Test fun calendarUsesOnlyLatestAttemptForWeek() {

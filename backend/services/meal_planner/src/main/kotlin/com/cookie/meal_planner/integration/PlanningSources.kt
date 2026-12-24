@@ -30,6 +30,10 @@ internal val PlanningCalendar.lastStartedDay: LocalDate
 internal val PlanningCalendar.nextBoundary: Instant
     get() = (if (awaitingOpening) openedAt else closesAt).toInstant()
 
+// A pending zone becomes authoritative only after User opens the next day.
+internal fun PlanningCalendar.nextCheck(deadline: Instant): Instant =
+    if (awaitingOpening || timezone != nextTimezone) minOf(deadline,nextBoundary) else deadline
+
 private fun unavailable(): Nothing = throw MealPlannerFailure("DEPENDENCY_UNAVAILABLE",503)
 private fun noGoal(): Nothing = throw MealPlannerFailure("NO_CALORIE_GOAL",409)
 private fun changed(): Nothing = throw MealPlannerFailure("INPUT_CHANGED",409)

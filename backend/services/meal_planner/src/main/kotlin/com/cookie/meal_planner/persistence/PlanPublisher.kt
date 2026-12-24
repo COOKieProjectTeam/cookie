@@ -20,7 +20,7 @@ class PlanPublisher(
     private fun json(value: Any) = mapper.writeValueAsString(value)
 
     fun publish(claim: Job, context: PlannerContext, pool: Pool, exact: VerifiedWeek,
-                period: PlanningPeriod, validUntil: Instant): UUID {
+                period: PlanningPeriod, validUntil: Instant, signal: Long): UUID {
         val a = claim.account
         val week = context.week()
         val start = claim.duty.weekStart
@@ -30,6 +30,7 @@ class PlanPublisher(
         val inputs=json(pool.cards.values)
         return db.forAccount(a,true) {
             jobs.checkCurrent(period)
+            if (db.calendarSignal(a)!=signal) conflict("INPUT_CHANGED")
             preferences.checkRevision(a,context.preferences.revision)
             val current=jobs.active(a)
             if (current?.get("cycle_id")!=claim.duty.cycleId || current["status"]!="ACTIVE" ||
@@ -82,7 +83,11 @@ class PlanPublisher(
                 WHERE job_id=? AND account_id=? AND state='RUNNING' AND fencing_token=? AND lease_until>clock_timestamp()""",
                 plan,Timestamp.from(now),claim.id,a,claim.fence)
             if (done!=1) conflict("STALE_LEASE")
-            db.wakeAt(a,PlanningCalendar.next(start,zone))
+            val next=PlanningCalendar.next(start,zone)
+            sql.update("""UPDATE planning_cycles SET zone_id=?,next_due_at=?,version=version+1
+                WHERE account_id=? AND cycle_id=? AND (zone_id<>? OR next_due_at IS DISTINCT FROM ?)""",
+                zone.id,Timestamp.from(next),a,claim.duty.cycleId,zone.id,Timestamp.from(next))
+            db.wakeAt(a,context.calendar.nextCheck(next))
             notifications.resolved(a,claim.id)
             notifications.published(a,claim.id,start,zone,claim.week==0,fresh.notify,period.validUntil,now)
             sql.execute("SET CONSTRAINTS ALL IMMEDIATE")

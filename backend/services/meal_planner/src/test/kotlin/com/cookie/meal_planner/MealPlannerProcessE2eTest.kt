@@ -116,7 +116,24 @@ class MealPlannerProcessE2eTest {
                         Boolean::class.java,event)==true }
                     stop(publisher)
                     val at=Instant.now().toString()
-                    val deletion=json.writeValueAsBytes(mapOf("event_id" to UUID.randomUUID(),"event_type" to MealPlannerDeletion.TYPE,
+                    val profileSubject="cookie.events.user.profile.updated.v1"
+                    // Independent producers can reuse an event ID. A profile must never suppress a deletion.
+                    val sharedEventId=UUID.randomUUID()
+                    val profile=json.writeValueAsBytes(mapOf("event_id" to sharedEventId,"event_type" to "user.profile.updated",
+                        "event_version" to 1,"producer" to "user","aggregate_id" to scenario.owner,"aggregate_type" to "user",
+                        "aggregate_version" to 2,"occurred_at" to at,"payload" to mapOf("userId" to scenario.owner,
+                            "timezone" to "Asia/Vladivostok","changedFields" to listOf("timezone"))))
+                    fun due()=sql.queryForObject("SELECT check_after<=clock_timestamp() FROM subscription_periods WHERE account_id=?",
+                        Boolean::class.java,scenario.owner)==true
+                    check(!due())
+                    repeat(2) { js.publish(profileSubject,profile) }
+                    until("profile update wakes the scheduler before the old deadline",10) { due() }
+                    check(sql.queryForObject("SELECT count(*) FROM inbox_events WHERE event_type='user.profile.updated'",Long::class.java)==1L)
+                    js.publish(profileSubject,"{}".toByteArray())
+                    until("invalid profile quarantined",10) { sql.queryForObject("SELECT count(*) FROM message_quarantine",
+                        Long::class.java)==1L }
+                    check(probe(again,"readyz")==200)
+                    val deletion=json.writeValueAsBytes(mapOf("event_id" to sharedEventId,"event_type" to MealPlannerDeletion.TYPE,
                         "event_version" to 1,"producer" to "identity","aggregate_id" to scenario.owner,"aggregate_type" to "account",
                         "occurred_at" to at,"payload" to mapOf("accountId" to scenario.owner,"requestedAt" to at,
                             "deletionRequestId" to UUID.randomUUID())))
@@ -128,7 +145,7 @@ class MealPlannerProcessE2eTest {
                     for(table in listOf("plans","planner_accounts","subscription_periods","outbox_events","generation_jobs","planner_commands")) {
                         check(sql.queryForObject("SELECT count(*) FROM $table",Long::class.java)==0L)
                     }
-                    check(sql.queryForObject("SELECT count(*) FROM inbox_events",Long::class.java)==1L)
+                    check(sql.queryForObject("SELECT count(*) FROM inbox_events WHERE event_type='account.deletion.requested'",Long::class.java)==1L)
                     js.publish(MealPlannerDeletion.SUBJECT,"{}".toByteArray())
                     until("quarantine blocks personal operations") { probe(again,"readyz")==503 }
                     val (_,restarted)=role("api")

@@ -89,7 +89,11 @@ paths:
   /meal-plans:
     get:
       operationId: listMealPlans
-      description: Inclusive local dates, 1 to 31 days. Only days in the requested interval and their cooks are returned.
+      description: |
+        Inclusive local dates, 1 to 31 days. Only days in the requested interval and their cooks are returned.
+        Published weeks share one User override revision. A second mismatch after one retry returns 409 INPUT_CHANGED.
+        If User is unavailable, a single published week can omit cheatDay. Multiple published weeks require
+        a consistent snapshot and return 503 when unavailable.
       tags: [meal-plan]
       security:
         - accessToken: []
@@ -209,7 +213,10 @@ paths:
         notifyWhenReady during generation and week.firstWeekNotification after publication.
         The choice defaults to false. Send
         enabled=true only after explicit consent, and enabled=false with a new command key
-        to withdraw it. Both work during generation and after publication while still eligible.
+        to withdraw it. Both work during generation. After publication, a new opt-in must arrive
+        before the second day starts in the plan's time zone. At or after that boundary, enabling
+        returns 409 NOTIFICATION_UNAVAILABLE. Withdrawal and replay of a completed command remain
+        available with active Pro.
         A cancellation supersedes the pending intent. Delivery already accepted by the push
         provider cannot be recalled. Global push permissions and mealPlanner.enabled also apply.
         Subsequent weeks use the category setting and do not require this operation.

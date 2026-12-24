@@ -28,8 +28,7 @@ internal class MealPlansController(
         val span=to.toEpochDay()-from.toEpochDay()
         require(from.year in 1..9999 && to.year in 1..9999 && span in 0L..30L)
         val index=access.transact(caller) { plans.calendar(caller.period,from,to) }
-        val menus=index.weeks.map { week ->
-            val menu=checks.read(caller,week.planId)
+        val menus=checks.read(caller,index.weeks).map { menu ->
             val days=menu.days.filter { it.date in from..to }
             val cooks=days.flatMap { it.items }.mapTo(mutableSetOf()) { it.plannedCookId }
             menu.copy(days=days,cooks=menu.cooks.filter { it.plannedCookId in cooks })
@@ -72,12 +71,15 @@ internal class MealPlansController(
                 commands.replay(cmd,PlannerNotificationPreference::class.java)?.let { return@transact it }
                 val job=jobs.job(account,jobId)
                 if (job.week!=0 || job.state=="FAILED") conflict("NOTIFICATION_UNAVAILABLE")
-                db.jdbc.update("UPDATE generation_jobs SET notify_ready=? WHERE account_id=? AND job_id=?",enabled,account,jobId)
                 if (job.result!=null) {
                     val plan=plans.week(caller.period,job.result)
-                    notifications.published(account,jobId,plan.startDate,java.time.ZoneId.of(plan.zoneId),true,enabled,
+                    val zone=java.time.ZoneId.of(plan.zoneId)
+                    if (enabled && !notifications.canEnableReady(plan.startDate,zone,caller.period.validUntil))
+                        conflict("NOTIFICATION_UNAVAILABLE")
+                    notifications.published(account,jobId,plan.startDate,zone,true,enabled,
                         caller.period.validUntil,requireNotNull(job.completed))
                 }
+                db.jdbc.update("UPDATE generation_jobs SET notify_ready=? WHERE account_id=? AND job_id=?",enabled,account,jobId)
                 commands.save(cmd,PlannerNotificationPreference(jobId,enabled))
             })
         }

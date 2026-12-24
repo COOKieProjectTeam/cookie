@@ -136,6 +136,7 @@ tasks.named<Test>("test") {
 val integrationTest = tasks.register<Test>("integrationTest") {
     description = "Runs MealPlanner HTTP and JDBC integration tests against required containers."
     group = "verification"
+    inputs.files("ops/jetstream.json", "ops/calendar-jetstream.json", "ops/nats-permissions.json")
     testClassesDirs = sourceSets["test"].output.classesDirs
     classpath = sourceSets["test"].runtimeClasspath
     useJUnitPlatform {
