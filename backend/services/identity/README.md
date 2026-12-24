@@ -16,9 +16,11 @@ private-use tags on reload so retry fingerprints remain valid.
 
 Use the [email actions](EMAIL_ACTIONS.md) for signup, password reset and
 address changes. The owner chooses a password **after** receiving the email.
-The eight-digit code works in the waiting window. Alternatively, open the link
-and finish in a different browser. Both routes require explicit submission.
-For enrollment, backup codes and loss of a device see [two-factor authentication](TWO_FACTOR.md).
+Enter the six-digit code in the waiting window. For signup or password reset,
+you can also follow the link and finish in another browser. Both routes
+require explicit submission. An address change always requires manual entry
+of the code from the proposed address, even when the owner has chosen to
+leave [two-factor authentication](TWO_FACTOR.md) off.
 
 `GET /v1/auth/account` returns the signed-in owner's canonical email and factor
 state. `GET /v1/auth/sessions` lists active families, newest activity first with

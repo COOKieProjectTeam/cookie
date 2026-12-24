@@ -113,6 +113,41 @@ class AuthCoordinatorTest {
     }
 
     @Test
+    fun lateCredentialChangeDoesNotClearANewLoginForTheSameOwner() = scenario { create ->
+        val auth = create()
+        val previous = auth.login("one@example.org", "synthetic-password", null)
+        auth.logout()
+        val current = auth.login("one@example.org", "synthetic-password", null)
+        auth.credentialsChanged(previous)
+        assertEquals(first, store.state.login?.owner)
+        assertSame(current, auth.access())
+        assertEquals(listOf(first), cleared)
+    }
+
+    @Test
+    fun aRejectedRequestCannotRetryAsANewLoginForTheSameOwner() = scenario { create ->
+        val auth = create()
+        val previous = auth.login("one@example.org", "synthetic-password", null)
+        auth.logout()
+        val current = auth.login("one@example.org", "synthetic-password", null)
+        assertEquals(401, assertFailsWith<AuthFailure> { auth.access(previous) }.status)
+        assertSame(current, auth.access())
+        assertEquals(0, rotations.get())
+    }
+
+    @Test
+    fun credentialChangeStillClearsTheOriginalLoginAfterRefresh() = scenario { create ->
+        val auth = create()
+        val previous = auth.login("one@example.org", "synthetic-password", null)
+        rotations.set(1)
+        val refreshed = auth.access(previous)
+        assertSame(refreshed, auth.access(previous))
+        auth.credentialsChanged(previous)
+        assertNull(store.state.login)
+        assertEquals(listOf(first), cleared)
+    }
+
+    @Test
     fun aLostDeletionResultIsResolvedWithoutRestoringTheRevokedLogin() = scenario { create ->
         val auth = create()
         val bearer = auth.login("one@example.org", "synthetic-password", null)

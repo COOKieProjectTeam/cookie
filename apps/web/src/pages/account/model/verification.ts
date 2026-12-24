@@ -9,6 +9,8 @@ export type Challenge = {
   resendAt?: number;
   scope?: string;
 };
+export const emailCode = /^[0-9]{6}$/;
+
 export function parseLink(
   fragment: string,
 ): Challenge | "invalid" | "legacy" | undefined {
@@ -19,11 +21,11 @@ export function parseLink(
   const challengeId = values.get("challengeId");
   const code = values.get("code");
   if (
-    (action !== "reset" && action !== "signup" && action !== "change") ||
+    (action !== "reset" && action !== "signup") ||
     !challengeId ||
     !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(challengeId) ||
     !code ||
-    !/^[0-9]{8}$/.test(code) ||
+    !emailCode.test(code) ||
     ["action", "challengeId", "code"].some(
       (key) => values.getAll(key).length !== 1,
     )

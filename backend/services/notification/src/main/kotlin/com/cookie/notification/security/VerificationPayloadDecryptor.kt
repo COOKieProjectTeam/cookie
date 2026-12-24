@@ -91,7 +91,7 @@ class VerificationPayloadDecryptor(
                 when (action) {
                     EmailAction.SIGNUP, EmailAction.RESET, EmailAction.CHANGE -> {
                         val code = body.path("code").stringValue()
-                        require(code.matches(Regex("[0-9]{8}")))
+                        require(code.matches(Regex("[0-9]{6}")))
                         VerificationEmail(recipient, "", locale, expiry, action, attemptId, code)
                     }
                     else -> {

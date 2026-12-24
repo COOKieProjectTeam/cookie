@@ -38,7 +38,7 @@ interface SecureEmailStore {
     suspend fun removeLegacyProof(attemptId: Uuid)
 }
 
-/** A link supplies input for a confirmation screen. Opening it makes no request. */
+/** Signup and reset also accept links. An address change needs a code entered against a pending receipt. */
 sealed class EmailVerification {
     class Signup internal constructor(internal val id: Uuid, internal val code: String) : EmailVerification()
     class Reset internal constructor(internal val id: Uuid, internal val code: String) : EmailVerification()
@@ -48,8 +48,10 @@ sealed class EmailVerification {
     final override fun toString() = "EmailVerification([redacted])"
 }
 
+private val emailCode = Regex("[0-9]{6}")
+
 private fun verificationFor(purpose: EmailPurpose, id: Uuid, code: String): EmailVerification? {
-    if (code.length != 8 || code.any { it !in '0'..'9' }) return null
+    if (!emailCode.matches(code)) return null
     return when (purpose) {
         EmailPurpose.SIGNUP -> EmailVerification.Signup(id, code)
         EmailPurpose.RESET -> EmailVerification.Reset(id, code)
@@ -59,7 +61,7 @@ private fun verificationFor(purpose: EmailPurpose, id: Uuid, code: String): Emai
 
 // 32 bytes encoded as unpadded canonical base64url.
 private val legacySecret = Regex("[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]")
-private val emailAction = Regex("action=(signup|reset|change)&challengeId=([0-9a-f-]{36})&code=([0-9]{8})")
+private val emailAction = Regex("action=(signup|reset)&challengeId=([0-9a-f-]{36})&code=(${emailCode.pattern})")
 
 /** Only parse a fragment from a trusted source. Accept precisely the forms emitted by Notification. */
 fun parseEmailFragment(fragment: String): EmailVerification? {

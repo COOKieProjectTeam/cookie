@@ -9,7 +9,7 @@ import java.util.UUID
 interface EmailChallengeStore {
     fun version(accountId: UUID): Long
     fun issue(challenge: EmailChallenge)
-    fun claimAttempt(id: UUID, purpose: EmailPurpose): EmailChallenge?
+    fun claimAttempt(id: UUID, purpose: EmailPurpose, changeOwner: UUID? = null): EmailChallenge?
     fun lockForCompletion(challenge: EmailChallenge)
     fun abandonLegacyAttempts(email: CanonicalEmail, now: Instant)
     fun replaceCredential(challenge: EmailChallenge, passwordHash: String?)

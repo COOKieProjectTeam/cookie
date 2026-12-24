@@ -1811,9 +1811,10 @@ class IdentityFlowIntegrationTest {
         )
         val owner = objectMapper.readTree(login().body())
         val accountId = UUID.fromString(owner.path("user").path("id").stringValue())
-        val other = objectMapper.readTree(login().body())
-        val headers = mapOf("Authorization" to "Bearer ${owner.path("accessToken").stringValue()}")
-        val oldHeaders = mapOf("Authorization" to "Bearer ${other.path("accessToken").stringValue()}")
+        val access = owner.path("accessToken").stringValue()
+        val headers = mapOf("Authorization" to "Bearer $access")
+        fun enabled() = objectMapper.readTree(get("/v1/auth/account", access).body())
+            .required("twoFactorEnabled").booleanValue()
         val setupPath = "/v1/auth/two-factor/setup"
         val auth = mapOf("currentPassword" to password)
         fun proof(code: String) = auth + ("secondFactor" to code)
@@ -1824,11 +1825,17 @@ class IdentityFlowIntegrationTest {
                 .isEqualTo("SECOND_FACTOR_REQUIRED")
         }
 
+        assertThat(enabled()).isFalse()
         assertThat(post(setupPath, auth).statusCode()).isEqualTo(401)
         assertThat(post(setupPath, mapOf("currentPassword" to "wrong"), headers).statusCode()).isEqualTo(401)
         val setup = post(setupPath, auth, headers)
         assertThat(setup.statusCode()).isEqualTo(200)
         assertTokenResponseIsNotCacheable(setup)
+        assertThat(enabled()).isFalse()
+        val pendingLogin = login()
+        assertThat(pendingLogin.statusCode()).isEqualTo(200)
+        val other = objectMapper.readTree(pendingLogin.body())
+        val oldHeaders = mapOf("Authorization" to "Bearer ${other.path("accessToken").stringValue()}")
         val body = objectMapper.readTree(setup.body())
         val secret = body.path("secret").stringValue()
         assertThat(body.path("provisioningUri").stringValue())
@@ -1840,6 +1847,7 @@ class IdentityFlowIntegrationTest {
         val confirmed = factor("confirm", code)
         assertThat(confirmed.statusCode()).isEqualTo(200)
         assertTokenResponseIsNotCacheable(confirmed)
+        assertThat(enabled()).isTrue()
         val codes = objectMapper.readTree(confirmed.body()).path("recoveryCodes")
         val recovery = List(codes.size()) { index -> codes.path(index).stringValue() }
         assertThat(recovery).hasSize(10).doesNotHaveDuplicates()
@@ -1861,6 +1869,7 @@ class IdentityFlowIntegrationTest {
         assertChallenge(login(recovery[2]))
         val replacement = objectMapper.readTree(rotated.body()).path("recoveryCodes").path(0).stringValue()
         assertThat(factor("disable", replacement).statusCode()).isEqualTo(204)
+        assertThat(enabled()).isFalse()
         assertThat(login().statusCode()).isEqualTo(200)
         assertFactorErased(accountId)
     }
@@ -2076,7 +2085,7 @@ class IdentityFlowIntegrationTest {
         val path = "/v1/auth/email/signup"
         val email = "guesses-${UUID.randomUUID()}@example.ru"
         val proof = mailProof(path, email, "signup") + ("newPassword" to "New-Strong-Password-298")
-        val wrongCode = if (proof["code"] == "00000000") "00000001" else "00000000"
+        val wrongCode = if (proof["code"] == "000000") "000001" else "000000"
         repeat(5) {
             assertThat(post("$path/complete", proof + ("code" to wrongCode)).statusCode()).isEqualTo(400)
         }
@@ -2131,14 +2140,27 @@ class IdentityFlowIntegrationTest {
         assertThat(post("$change/start", mapOf("email" to changed, "currentPassword" to password), renewed)
             .statusCode()).isEqualTo(401)
         val update = mailProof(change, changed, "change", renewed, replacement)
+        val wrongCode = if (update["code"] == "000000") "000001" else "000000"
+        assertThat(post("$change/complete", update - "code", renewed).statusCode()).isEqualTo(400)
+        repeat(4) {
+            assertThat(post("$change/complete", update + ("code" to wrongCode), renewed).statusCode()).isEqualTo(400)
+        }
+        assertThat(activeFamilies(email)).isEqualTo(1)
+        assertThat(activeFamilies(changed)).isZero()
         val other = "other-$email"
         registerAndConfirm(other, password)
         assertThat(post("$change/complete", update, bearer(other, password)).statusCode()).isEqualTo(400)
         assertThat(post("$change/complete", update, initial).statusCode()).isEqualTo(401)
+        // The last attempt belongs to the owner. An unrelated or revoked session must not spend it.
+        assertThat(jdbc.queryForObject(
+            "SELECT attempts FROM identity_email_challenges WHERE id = ?",
+            Int::class.java, UUID.fromString(update.getValue("challengeId")),
+        )).isEqualTo(4)
         assertThat(post("$change/complete", update, renewed).statusCode()).isEqualTo(204)
         assertThat(activeFamilies(changed)).isZero()
         assertThat(login(email, replacement).statusCode()).isEqualTo(401)
-        assertThat(login(changed, replacement).statusCode()).isEqualTo(200)
+        val afterChange = bearer(changed, replacement)
+        assertThat(post("$change/complete", update, afterChange).statusCode()).isEqualTo(400)
         val notices = jdbc.query(
             """SELECT payload->>'encryptedPayload' FROM outbox_events o
                 JOIN identity_email_dispatches d USING(event_id)
@@ -2170,7 +2192,8 @@ class IdentityFlowIntegrationTest {
         val seed = Base32.decode(objectMapper.readTree(setup.body()).path("secret").stringValue())
         val factor = totp(seed, currentTotpStep())
         val confirmed = post("/v1/auth/two-factor/confirm", auth + ("secondFactor" to factor), headers)
-        val recovery = objectMapper.readTree(confirmed.body()).path("recoveryCodes").path(0).stringValue()
+        val codes = objectMapper.readTree(confirmed.body()).path("recoveryCodes")
+        val recovery = codes.path(0).stringValue()
         assertThat(post("$change/complete", before, headers).statusCode()).isEqualTo(400)
         val changeBody = auth + ("email" to "new-$email")
         assertThat(post("$change/start", changeBody, headers).statusCode()).isEqualTo(401)
@@ -2185,6 +2208,19 @@ class IdentityFlowIntegrationTest {
         assertThat(post("/v1/auth/email/login", EmailLoginRequest(
             email, "Changed-$password", "retry", secondFactor = recovery,
         )).statusCode()).isEqualTo(401)
+
+        val signedIn = post("/v1/auth/email/login", EmailLoginRequest(
+            email, "Changed-$password", "renewed", secondFactor = codes.path(1).stringValue(),
+        ))
+        assertThat(signedIn.statusCode()).isEqualTo(200)
+        val renewed = mapOf("Authorization" to "Bearer " + objectMapper.readTree(signedIn.body()).path("accessToken").stringValue())
+        val changed = "new-$email"
+        val update = mailProof(change, changed, "change", renewed, "Changed-$password", codes.path(2).stringValue())
+        assertThat(post("$change/complete", update - "code", renewed).statusCode()).isEqualTo(400)
+        assertThat(post("$change/complete", update, renewed).statusCode()).isEqualTo(204)
+        val challenged = post("/v1/auth/email/login", EmailLoginRequest(changed, "Changed-$password", "next"))
+        assertThat(challenged.statusCode()).isEqualTo(401)
+        assertThat(objectMapper.readTree(challenged.body()).path("code").stringValue()).isEqualTo("SECOND_FACTOR_REQUIRED")
     }
 
     private fun mailProof(
@@ -2193,8 +2229,10 @@ class IdentityFlowIntegrationTest {
         action: String,
         headers: Map<String, String> = emptyMap(),
         password: String? = null,
+        secondFactor: String? = null,
     ): Map<String, String> {
         val body = mutableMapOf("email" to email, "locale" to "en-GB")
+        if (secondFactor != null) body["secondFactor"] = secondFactor
         if (password != null) body["currentPassword"] = password
         val response = post("$path/start", body, headers)
         assertThat(response.statusCode()).isEqualTo(202)
@@ -2215,7 +2253,7 @@ class IdentityFlowIntegrationTest {
         assertThat(Instant.parse(delivery.path("expiresAt").stringValue()))
             .isEqualTo(Instant.parse(receipt.path("expiresAt").stringValue()))
         val code = delivery.path("code").stringValue()
-        assertThat(code).matches("[0-9]{8}")
+        assertThat(code).matches("[0-9]{6}")
         return mapOf("challengeId" to id, "code" to code)
     }
 

@@ -24,13 +24,16 @@ messages are delayed or a user restarts registration.
 
 ## Current registration
 
-`EmailFlow` starts email-first signup and recovery. Store the challenge ID,
-expiry and address in the injected secure store. The code is entered in
-the original browser or supplied by the email fragment on a second device.
+`EmailFlow` stores only the purpose, challenge ID and expiry in the injected
+secure store. Accept exactly six ASCII digits as text. For signup and reset,
+enter them on the original device or use a link from the email on another device.
 Validate the exact HTTPS origin and path before parsing the fragment.
 Require explicit submission before setting a password. Do not retain codes,
 TOTP input or passwords. Reset requires the enrolled factor when enabled.
-An address change requires an authorized client. Notify `AuthCoordinator`
+For an address change, restore the pending receipt in an authorized client and
+call `PendingEmail.verification` with the code entered from the new mailbox.
+This applies with or without an authenticator. Ignore change links.
+Notify `AuthCoordinator`
 after a credential change and purge the affected account's private state.
 
 ## Legacy registration lifecycle
@@ -81,10 +84,16 @@ rotation is unresolved, its in-flight operation:
 
 ```text
 SessionRecord(
+  owner,
+  generation,
   refreshToken,
   inFlightRefresh = null | (predecessorToken, idempotencyKey),
 )
 ```
+
+Each successful login creates a fresh local UUID for that login. Keep it through
+refresh and restart. Delayed credential changes and rejected requests must
+match both the owner and the login generation.
 
 Only one coroutine may refresh a session at a time. The coordinator enforces
 this with a process-wide mutex and performs the following sequence:

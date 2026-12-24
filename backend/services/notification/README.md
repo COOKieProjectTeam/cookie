@@ -68,10 +68,14 @@ prove that a message was displayed or read.
 ## Identity email delivery
 
 Upgrade the consumer before Identity issues new [mailbox actions](../identity/EMAIL_ACTIONS.md).
-The integration task verifies legacy confirmation, fresh-device signup, reset,
-email change and login notices against Mailpit. The configured HTTPS verification
-origin must handle both the legacy token and action fragments. Retain the updated
-decoder during rollback until all new jobs have drained or expired.
+Each code contains six ASCII digits, including any leading zeroes. Signup and
+password reset messages also include a link that works across devices. The
+configured HTTPS origin must handle both these fragments and legacy tokens.
+For email changes, the new address receives only a code for manual entry, even
+when two-factor authentication is off. After confirmation the old address gets
+a notice without a code or link. The integration task verifies these paths
+against Mailpit. Retain the updated decoder during rollback until all new jobs
+have drained or expired.
 
 ## Key compatibility and recovery isolation
 

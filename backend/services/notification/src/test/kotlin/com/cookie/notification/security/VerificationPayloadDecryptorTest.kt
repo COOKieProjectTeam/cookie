@@ -59,18 +59,24 @@ class VerificationPayloadDecryptorTest {
         assertThat(template.subject).isEqualTo("Подтвердите email в COOKie")
     }
 
-    @Test fun `mail actions require one purpose and bind the exact code to the receipt fragment`() {
+    @Test fun `mail actions require six ASCII digits and allow links only for signup and reset`() {
         val key = key("current")
         val decryptor = decryptor(key)
         val templates = NotificationTemplates(URI.create("https://cookie.invalid/verify-email"))
         for (purpose in listOf("signup", "reset", "change")) {
-            val compact = encrypt(key, action = purpose, code = "00000042")
+            val compact = encrypt(key, action = purpose, code = "000042")
             val email = decryptor.decrypt(compact, attempt, now.plusSeconds(300))
             val content = templates.verification(email)
-            assertThat(content.text).contains("#action=$purpose&challengeId=$attempt&code=00000042", "15 minutes")
-            assertThat(content.html).contains("&amp;challengeId=$attempt&amp;code=00000042")
-            assertThat(content.subject).doesNotContain("00000042", "person@example.test")
-            assertThat(email.toString() + content.toString()).doesNotContain("00000042", "person@example.test")
+            assertThat(email.code).isEqualTo("000042")
+            assertThat(content.text).contains("000042", "15 minutes")
+            if (purpose == "change") {
+                assertThat(content.text + content.html).doesNotContain("https:", "href", attempt.toString())
+            } else {
+                assertThat(content.text).contains("#action=$purpose&challengeId=$attempt&code=000042")
+                assertThat(content.html).contains("&amp;challengeId=$attempt&amp;code=000042")
+            }
+            assertThat(content.subject).doesNotContain("000042", "person@example.test")
+            assertThat(email.toString() + content.toString()).doesNotContain("000042", "person@example.test")
         }
         for (notice in listOf("login", "password_changed", "email_changed", "factor_changed")) {
             val email = decryptor.decrypt(encrypt(key, action = notice), attempt, now.plusSeconds(300))
@@ -78,8 +84,9 @@ class VerificationPayloadDecryptorTest {
             assertThat(content.text + content.html).doesNotContain("https:", "href", "person@example.test")
             assertThat(content.text).contains("contact support")
         }
-        for ((action, code) in listOf("login" to "00000042", "change" to null, "reset" to "bad",
-            "signup" to "0123456", "unknown" to null, null to "00000042")) {
+        for ((action, code) in listOf("login" to "000042", "change" to null, "reset" to "bad",
+            "signup" to "0123456", "reset" to "12345", "change" to "00000042",
+            "signup" to "１２３４５６", "unknown" to null, null to "000042")) {
             assertThatThrownBy {
                 decryptor.decrypt(encrypt(key, action = action, code = code), attempt, now.plusSeconds(300))
             }.isInstanceOf(InvalidVerificationPayloadException::class.java)

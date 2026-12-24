@@ -6,12 +6,8 @@ import {
   retrySignOuts,
   savedScope,
 } from "@/shared/api";
-import {
-  pendingMail,
-  type Screen,
-  type Navigation,
-  type Draft,
-} from "../model/screen";
+import type { Screen, Navigation, Draft } from "../model/screen";
+import { pendingMail, sameRequest, invalidated } from "../model/pending-mail";
 import { parseLink, type Challenge } from "../model/verification";
 import { Compose, Help, Login, Verify } from "./access";
 import { Personal } from "./personal";
@@ -38,9 +34,15 @@ async function browserState(
       ? item
       : undefined;
   if (item && !pending && item.expiresAt && item.expiresAt <= Date.now())
-    await pendingMail.clear();
+    await pendingMail.clearIf(item);
   return { scope, screen, pending, receipt };
 }
+
+const expiredRequest: Screen = {
+  name: "home",
+  notice:
+    "Запрос кода устарел. Откройте последний запрос или получите новый код.",
+};
 
 function readLink() {
   const link = parseLink(window.location.hash);
@@ -75,7 +77,7 @@ function welcome(
     pending.challengeId === link.challengeId
   )
     return { name: "verify", challenge: { ...pending, ...link } };
-  if (link && scope && link.action !== "change")
+  if (link && scope)
     return {
       name: "home",
       notice:
@@ -134,11 +136,17 @@ export function AccountPage() {
         snapshot.screen = welcome(opened.current, scope, snapshot.pending);
         if (!active || id !== generation.current) return;
         if (initial) opened.current = undefined;
-        setState((previous) =>
-          !initial && previous?.scope === scope && previous
-            ? { ...snapshot, screen: previous.screen }
-            : snapshot,
-        );
+        setState((previous) => {
+          if (initial || !previous || previous.scope !== scope) return snapshot;
+          const { screen } = previous;
+          if (
+            screen.name === "verify" &&
+            screen.challenge.action === "change" &&
+            !sameRequest(snapshot.pending, screen.challenge)
+          )
+            return { ...snapshot, screen: expiredRequest };
+          return { ...snapshot, screen };
+        });
       } catch {
         fail(true);
       }
@@ -146,7 +154,11 @@ export function AccountPage() {
     const resume = () => {
       void sync();
     };
+    const invalidate = () => {
+      generation.current++;
+    };
     const loadLink = () => {
+      invalidate();
       opened.current = readLink();
       void sync(true);
     };
@@ -160,6 +172,7 @@ export function AccountPage() {
     retry();
     return () => {
       active = false;
+      invalidate();
       window.removeEventListener("hashchange", loadLink);
       window.removeEventListener("online", retry);
       stop();
@@ -213,6 +226,24 @@ export function AccountPage() {
                   ? screen.challenge
                   : previous.pending,
             }
+          : previous,
+      );
+    },
+    verifyAfter: async (action, request) => {
+      const id = generation.current;
+      const current = () => id === generation.current;
+      const requestId = await pendingMail.begin(action, scope, current);
+      if (!requestId || !current()) return;
+      const challenge = await request();
+      const saved = await pendingMail.finish(requestId, challenge, current);
+      if (!current()) return;
+      if (saved) nav.go({ name: "verify", challenge });
+      else await nav.switchSession(scope, expiredRequest);
+    },
+    invalidateEmailChange: (before) => {
+      setState((previous) =>
+        previous && invalidated(previous.pending, before)
+          ? { ...previous, pending: undefined }
           : previous,
       );
     },

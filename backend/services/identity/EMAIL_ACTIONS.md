@@ -19,9 +19,14 @@ change, or there is no active account for reset. These cases send no message.
 The admission switch applies to new registrations and proposed addresses.
 Owners can reset a password at a previously admitted domain.
 
-Only the mailbox receives the eight-digit code. Enter it as text, preserving
-leading zeroes. A link also supplies the challenge ID and code in its fragment,
-so the owner can finish signup or reset on a different device. Read and remove
+Each code contains six ASCII digits. Enter it as text to preserve leading zeroes.
+An address change always requires the code sent to the proposed mailbox, even
+if the owner has no authenticator. Enter it in the signed-in client. This
+message contains no verification link. The old mailbox receives a separate
+notice after the change and needs no access to the code.
+
+For signup and reset, a link also supplies the challenge ID and code in its
+fragment so the owner can finish on a different device. Read and remove
 the fragment before analytics or navigation. Request an explicit confirmation.
 Do not act on a GET or forward the fragment to a server, log or redirect.
 Choosing a password is part of completion. The server verifies the code before
@@ -39,7 +44,10 @@ recovery code while the receipt is valid. Respect `Retry-After` on throttling.
 
 - The database clock defines the 15-minute lifetime. A separate committed
   update charges each guess, up to five per receipt, including failed factor
-  checks. Expired challenges are removed in bounded batches.
+  checks. For an address change, the owner must have a live session before
+  a guess is charged. An expired session or another account cannot consume
+  the owner's attempts. Identity rechecks the session before committing.
+  Expired challenges are removed in bounded batches.
 - Each recipient and purpose permits one request per minute and five per hour.
   Each repeat start produces its own receipt. A new request does not let a
   third party invalidate a code already sent. Use the code paired with its
@@ -63,6 +71,11 @@ recovery code while the receipt is valid. Respect `Retry-After` on throttling.
   changes notify the old address. Notices contain no verification link.
 
 ## Rollout and recovery
+
+If a test installation used the earlier eight-digit preview, stop issuing new
+codes there and let pending challenges expire before upgrading the services
+and clients together. Request a fresh code after the upgrade. The original
+registration token and device proof remain supported.
 
 Apply Identity migrations and update all Notification consumers before enabling
 the Identity producer. Deploy fragment-aware clients at the configured HTTPS

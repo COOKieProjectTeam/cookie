@@ -354,7 +354,7 @@
     {
       "id": "identity-mail-action",
       "label": "Код из письма",
-      "value": "8 цифр · 15 минут · 5 попыток",
+      "value": "6 цифр · 15 минут · 5 попыток",
       "description": "Код привязан к действию и запросу. До одного запроса в минуту и пяти в час на адрес и действие.",
       "source": {
         "path": "backend/services/identity/src/main/resources/db/migration/V011__email_actions.sql",
@@ -365,7 +365,7 @@
       "id": "identity-factor",
       "label": "Второй фактор",
       "value": "TOTP и 10 резервных кодов",
-      "description": "Настройка действует 10 минут в одной сессии. Подтверждение закрывает другие сессии. Повторный приём одного шага TOTP запрещён.",
+      "description": "По умолчанию защита выключена. Пользователь подтверждает настройку в той же сессии за 10 минут. При включении закрываются другие сессии и отменяются запросы смены адреса.",
       "source": {
         "path": "backend/services/identity/TWO_FACTOR.md",
         "line": 21
@@ -1070,7 +1070,7 @@
         "startEmailChange",
         "completeEmailChange"
       ],
-      "description": "Пароль выбирается после получения письма. Открытие ссылки ничего не меняет без явного подтверждения.",
+      "description": "Для регистрации и восстановления пароля можно открыть ссылку или ввести код. Смену адреса владелец подтверждает кодом с новой почты.",
       "steps": [
         {
           "node": "identity",
@@ -1078,7 +1078,7 @@
           "detail": "Запрос привязан к одному из трёх действий.",
           "source": {
             "path": "backend/services/identity/application/src/main/kotlin/com/cookie/identity/application/EmailActions.kt",
-            "line": 79
+            "line": 83
           }
         },
         {
@@ -1087,13 +1087,13 @@
           "detail": "В ту же транзакцию входит зашифрованное письмо.",
           "source": {
             "path": "backend/services/identity/application/src/main/kotlin/com/cookie/identity/application/EmailActions.kt",
-            "line": 127
+            "line": 131
           }
         },
         {
           "node": "notification",
           "label": "Доставить письмо",
-          "detail": "Код можно переписать вручную или передать клиенту во фрагменте HTTPS-ссылки.",
+          "detail": "Для смены адреса введите шесть цифр с новой почты. При регистрации и сбросе пароля можно также открыть ссылку на другом устройстве.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/delivery/NotificationTemplates.kt",
             "line": 20
@@ -1102,14 +1102,16 @@
         {
           "node": "identity",
           "label": "Проверить код и зафиксировать действие",
-          "detail": "Активация не выдаёт сессию. При изменении реквизитов предыдущие сеансы закрываются.",
+          "detail": "Для смены адреса сервер проверяет сессию и владельца до списания попытки и повторно при завершении. При изменении реквизитов предыдущие сеансы закрываются. Активация не выдаёт сессию.",
           "source": {
             "path": "backend/services/identity/application/src/main/kotlin/com/cookie/identity/application/EmailActions.kt",
-            "line": 148
+            "line": 152
           }
         }
       ],
-      "nextFlows": []
+      "nextFlows": [
+        "notification-verification-email"
+      ]
     },
     {
       "id": "identity-access",
@@ -1162,7 +1164,7 @@
         "rotateTwoFactorRecoveryCodes",
         "disableTwoFactor"
       ],
-      "description": "Для подключения нужен пароль и код из приложения. Резервные коды видны при выдаче.",
+      "description": "Пользователь подключает защиту по желанию. Для этого нужны пароль и код из приложения. Резервные коды видны при выдаче.",
       "steps": [
         {
           "node": "identity",
@@ -1313,19 +1315,19 @@
     "completePasswordReset": {
       "flowId": "identity-mail",
       "notes": [
-        "Новый пароль и включённый второй фактор. Успех отзывает все сессии."
+        "Нужны код, новый пароль и второй фактор, если он подключён. Успех отзывает все сессии."
       ]
     },
     "startEmailChange": {
       "flowId": "identity-mail",
       "notes": [
-        "Владелец подтверждает текущий пароль и второй фактор. Код отправляется на новый адрес."
+        "Нужны текущий пароль и второй фактор, если он подключён. Если адрес доступен, на него придёт код без ссылки."
       ]
     },
     "completeEmailChange": {
       "flowId": "identity-mail",
       "notes": [
-        "Нужны активная сессия того же владельца и код. На старый адрес отправляется уведомление."
+        "Даже при выключенной 2FA нужны активная сессия владельца и код с нового адреса. После смены на старый адрес приходит уведомление."
       ]
     },
     "getIdentityConfig": {
@@ -1361,7 +1363,7 @@
     "beginTwoFactorSetup": {
       "flowId": "identity-factor-setup",
       "notes": [
-        "Настройка привязана к текущей сессии. Секрет зашифрован независимым ключом."
+        "Начало настройки не включает защиту. Секрет привязан к текущей сессии и зашифрован независимым ключом."
       ]
     },
     "confirmTwoFactorSetup": {

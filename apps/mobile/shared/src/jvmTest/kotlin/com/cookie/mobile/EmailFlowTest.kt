@@ -25,7 +25,7 @@ import kotlin.uuid.Uuid
 
 class EmailFlowTest {
     private val id = Uuid.random()
-    private val code = "00123456"
+    private val code = "001234"
     private val base = "https://example.test/verify"
     private val token = "v1e.$id.$id." + "A".repeat(43)
     private fun fragment(action: String) = "#action=$action&challengeId=$id&code=$code"
@@ -36,7 +36,7 @@ class EmailFlowTest {
         assertEquals(code, signup.code)
         assertFalse(signup.toString().contains(code))
         assertIs<EmailVerification.Reset>(parseEmailFragment(fragment("reset")))
-        assertIs<EmailVerification.Change>(parseEmailFragment(fragment("change").drop(1)))
+        assertNull(parseEmailFragment(fragment("change").drop(1)))
         val legacy = assertIs<EmailVerification.Legacy>(parseEmailLink("$base#token=$token", base))
         assertFalse(legacy.toString().contains(token))
         listOf(
@@ -47,13 +47,31 @@ class EmailFlowTest {
             "$link&code=$code",
             "$link&token=$token",
             "$link#",
-            link.replace(code, "１２３４５６７８"),
+            link.replace(code, "１２３４５６"),
+            link.replace(code, "00123456"),
+            link.replace(code, "12345"),
             link.replace(code, "0000000"),
             link.replace(id.toString(), "not-a-uuid"),
             link.replace("signup", "login"),
             "$base#token=" + token.dropLast(1) + "B",
             "$base#token=$token&code=$code",
         ).forEach { assertNull(parseEmailLink(it, base)) }
+    }
+
+    @Test fun manualCodesRequireExactlySixAsciiDigitsForEveryAction() {
+        EmailPurpose.entries.forEach { purpose ->
+            val pending = PendingEmail(purpose, id, Instant.parse("2099-01-01T00:00:00Z"))
+            assertNotNull(pending.verification(code))
+            listOf("", "12345", "1234567", "00123456", "１２３４５６", " 01234", "00123a").forEach {
+                assertNull(pending.verification(it))
+            }
+        }
+    }
+
+    @Test fun emailChangesNeverUseLinks() {
+        listOf(code, "00123456").forEach {
+            assertNull(parseEmailLink(base + fragment("change").replace(code, it), base))
+        }
     }
 
     @Test fun generatedClientsKeepProofsOutOfStorageAndHandleRestartsAndOtherDevices() = runBlocking {
@@ -65,7 +83,7 @@ class EmailFlowTest {
             calls.add(Request(path, exchange.requestHeaders.getFirst("Authorization"),
                 body.mapValues { it.value.jsonPrimitive.content }))
             val (status, response) = when {
-                body["code"]?.jsonPrimitive?.content == "00000000" ->
+                body["code"]?.jsonPrimitive?.content == "000000" ->
                     400 to """{"code":"INVALID_VERIFICATION_TOKEN","message":"sensitive test value"}"""
                 path.endsWith("/start") -> 202 to """{"challengeId":"$id","expiresAt":"2099-01-01T00:00:00Z"}"""
                 path == "password/reset/complete" && body["secondFactor"] == null ->
@@ -96,7 +114,7 @@ class EmailFlowTest {
             assertEquals(setOf("email", "locale"), calls.remove().fields.keys)
             assertNotNull(restarted.restore(EmailPurpose.SIGNUP))
             val signup = assertIs<EmailVerification.Signup>(parseEmailFragment(fragment("signup")))
-            val expired = assertIs<EmailVerification.Signup>(parseEmailFragment(fragment("signup").replace(code, "00000000")))
+            val expired = assertIs<EmailVerification.Signup>(parseEmailFragment(fragment("signup").replace(code, "000000")))
             val invalid = assertFailsWith<AuthFailure> { otherDevice.completeSignup(expired, password) }
             assertEquals("INVALID_VERIFICATION_TOKEN", invalid.code)
             calls.remove()
@@ -122,15 +140,21 @@ class EmailFlowTest {
             assertEquals("123456", calls.remove().fields["secondFactor"])
             assertNull(restarted.restore(EmailPurpose.RESET))
 
-            original.startEmailChange(authorized, email, password, "123456")
-            val change = assertIs<EmailVerification.Change>(parseEmailFragment(fragment("change")))
-            restarted.completeEmailChange(authorized, change)
-            listOf("email/change/start", "email/change/complete").forEach { path ->
-                val request = calls.remove()
-                assertEquals(path, request.path)
-                assertEquals("Bearer test-access", request.bearer)
+            listOf(null, "123456").forEach { factor ->
+                original.startEmailChange(authorized, email, password, factor)
+                val start = calls.remove()
+                assertEquals("email/change/start", start.path)
+                assertEquals("Bearer test-access", start.bearer)
+                assertEquals(factor, start.fields["secondFactor"])
+                val receipt = assertNotNull(restarted.restore(EmailPurpose.CHANGE))
+                val change = assertIs<EmailVerification.Change>(receipt.verification(code))
+                restarted.completeEmailChange(authorized, change)
+                val completion = calls.remove()
+                assertEquals("email/change/complete", completion.path)
+                assertEquals("Bearer test-access", completion.bearer)
+                assertEquals(mapOf("challengeId" to id.toString(), "code" to code), completion.fields)
+                assertNull(original.restore(EmailPurpose.CHANGE))
             }
-            assertNull(original.restore(EmailPurpose.CHANGE))
 
             val old = assertIs<EmailVerification.Legacy>(parseEmailFragment("#token=$token"))
             assertEquals("LEGACY_PROOF_REQUIRED", assertFailsWith<AuthFailure> {

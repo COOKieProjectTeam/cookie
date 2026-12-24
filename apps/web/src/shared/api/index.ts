@@ -1,8 +1,9 @@
 export { ApiFailure, client, describeError } from "./transport";
-export { record } from "./vault";
+export { exclusively, record } from "./vault";
 export {
   savedScope,
   observeSession,
+  notifyAccountChange,
   hasReceipt,
   logout,
   retrySignOuts,

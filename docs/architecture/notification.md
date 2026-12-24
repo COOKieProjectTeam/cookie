@@ -199,9 +199,11 @@ A legacy `registration_attempt` contains a token with no action. The existing
 `#token` link still requires the original client proof.
 
 New `email_action` events use their event ID as the aggregate ID. An encrypted
-`signup`, `reset` or `change` action requires an eight-digit string code. The link
-places `action`, `challengeId` and `code` in the fragment. The message includes
-the code for manual entry. These jobs expire after 15 minutes. A `login`,
+`signup`, `reset` or `change` action requires a string of six ASCII digits.
+All three messages show the code for manual entry. Only signup and reset
+include a link with `action`, `challengeId` and `code` in the fragment. A change
+message goes to the proposed address without a link or challenge ID.
+These jobs expire after 15 minutes. A `login`,
 `password_changed`, `email_changed` or `factor_changed` action is a link-free
 notice with no code and a 24-hour delivery deadline. Reject mixed legacy and
 action proofs, malformed codes and unknown actions. Upgrade all workers before

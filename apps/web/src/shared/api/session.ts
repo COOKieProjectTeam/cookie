@@ -23,7 +23,7 @@ const deletion = record<Deletion>("deletion");
 const pendingLogouts = record<RetryLogout[]>("signouts");
 const channelName = "ritoma-account-changed";
 let messages: BroadcastChannel | undefined;
-const changed = () => messages?.postMessage(null);
+export const notifyAccountChange = () => messages?.postMessage(null);
 export function observeSession(onChange: () => void) {
   messages = new BroadcastChannel(channelName);
   messages.onmessage = onChange;
@@ -76,7 +76,7 @@ export function login(emailLoginRequest: EmailLoginRequest) {
     const pair = await client().auth.loginWithEmail({ emailLoginRequest });
     const scope = crypto.randomUUID();
     await saveTokens(scope, pair, true);
-    changed();
+    notifyAccountChange();
     return scope;
   });
 }
@@ -114,7 +114,7 @@ async function freshToken(scope: string, invalid?: string) {
   } catch (error) {
     if (error instanceof ApiFailure && error.status === 401) {
       await active.clear(["mail"]);
-      changed();
+      notifyAccountChange();
       window.dispatchEvent(new Event(channelName));
       throw new ApiFailure(401, "EXPIRED_SESSION");
     }
@@ -161,7 +161,7 @@ export function forgetSession(scope: string) {
   return exclusively(async () => {
     await current(scope);
     await active.clear(["mail"]);
-    changed();
+    notifyAccountChange();
   });
 }
 
@@ -220,7 +220,7 @@ export async function logout(scope: string) {
       ],
       ["session", "mail"],
     );
-    changed();
+    notifyAccountChange();
   });
 }
 
@@ -286,7 +286,7 @@ export async function requestDeletion(
       await active.clear(
         receipt.statusAvailable === false ? ["mail", "deletion"] : ["mail"],
       );
-      changed();
+      notifyAccountChange();
       return receipt;
     } catch (error) {
       // Undo only definite rejections of the very first submission.

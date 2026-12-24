@@ -8,6 +8,7 @@ import {
   type AccountSession,
 } from "@/shared/api";
 import type { Navigation } from "../model/screen";
+import { pendingMail } from "../model/pending-mail";
 import {
   Back,
   displayDate,
@@ -238,17 +239,23 @@ export function TwoFactor({ scope, nav, account }: Authenticated) {
             <Form
               label="Включить защиту"
               key="confirm"
-              submit={async (data) => {
-                const { recoveryCodes } = await signed(scope, (api) =>
-                  api.factor.confirmTwoFactorSetup({
-                    twoFactorProof: {
-                      currentPassword: value(data, "currentPassword"),
-                      secondFactor: value(data, "secondFactor"),
-                    },
-                  }),
-                );
-                advance({ mode: "codes", codes: recoveryCodes });
-              }}
+              submit={(data) =>
+                pendingMail.activate(
+                  scope,
+                  async () => {
+                    const { recoveryCodes } = await signed(scope, (api) =>
+                      api.factor.confirmTwoFactorSetup({
+                        twoFactorProof: {
+                          currentPassword: value(data, "currentPassword"),
+                          secondFactor: value(data, "secondFactor"),
+                        },
+                      }),
+                    );
+                    advance({ mode: "codes", codes: recoveryCodes });
+                  },
+                  nav.invalidateEmailChange,
+                )
+              }
             >
               <Password />
               <Factor enrolling />
@@ -332,9 +339,9 @@ export function TwoFactor({ scope, nav, account }: Authenticated) {
       ) : (
         <>
           <p>
-            После пароля понадобится код из приложения-аутентификатора.
-            Установите приложение с поддержкой TOTP. При включении защиты другие
-            сеансы завершатся.
+            Защиту можно включить по желанию. Тогда для входа понадобятся пароль
+            и код из приложения-аутентификатора с поддержкой TOTP. Защита
+            включится после подтверждения кода, и другие сеансы завершатся.
           </p>
           <Form
             key="begin"

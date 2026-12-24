@@ -992,7 +992,7 @@
         {
           "node": "identity",
           "label": "Сформировать EMAIL_VERIFICATION",
-          "detail": "Identity шифрует адрес, локаль и данные действия, включая код или токен подтверждения. Уведомления о безопасности не содержат кода.",
+          "detail": "Identity шифрует адрес, локаль и данные действия. Для смены адреса письмо содержит только шестизначный код. Для регистрации и сброса пароля в нём есть и ссылка. Уведомления о безопасности не содержат кода.",
           "source": {
             "path": "backend/services/identity/src/main/kotlin/com/cookie/identity/messaging/OutboxIdentityEventRecorder.kt",
             "line": 31
