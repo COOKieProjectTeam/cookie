@@ -1,6 +1,10 @@
 # Identity two-factor authentication
 
-Users can add an authenticator app and keep ten single-use recovery codes.
+Two-factor authentication is optional and off by default for each account.
+Signing up, signing in and starting setup leave it off. Only confirming the
+setup enables it and issues ten single-use recovery codes. After the owner
+disables it, password-only login works again. Confirming a new email address
+always requires the separate code from that mailbox.
 The [public contract](../../../contracts/openapi/public/identity.yaml) defines the
 wire format. The paths below include the `/v1` prefix.
 

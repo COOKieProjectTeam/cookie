@@ -566,7 +566,8 @@ paths:
     post:
       tags: [email-actions]
       operationId: startEmailChange
-      summary: Reauthenticate and request a code at the proposed address
+      summary: Reauthenticate and request a six-digit code at the proposed address
+      description: Requires the current password and the second factor if enabled. The message contains a one-time code for manual entry without a verification link.
       security: [{accessToken: []}]
       requestBody:
         required: true
@@ -593,6 +594,7 @@ paths:
       tags: [email-actions]
       operationId: completeEmailChange
       summary: Verify the new address as the authenticated owner, notify the old address and revoke sessions
+      description: The code sent to the new address is required even if two-factor authentication is disabled. Preserve leading zeroes.
       security: [{accessToken: []}]
       requestBody:
         required: true
@@ -821,7 +823,7 @@ components:
       properties:
         id: {type: string, format: uuid}
         email: {$ref: "#/components/schemas/EmailAddress"}
-        twoFactorEnabled: {type: boolean}
+        twoFactorEnabled: {type: boolean, description: "Off by default. Only confirmation of an authenticator setup enables the second factor."}
     AccountSession:
       type: object
       required: [id, createdAt, lastActivityAt, expiresAt, current]
@@ -894,14 +896,14 @@ components:
       required: [challengeId, code, newPassword]
       properties:
         challengeId: {type: string, format: uuid}
-        code: {type: string, pattern: '^[0-9]{8}$', writeOnly: true}
+        code: {type: string, pattern: '^[0-9]{6}$', writeOnly: true}
         newPassword: {$ref: "#/components/schemas/Password"}
     PasswordResetCompletion:
       type: object
       required: [challengeId, code, newPassword]
       properties:
         challengeId: {type: string, format: uuid}
-        code: {type: string, pattern: '^[0-9]{8}$', writeOnly: true}
+        code: {type: string, pattern: '^[0-9]{6}$', writeOnly: true}
         newPassword: {$ref: "#/components/schemas/Password"}
         secondFactor: {type: string, writeOnly: true}
     EmailChangeCompletion:
@@ -909,7 +911,7 @@ components:
       required: [challengeId, code]
       properties:
         challengeId: {type: string, format: uuid}
-        code: {type: string, pattern: '^[0-9]{8}$', writeOnly: true}
+        code: {type: string, pattern: '^[0-9]{6}$', writeOnly: true}
 
     TwoFactorSetupRequest:
       type: object

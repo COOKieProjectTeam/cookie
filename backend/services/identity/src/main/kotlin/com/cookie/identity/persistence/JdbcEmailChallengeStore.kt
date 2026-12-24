@@ -41,12 +41,14 @@ class JdbcEmailChallengeStore(private val jdbc: JdbcTemplate) : EmailChallengeSt
         )
     }
 
-    override fun claimAttempt(id: UUID, purpose: EmailPurpose): EmailChallenge? {
+    override fun claimAttempt(id: UUID, purpose: EmailPurpose, changeOwner: UUID?): EmailChallenge? {
+        require((purpose == EmailPurpose.CHANGE) == (changeOwner != null))
         check(!TransactionSynchronizationManager.isActualTransactionActive()) { "Email guesses must commit independently" }
         return jdbc.query(
             """
             UPDATE identity_email_challenges SET attempts = attempts + 1
             WHERE id = ? AND purpose = ? AND attempts < 5
+              AND (purpose <> 'CHANGE' OR account_id = ?)
               AND issued_at <= clock_timestamp() AND expires_at > clock_timestamp()
             RETURNING email, locale, account_id, credential_version, code_verifier, issued_at, expires_at
             """.trimIndent(),
@@ -62,7 +64,7 @@ class JdbcEmailChallengeStore(private val jdbc: JdbcTemplate) : EmailChallengeSt
                     issuedAt = result.getTimestamp("issued_at").toInstant(),
                 )
             },
-            id, purpose.name,
+            id, purpose.name, changeOwner,
         ).singleOrNull()
     }
 

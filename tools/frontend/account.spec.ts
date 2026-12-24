@@ -5,7 +5,7 @@ const origin = "http://127.0.0.1:4173";
 const challengeId = "9a513740-ebd8-4353-849e-051edb9f70fe";
 const password = "example long test passphrase";
 const email = "reader@example.com";
-const code = "00123456";
+const code = "001234";
 const expiresAt = () => new Date(Date.now() + 900000).toISOString();
 const tokens = {
   accessToken: "example-access",
@@ -244,6 +244,13 @@ test("enrol authenticator, recover from wrong code, rotate and disable", async (
         return route.fulfill({ json: { ...tokens, user } });
       case "account":
         return route.fulfill({ json: { ...user, twoFactorEnabled: enabled } });
+      case "config":
+        return route.fulfill({ json: { russianDomainsOnly: false } });
+      case "email/change/start":
+        return route.fulfill({
+          status: 202,
+          json: { challengeId, expiresAt: expiresAt() },
+        });
       case "two-factor/setup":
         expect(post(route)).toEqual({ currentPassword: password });
         return route.fulfill({
@@ -282,7 +289,19 @@ test("enrol authenticator, recover from wrong code, rotate and disable", async (
   const settings = page.getByRole("button", { name: /Двухфакторная защита/ });
   const current = page.getByLabel("Текущий пароль");
   const factor = page.getByLabel("Код из приложения");
+  const pending = button(page, "Подтвердить новую почту");
+  await button(page, "Сменить почту").click();
+  await page.getByLabel("Новая почта").fill("next@example.com");
+  await current.fill(password);
+  await button(page, "Получить код").click();
+  await expect(page.getByLabel("Код из письма")).toBeVisible();
+  await button(page, "К аккаунту").click();
+  await expect(pending).toBeVisible();
+  await expect(settings).toContainText("Выключена");
   await settings.click();
+  await expect(
+    page.getByText(/Защиту можно включить по желанию/),
+  ).toBeVisible();
   await current.fill(password);
   await button(page, "Получить ключ").click();
   await expect(page.getByText("EXAMPLEKEY")).toBeVisible();
@@ -291,6 +310,12 @@ test("enrol authenticator, recover from wrong code, rotate and disable", async (
   ).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(page.getByText("EXAMPLEKEY")).toBeFocused();
+  await button(page, "К аккаунту").click();
+  await expect(pending).toBeVisible();
+  await expect(settings).toContainText("Выключена");
+  await settings.click();
+  await current.fill(password);
+  await button(page, "Получить ключ").click();
   await current.fill(password);
   await factor.fill("000000");
   await button(page, "Включить защиту").click();
@@ -303,6 +328,11 @@ test("enrol authenticator, recover from wrong code, rotate and disable", async (
     page.getByRole("heading", { name: "Сохраните коды" }),
   ).toBeFocused();
   await button(page, "Коды сохранены").click();
+  await expect(settings).toContainText("Включена");
+  await expect(pending).toHaveCount(0);
+  await page.reload();
+  await expect(settings).toContainText("Включена");
+  await expect(pending).toHaveCount(0);
   await settings.click();
   await button(page, "Обновить резервные коды").click();
   await current.fill(password);
@@ -686,6 +716,194 @@ test("revoke a different session and change password with explicit reauthenticat
   await expect(button(page, "Войти")).toBeVisible();
 });
 
+async function requestChange(page: Page, address: string) {
+  await button(page, "Сменить почту").click();
+  await page.getByLabel("Новая почта").fill(address);
+  await page.getByLabel("Текущий пароль").fill(password);
+  await button(page, "Получить код").click();
+}
+
+test("a delayed email change cannot replace the newer OTP form or its saved request", async ({
+  page,
+}) => {
+  const first = "first@example.com";
+  const second = "second@example.com";
+  const start = "**/v1/auth/email/change/start";
+  let release!: () => void;
+  const delayed = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await account(page);
+  await page.route("**/v1/auth/config", (route) =>
+    route.fulfill({ json: { russianDomainsOnly: false } }),
+  );
+  await page.route(start, async (route) => {
+    const stale = post(route).email === first;
+    if (stale) await delayed;
+    await route.fulfill({
+      status: 202,
+      json: {
+        challengeId: stale
+          ? "12bcb4c9-da97-4bf8-acd9-d65cfda4a083"
+          : challengeId,
+        expiresAt: expiresAt(),
+      },
+    });
+  });
+  await page.route("**/v1/auth/email/change/complete", (route) => {
+    expect(post(route)).toEqual({ challengeId, code });
+    return noContent(route);
+  });
+  await Promise.all([page.waitForRequest(start), requestChange(page, first)]);
+  await button(page, "Назад").click();
+  await requestChange(page, second);
+  await expect(page.getByText(second)).toBeVisible();
+  const response = page.waitForResponse(start);
+  release();
+  await (await response).finished();
+  await button(page, "К аккаунту").click();
+  await button(page, "Подтвердить новую почту").click();
+  await expect(page.getByText(second)).toBeVisible();
+  await page.reload();
+  await button(page, "Подтвердить новую почту").click();
+  await expect(page.getByText(second)).toBeVisible();
+  await page.getByLabel("Код из письма").fill(code);
+  await button(page, "Подтвердить почту").click();
+  await expect(page.getByLabel("Электронная почта")).toHaveValue(second);
+});
+
+for (const newer of ["2FA", "email change", "pending 2FA"]) {
+  const duringActivation = newer === "pending 2FA";
+  test(
+    duringActivation
+      ? "email change waits for pending 2FA confirmation in another tab"
+      : "a delayed change in another tab cannot outlive " + newer,
+    async ({ page, context }) => {
+      const first = "first@example.com";
+      const second = "second@example.com";
+      const other = await context.newPage();
+      let enabled = false;
+      let earlyChange = false;
+      let release!: () => void;
+      const delayed = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await context.route("**/v1/auth/**", async (route) => {
+        switch (path(route)) {
+          case "email/login":
+            return route.fulfill({ json: { ...tokens, user } });
+          case "account":
+            return route.fulfill({
+              json: { ...user, twoFactorEnabled: enabled },
+            });
+          case "config":
+            return route.fulfill({ json: { russianDomainsOnly: false } });
+          case "two-factor/setup":
+            return route.fulfill({
+              json: {
+                secret: "EXAMPLEKEY",
+                expiresAt: expiresAt(),
+                provisioningUri: "otpauth://totp/example",
+              },
+            });
+          case "two-factor/confirm":
+            if (duringActivation) await delayed;
+            enabled = true;
+            return route.fulfill({
+              json: { recoveryCodes: ["ab".repeat(16)] },
+            });
+          case "email/change/start": {
+            const stale = post(route).email === first;
+            if (duringActivation && !enabled) earlyChange = true;
+            if (enabled && !post(route).secondFactor)
+              return route.fulfill({
+                status: 401,
+                json: { code: "SECOND_FACTOR_REQUIRED" },
+              });
+            if (stale) await delayed;
+            return route.fulfill({
+              status: 202,
+              json: {
+                challengeId: stale
+                  ? "12bcb4c9-da97-4bf8-acd9-d65cfda4a083"
+                  : challengeId,
+                expiresAt: expiresAt(),
+              },
+            });
+          }
+          default:
+            throw new Error("Unexpected request");
+        }
+      });
+      await signIn(page);
+      await expect(page.getByText(email)).toBeVisible();
+      await other.goto(origin);
+      await expect(other.getByText(email)).toBeVisible();
+      if (!duringActivation)
+        await Promise.all([
+          page.waitForRequest("**/v1/auth/email/change/start"),
+          requestChange(page, first),
+        ]);
+      if (newer !== "email change") {
+        await other
+          .getByRole("button", { name: /Двухфакторная защита/ })
+          .click();
+        await other.getByLabel("Текущий пароль").fill(password);
+        await button(other, "Получить ключ").click();
+        await other.getByLabel("Код из приложения").fill("123456");
+        await other.getByLabel("Текущий пароль").fill(password);
+        await Promise.all([
+          other.waitForRequest("**/v1/auth/two-factor/confirm"),
+          button(other, "Включить защиту").click(),
+        ]);
+        if (duringActivation) {
+          await requestChange(page, second);
+          await expect
+            .poll(
+              async () =>
+                earlyChange ||
+                page.evaluate(async () =>
+                  (await navigator.locks.query()).pending?.some(
+                    (lock) => lock.name === "ritoma-email-change",
+                  ),
+                ),
+            )
+            .toBe(true);
+          expect(earlyChange).toBe(false);
+          release();
+          await button(other, "Коды сохранены").click();
+          await page.getByLabel("Код из приложения").fill("012345");
+          await button(page, "Получить код").click();
+          await expect(page.getByText(second)).toBeVisible();
+          await page.reload();
+          await button(page, "Подтвердить новую почту").click();
+          await expect(page.getByText(second)).toBeVisible();
+          return;
+        }
+        await button(other, "Коды сохранены").click();
+      } else {
+        await requestChange(other, second);
+        await expect(other.getByText(second)).toBeVisible();
+      }
+      release();
+      await expect(
+        page.getByRole("status").filter({ hasText: "Запрос кода устарел" }),
+      ).toBeVisible();
+      await expect(page.getByText(email)).toBeVisible();
+      await expect(page.getByLabel("Код из письма")).toHaveCount(0);
+      await page.reload();
+      await expect(page.getByText(email)).toBeVisible();
+      const pending = button(page, "Подтвердить новую почту");
+      if (newer === "2FA") {
+        await expect(pending).toHaveCount(0);
+      } else {
+        await pending.click();
+        await expect(page.getByText(second)).toBeVisible();
+      }
+    },
+  );
+}
+
 test("verify an internationalised replacement address before sign-out", async ({
   page,
 }) => {
@@ -713,11 +931,32 @@ test("verify an internationalised replacement address before sign-out", async ({
     return noContent(route);
   });
   await button(page, "Сменить почту").click();
+  await expect(page.getByText(/Если адрес доступен/)).toBeVisible();
   await page.getByLabel("Новая почта").fill(replacement);
   await page.getByLabel("Текущий пароль").fill(password);
   await button(page, "Получить код").click();
-  await page.getByLabel("Код из письма").fill(code);
-  await button(page, "Подтвердить почту").click();
+  await expect(page.getByText(/Если адрес доступен/)).toBeVisible();
+  await expect(page.getByText(/Введите одноразовый код/)).toBeVisible();
+  await page.goto(
+    origin +
+      "/verify#action=change&challengeId=" +
+      challengeId +
+      "&code=" +
+      code,
+  );
+  await expect(button(page, "Подтвердить новую почту")).toBeVisible();
+  expect(new URL(page.url()).hash).toBe("");
+  await button(page, "Подтвердить новую почту").click();
+  const otp = page.getByLabel("Код из письма");
+  await expect(otp).toHaveValue("");
+  await expect(otp).toHaveAttribute("autocomplete", "one-time-code");
+  for (const invalid of ["", "12345", "12345a", "12345678"]) {
+    await otp.fill(invalid);
+    await button(page, "Подтвердить почту").click();
+    await expect(otp).toBeFocused();
+  }
+  await otp.fill(code);
+  await otp.press("Enter");
   await expect(page.getByLabel("Электронная почта")).toHaveValue(replacement);
 });
 

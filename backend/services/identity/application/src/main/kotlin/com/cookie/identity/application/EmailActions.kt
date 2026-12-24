@@ -41,16 +41,20 @@ class EmailChallenge(
 )
 
 class EmailCodes(private val random: SecureRandom, private val hasher: RateLimitScopeHasher) {
-    fun generate(): String = random.nextInt(100_000_000).toString().padStart(8, '0')
+    fun generate(): String = random.nextInt(1_000_000).toString().padStart(CODE_LENGTH, '0')
 
     fun verifier(id: UUID, purpose: EmailPurpose, code: String): String =
         hasher.hash("email-code", "$purpose:$id:$code")
 
     fun matches(challenge: EmailChallenge, code: String): Boolean =
-        code.length == 8 && code.all { it in '0'..'9' } && MessageDigest.isEqual(
+        code.length == CODE_LENGTH && code.all { it in '0'..'9' } && MessageDigest.isEqual(
             challenge.verifier.toByteArray(),
             verifier(challenge.receipt.id, challenge.purpose, code).toByteArray(),
         )
+
+    private companion object {
+        const val CODE_LENGTH = 6
+    }
 }
 
 /**
@@ -176,7 +180,7 @@ class EmailActions(
     }
 
     fun completeChange(token: String, id: UUID, code: String, ip: String) {
-        val challenge = prove(id, code, EmailPurpose.CHANGE, ip)
+        val challenge = prove(id, code, EmailPurpose.CHANGE, ip, token)
         transactions.requiredUnit {
             accounts.lockRegistration(challenge.email)
             if (requireActive(token) != challenge.owner) throw InvalidActionTokenException()
@@ -196,11 +200,16 @@ class EmailActions(
             it.status == AccountStatus.ACTIVE && challenges.version(it.id) == challenge.version
         } ?: throw InvalidActionTokenException()
 
-    private fun prove(id: UUID, code: String, purpose: EmailPurpose, ip: String): EmailChallenge {
+    private fun prove(id: UUID, code: String, purpose: EmailPurpose, ip: String, token: String? = null): EmailChallenge {
         limits.confirmIp(ip)
+        // Do not spend the owner's last guess on a different account or on an
+        // expired session awaiting refresh. Recheck under lock at completion.
+        val changeOwner = if (purpose == EmailPurpose.CHANGE) {
+            transactions.required { requireActive(requireNotNull(token)) }
+        } else null
         // Reserve a guess in a standalone statement. Any subsequent exception,
         // including a failed factor check, must leave this attempt charged.
-        val challenge = challenges.claimAttempt(id, purpose) ?: throw InvalidActionTokenException()
+        val challenge = challenges.claimAttempt(id, purpose, changeOwner) ?: throw InvalidActionTokenException()
         if (!codes.matches(challenge, code)) throw InvalidActionTokenException()
         return challenge
     }

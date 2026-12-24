@@ -191,12 +191,15 @@ class IdentityToNotificationIntegrationTest {
             assertThat(start.statusCode()).isEqualTo(202)
             awaitMailCount(count)
             val text = latestMessage(recipient)
-            val link = text.lineSequence().single { it.contains("#action=") }
             val id = mapper.readTree(start.body()).path("challengeId").stringValue()
-            assertThat(link).startsWith("https://cookie.invalid/verify-email#action=$purpose&challengeId=$id&code=")
-            val code = link.substringAfter("&code=").trim()
-            assertThat(code).matches("[0-9]{8}")
-            assertThat(text).contains("enter the code $code", "Ritoma")
+            val code = requireNotNull(Regex("""code ([0-9]{6})\b""").find(text)).groupValues[1]
+            assertThat(text).contains("Ritoma")
+            if (purpose == "change") {
+                assertThat(text).doesNotContain("https:", "#action=", id)
+            } else {
+                val link = text.lineSequence().single { it.contains("#action=") }
+                assertThat(link.trim()).isEqualTo("https://cookie.invalid/verify-email#action=$purpose&challengeId=$id&code=$code")
+            }
             return mapOf("challengeId" to id, "code" to code)
         }
         val signup = "/v1/auth/email/signup"
@@ -216,6 +219,7 @@ class IdentityToNotificationIntegrationTest {
         assertThat(post(identityPort, "$change/complete", update, jwt).statusCode()).isEqualTo(204)
         awaitMailCount(10)
         assertThat(latestMessage(email)).contains("Адрес для входа в Ritoma изменён", "Your Ritoma email changed")
+            .doesNotContain("https:", update.getValue("code"), changed)
     }
 
     private fun checkDeviceRemoval(owner: String, other: String) {

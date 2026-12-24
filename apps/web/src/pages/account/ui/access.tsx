@@ -1,7 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { client, forgetSession, login, signed } from "@/shared/api";
-import { pendingMail, type Navigation } from "../model/screen";
-import type { Action, Challenge } from "../model/verification";
+import type { Navigation } from "../model/screen";
+import { pendingMail } from "../model/pending-mail";
+import { emailCode, type Action, type Challenge } from "../model/verification";
 import {
   Back,
   Email,
@@ -126,8 +127,8 @@ async function start(
   action: Action,
   email: string,
   data: FormData,
-  scope?: string,
-  locale = "ru",
+  scope: string | undefined,
+  locale: string,
 ) {
   const emailChallengeStart = { email, locale };
   if (action === "reset")
@@ -140,6 +141,25 @@ async function start(
       emailChangeStart: { ...emailChallengeStart, ...proof(data) },
     }),
   );
+}
+
+async function requestCode(
+  action: Action,
+  email: string,
+  data: FormData,
+  scope: string | undefined,
+  locale: string,
+): Promise<Challenge> {
+  const answer = await start(action, email, data, scope, locale);
+  return {
+    action,
+    locale,
+    email,
+    challengeId: answer.challengeId,
+    expiresAt: answer.expiresAt.getTime(),
+    resendAt: Date.now() + 60000,
+    ...(scope ? { scope } : {}),
+  };
 }
 
 export function Compose({ action, email, nav, scope }: SendProps) {
@@ -156,7 +176,7 @@ export function Compose({ action, email, nav, scope }: SendProps) {
       <h1>{titles[action]}</h1>
       <p className="intro">
         {action === "change"
-          ? "Подтвердите новый адрес. После смены почты нужно будет войти заново на всех устройствах."
+          ? "Если адрес доступен, мы отправим на него код. После смены адреса нужно будет войти заново на всех устройствах."
           : "Откройте ссылку из письма на любом устройстве или введите код здесь."}
       </p>
       <Form
@@ -167,18 +187,9 @@ export function Compose({ action, email, nav, scope }: SendProps) {
               ? email
               : value(data, "email").trim();
           const locale = value(data, "locale") === "en" ? "en" : "ru";
-          const answer = await start(action, address, data, scope, locale);
-          const challenge = {
-            action,
-            locale,
-            email: address,
-            challengeId: answer.challengeId,
-            expiresAt: answer.expiresAt.getTime(),
-            resendAt: Date.now() + 60000,
-            ...(scope ? { scope } : {}),
-          };
-          await pendingMail.save(challenge);
-          nav.go({ name: "verify", challenge });
+          await nav.verifyAfter(action, () =>
+            requestCode(action, address, data, scope, locale),
+          );
         }}
       >
         {scope && action === "reset" ? (
@@ -266,7 +277,13 @@ export function Verify({
         {scope ? "К аккаунту" : "Ко входу"}
       </Back>
       <h1>{title}</h1>
-      {email ? (
+      {action === "change" ? (
+        <p className="intro">
+          Если адрес доступен, письмо придёт на <strong>{email}</strong>.
+          Введите одноразовый код из письма. После смены адреса мы отправим
+          уведомление на старую почту.
+        </p>
+      ) : email ? (
         <p className="intro">
           Если запрос доступен для <strong>{email}</strong>, письмо скоро
           придёт. Код можно ввести здесь, даже если вы открыли письмо на
@@ -275,12 +292,7 @@ export function Verify({
       ) : (
         <p className="intro">
           Код из письма уже подставлен. Продолжайте, только если сами запросили{" "}
-          {action === "signup"
-            ? "регистрацию"
-            : action === "reset"
-              ? "смену пароля"
-              : "смену почты"}
-          .
+          {action === "signup" ? "регистрацию" : "смену пароля"}.
         </p>
       )}
       {expired ? (
@@ -314,8 +326,7 @@ export function Verify({
               });
               if (scope) await forgetSession(scope);
             }
-            if ((await pendingMail.read())?.challengeId === challengeId)
-              await pendingMail.clear();
+            await pendingMail.clearIf(challenge);
             const notice =
               action === "change"
                 ? "Адрес изменён. Войдите с новой почтой."
@@ -335,9 +346,9 @@ export function Verify({
               autoComplete="one-time-code"
               defaultValue={code}
               spellCheck={false}
-              pattern="[0-9]{8}"
-              maxLength={8}
-              placeholder="8 цифр"
+              pattern={emailCode.source}
+              title="Введите 6 цифр из письма"
+              placeholder="6 цифр"
             />
             {expiresAt !== undefined && (
               <small>
@@ -357,18 +368,9 @@ export function Verify({
           }
           submit={async (data) => {
             const locale = challenge.locale ?? "ru";
-            const answer = await start(action, email, data, scope, locale);
-            const replacement = {
-              action,
-              locale,
-              email,
-              challengeId: answer.challengeId,
-              expiresAt: answer.expiresAt.getTime(),
-              resendAt: Date.now() + 60000,
-              ...(scope ? { scope } : {}),
-            };
-            await pendingMail.save(replacement);
-            nav.go({ name: "verify", challenge: replacement });
+            await nav.verifyAfter(action, () =>
+              requestCode(action, email, data, scope, locale),
+            );
           }}
         />
       ) : (

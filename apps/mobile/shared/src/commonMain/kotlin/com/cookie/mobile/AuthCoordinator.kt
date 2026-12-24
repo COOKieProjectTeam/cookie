@@ -28,9 +28,25 @@ interface SecureSessionStore {
 }
 
 class SessionState(val login: LocalLogin? = null, val deletion: PendingDeletion? = null)
-class LocalLogin(val owner: String, val refresh: String, val operationKey: String? = null)
+
+/** Persist the local generation across refresh and process restarts. Only a new login replaces it. */
+class LocalLogin(
+    val owner: String,
+    val refresh: String,
+    val generation: Uuid,
+    val operationKey: String? = null,
+) {
+    internal fun rotating(key: String) = LocalLogin(owner, refresh, generation, key)
+    internal fun rotated(successor: String) = LocalLogin(owner, successor, generation)
+}
+
 class PendingDeletion(val owner: String, val key: String, val statusSecret: String)
-class Access(val owner: String, val token: String)
+
+class Access internal constructor(val owner: String, val token: String, private val generation: Uuid) {
+    internal fun belongsTo(login: LocalLogin?) =
+        login != null && login.owner == owner && login.generation == generation
+}
+
 class LogoutResult(val serverRevoked: Boolean, val pushRemoved: Boolean)
 
 class AuthFailure(val status: Int, val retryAfterSeconds: Long? = null, val code: String? = null) :
@@ -99,23 +115,23 @@ class AuthCoordinator(
             val state = store.load()
             check(state.login == null) { "Sign out before switching accounts" }
             val result = authCall { api.loginWithEmail(EmailLoginRequest(email, password, device, factor)).authBody() }
-            val owner = result.user.id
-            store.replace(SessionState(LocalLogin(owner, result.refreshToken), state.deletion))
-            remember(owner, result.accessToken, result.accessTokenExpiresIn)
+            val login = LocalLogin(result.user.id, result.refreshToken, generation = Uuid.random())
+            store.replace(SessionState(login, state.deletion))
+            remember(login, result.accessToken, result.accessTokenExpiresIn)
         }
 
     /** Pass the Access instance of a rejected request. Concurrent 401s share one rotation. */
     suspend fun access(rejected: Access? = null): Access = gate.withLock {
         val state = store.load()
         val login = state.login ?: throw AuthFailure(401)
-        if (rejected != null && rejected.owner != login.owner) throw AuthFailure(401)
+        if (rejected != null && !rejected.belongsTo(login)) throw AuthFailure(401)
         val current = memory
-        if (current != null && current !== rejected && current.owner == login.owner &&
+        if (current != null && current !== rejected && current.belongsTo(login) &&
             login.operationKey == null && validUntil > Clock.System.now().epochSeconds
         ) return@withLock current
 
         val key = login.operationKey ?: Uuid.random().toString().also {
-            store.replace(SessionState(LocalLogin(login.owner, login.refresh, it), state.deletion))
+            store.replace(SessionState(login.rotating(it), state.deletion))
         }
         memory = null
         val tokens = try {
@@ -124,15 +140,18 @@ class AuthCoordinator(
             if (failure.status == 401) forget(login.owner, state.deletion)
             throw failure
         }
-        store.replace(SessionState(LocalLogin(login.owner, tokens.refreshToken), state.deletion))
-        remember(login.owner, tokens.accessToken, tokens.accessTokenExpiresIn)
+        val successor = login.rotated(tokens.refreshToken)
+        store.replace(SessionState(successor, state.deletion))
+        remember(successor, tokens.accessToken, tokens.accessTokenExpiresIn)
     }
 
     /** Clear local credentials even if the network is down. Never reuse another user's push ID. */
     suspend fun logout(pushRegistrationId: String? = null): LogoutResult = gate.withLock {
         val state = store.load()
         val login = state.login ?: return@withLock LogoutResult(false, pushRegistrationId == null)
-        val cached = memory?.takeIf { login.operationKey == null && validUntil > Clock.System.now().epochSeconds }
+        val cached = memory?.takeIf {
+            it.belongsTo(login) && login.operationKey == null && validUntil > Clock.System.now().epochSeconds
+        }
         // Persist the logout decision before network IO. A rotation performed only
         // for push cleanup must never restore the locally signed-out account.
         forget(login.owner, state.deletion)
@@ -149,15 +168,15 @@ class AuthCoordinator(
         LogoutResult(revoked, removed)
     }
 
-    /** A late completion must never clear a subsequent owner's session. */
+    /** A late completion may clear a refreshed session, but never a subsequent login for the same owner. */
     suspend fun credentialsChanged(access: Access) = gate.withLock {
         val state = store.load()
-        if (state.login?.owner == access.owner) forget(access.owner, state.deletion)
+        if (access.belongsTo(state.login)) forget(access.owner, state.deletion)
     }
 
     suspend fun requestDeletion(access: Access, password: String, factor: String? = null) = gate.withLock {
         val state = store.load()
-        if (memory !== access || state.login?.owner != access.owner) throw AuthFailure(401)
+        if (memory !== access || !access.belongsTo(state.login)) throw AuthFailure(401)
         val pending = state.deletion?.takeIf { it.owner == access.owner }
             ?: PendingDeletion(access.owner, Uuid.random().toString(), newStatusSecret()).also {
                 require(Regex("[A-Za-z0-9_-]{43}").matches(it.statusSecret))
@@ -196,9 +215,9 @@ class AuthCoordinator(
         clearPrivateState(owner)
     }
 
-    private fun remember(owner: String, bearer: String, seconds: Int): Access {
+    private fun remember(login: LocalLogin, bearer: String, seconds: Int): Access {
         validUntil = Clock.System.now().epochSeconds + seconds - 30
-        return Access(owner, bearer).also { memory = it }
+        return Access(login.owner, bearer, login.generation).also { memory = it }
     }
 
     private suspend fun confirmed(action: suspend () -> Unit): Boolean = try {

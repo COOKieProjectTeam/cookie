@@ -1,9 +1,6 @@
 import type { Challenge, Action } from "./verification";
-import {
-  record,
-  type DeletionReceipt,
-  type HealthAssessmentInput,
-} from "@/shared/api";
+import type { EmailChanges } from "./pending-mail";
+import type { DeletionReceipt, HealthAssessmentInput } from "@/shared/api";
 
 export type Screen =
   | {
@@ -25,8 +22,12 @@ export type Navigation = {
   draft: Draft | undefined;
   remember: (draft: Draft | undefined) => void;
   go: (screen: Screen) => void;
+  verifyAfter: (
+    action: Action,
+    request: () => Promise<Challenge>,
+  ) => Promise<void>;
+  invalidateEmailChange: (before: EmailChanges) => void;
   switchSession: (scope: string | undefined, screen: Screen) => Promise<void>;
   receipt: boolean;
   pending: Challenge | undefined;
 };
-export const pendingMail = record<Challenge>("mail");

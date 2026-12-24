@@ -30,7 +30,7 @@ class NotificationTemplates(private val verificationBase: URI) {
             EmailAction.EMAIL_CHANGED -> if (en) "Your Ritoma email changed" else "Адрес для входа в Ritoma изменён"
             EmailAction.FACTOR_CHANGED -> if (en) "Ritoma two-factor settings changed" else "Изменены настройки двухфакторной защиты Ritoma"
         }
-        val link: String
+        val link: String?
         val instruction: String
         when (action) {
             null -> {
@@ -38,17 +38,18 @@ class NotificationTemplates(private val verificationBase: URI) {
                 instruction = if (en) "Open this link in the browser or app where you signed up."
                     else "Откройте ссылку в браузере или приложении, где начали регистрацию."
             }
-            EmailAction.SIGNUP, EmailAction.RESET, EmailAction.CHANGE -> {
+            EmailAction.SIGNUP, EmailAction.RESET -> {
                 val code = requireNotNull(email.code)
                 val challenge = requireNotNull(email.challengeId)
                 link = verificationBase.toASCIIString() + "#action=${action.name.lowercase()}&challengeId=$challenge&code=$code"
-                val where = if (action == EmailAction.CHANGE) {
-                    if (en) "Open the link while signed in." else "Откройте ссылку на устройстве, где вы вошли в аккаунт."
-                } else {
-                    if (en) "Open the link on any device." else "Ссылку можно открыть на любом устройстве."
-                }
-                instruction = if (en) "$where Or enter the code $code in Ritoma. It expires in 15 minutes. Never share it."
-                    else "$where Или введите в Ritoma код $code. Он действует 15 минут. Никому его не сообщайте."
+                instruction = if (en) "Open the link on any device. Or enter the code $code in Ritoma. It expires in 15 minutes. Never share it."
+                    else "Ссылку можно открыть на любом устройстве. Или введите в Ritoma код $code. Он действует 15 минут. Никому его не сообщайте."
+            }
+            EmailAction.CHANGE -> {
+                val code = requireNotNull(email.code)
+                link = null
+                instruction = if (en) "To change your email, enter the one-time code $code in Ritoma. It expires in 15 minutes. Never share it."
+                    else "Чтобы сменить почту, введите в Ritoma одноразовый код $code. Он действует 15 минут. Никому его не сообщайте."
             }
             else -> {
                 // Security notices may have no language hint. The account owner
@@ -67,10 +68,12 @@ class NotificationTemplates(private val verificationBase: URI) {
             }
         }
         val ignore = if (en) "If you did not request this email, you can ignore it." else "Если вы не запрашивали письмо, проигнорируйте его."
+        val textLink = link?.let { "\n$it" }.orEmpty()
+        val htmlLink = link?.let { "<p><a href=\"${escape(it)}\">${escape(title)}</a></p>" }.orEmpty()
         return EmailContent(
             title,
-            "$instruction\n$link\n\n$ignore",
-            "<html><body><p>${escape(instruction)}</p><p><a href=\"${escape(link)}\">${escape(title)}</a></p><p>${escape(ignore)}</p></body></html>",
+            "$instruction$textLink\n\n$ignore",
+            "<html><body><p>${escape(instruction)}</p>$htmlLink<p>${escape(ignore)}</p></body></html>",
         )
     }
 
