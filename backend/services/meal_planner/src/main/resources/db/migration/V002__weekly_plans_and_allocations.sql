@@ -2,7 +2,7 @@ CREATE TABLE plans (
  account_id uuid NOT NULL REFERENCES planner_accounts ON DELETE CASCADE, plan_id uuid PRIMARY KEY,
  cycle_id uuid NOT NULL, week_index integer NOT NULL CHECK(week_index>=0),
  start_date date NOT NULL, end_date date NOT NULL CHECK(end_date=start_date+6),
- status text NOT NULL CHECK(status IN ('DRAFT','APPROVED','ARCHIVED')),
+ status text NOT NULL CHECK(status IN ('PUBLISHED','ARCHIVED')),
  revision bigint NOT NULL CHECK(revision>0), created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  context_digest text NOT NULL, recipe_revision text NOT NULL,
  UNIQUE(account_id,plan_id), UNIQUE(account_id,plan_id,start_date),
@@ -21,7 +21,7 @@ CREATE TABLE plan_days (
  account_id uuid NOT NULL REFERENCES planner_accounts ON DELETE CASCADE,
  plan_id uuid NOT NULL, day_id uuid PRIMARY KEY, start_date date NOT NULL, local_date date NOT NULL,
  day_index integer NOT NULL CHECK(day_index BETWEEN 0 AND 6), CHECK(local_date=start_date+day_index),
- kind text NOT NULL CHECK(kind IN ('ORDINARY','CHEAT_DAY','TRAVEL_SKIPPED')),
+ kind text NOT NULL CHECK(kind IN ('ORDINARY','TRAVEL_SKIPPED')),
  targets jsonb, UNIQUE(account_id,plan_id,day_id), UNIQUE(account_id,plan_id,local_date),
  UNIQUE(account_id,plan_id,day_id,local_date), FOREIGN KEY(account_id,plan_id,start_date) REFERENCES plans(account_id,plan_id,start_date)
 );
@@ -91,7 +91,7 @@ CREATE CONSTRAINT TRIGGER items_complete AFTER INSERT OR UPDATE ON plan_items DE
 
 CREATE FUNCTION protect_plan_status() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
- IF (OLD.status='APPROVED' AND NEW.status='DRAFT') OR (OLD.status='ARCHIVED' AND NEW.status<>'ARCHIVED')
+ IF (OLD.status='ARCHIVED' AND NEW.status<>'ARCHIVED')
     OR NEW.revision<>OLD.revision+1 THEN RAISE EXCEPTION 'invalid plan transition' USING ERRCODE='23514'; END IF;
  RETURN NEW;
 END $$;
@@ -99,6 +99,5 @@ CREATE TRIGGER status_guard BEFORE UPDATE ON plans FOR EACH ROW EXECUTE FUNCTION
 GRANT SELECT,INSERT ON plans,plan_revisions,plan_days,planned_cooks,plan_items TO meal_planner_app;
 GRANT SELECT,INSERT,DELETE ON active_plan_dates TO meal_planner_app;
 GRANT UPDATE(status,revision) ON plans TO meal_planner_app;
-GRANT UPDATE(kind,targets) ON plan_days TO meal_planner_app;
 GRANT UPDATE(status,version) ON planned_cooks TO meal_planner_app;
 GRANT UPDATE(active,version) ON plan_items TO meal_planner_app;

@@ -399,7 +399,7 @@ paths:
       tags: [profile]
       security: [{accessToken: []}]
       operationId: createCheatDay
-      summary: Назначить читдей на открытую или будущую дату (один в календарном месяце)
+      summary: Назначить читдей на открытую или будущую дату (до трёх за календарный месяц)
       parameters:
       - $ref: '#/components/parameters/CheatDayCommandKey'
       requestBody:
@@ -457,6 +457,7 @@ paths:
       security: [{accessToken: []}]
       operationId: moveCheatDay
       summary: Атомарно перенести читдей с сохранением ID
+      description: Перенос в том же месяце сохраняет остаток. Если другой месяц заполнен, исходная дата и ревизия сохраняются.
       parameters:
       - $ref: '#/components/parameters/CheatDayCommandKey'
       requestBody:
@@ -1109,10 +1110,10 @@ components:
         month: {$ref: '#/components/schemas/CheatDayYearMonth'}
         days:
           type: array
-          maxItems: 1
+          maxItems: 3
           items: {$ref: '#/components/schemas/CheatDay'}
-        limit: {type: integer, minimum: 1, maximum: 1}
-        remaining: {type: integer, minimum: 0, maximum: 1}
+        limit: {type: integer, minimum: 3, maximum: 3}
+        remaining: {type: integer, minimum: 0, maximum: 3}
     HydrationGoalInput:
       type: object
       required:

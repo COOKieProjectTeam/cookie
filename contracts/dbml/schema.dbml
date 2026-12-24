@@ -279,7 +279,7 @@ Table user_override_changes as OverrideChanges {
 Table user_cheat_month_slots as CheatMonthSlots {
   user_id uuid [not null, ref: > Profiles.user_id]
   calendar_month date [not null]
-  slot_no smallint [not null, note: '1..user_cheat_day_limit() (currently 1)']
+  slot_no smallint [not null, note: '1..user_cheat_day_limit() (currently 3)']
   override_date date
   state text [not null, note: 'AVAILABLE | RESERVED | PENDING_CHANGE | SPENT']
   version bigint [not null]
@@ -295,7 +295,7 @@ Table user_cheat_month_slots as CheatMonthSlots {
 Ref: CheatMonthSlots.(user_id,pending_change_id) > OverrideChanges.(user_id,change_id)
 
 Table user_daily_goal_overrides as DailyGoalOverrides {
-  slot_no smallint [not null, default: 1, note: '1..user_cheat_day_limit() (currently 1)']
+  slot_no smallint [not null, default: 1, note: '1..user_cheat_day_limit() (currently 3)']
   revision bigint [not null, default: 1]
   id uuid [pk]
   user_id uuid [not null, ref: > Profiles.user_id]
@@ -1953,7 +1953,6 @@ Table meal_planner_plan_changes {
   revision bigint [not null]
   operation text [not null]
   created_at timestamptz [not null]
-  before_days jsonb [not null]
   indexes {
     (account_id,plan_id,change_id) [unique]
     (account_id,plan_id,revision) [unique]

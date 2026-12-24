@@ -149,7 +149,7 @@ class JdbcDeliveryRepository(
         AND j.lease_until>clock_timestamp() AND j.expires_at>clock_timestamp() AND d.enabled
         AND NOT EXISTS(SELECT 1 FROM account_tombstones t WHERE t.user_id=d.user_id)""", { row, _ ->
         val enabled = when (job.kind) {
-            "FIRST_PLAN_READY", "NEXT_PLAN_READY", "PLAN_GENERATION_FAILED", "PLAN_APPROVAL_REMINDER" ->
+            "FIRST_PLAN_READY", "NEXT_PLAN_READY", "PLAN_GENERATION_FAILED" ->
                 row.getBoolean("meal_planner_enabled") && row.getBoolean("valid_intent")
             "FOOD" -> row.getBoolean("food_enabled")
             "WATER" -> row.getBoolean("water_enabled")

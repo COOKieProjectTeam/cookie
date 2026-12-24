@@ -49,16 +49,12 @@ class PlanPublisher(
             sql.update("""INSERT INTO generation_inputs VALUES(?,?,?,?,?,1,?::jsonb,?::jsonb)""",
                 a,claim.id,claim.fence,context.contextDigest,pool.revision,json(context),inputs)
             sql.update("""INSERT INTO plans(account_id,plan_id,cycle_id,week_index,start_date,end_date,status,revision,
-                    context_digest,recipe_revision) VALUES(?,?,?,?,?,?,'DRAFT',1,?,?)""",
+                    context_digest,recipe_revision) VALUES(?,?,?,?,?,?,'PUBLISHED',1,?,?)""",
                 a,plan,claim.duty.cycleId,claim.week,start,claim.duty.weekEnd,context.contextDigest,pool.revision)
             sql.update("INSERT INTO plan_revisions VALUES(?,?,1,?,?)",a,plan,claim.kind,WeeklySolver.VERSION)
             val days = context.days.mapIndexed { i, day ->
                 val id=UUID.randomUUID()
-                val kind=when {
-                    day.calendarState.value=="TRAVEL_SKIPPED" -> "TRAVEL_SKIPPED"
-                    day.cheatDay -> "CHEAT_DAY"
-                    else -> "ORDINARY"
-                }
+                val kind=if (day.travelSkipped) "TRAVEL_SKIPPED" else "ORDINARY"
                 sql.update("INSERT INTO plan_days VALUES(?,?,?,?,?,?,?,?::jsonb)",a,plan,id,start,day.localDate,i,kind,
                     day.targets?.let(::json))
                 sql.update("INSERT INTO active_plan_dates VALUES(?,?,?,?)",a,day.localDate,plan,id)

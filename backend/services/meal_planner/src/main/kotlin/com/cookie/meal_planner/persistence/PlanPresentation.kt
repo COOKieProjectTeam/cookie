@@ -3,6 +3,7 @@ package com.cookie.meal_planner.persistence
 import com.cookie.meal_planner.domain.DayRecalculation
 import com.cookie.meal_planner.domain.OutputUnit
 import com.cookie.meal_planner.generated.model.MealPlanDay
+import com.cookie.meal_planner.generated.model.MealPlanItem
 import com.cookie.meal_planner.generated.model.PlannedCook
 import com.cookie.meal_planner.generated.model.RecipeNutrition
 import com.cookie.meal_planner.integration.*
@@ -19,6 +20,12 @@ internal fun List<MealPlanDay>.withEstimates(entries:Map<UUID,Entry>) = map { da
             item.copy(nutrition=RecipeNutrition(n[0],n[1],n[2],n[3],n[4]))
         }
     })
+}
+
+/** The live User flag is independent of Recipe availability and of the published menu. */
+internal fun PlannerContext.presentDays(cards:List<MealPlanDay>, item:(MealPlanItem)->MealPlanItem={ it }):List<MealPlanDay> {
+    val currentDays=days.associateBy { it.localDate }
+    return cards.map { day -> day.copy(cheatDay=currentDays.getValue(day.date).cheatDay,items=day.items.map(item)) }
 }
 
 /** Immutable checks obtained before locking. Calendar and receipts use the same local projection. */
@@ -60,12 +67,9 @@ internal class PlanPresentation(private val context:PlannerContext, private val 
                 !week.usableAt(now,last,card.policy)
             cook.copy(storageWarning=warn)
         }
-        val currentDays=context.days.associateBy { it.localDate }
-        val cards=days.map { day ->
-            day.copy(cheatDay=currentDays.getValue(day.date).cheatDay,items=day.items.map {
-                it.copy(availability=if(it.planItemId in blocked) "BLOCKED" else "AVAILABLE",
-                    suggestedServingCount=suggestions[it.planItemId])
-            })
+        val cards=context.presentDays(days) {
+            it.copy(availability=if(it.planItemId in blocked) "BLOCKED" else "AVAILABLE",
+                suggestedServingCount=suggestions[it.planItemId])
         }
         return PresentedPlan(cards,batches,blocked.isNotEmpty())
     }

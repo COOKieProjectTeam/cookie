@@ -6,9 +6,9 @@ import java.time.ZoneId
 import java.util.UUID
 
 enum class DevicePlatform { IOS, ANDROID }
-enum class ReminderKind { FOOD, WATER, WEIGH, CALORIES_EXCEEDED, CALORIES_UNDER_TARGET,
-    FIRST_PLAN_READY, NEXT_PLAN_READY, PLAN_GENERATION_FAILED, PLAN_APPROVAL_REMINDER;
-    val planning get() = this in setOf(FIRST_PLAN_READY, NEXT_PLAN_READY, PLAN_GENERATION_FAILED, PLAN_APPROVAL_REMINDER)
+enum class ReminderKind(val planning: Boolean = false) {
+    FOOD, WATER, WEIGH, CALORIES_EXCEEDED, CALORIES_UNDER_TARGET,
+    FIRST_PLAN_READY(true), NEXT_PLAN_READY(true), PLAN_GENERATION_FAILED(true)
 }
 class InvalidNotificationInput(message: String) : RuntimeException(message)
 class NotificationAccountDeleted : RuntimeException("Account is deleted")

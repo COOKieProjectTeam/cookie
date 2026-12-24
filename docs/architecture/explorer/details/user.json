@@ -88,7 +88,7 @@
       "description": "Production gateway пока не маршрутизирует /v1/me/*. Production deployment не активирован.",
       "source": {
         "path": "backend/services/user/README.md",
-        "line": 98
+        "line": 99
       }
     }
   ],
@@ -179,7 +179,7 @@
         {
           "node": "user",
           "label": "Резерв месяца",
-          "detail": "Перенос сохраняет идентификатор читдея. При смене месяца User резервирует оба месяца и записывает оба события v3 под общим changeId.",
+          "detail": "Доступны три даты за календарный месяц. Перенос в том же месяце сохраняет остаток и идентификатор читдея. При смене месяца User резервирует оба месяца и записывает оба события v3 под общим changeId.",
           "source": {
             "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/CheatMonthSlots.kt",
             "line": 89

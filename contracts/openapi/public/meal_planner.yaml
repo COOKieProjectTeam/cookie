@@ -127,7 +127,7 @@ paths:
   /meal-plans/{planId}/regenerate:
     post:
       operationId: regenerateMealPlan
-      description: Replace a future, unused week. The current menu remains visible until publication succeeds.
+      description: Replace a future unused week after explicit consent to discard edits. Active reservations and prior cooking or diary use prevent regeneration. The current menu remains visible until publication succeeds.
       tags: [meal-plan]
       security:
         - accessToken: []
@@ -184,48 +184,6 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/MealPlanJob'}
-        '400':
-          $ref: '#/components/responses/Planner400'
-        '401':
-          $ref: '#/components/responses/Planner401'
-        '403':
-          $ref: '#/components/responses/Planner403'
-        '404':
-          $ref: '#/components/responses/Planner404'
-        '409':
-          $ref: '#/components/responses/Planner409'
-        '413':
-          $ref: '#/components/responses/Planner413'
-        '500':
-          $ref: '#/components/responses/Planner500'
-        '503':
-          $ref: '#/components/responses/Planner503'
-  /meal-plans/{planId}/approve:
-    post:
-      operationId: approveMealPlan
-      tags: [meal-plan]
-      security:
-        - accessToken: []
-      parameters:
-        - name: planId
-          in: path
-          required: true
-          schema: {type: string, format: uuid}
-        - name: Idempotency-Key
-          in: header
-          required: true
-          schema: {type: string, format: uuid}
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: {$ref: '#/components/schemas/PlannerApproval'}
-      responses:
-        '200':
-          description: Successful result.
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/MealPlanMutationResult'}
         '400':
           $ref: '#/components/responses/Planner400'
         '401':
@@ -749,7 +707,7 @@ components:
         revision: {type: integer, format: int64}
         startDate: {type: string, format: date}
         endDate: {type: string, format: date}
-        status: {type: string}
+        status: {type: string, description: PUBLISHED plans are usable immediately. Replaced plans are archived.}
         zoneId: {type: string}
         renewalConfirmed: {type: boolean}
         coverageWarning: {type: boolean}
@@ -762,12 +720,6 @@ components:
       properties:
         expectedRevision: {type: integer, format: int64, minimum: 1}
         confirmDiscardChanges: {type: boolean}
-    PlannerApproval:
-      type: object
-      additionalProperties: false
-      required: [expectedRevision]
-      properties:
-        expectedRevision: {type: integer, format: int64}
     GenerationNotificationInput:
       type: object
       additionalProperties: false
@@ -802,14 +754,6 @@ components:
         resultPlanId: {type: string, format: uuid}
         resultRevision: {type: integer, format: int64}
         errorCode: {type: string}
-    MealPlanMutationResult:
-      type: object
-      additionalProperties: false
-      required: [planId, revision, status]
-      properties:
-        planId: {type: string, format: uuid}
-        revision: {type: integer, format: int64}
-        status: {type: string}
     MealPlanItem:
       type: object
       additionalProperties: false
@@ -858,11 +802,11 @@ components:
       properties:
         cheatDay:
           type: boolean
-          description: Current User flag when available. Compare with kind to offer to keep, clear or restore a changed date.
+          description: Current User flag when available. Changing it preserves the menu, portions and nutrition targets used for planning.
         planId: {type: string, format: uuid}
         revision: {type: integer, format: int64}
         date: {type: string, format: date}
-        kind: {type: string}
+        kind: {type: string, description: ORDINARY includes cheat days. Only TRAVEL_SKIPPED omits the menu.}
         items: {type: array, items: {$ref: '#/components/schemas/MealPlanItem'}}
     MealPlan:
       type: object
@@ -931,7 +875,7 @@ components:
       additionalProperties: false
       required: [action]
       properties:
-        action: {type: string, enum: [ADD, REPLACE, SHUFFLE, REMOVE, MOVE, RESIZE, RETRY_COOK, KEEP_CHEAT_DAY, CLEAR_CHEAT_DAY, RESTORE_TARGETS]}
+        action: {type: string, enum: [ADD, REPLACE, SHUFFLE, REMOVE, MOVE, RESIZE, RETRY_COOK]}
         itemId: {type: string, format: uuid}
         selection: {$ref: './recipe.yaml#/components/schemas/RecipeSelection'}
         date: {type: string, format: date}

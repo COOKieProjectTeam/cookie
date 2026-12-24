@@ -501,43 +501,54 @@ class UserRuntimeIntegrationTest {
         }
     }
 
-    @Test fun oneCheatDayPerMonthIsEnforcedByHttpAndSqlEvenAfterClosure() {
+    @Test fun threeCheatDaysPerMonthAreEnforcedByHttpAndSqlEvenAfterClosure() {
         val user = id()
         val jwt = token(user)
         val path = "/v1/me/cheat-days"
         val first = LocalDate.now(ZoneOffset.UTC).plusMonths(1).withDayOfMonth(10)
-        val second = first.plusDays(2)
+        val fourth = first.plusDays(3)
         fun create(date: LocalDate) = send("POST", path, jwt, """{"localDate":"$date"}""", UUID.randomUUID())
+        fun assertMonth(count: Int) {
+            val response = send("GET", "$path?month=${YearMonth.from(first)}", jwt)
+            assertThat(response.statusCode()).withFailMessage(response.body()).isEqualTo(200)
+            val month = mapper.readTree(response.body())
+            assertThat(month.path("limit").intValue()).isEqualTo(3)
+            assertThat(month.path("remaining").intValue()).isEqualTo(3 - count)
+            assertThat(month.path("days").toList().map { it.path("localDate").stringValue() })
+                .isEqualTo((0 until count).map { first.plusDays(it.toLong()).toString() })
+        }
         fun assertFull() {
-            val rejected = create(second)
+            val rejected = create(fourth)
             assertThat(rejected.statusCode()).withFailMessage(rejected.body()).isEqualTo(409)
             assertThat(mapper.readTree(rejected.body()).path("code").stringValue()).isEqualTo("CHEAT_DAY_LIMIT_REACHED")
-            val month = mapper.readTree(send("GET", "$path?month=${YearMonth.from(first)}", jwt).body())
-            assertThat(month.path("limit").intValue()).isOne()
-            assertThat(month.path("remaining").intValue()).isZero()
-            assertThat(month.path("days").toList().map { it.path("localDate").stringValue() }).containsExactly(first.toString())
+            assertMonth(3)
         }
-        val created = create(first)
-        assertThat(created.statusCode()).withFailMessage(created.body()).isEqualTo(201)
+        assertMonth(0)
+        val created = (0..2).map { offset ->
+            val response = create(first.plusDays(offset.toLong()))
+            assertThat(response.statusCode()).withFailMessage(response.body()).isEqualTo(201)
+            assertMonth(offset + 1)
+            mapper.readTree(response.body())
+        }
         assertFull()
 
         // Advance the calendar deterministically for the close. A later HTTP call still sees the spent slot.
         val runtime = context.getBean(JdbcUserStore::class.java)
         val after = Clock.fixed(first.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant(), ZoneOffset.UTC)
         val closed = UserService(JdbcUserStore(runtime.jdbc, runtime.transactions, mapper, after, after::instant))
-        val day = mapper.readTree(created.body())
+        val day = created.first()
         assertThatThrownBy {
             closed.deleteCheatDay(user, UUID.randomUUID(), UUID.fromString(day.path("id").stringValue()),
                 day.path("revision").longValue(), Instant.MAX)
         }.hasMessage("DAY_CLOSED")
-        assertThat(jdbc.queryForObject("SELECT state FROM cheat_month_slots WHERE user_id=?", String::class.java, user))
-            .isEqualTo("SPENT")
+        assertThat(jdbc.queryForList("SELECT state FROM cheat_month_slots WHERE user_id=? ORDER BY override_date",
+            String::class.java, user)).containsExactly("SPENT", "RESERVED", "RESERVED")
         assertFull()
         assertThatThrownBy { jdbc.update("""INSERT INTO daily_goal_overrides(id,user_id,local_date,unlimited_calories,type,slot_no)
-            VALUES (?,?,?,true,'CHEAT_DAY',2)""", id(), user, second) }
+            VALUES (?,?,?,true,'CHEAT_DAY',4)""", id(), user, fourth) }
             .isInstanceOf(org.springframework.dao.DataIntegrityViolationException::class.java)
         assertThatThrownBy { jdbc.update("""INSERT INTO cheat_month_slots(user_id,calendar_month,slot_no,state,version)
-            VALUES (?,?,2,'AVAILABLE',1)""", user, first.withDayOfMonth(1)) }
+            VALUES (?,?,4,'AVAILABLE',1)""", user, first.withDayOfMonth(1)) }
             .isInstanceOf(org.springframework.dao.DataIntegrityViolationException::class.java)
     }
 
@@ -561,8 +572,8 @@ class UserRuntimeIntegrationTest {
         fun calendar(month: String, token: String = jwt) = mapper.readTree(send("GET", "$path?month=$month", token).body())
         val march = calendar("9998-03")
         assertThat(march.path("month").stringValue()).isEqualTo("9998-03")
-        assertThat(march.path("limit").intValue()).isOne()
-        assertThat(march.path("remaining").intValue()).isZero()
+        assertThat(march.path("limit").intValue()).isEqualTo(3)
+        assertThat(march.path("remaining").intValue()).isEqualTo(2)
         assertThat(march.path("days").toList()).containsExactly(day)
         assertThat(calendar("9998-03", other).path("days").toList()).isEmpty()
         assertThat(send("PATCH", resource, other, move, UUID.randomUUID()).statusCode()).isEqualTo(404)
@@ -573,11 +584,11 @@ class UserRuntimeIntegrationTest {
         assertThat(send("DELETE", "$resource?expectedRevision=$version", jwt, key = UUID.randomUUID()).statusCode()).isEqualTo(409)
         val movedDay = mapper.readTree(moved.body())
         assertThat(movedDay.path("id")).isEqualTo(day.path("id"))
-        assertThat(calendar("9998-03").path("remaining").intValue()).isOne()
+        assertThat(calendar("9998-03").path("remaining").intValue()).isEqualTo(3)
         assertThat(calendar("9998-04").path("days").toList()).containsExactly(movedDay)
         val revision = movedDay.path("revision").longValue()
         assertThat(send("DELETE", "$resource?expectedRevision=$revision", jwt, key = UUID.randomUUID()).statusCode()).isEqualTo(204)
-        assertThat(calendar("9998-04").path("remaining").intValue()).isOne()
+        assertThat(calendar("9998-04").path("remaining").intValue()).isEqualTo(3)
     }
 
     companion object {

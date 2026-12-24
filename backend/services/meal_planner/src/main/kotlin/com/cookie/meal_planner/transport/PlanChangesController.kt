@@ -35,8 +35,8 @@ private class EditCatalog(private val load: (UUID?)->Pool) {
 }
 
 private data class Inputs(val preferencesRevision: Long,val week: WeekInput,val catalog: EditCatalog,val digest: String,val today: LocalDate,
-                          val closes: Instant,val targets: List<String?>, val travel: Set<Int>)
-private data class Proposal(val entries: List<Entry>,val days: Map<Int,String> = emptyMap(),
+                          val closes: Instant)
+private data class Proposal(val entries: List<Entry>,
                             val retry: Set<UUID> = emptySet(),val shuffles: List<Pair<Entry,UUID>> = emptyList())
 
 @Controller
@@ -52,10 +52,8 @@ internal class PlanChangesController(
     private fun inputs(a: Access,s: CurrentPlan,budget: AttemptBudget): Inputs {
         val ctx=sources.context(a.period,s.job.duty,a.jwt)
         val week=ctx.week().forEdit(s)
-        val targets=ctx.days.map { day -> if (day.cheatDay) null else day.targets?.let { mapper.writeValueAsString(it) } }
         val catalog=EditCatalog { id -> sources.candidates(a.period,s.job.duty,week,budget,a.jwt,id) }
-        val travel=ctx.days.indices.filter { ctx.days[it].calendarState.value=="TRAVEL_SKIPPED" }.toSet()
-        return Inputs(ctx.preferences.revision,week,catalog,ctx.contextDigest,ctx.calendar.openDay,ctx.calendar.nextBoundary,targets,travel)
+        return Inputs(ctx.preferences.revision,week,catalog,ctx.contextDigest,ctx.calendar.openDay,ctx.calendar.nextBoundary)
     }
 
     private fun choices(s: CurrentPlan,slot: Slot,old: Entry?,input: Inputs,pool: Pool,manual: Boolean): List<Choice> {
@@ -155,7 +153,6 @@ internal class PlanChangesController(
             allocationChangeInput.confirmationDigest) { s,input ->
             require(allocationChangeInput.changes.size in 1..28)
             val rows=s.items.associateBy { it.id }.toMutableMap()
-            val days=mutableMapOf<Int,String>()
             val retries=mutableSetOf<UUID>()
             val shuffles=mutableListOf<Pair<Entry,UUID>>()
             // Stage explicit edits first. Resolve shuffles in a stable order even if the request is reordered.
@@ -180,20 +177,8 @@ internal class PlanChangesController(
                     }
                     continue
                 }
-                if (op.itemId==null) {
-                    val day=s.days.indexOfFirst { it.date==op.date }
-                    require(day>=0 && op.mealType==null && op.servingCount==null && day !in days)
-                    val goal=input.week.days[day]
-                    if (goal.date<input.today) conflict("DAY_CLOSED")
-                    val restore=op.action.value=="RESTORE_TARGETS"
-                    require(restore || op.action.value in setOf("KEEP_CHEAT_DAY","CLEAR_CHEAT_DAY"))
-                    if (goal.skip==restore || day in input.travel) conflict("INPUT_CHANGED")
-                    days[day]=if(restore) "ORDINARY" else "CHEAT_DAY"
-                    if (op.action.value=="CLEAR_CHEAT_DAY") rows.values.removeIf { it.day==day }
-                    continue
-                }
                 require(op.date==null && op.mealType==null)
-                val row=rows[op.itemId] ?: missing()
+                val row=rows[requireNotNull(op.itemId)] ?: missing()
                 if (s.days[row.day].date<input.today) conflict("DAY_CLOSED")
                 when(action) {
                     "REPLACE","SHUFFLE" -> {
@@ -229,17 +214,15 @@ internal class PlanChangesController(
                     else -> throw IllegalArgumentException()
                 }
             }
-            Proposal(rows.values.toList(),days,retries,shuffles)
+            Proposal(rows.values.toList(),retries,shuffles)
         }
 
     override fun undoMealPlanChange(planId: UUID,changeId: UUID,idempotencyKey: UUID,undoInput: UndoInput) =
         change(planId,undoInput.expectedRevision,idempotencyKey,"UNDO",listOf(changeId,undoInput),undoInput.confirmationDigest,undoId=changeId) { s,input ->
             val undo=requireNotNull(s.undo)
-            if (undo.before.any { it.started || it.status=="CANCELLED" } ||
-                s.items.any { it.id in undo.after && it.status!="PLANNED" } ||
-                undo.days.any { (i,v) -> s.days[i].date<input.today || i in input.travel ||
-                    v=="TRAVEL_SKIPPED" || input.week.days[i].skip!=(v=="CHEAT_DAY") }) conflict("UNDO_UNAVAILABLE")
-            Proposal(s.items.filterNot { it.id in undo.after }+undo.before,undo.days)
+            if (undo.before.any { it.started || it.status=="CANCELLED" || input.week.days[it.day].skip } ||
+                s.items.any { it.id in undo.after && it.status!="PLANNED" }) conflict("UNDO_UNAVAILABLE")
+            Proposal(s.items.filterNot { it.id in undo.after }+undo.before)
         }
 
     private fun change(plan: UUID,revision: Long,key: UUID,kind: String,body: Any,confirmation: String?,
@@ -278,7 +261,7 @@ internal class PlanChangesController(
         val removed=(s.items-entries.toSet()).toMutableSet()
         val added=(entries-s.items.toSet()).toMutableSet()
         val touched=(removed+added).map { it.cook }.toSet()+proposal.retry
-        require(touched.isNotEmpty() || proposal.days.isNotEmpty())
+        require(touched.isNotEmpty())
         val predecessors=mutableMapOf<UUID,UUID>()
         val warnings=mutableSetOf<String>()
         val snapshots=mutableMapOf<UUID,Composition>()
@@ -340,9 +323,7 @@ internal class PlanChangesController(
             added.addAll(group.map { it.copy(cook=newId,status="PLANNED",ordered=batch.ordered,raw=verified) })
         }
         if ((removed+added).any { s.days[it.day].date<input.today }) conflict("DAY_CLOSED")
-        if (proposal.days.any { (index,kind) -> kind=="CHEAT_DAY" && removed.any { it.day==index } })
-            warnings.add("CLEAR_CHEAT_DAY")
-        val relevant=(removed+added).map { it.day }.toSet()+proposal.days.keys
+        val relevant=(removed+added).map { it.day }.toSet()
         for (index in relevant) {
             val total=entries.filter { it.day==index }.fold(Nutrition.ZERO) { sum,row -> sum+row.estimate() }
             if (!input.week.days[index].accepts(total)) warnings.add("OUTSIDE_TARGETS")
@@ -358,10 +339,9 @@ internal class PlanChangesController(
                 selection=selection(it.raw),requestedCookServings=it.ordered,itemId=it.id.takeIf(oldIds::contains))
         }
         val digest=commands.intent(a.account,key,"proposal",listOf(plan,revision,kind,input.digest,input.catalog.revision,
-            oldIds,cooks,details,proposal.days.toSortedMap(),warnings.sorted())).hash
+            oldIds,cooks,details,warnings.sorted())).hash
         if (confirmation!=null && confirmation!=digest) conflict("INPUT_CHANGED")
-        val edit=Edit(removed.toList(),added.map { it.copy(id=UUID.randomUUID()) },proposal.days,predecessors,proposal.shuffles,
-            proposal.days.keys.associateWith { input.targets[it] })
+        val edit=Edit(removed.toList(),added.map { it.copy(id=UUID.randomUUID()) },predecessors,proposal.shuffles)
         if (warnings.isNotEmpty() && confirmation==null) {
             if (pins.isNotEmpty() && PinChecks(sources).check(a,s,pins).values.any { !it }) conflict("RECIPE_REVOKED")
             return finish(ChangeResult(plan,revision,ChangeResult.Status.PROPOSAL,oldIds,cooks,details,warnings.sorted(),

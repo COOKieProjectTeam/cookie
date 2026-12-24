@@ -77,6 +77,10 @@ class UserMigrationIntegrationTest {
                 .containsEntry("goal_revision",7L).containsEntry("hydration_revision",6L)
             val store=JdbcUserStore(runtime,TransactionTemplate(DataSourceTransactionManager(runtimeSource)),
                 JsonMapper.builder().findAndAddModules().build(),clock)
+            val month = store.cheatDays(id, java.time.YearMonth.from(effectiveDate), java.time.Instant.MAX)
+            assertThat(month.limit).isEqualTo(3)
+            assertThat(month.remaining).isEqualTo(2)
+            assertThat(month.days.single().id).isEqualTo(cheatDayId)
             assertThat(AcceptedGoalHistory(store).current(id).path("reason").asString()).isEqualTo("LEGACY_REQUIRES_ASSESSMENT")
             assertThat(AcceptedGoalHistory(store).page(id,null,5).path("items")[0].path("revision").asLong()).isEqualTo(7)
             assertThat(store.setHydration(id,UUID.randomUUID(),2200).revision).isEqualTo(7)

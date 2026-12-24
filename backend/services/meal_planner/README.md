@@ -27,6 +27,11 @@ Set enabled=false with a fresh command key to withdraw consent. The latest inten
 delivery once consumed. A push accepted by the external provider cannot be recalled.
 Subsequent weeks follow the Notification category settings.
 
+Published menus are available immediately. Regeneration is limited to future, unused weeks
+without pending cooking or diary operations. Prior committed use still counts after cancellation.
+User owns up to three cheat days per month. A marker change preserves meals and portions.
+Only TRAVEL_SKIPPED dates omit automatic meals. Progress evaluates day credit independently.
+
 Submit ADD, REMOVE, MOVE, RESIZE, REPLACE and SHUFFLE through the same /changes endpoint.
 Use the returned affectedDays and cooks to refresh local state. Keep changeId and revision for quick undo.
 For a replacement use POST /v1/meal-plans/{planId}/items/{itemId}/alternatives.

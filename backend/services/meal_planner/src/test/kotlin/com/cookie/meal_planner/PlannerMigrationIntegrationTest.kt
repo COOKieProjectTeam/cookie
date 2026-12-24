@@ -65,7 +65,7 @@ class PlannerMigrationIntegrationTest {
         sql.update("""INSERT INTO planning_cycles(account_id,cycle_id,period_id,anchor_date,zone_id,status)
             VALUES(?,?,?,?,'Europe/Moscow','ACTIVE')""",a,cycle,period,start)
         sql.update("""INSERT INTO plans(account_id,plan_id,cycle_id,week_index,start_date,end_date,status,revision,context_digest,recipe_revision)
-            VALUES(?,?,?,0,?,?,'DRAFT',1,'ctx','r')""",a,plan,cycle,start,start.plusDays(6))
+            VALUES(?,?,?,0,?,?,'PUBLISHED',1,'ctx','r')""",a,plan,cycle,start,start.plusDays(6))
         sql.update("INSERT INTO plan_revisions VALUES(?,?,1,'GENERATE','v1')",a,plan)
         repeat(days) { index ->
             val day = UUID.randomUUID()

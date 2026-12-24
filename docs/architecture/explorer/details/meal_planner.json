@@ -43,7 +43,7 @@
           "detail": "Сверить состав, отзыв, фактический выход и параметры рациона. Открытие нового дня само по себе не меняет рацион.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/transport/PlanAvailability.kt",
-            "line": 44
+            "line": 45
           }
         },
         {
@@ -172,6 +172,15 @@
           }
         },
         {
+          "node": "meal_planner_db",
+          "label": "Проверить замену недели",
+          "detail": "Для перегенерации проверить дату, ревизию, отсутствие резервов, готовок и подтверждённых записей дневника. Повторить проверку при публикации.",
+          "source": {
+            "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/persistence/GenerationJobs.kt",
+            "line": 175
+          }
+        },
+        {
           "node": "planner_worker",
           "label": "Найти поручение",
           "detail": "Сопоставить рассчитанные сервером даты с разрешённым заданием.",
@@ -186,7 +195,7 @@
           "detail": "Передать поручение или токен пользователя в User. Проверить владельца и ревизии ограничений и настроек. Считать traceparent до перехода в поток клиента.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/integration/PlanningSources.kt",
-            "line": 143
+            "line": 145
           }
         },
         {
@@ -224,7 +233,7 @@
           "detail": "Сохранить цикл при непрерывном продлении.",
           "source": {
             "path": "backend/services/meal_planner/domain/src/main/kotlin/com/cookie/meal_planner/domain/PlanningCalendar.kt",
-            "line": 17
+            "line": 15
           }
         },
         {
@@ -244,7 +253,7 @@
         "planner-notifications"
       ],
       "title": "Собрать и опубликовать семь дней",
-      "description": "Внешние проверки выполняются между транзакциями захвата и публикации.",
+      "description": "Собрать семь дат и сразу открыть опубликованное меню. Для читдея действуют обычные цели подбора. Пропущенная в поездке дата остаётся без блюд.",
       "operationIds": [
         "getMealPlanGenerationStatus"
       ],
@@ -255,7 +264,7 @@
           "detail": "Обойти страницы одной ревизии в пределах бюджета.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/integration/PlanningSources.kt",
-            "line": 191
+            "line": 193
           }
         },
         {
@@ -273,7 +282,7 @@
           "detail": "Проверить до десяти готовок за запрос. При SNAPSHOT_TOO_LARGE делить пакет пополам до одной готовки, сохраняя ревизию и общий бюджет вызовов.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/integration/PlanningSources.kt",
-            "line": 219
+            "line": 221
           }
         },
         {
@@ -297,37 +306,6 @@
       ]
     },
     {
-      "id": "planner-approval",
-      "nextFlows": [
-        "planner-notifications"
-      ],
-      "title": "Одобрить неделю",
-      "description": "Одобрение необратимо. Замена всей недели доступна только для будущего черновика.",
-      "operationIds": [
-        "approveMealPlan"
-      ],
-      "steps": [
-        {
-          "node": "meal_planner",
-          "label": "Проверить ревизию",
-          "detail": "Отклонить устаревшие правки.",
-          "source": {
-            "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/transport/MealPlansController.kt",
-            "line": 72
-          }
-        },
-        {
-          "node": "meal_planner_db",
-          "label": "Зафиксировать решение",
-          "detail": "Записать ревизию и отменить напоминание.",
-          "source": {
-            "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/persistence/GenerationJobs.kt",
-            "line": 218
-          }
-        }
-      ]
-    },
-    {
       "id": "planner-notifications",
       "nextFlows": [
         "notification-meal-week"
@@ -344,7 +322,7 @@
           "detail": "При изменении выбора сохранить согласие или его отмену под блокировкой аккаунта. Вернуть действующий выбор в задании и опубликованной первой неделе.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/transport/MealPlansController.kt",
-            "line": 88
+            "line": 75
           }
         },
         {
@@ -353,7 +331,7 @@
           "detail": "Записать полное состояние и срок с версией.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/messaging/PlannerNotifications.kt",
-            "line": 63
+            "line": 57
           }
         },
         {
@@ -362,7 +340,7 @@
           "detail": "При разрыве истории удалений брать только отмены. Отправлять вне транзакции. После ACK сверять аренду, при ошибке повторять с тем же event_id и растущей задержкой.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/messaging/PlannerNotifications.kt",
-            "line": 113
+            "line": 107
           }
         },
         {
@@ -390,7 +368,7 @@
           "detail": "Взять опубликованный порядок приёмов и текущие обязательные ограничения User.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/persistence/PlanChangeRepository.kt",
-            "line": 95
+            "line": 93
           }
         },
         {
@@ -408,7 +386,7 @@
           "detail": "Вернуть актуальные идентификаторы, назначения и готовки всех затронутых дней вместе с новой ревизией.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/persistence/PlanChangeRepository.kt",
-            "line": 165
+            "line": 159
           }
         }
       ]
@@ -428,7 +406,7 @@
           "detail": "Фильтровать по названию в Recipe до пагинации. Передавать курсор для следующей страницы. Порции выбранной карточки проверять отдельно.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/transport/PlanChangesController.kt",
-            "line": 130
+            "line": 128
           }
         },
         {
@@ -446,7 +424,7 @@
           "detail": "Сверить версию, исходные данные и состав изменений.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/transport/PlanChangesController.kt",
-            "line": 362
+            "line": 343
           }
         }
       ]
@@ -465,7 +443,7 @@
           "detail": "Использовать неизменяемые назначения до последней операции.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/persistence/PlanChangeRepository.kt",
-            "line": 106
+            "line": 104
           }
         },
         {
@@ -474,7 +452,7 @@
           "detail": "Отклонить восстановление начатой готовки или отозванной конфигурации.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/transport/PlanChangesController.kt",
-            "line": 238
+            "line": 223
           }
         }
       ]
@@ -561,7 +539,7 @@
         {
           "node": "meal_planner_db",
           "label": "Сохранить решение",
-          "detail": "Подтверждённая запись одобряет неделю. Ранний отказ запрещает поздний резерв.",
+          "detail": "Подтверждённая запись исключает полную перегенерацию недели. Ранний отказ запрещает поздний резерв.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/internalapi/DiaryReservationsController.kt",
             "line": 63
@@ -736,7 +714,7 @@
           "detail": "Команда содержит ожидаемую версию и ключ повтора.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/transport/PlanChangesController.kt",
-            "line": 153
+            "line": 151
           }
         },
         {
@@ -754,7 +732,7 @@
           "detail": "Позиция и история обновляются вместе с изменением плана.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/persistence/PlanChangeRepository.kt",
-            "line": 170
+            "line": 164
           }
         }
       ]
@@ -780,7 +758,7 @@
           "detail": "Начатый объём зафиксирован. Резерв и факты проверяются перед записью.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/persistence/PlanChangeRepository.kt",
-            "line": 117
+            "line": 115
           }
         },
         {
@@ -789,7 +767,7 @@
           "detail": "История сохраняет связь между изменёнными назначениями.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/persistence/PlanChangeRepository.kt",
-            "line": 164
+            "line": 158
           }
         }
       ]
@@ -849,10 +827,6 @@
     },
     "getMealPlanGenerationStatus": {
       "flowId": "planner-publication",
-      "factIds": []
-    },
-    "approveMealPlan": {
-      "flowId": "planner-approval",
       "factIds": []
     },
     "setMealPlanGenerationNotification": {

@@ -43,6 +43,8 @@ val PlannerContext.safety get()=user.safety
 val PlannerContext.planningRevision get()=user.planningRevision
 val PlannerContext.contextDigest get()=user.contextDigest + ":" + preferences.revision
 
+internal val PlanningDay.travelSkipped get()=calendarState==PlanningDay.CalendarState.TRAVEL_SKIPPED
+
 fun PlannerContext.week(): WeekInput = with(user) {
     if (!onboardingCompleted) throw MealPlannerFailure("PROFILE_INCOMPLETE",409)
     fun bound(target: HealthNutritionTarget?): Target = when (target?.kind?.value) {
@@ -52,8 +54,8 @@ fun PlannerContext.week(): WeekInput = with(user) {
         else -> noGoal()
     }
     val goals = days.map { day ->
-        val skip = day.cheatDay || day.calendarState.value=="TRAVEL_SKIPPED"
-        if (skip) GoalDay(day.localDate,emptyList(),skip=true) else {
+        // User supplies ordinary targets even when this date carries a cheat-day flag.
+        if (day.travelSkipped) GoalDay(day.localDate,emptyList(),skip=true) else {
             val t = day.targets?.takeIf { it.outcome.value=="CALCULATED" } ?: noGoal()
             GoalDay(day.localDate,listOf(t.calories,t.proteinG,t.fatG,t.carbsG).map(::bound),t.fiberG?.low)
         }

@@ -384,8 +384,11 @@ class UserPersistenceIntegrationTest {
         assertThat(owner.queryForObject("SELECT count(*) FROM progress_source_facts", Int::class.java)).isOne()
     }
 
-    @Test fun `monthly uniqueness holds even for direct competing SQL and is scoped to the account`() {
+    @Test fun `direct SQL admits only one contender for the last slot of an account month`() {
         val account = activate()
+        val insert = """INSERT INTO daily_goal_overrides(id,user_id,local_date,unlimited_calories,type,slot_no)
+            VALUES (?,?,?,true,'CHEAT_DAY',?)"""
+        for (slot in 1..2) owner.update(insert, id(), account, LocalDate.of(2026, 3, slot), slot)
         val barrier = CyclicBarrier(2)
         val errors = Executors.newFixedThreadPool(2).use { pool ->
             val calls = listOf("2026-03-08", "2026-03-31").map { day ->
@@ -393,8 +396,7 @@ class UserPersistenceIntegrationTest {
                     runCatching {
                         TransactionTemplate(DataSourceTransactionManager(owner.dataSource!!)).executeWithoutResult {
                             barrier.await(5, TimeUnit.SECONDS)
-                            owner.update("""INSERT INTO daily_goal_overrides(id,user_id,local_date,unlimited_calories,type)
-                                VALUES (?,?,?,true,'CHEAT_DAY')""", id(), account, LocalDate.parse(day))
+                            owner.update(insert, id(), account, LocalDate.parse(day), 3)
                         }
                     }.exceptionOrNull()
                 }
@@ -402,13 +404,13 @@ class UserPersistenceIntegrationTest {
             calls.mapNotNull { it.get(10, TimeUnit.SECONDS) }
         }
         assertThat(errors.single()).isInstanceOf(org.springframework.dao.DuplicateKeyException::class.java)
-        val sql = """INSERT INTO daily_goal_overrides(id,user_id,local_date,unlimited_calories,type)
-            VALUES (?,?,?,true,'CHEAT_DAY')"""
+        assertThat(owner.queryForList("SELECT slot_no FROM daily_goal_overrides WHERE user_id=? ORDER BY slot_no",
+            Int::class.java, account)).containsExactly(1, 2, 3)
         val day = LocalDate.parse("2026-04-01")
-        assertThatThrownBy { store.jdbc.update(sql, id(), account, day) }
+        assertThatThrownBy { store.jdbc.update(insert, id(), account, day, 3) }
             .isInstanceOf(org.springframework.dao.DataAccessException::class.java)
-        assertThat(owner.update(sql, id(), account, day)).isOne()
-        assertThat(owner.update(sql, id(), activate(), LocalDate.parse("2026-03-08"))).isOne()
+        assertThat(owner.update(insert, id(), account, day, 3)).isOne()
+        assertThat(owner.update(insert, id(), activate(), LocalDate.parse("2026-03-08"), 3)).isOne()
         val key = UUID.randomUUID()
         service.setHydration(account, key, 1800)
         assertThatThrownBy { service.setHydration(account, key, 1900) }.hasMessage("IDEMPOTENCY_CONFLICT")

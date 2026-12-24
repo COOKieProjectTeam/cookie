@@ -305,7 +305,10 @@ components:
 
     NotificationSettings:
       type: object
-      description: Scheduled push stays disabled until timezone is explicitly set.
+      description: >-
+        Scheduled push stays disabled until timezone is explicitly set.
+        mealPlanner.enabled controls menu readiness and generation failure alerts.
+        The first menu also requires a separate opt-in in Meal Planner.
       required: [water, food, weighIn, goalWarning, mealPlanner, quietHours, locale]
       properties:
         timezone:
@@ -369,6 +372,7 @@ components:
 
     NotificationSettingsPatch:
       type: object
+      description: Enabling mealPlanner.enabled leaves the separate first-menu opt-in unchanged.
       additionalProperties: false
       minProperties: 1
       properties:

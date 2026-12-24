@@ -1,7 +1,7 @@
 CREATE TABLE notification_intents (
  account_id uuid NOT NULL REFERENCES planner_accounts ON DELETE CASCADE,
  intent_id uuid PRIMARY KEY, job_id uuid NOT NULL, kind text NOT NULL CHECK(kind IN
-    ('FIRST_PLAN_READY','NEXT_PLAN_READY','PLAN_GENERATION_FAILED','PLAN_APPROVAL_REMINDER')),
+    ('FIRST_PLAN_READY','NEXT_PLAN_READY','PLAN_GENERATION_FAILED')),
  cycle_key text NOT NULL, revision bigint NOT NULL CHECK(revision>0), active boolean NOT NULL,
  not_before timestamptz NOT NULL, expires_at timestamptz NOT NULL CHECK(not_before<expires_at),
  UNIQUE(account_id,job_id,kind), UNIQUE(account_id,intent_id),

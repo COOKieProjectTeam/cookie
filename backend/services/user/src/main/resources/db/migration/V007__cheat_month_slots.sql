@@ -1,5 +1,5 @@
 -- Only a schema migration may change the limit. Revalidate both CHECKs on a policy change.
-CREATE FUNCTION user_cheat_day_limit() RETURNS integer LANGUAGE sql IMMUTABLE AS 'SELECT 1';
+CREATE FUNCTION user_cheat_day_limit() RETURNS integer LANGUAGE sql IMMUTABLE AS 'SELECT 3';
 REVOKE ALL ON FUNCTION user_cheat_day_limit() FROM PUBLIC;
 
 -- The previous schema guaranteed at most one date per month. Keep its ID and slot.

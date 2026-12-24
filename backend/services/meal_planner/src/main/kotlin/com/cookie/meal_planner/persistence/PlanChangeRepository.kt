@@ -30,8 +30,8 @@ internal data class Entry(
     }
 }
 
-internal data class DayRow(val id: UUID,val date: LocalDate,val kind: String)
-internal data class UndoRows(val before: List<Entry>, val after: Set<UUID>, val days: Map<Int,String>)
+internal data class DayRow(val id: UUID,val date: LocalDate)
+internal data class UndoRows(val before: List<Entry>, val after: Set<UUID>)
 internal data class CurrentPlan(
     val plan: UUID,val revision: Long,val status: String,val job: Job,val days: List<DayRow>,val items: List<Entry>,
     val publishedTemplate: List<Meal>?, val recent: Map<Pair<UUID,Int>,Set<UUID>>, val undo: UndoRows?,
@@ -41,8 +41,8 @@ internal data class CurrentPlan(
 }
 
 internal data class Edit(
-    val before: List<Entry>,val after: List<Entry>,val days: Map<Int,String> = emptyMap(),
-    val predecessors: Map<UUID,UUID> = emptyMap(), val shuffles: List<Pair<Entry,UUID>> = emptyList(), val targets: Map<Int,String?> = emptyMap(),
+    val before: List<Entry>,val after: List<Entry>,
+    val predecessors: Map<UUID,UUID> = emptyMap(), val shuffles: List<Pair<Entry,UUID>> = emptyList(),
 ) {
     val cooks=(before+after).map { it.cook }.distinct()
 
@@ -57,7 +57,6 @@ internal class PlanChangeRepository(
     private val allocations: PlanAllocations,private val plans: PlanRepository,private val clock:java.time.Clock,
 ) {
     private val sql get()=db.jdbc
-    private fun json(value: Any) = mapper.writeValueAsString(value)
 
     fun version(a: UUID,plan: UUID,revision: Long): String {
         val row=sql.queryForList("""SELECT status,revision FROM plans
@@ -89,9 +88,8 @@ internal class PlanChangeRepository(
     fun load(caller: Access,plan: UUID,expected: Long,undoId: UUID?=null): CurrentPlan {
         val a=caller.account
         val status=version(a,plan,expected)
-        val days=sql.query("SELECT * FROM plan_days WHERE account_id=? AND plan_id=? ORDER BY day_index",
-            { rs,_ -> DayRow(rs.getObject("day_id",UUID::class.java),rs.getObject("local_date",LocalDate::class.java),
-                rs.getString("kind")) },a,plan)
+        val days=sql.query("SELECT day_id,local_date FROM plan_days WHERE account_id=? AND plan_id=? ORDER BY day_index",
+            { rs,_ -> DayRow(rs.getObject("day_id",UUID::class.java),rs.getObject("local_date",LocalDate::class.java)) },a,plan)
         val (job,template)=sql.query("""SELECT j.*,i.context->'preferences'->'mealTemplate' AS meal_template
             FROM generation_jobs j LEFT JOIN generation_inputs i USING(account_id,job_id,fencing_token)
             WHERE j.account_id=? AND j.result_plan_id=?""", { rs,_ ->
@@ -104,12 +102,12 @@ internal class PlanChangeRepository(
                 (rs.getArray("recipes").array as Array<*>).filterIsInstance<UUID>().toSet()
         },a,plan).toMap()
         val undo=undoId?.let { id ->
-            val old=sql.queryForList("""SELECT before_days::text FROM plan_changes WHERE account_id=? AND plan_id=?
-                AND change_id=? AND revision=? AND operation<>'UNDO'""",String::class.java,a,plan,id,expected)
-                .singleOrNull() ?: conflict("UNDO_UNAVAILABLE")
+            if (sql.queryForList("""SELECT 1 FROM plan_changes WHERE account_id=? AND plan_id=?
+                AND change_id=? AND revision=? AND operation<>'UNDO'""",a,plan,id,expected).isEmpty())
+                conflict("UNDO_UNAVAILABLE")
             val after=sql.queryForList("""SELECT after_id FROM plan_item_history WHERE account_id=? AND plan_id=?
                 AND change_id=? AND after_id IS NOT NULL""",UUID::class.java,a,plan,id).filterNotNull().toSet()
-            UndoRows(entries(a,plan,id),after,mapper.readTree(old).properties().associate { it.key.toInt() to it.value.asString() })
+            UndoRows(entries(a,plan,id),after)
         }
         return CurrentPlan(plan,expected,status,job,days,entries(a,plan),template,recent,undo)
     }
@@ -132,12 +130,8 @@ internal class PlanChangeRepository(
         val status=version(a,plan,state.revision)
         checkProtection(a,plan,edit)
         val next=jobs.revise(a,plan,status,kind)
-        sql.update("""INSERT INTO plan_changes(account_id,plan_id,change_id,revision,operation,before_days)
-            VALUES(?,?,?,?,?,?::jsonb)""",a,plan,change,next,kind,json(edit.days.mapValues { state.days[it.key].kind }))
-        edit.days.forEach { (index,dayType) ->
-            sql.update("UPDATE plan_days SET kind=?,targets=?::jsonb WHERE account_id=? AND plan_id=? AND day_id=?",
-                dayType,edit.targets[index],a,plan,state.days[index].id)
-        }
+        sql.update("""INSERT INTO plan_changes(account_id,plan_id,change_id,revision,operation)
+            VALUES(?,?,?,?,?)""",a,plan,change,next,kind)
         edit.before.forEach { old ->
             if (sql.update("""UPDATE plan_items SET active=false,version=version+1
                 WHERE account_id=? AND plan_id=? AND plan_item_id=? AND active""",a,plan,old.id)!=1) conflict("PLAN_CHANGED")
@@ -173,7 +167,7 @@ internal class PlanChangeRepository(
                 recipes=(excluded.recipes||h.recipes)[1:5]""",a,plan,state.days[slot.day].id,slot.position,recipe)
         }
         // A shared cook may affect days whose assignment itself did not move.
-        val dates=(state.items+edit.after).filter { it.cook in edit.cooks }.map { it.day }+edit.days.keys
+        val dates=(state.items+edit.after).filter { it.cook in edit.cooks }.map { it.day }
         val affected=dates.map { state.days[it].date }.toSet()
         // A shortfall must account for allocations and protected facts outside the affected days as well.
         val view=presentation.project(plans.days(a,plan).withEstimates(current.associateBy { it.id }),

@@ -135,7 +135,7 @@ tasks.register("inspectContracts") {
                           "getMealPlanGenerationStatus", "listEmptyMealSlotAlternatives", "changeMealPlanAllocations", "getMealPlanIngredients"):
             self.assertTrue(f"fun {operation}(" in client, f"Missing generated public API: {operation}")
         for removed in ("getMealPlan", "getMealPlanByDate", "startMealPlanGeneration",
-                        "replaceMealPlanItem", "updateMealPlanSettings"):
+                        "replaceMealPlanItem", "approveMealPlan", "updateMealPlanSettings"):
             self.assertFalse(f"fun {removed}(" in client, f"Obsolete operation exposed: {removed}")
         calendar = bundle["paths"]["/meal-plans"]["get"]
         self.assertEqual("listMealPlans", calendar["operationId"])

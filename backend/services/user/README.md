@@ -41,9 +41,10 @@ Identity owns accounts and credentials; Health owns weight measurements.
    and break ties by revision. Revisions are independent of each other and of
    profile and event versions. A zone change can make a stored target temporarily
    ineligible. A manual water goal survives onboarding and recalculation.
-5. Each account gets one CHEAT_DAY per calendar month. The immutable SQL function
-   user_cheat_day_limit() sets the limit for reads, reservations and constraints.
-   Only the isolated multi-slot integration fixture uses a limit of three.
+5. Each account can mark up to three distinct CHEAT_DAY dates per calendar month.
+   The immutable SQL function user_cheat_day_limit() sets the same limit for
+   reads, reservations and constraints. A move within a full month reuses the
+   original slot. Only one concurrent request can reserve the last free slot.
    After each account lock, reads, changes and retries recheck the token and signing
    key expiry before accessing the calendar or command receipt.
    The list includes both spent and future days. A move keeps its ID and uses the

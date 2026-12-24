@@ -8,6 +8,15 @@ Planner stores menu preferences, pinned snapshots, its own assignments and links
 The published template fixes the type and order of each slot. New automatic suggestions avoid
 the ingredients in the current Planner preferences. User exclusions apply even to manual selections. It never writes diary or streak data.
 
+A published week is ready for use immediately. No approval action or approval reminder exists.
+Regeneration requires a future, unarchived, unused week and explicit confirmation to discard edits.
+An open cooking or diary reservation blocks replacement. Prior committed use still counts after
+cancellation or unlinking. These guards run at acceptance and again at publication.
+
+User owns up to three cheat days per calendar month under ADR 0023. They affect day credit in
+Progress. Planner uses the ordinary daily targets and keeps meals, manual edits and purchase
+quantities when a marker moves. Only a skipped travel date suppresses automatic allocation.
+
 The runtime uses PostgreSQL advisory account locks followed by a separate tombstone query under
 READ COMMITTED. No authorization network I/O occurs inside these transactions. Subscription and
 workload grants are separate from Identity. See ADR 0024. Until a trusted issuer exists production

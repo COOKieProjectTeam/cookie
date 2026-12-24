@@ -16,7 +16,7 @@ Table settings as Settings {
   food_inactive_minutes integer [not null, default: 240, note: 'CHECK BETWEEN 1 AND 10080']
   weigh_enabled boolean [not null, default: true]
   weigh_time time [not null, default: '08:00']
-  meal_planner_enabled boolean [not null, default: true]
+  meal_planner_enabled boolean [not null, default: true, note: 'FIRST_PLAN_READY | NEXT_PLAN_READY | PLAN_GENERATION_FAILED']
   goal_warning_enabled boolean [not null, default: true]
   quiet_start time [not null, default: '23:00']
   quiet_end time [not null, default: '08:00']
@@ -64,9 +64,9 @@ Table inbox_events as InboxEvents {
 }
 
 Table event_projections as EventProjections {
-  kind varchar(30) [not null, note: 'PROFILE | MEAL | WATER | WEIGHT | PROGRESS']
+  kind varchar(30) [not null, note: 'PROFILE | MEAL | WATER | WEIGHT | PROGRESS | PLANNER']
   user_id uuid [not null]
-  entity_id varchar(255) [not null, note: 'Aggregate projection key; progress includes timezone and localDate']
+  entity_id varchar(255) [not null, note: 'Aggregate projection key. Progress uses timezone and localDate. Planner uses intentId']
   version bigint [not null, note: 'CHECK > 0. Older or equal aggregate versions never overwrite a projection']
   payload jsonb [not null, note: 'Allowlisted minimal notification snapshot; no dishes or weight values']
   deleted boolean [not null, default: false]
@@ -92,7 +92,7 @@ Table reminder_occurrences as ReminderOccurrences {
   id uuid [pk]
   user_id uuid [not null]
   kind varchar(40) [not null]
-  cycle_key varchar(255) [not null, note: 'Food activity cycle, water deadline or local date depending on kind']
+  cycle_key varchar(255) [not null, note: 'Food activity cycle, water deadline, local date or Meal Planner cycleKey']
   scheduled_at timestamptz [not null]
   last_submitted_at timestamptz [null, note: 'Durable submission evidence survives delivery-job retention; fully unsent FOOD and current-date daily reminders can resume after diary correction']
   created_at timestamptz [not null, default: `clock_timestamp()`]

@@ -99,8 +99,11 @@ class UserContractTest {
         val create = schemas["CreateCheatDayInput"] as Map<*, *>
         assertThat((create["properties"] as Map<*, *>).keys).containsExactly("localDate")
         assertThat(create["additionalProperties"]).isEqualTo(false)
-        assertThat(property("CheatDayMonth", "limit")["maximum"]).isEqualTo(1)
-        assertThat(property("CheatDayMonth", "days")["maxItems"]).isEqualTo(1)
+        assertThat(property("CheatDayMonth", "limit")["minimum"]).isEqualTo(3)
+        assertThat(property("CheatDayMonth", "limit")["maximum"]).isEqualTo(3)
+        assertThat(property("CheatDayMonth", "remaining")["minimum"]).isEqualTo(0)
+        assertThat(property("CheatDayMonth", "remaining")["maximum"]).isEqualTo(3)
+        assertThat(property("CheatDayMonth", "days")["maxItems"]).isEqualTo(3)
         assertThat(property("HealthAssessmentInput", "currentWeightKg")["multipleOf"].toString()).isEqualTo("0.01")
     }
 

@@ -57,7 +57,7 @@ class DiaryReservationsController(
 
     private fun revise(account: UUID,plan: UUID,reason: String) {
         val status=sql.queryForObject("SELECT status FROM plans WHERE account_id=? AND plan_id=?",String::class.java,account,plan)
-        if(status!="ARCHIVED") jobs.revise(account,plan,"APPROVED",reason)
+        if(status!="ARCHIVED") jobs.revise(account,plan,"PUBLISHED",reason)
     }
 
     override fun settleDiaryAssignment(attemptId:UUID,diaryDecision: DiaryDecision,traceparent:String?)=with(diaryDecision) {

@@ -62,19 +62,6 @@ internal class MealPlansController(
         respond(access.transact(caller) { jobs.job(caller.account,jobId).dto() })
     }
 
-    override fun approveMealPlan(planId: UUID,idempotencyKey: UUID,plannerApproval: PlannerApproval) =
-        access.authenticate().let { caller ->
-            val account=caller.account
-            val cmd=commands.intent(account,idempotencyKey,"approve",listOf(planId,plannerApproval))
-            respond(access.transact(caller,true) {
-                commands.replay(cmd,MealPlanMutationResult::class.java)?.let { return@transact it }
-                val plan=plans.week(caller.period,planId)
-                if (plannerApproval.expectedRevision!=plan.revision) conflict("PLAN_VERSION_CONFLICT")
-                val next=if (plan.status=="DRAFT") jobs.revise(account,planId,"APPROVED","APPROVE") else plan.revision
-                commands.save(cmd,MealPlanMutationResult(planId,next,"APPROVED"))
-            })
-        }
-
     override fun setMealPlanGenerationNotification(jobId: UUID,idempotencyKey: UUID,
                                                    generationNotificationInput: GenerationNotificationInput) =
         access.authenticate().let { caller ->
@@ -89,7 +76,7 @@ internal class MealPlansController(
                 if (job.result!=null) {
                     val plan=plans.week(caller.period,job.result)
                     notifications.published(account,jobId,plan.startDate,java.time.ZoneId.of(plan.zoneId),true,enabled,
-                        caller.period.validUntil,requireNotNull(job.completed),plan.status=="APPROVED")
+                        caller.period.validUntil,requireNotNull(job.completed))
                 }
                 commands.save(cmd,PlannerNotificationPreference(jobId,enabled))
             })

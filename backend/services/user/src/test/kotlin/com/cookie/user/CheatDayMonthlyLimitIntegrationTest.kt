@@ -46,8 +46,6 @@ class CheatDayMonthlyLimitIntegrationTest {
         owner = JdbcTemplate(source)
         owner.execute("CREATE ROLE user_app LOGIN PASSWORD 'runtime-test'")
         Flyway.configure().dataSource(source).load().migrate()
-        // A separate, empty test database exercises a three-date policy. Production has one.
-        owner.execute("CREATE OR REPLACE FUNCTION user_cheat_day_limit() RETURNS integer LANGUAGE sql IMMUTABLE AS 'SELECT 3'")
         val runtime = DriverManagerDataSource(postgres.jdbcUrl, "user_app", "runtime-test")
         store = JdbcUserStore(JdbcTemplate(runtime), TransactionTemplate(DataSourceTransactionManager(runtime)), mapper, clock)
         service = UserService(store)

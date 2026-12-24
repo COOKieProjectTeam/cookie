@@ -52,6 +52,13 @@ Defaults enable each type, with food inactivity 240 minutes, water inactivity
 disables the quiet interval. First timezone configuration records a scheduling
 baseline; existing historical records never trigger an immediate catch-up burst.
 
+- Meal Planner uses one occurrence per user, kind and cycle key. The
+  `mealPlanner.enabled` setting gates `FIRST_PLAN_READY`, `NEXT_PLAN_READY` and
+  `PLAN_GENERATION_FAILED`. The first week also needs a separate opt-in in
+  Meal Planner. Notification sends no prompt to approve a menu.
+  Meal Planner supplies the UTC delivery window. Quiet hours may defer a push
+  within that window. Before submission, Notification verifies the current
+  setting and active intent. A newer cancellation supersedes older snapshots.
 - Food: one occurrence per latest-meal cycle; changing the same meal time moves
   a pending deadline, and a newer latest meal starts another cycle. With no meals,
   one initial cycle starts from scheduling activation. A fully unsent cancelled
@@ -101,6 +108,7 @@ positive monotonic `aggregate_version` and the following full snapshots:
 
 | Event | Required Notification data |
 |---|---|
+| `meal.plan.notification.changed` | `userId,intentId,kind,cycleKey,notBefore,expiresAt,active` from `meal_planner`. Aggregate ID and version identify the intent and its revision. |
 | `user.profile.updated` | `userId`; locale updates affect defaults, not an explicitly chosen locale; settings timezone stays authoritative |
 | `nutrition.meal.created/updated` | `mealId,userId,eatenAt`; version belongs to the meal |
 | `nutrition.meal.deleted` | `mealId,userId`; higher-version tombstone |

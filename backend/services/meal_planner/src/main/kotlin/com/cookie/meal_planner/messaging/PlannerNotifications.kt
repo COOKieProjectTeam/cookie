@@ -1,7 +1,6 @@
 package com.cookie.meal_planner.messaging
 
 import com.cookie.meal_planner.config.MealPlannerProperties
-import com.cookie.meal_planner.domain.PlanningCalendar
 import com.cookie.meal_planner.persistence.MealPlannerDatabase
 import com.cookie.platform.messaging.EventEnvelope
 import com.cookie.platform.messaging.ExponentialRetryDelay
@@ -19,16 +18,11 @@ class PlannerNotifications(private val db: MealPlannerDatabase,private val mappe
     private val sql get()=db.jdbc
 
     fun published(account: UUID,job: UUID,start: LocalDate,zone: ZoneId,first: Boolean,optIn: Boolean,
-                  until: Instant,ready: Instant,approved: Boolean=false) {
-        val expires = minOf(until,start.atStartOfDay(zone).toInstant())
+                  until: Instant,ready: Instant) {
         if (!first || optIn) {
             val kind = if (first) "FIRST_PLAN_READY" else "NEXT_PLAN_READY"
             set(account,job,kind,ready,minOf(until,start.plusDays(1).atStartOfDay(zone).toInstant()),true)
         } else cancel(account,job,"FIRST_PLAN_READY")
-        val reminder = PlanningCalendar.reminder(start,zone,ready)
-        if (!approved && reminder!=null && reminder<expires)
-            set(account,job,"PLAN_APPROVAL_REMINDER",reminder,expires,true)
-        else cancel(account,job,"PLAN_APPROVAL_REMINDER")
     }
 
     fun failed(account: UUID,job: UUID,until: Instant) {

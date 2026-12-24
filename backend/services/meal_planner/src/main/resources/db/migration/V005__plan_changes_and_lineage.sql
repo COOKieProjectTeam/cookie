@@ -1,7 +1,7 @@
 CREATE TABLE plan_changes (
  account_id uuid NOT NULL REFERENCES planner_accounts ON DELETE CASCADE,
  plan_id uuid NOT NULL, change_id uuid PRIMARY KEY, revision bigint NOT NULL, operation text NOT NULL,
- created_at timestamptz NOT NULL DEFAULT clock_timestamp(), before_days jsonb NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  UNIQUE(account_id,plan_id,change_id), UNIQUE(account_id,plan_id,revision),
  FOREIGN KEY(account_id,plan_id,revision) REFERENCES plan_revisions
 );

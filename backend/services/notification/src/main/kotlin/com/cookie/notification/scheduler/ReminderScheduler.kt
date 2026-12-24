@@ -70,7 +70,7 @@ class ReminderScheduler(
             if(devices.isNotEmpty()) plan.due.forEach { candidate ->
                 val id=jdbc.query("""INSERT INTO reminder_occurrences(id,user_id,kind,cycle_key,scheduled_at)
                     VALUES (?,?,?,?,?) ON CONFLICT(user_id,kind,cycle_key) DO UPDATE SET scheduled_at=EXCLUDED.scheduled_at
-                    WHERE reminder_occurrences.kind IN ('FOOD','WEIGH','FIRST_PLAN_READY','NEXT_PLAN_READY','PLAN_GENERATION_FAILED','PLAN_APPROVAL_REMINDER','CALORIES_EXCEEDED','CALORIES_UNDER_TARGET')
+                    WHERE reminder_occurrences.kind IN ('FOOD','WEIGH','FIRST_PLAN_READY','NEXT_PLAN_READY','PLAN_GENERATION_FAILED','CALORIES_EXCEEDED','CALORIES_UNDER_TARGET')
                     AND reminder_occurrences.last_submitted_at IS NULL
                     AND NOT EXISTS (SELECT 1 FROM delivery_jobs j WHERE j.occurrence_id=reminder_occurrences.id
                         AND NOT (j.status='CANCELLED' OR (reminder_occurrences.kind='FOOD' AND j.status='EXPIRED'))) RETURNING id""",

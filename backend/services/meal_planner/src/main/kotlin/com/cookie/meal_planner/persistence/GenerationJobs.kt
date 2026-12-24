@@ -119,7 +119,7 @@ class GenerationJobs(
         }
         if (current["status"]!="ACTIVE") return
         val cycle=current["cycle_id"] as UUID
-        val entries=sql.queryForList("""SELECT p.start_date,p.status,j.job_id,j.week_index,j.notify_ready,j.completed_at
+        val entries=sql.queryForList("""SELECT p.start_date,j.job_id,j.week_index,j.notify_ready,j.completed_at
             FROM plans p JOIN generation_jobs j ON j.account_id=p.account_id AND p.plan_id=j.result_plan_id
             WHERE p.account_id=? AND p.cycle_id=? AND p.status<>'ARCHIVED' AND p.end_date>=? ORDER BY p.start_date""",a,cycle,today)
         val last=(entries.lastOrNull()?.get("start_date") as? java.sql.Date)?.toLocalDate()
@@ -131,7 +131,7 @@ class GenerationJobs(
             val date=(row["start_date"] as java.sql.Date).toLocalDate()
             if(date<=today) continue
             notifications.published(a,row["job_id"] as UUID,date,zone,row["week_index"]==0,row["notify_ready"] as Boolean,
-                period.validUntil,(row["completed_at"] as Timestamp).toInstant(),row["status"]=="APPROVED")
+                period.validUntil,(row["completed_at"] as Timestamp).toInstant())
         }
     }
 
@@ -175,12 +175,19 @@ class GenerationJobs(
     fun regeneration(a: UUID,plan: UUID,expected: Long,today: LocalDate): Map<String,Any?> {
         val row=sql.queryForList("SELECT * FROM plans WHERE account_id=? AND plan_id=?",a,plan).singleOrNull() ?: missing()
         if (row["revision"]!=expected) conflict("PLAN_VERSION_CONFLICT")
-        if (row["status"]!="DRAFT" || (row["start_date"] as java.sql.Date).toLocalDate()<=today)
+        if (row["status"]=="ARCHIVED" || (row["start_date"] as java.sql.Date).toLocalDate()<=today)
             conflict("REGENERATION_FORBIDDEN")
         if (sql.queryForObject("""SELECT EXISTS(SELECT FROM cook_start_reservations
             WHERE account_id=? AND plan_id=? AND state='RESERVED')""",Boolean::class.java,a,plan)==true) conflict("COOK_RESERVED")
         if (sql.queryForObject("""SELECT EXISTS(SELECT FROM diary_reservations WHERE account_id=?
             AND plan_id=? AND state='RESERVED')""",Boolean::class.java,a,plan)==true) conflict("DIARY_PROTECTED")
+        // A terminal use remains a fact after a cancellation or an unlinked diary entry.
+        if (sql.queryForObject("""SELECT EXISTS(
+            SELECT FROM cook_start_reservations WHERE account_id=? AND plan_id=? AND state='COMMITTED'
+            UNION ALL SELECT FROM diary_reservations WHERE account_id=? AND plan_id=? AND state='COMMITTED'
+            UNION ALL SELECT FROM planned_cooks WHERE account_id=? AND plan_id=? AND status IN ('IN_PROGRESS','COMPLETED','CANCELLED')
+            UNION ALL SELECT FROM diary_fact_links WHERE account_id=? AND plan_id=?
+        )""",Boolean::class.java,a,plan,a,plan,a,plan,a,plan)==true) conflict("REGENERATION_FORBIDDEN")
         return row
     }
 
@@ -219,10 +226,12 @@ class GenerationJobs(
         val version=sql.queryForObject("""UPDATE plans SET status=?,revision=revision+1
             WHERE account_id=? AND plan_id=? RETURNING revision""",Long::class.java,status,account,plan)!!
         sql.update("INSERT INTO plan_revisions VALUES(?,?,?,?,?)",account,plan,version,reason,WeeklySolver.VERSION)
-        if (status=="ARCHIVED") sql.update("DELETE FROM active_plan_dates WHERE account_id=? AND plan_id=?",account,plan)
-        if (status!="DRAFT") sql.queryForList("""SELECT job_id FROM generation_jobs
-            WHERE account_id=? AND result_plan_id=?""",UUID::class.java,account,plan).forEach {
-            notifications.cancel(account,it,if (status=="APPROVED") "PLAN_APPROVAL_REMINDER" else null)
+        if (status=="ARCHIVED") {
+            sql.update("DELETE FROM active_plan_dates WHERE account_id=? AND plan_id=?",account,plan)
+            sql.queryForList("""SELECT job_id FROM generation_jobs
+                WHERE account_id=? AND result_plan_id=?""",UUID::class.java,account,plan).forEach {
+                notifications.cancel(account,it)
+            }
         }
         return version
     }

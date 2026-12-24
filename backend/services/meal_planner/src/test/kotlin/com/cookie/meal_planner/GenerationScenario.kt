@@ -107,13 +107,14 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
         val upper=mapOf("high" to 100,"kind" to "UPPER_LIMIT")
         val targets=mapOf("outcome" to "CALCULATED","effectiveFrom" to today.toString(),"revision" to 1,
             "calories" to range,"proteinG" to upper,"fatG" to upper,"carbsG" to upper)
-        val safety=mapOf("accountId" to account,"planningRevision" to revision,"restrictions" to emptyList<String>(),
+        val planningRevision=revision+markerRevision-1
+        val safety=mapOf("accountId" to account,"planningRevision" to planningRevision,"restrictions" to emptyList<String>(),
             "allergies" to (if(revision==2) listOf("MILK") else emptyList()),"excludedIngredientIds" to profileExclusions)
-        return mapOf("accountId" to account,"profileVersion" to revision,"planningRevision" to revision,"goalRevision" to 1,
-            "overrideRevision" to 0,"contextDigest" to (if(revisedGoal) "v2" else "v1")+calendar["openDay"],"onboardingCompleted" to true,"calendar" to calendar,
+        return mapOf("accountId" to account,"profileVersion" to revision,"planningRevision" to planningRevision,"goalRevision" to 1,
+            "overrideRevision" to markerRevision,"contextDigest" to (if(revisedGoal) "v2" else "v1")+calendar["openDay"]+markerRevision,"onboardingCompleted" to true,"calendar" to calendar,
             "safety" to safety,"dietPreferences" to emptyList<String>(),
             "days" to List(7) { i -> mapOf("localDate" to start.plusDays(i.toLong()).toString(),"targets" to targets,
-                "cheatDay" to (i==6 || (i==3 && extraFreeDay)),"overrideRevision" to 0,"calendarState" to when {
+                "cheatDay" to (i==markedDay || (i==3 && extraFreeDay)),"overrideRevision" to (if (i==markedDay) markerRevision else 0),"calendarState" to when {
                     travel && i==2 -> "TRAVEL_SKIPPED"
                     i==0 && calendar["openDay"]==start.toString() && calendar["awaitingOpening"]==false -> "OPEN"
                     else -> "FUTURE"
@@ -461,6 +462,7 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
                 "closesAt" to tomorrow.plusSeconds(86400).toString(),"awaitingOpening" to waiting)
         }
         if(checkpoint=="WAITING") advance(true)
+        if(checkpoint=="TRAVEL") travel=true
         generate()
         worker.process(worker.claim()!!)
         val result=status()
@@ -481,15 +483,33 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
             }
             "FRESH" -> {
                 advance(false)
-                check(plan(uri.substringAfterLast('/')).path("freshness").asString()=="CURRENT")
+                val id=uri.substringAfterLast('/')
+                val published=plan(id)
+                check(published.path("freshness").asString()=="CURRENT")
+                val original=published.path("days")
+                check(original.path(2).path("cheatDay").asBoolean())
+                check(original.all { it.path("items").size()==2 && it.path("kind").asString()=="ORDINARY" })
+                for (target in listOf(4,-1,2)) {
+                    markedDay=target
+                    markerRevision++
+                    val updated=plan(id)
+                    check(updated.path("freshness").asString()=="CURRENT")
+                    check(updated.path("week")==published.path("week") && updated.path("cooks")==published.path("cooks"))
+                    updated.path("days").forEachIndexed { i,day ->
+                        check(day.path("cheatDay").asBoolean()==(i==target))
+                        check(day.path("items")==original.path(i).path("items"))
+                    }
+                }
+                check(call("$uri/regenerate",mapOf("expectedRevision" to 1,"confirmDiscardChanges" to true),409)
+                    .path("code").asString()=="REGENERATION_FORBIDDEN")
                 revisedGoal=true
-                check(plan(uri.substringAfterLast('/')).path("freshness").asString()=="INPUT_CHANGED")
+                check(plan(id).path("freshness").asString()=="INPUT_CHANGED")
             }
             "TRAVEL" -> {
-                travel=true
-                val body=mapOf("expectedRevision" to 1,"changes" to listOf(mapOf("action" to "KEEP_CHEAT_DAY","date" to start.plusDays(2))))
-                call("$uri/changes",body,409)
-                check(plan(uri.substringAfterLast('/')).path("week").path("revision").longValue()==1L)
+                val skipped=plan(uri.substringAfterLast('/')).path("days").path(2)
+                check(skipped.path("kind").asString()=="TRAVEL_SKIPPED" && skipped.path("items").isEmpty)
+                val path="$uri/days/${start.plusDays(2)}/meals/LUNCH/alternatives"
+                check(call(path,mapOf("expectedRevision" to 1),409).path("code").asString()=="DAY_UNAVAILABLE")
             }
             "TRACE" -> {
                 plan(uri.substringAfterLast('/'))
@@ -688,7 +708,7 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
         val path="$uri/changes"
         val body=mapOf("expectedRevision" to current().path("week").path("revision").longValue(),"changes" to listOf(
             mapOf("action" to "REMOVE","itemId" to day.path("items").last().path("planItemId").asString()),
-            mapOf("action" to "KEEP_CHEAT_DAY","date" to start.plusDays(3))))
+            mapOf("action" to "REMOVE","itemId" to current().path("days").path(3).path("items").last().path("planItemId").asString())))
         val proposal=call(path,body)
         check(proposal.path("status").asString()=="PROPOSAL")
         val input=body+("confirmationDigest" to proposal.path("confirmationDigest").asString())
@@ -702,14 +722,14 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
         check(days.last().path("items").all { it.path("availability").asString()=="AVAILABLE" })
         check(result.path("cooks").any { it.path("storageWarning").asBoolean() })
 
-        // Only change the day marker. A revoked recipe on it must stay blocked in the receipt.
+        // Toggling a marker must preserve the applied edit, even when a surviving dish is revoked.
         revisedGoal=false
         extraFreeDay=false
         revoked=true
-        val restored=call(path,mapOf("expectedRevision" to result.path("revision").longValue(),"changes" to listOf(
-            mapOf("action" to "RESTORE_TARGETS","date" to start.plusDays(3)))))
-        checkAppliedCards(restored,current())
-        check(restored.path("affectedDays").single().path("items").all { it.path("availability").asString()=="BLOCKED" })
+        val updated=current()
+        check(!updated.path("days").path(3).path("cheatDay").asBoolean())
+        check(updated.path("days").path(3).path("items").single().path("availability").asString()=="BLOCKED")
+        check(updated.path("week").path("revision")==result.path("revision"))
         contextOffline=true
         check(call(path,input,key=key)==result)
     }
@@ -812,7 +832,8 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
         check(status.path("status").asString()=="COMPLETED") { status.toString() }
         var planId=status.path("resultPlanId").asString()
         val plan=plan(planId)
-        check(plan.path("days").size()==7 && plan.path("days").last().path("items").isEmpty)
+        check(plan.path("days").size()==7 && plan.path("days").all { it.path("items").size()==2 })
+        check(plan.path("days").last().path("cheatDay").asBoolean())
         check(plan.path("week").path("coverageWarning").asBoolean())
         check(plan.path("cooks").all { it.path("storageWarning").asBoolean() })
         val day=calendar(start,start)
@@ -873,11 +894,10 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
         val secrets=sql.queryForObject("""SELECT EXISTS(SELECT FROM generation_inputs WHERE account_id=?
             AND (context::text LIKE ? OR candidates::text LIKE ?))""",Boolean::class.java,account,"%$token%","%$token%")
         check(secrets==false)
-        val approved=call("/meal-plans/$planId/approve",mapOf("expectedRevision" to 1))
-        check(approved.path("revision").longValue()==2L)
-        call("/meal-plans/$planId/approve",mapOf("expectedRevision" to 1),409)
-        call("/meal-plans/$planId/regenerate",mapOf("expectedRevision" to 2,
-            "confirmDiscardChanges" to true),409)
+        check(plan(planId).path("week").path("status").asString()=="PUBLISHED")
+        call("/meal-plans/$planId/approve",mapOf("expectedRevision" to 1),404)
+        check(sql.queryForObject("SELECT count(*) FROM notification_intents WHERE account_id=? AND kind LIKE '%APPROVAL%'",
+            Long::class.java,account)==0L)
         edits(planId)
         reserves(planId)
         diary(planId)
@@ -902,6 +922,8 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
 
     @Volatile private var revoked=false
     @Volatile private var hideCurrent=false
+    @Volatile private var markedDay=if (checkpoint=="FRESH") 2 else 6
+    @Volatile private var markerRevision=1
     @Volatile private var extraFreeDay=false
     private fun purchases(plan:String) {
         val path="/meal-plan-ingredients/preview"
@@ -914,7 +936,8 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
                 if(both) mapOf("planId" to next,"revision" to revision) else null))
         val one=input(start,start)
         check(call(path,one).path("ingredients").single().path("displayAmount").asString()=="200")
-        check(call(path,input(start.plusDays(6),start.plusDays(6))).path("ingredients").isEmpty)
+        check(call(path,input(start.plusDays(6),start.plusDays(6))).path("ingredients").single()
+            .path("displayAmount").asString()=="200")
         check(call(path,input(start,second),409).path("details").path("unknownDates").asString()==second.toString())
         revoked=true
         check(call(path,one,409).path("code").asString()=="RECIPE_REVOKED")
@@ -925,7 +948,7 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
         // Two separate published weeks, same recipe IDs, independent batches.
         val manager=org.springframework.jdbc.datasource.DataSourceTransactionManager(requireNotNull(sql.dataSource))
         org.springframework.transaction.support.TransactionTemplate(manager).executeWithoutResult {
-            sql.update("""INSERT INTO plans VALUES(?,?,?,1,?,?,'DRAFT',1,now(),'v1','r1')""",account,next,cycle,second,second.plusDays(6))
+            sql.update("""INSERT INTO plans VALUES(?,?,?,1,?,?,'PUBLISHED',1,now(),'v1','r1')""",account,next,cycle,second,second.plusDays(6))
             sql.update("INSERT INTO plan_revisions VALUES(?,?,1,'GENERATE','fixture')",account,next)
             sql.update("""INSERT INTO generation_jobs(account_id,job_id,cycle_id,week_index,week_start,kind,state,
                 grant_id,grant_revision,algorithm_version,seed,result_plan_id,result_revision,completed_at)
@@ -968,7 +991,7 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
                 val input=com.cookie.mobile.generated.model.PurchasePreviewInput(from,to)
                 val reply=purchasing.getMealPlanIngredients(input).body()
                 check(reply.planVersions.map { it.planId }==listOf(plan,next.toString()))
-                check(reply.cooks.size==16 && reply.ingredients.single().exactAmount.numerator=="1600")
+                check(reply.cooks.size==18 && reply.ingredients.single().exactAmount.numerator=="1800")
             }
         } finally { engine.close() }
         val preview=call(path,span-"planVersions")
@@ -978,45 +1001,36 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
             check(call(path,span,409).path("code").asString()=="INPUT_CHANGED")
         } finally { changedSecondWeek=false }
         check(preview.path("coverageWarning").asBoolean())
-        check(preview.path("ingredients").single().path("displayAmount").asString()=="1600")
-        check(preview.path("cooks").size()==16)
+        check(preview.path("ingredients").single().path("displayAmount").asString()=="1800")
+        check(preview.path("cooks").size()==18)
         val cook=preview.path("cooks").first().path("plannedCookId").asString()
         val skip=mapOf("plannedCookId" to cook,"groupId" to group)
-        check(call(path,span+("excludedGroups" to listOf(skip))).path("ingredients").single().path("displayAmount").asString()=="1500")
-        check(call(path,span+("excludedCookIds" to listOf(cook))).path("cooks").size()==15)
+        check(call(path,span+("excludedGroups" to listOf(skip))).path("ingredients").single().path("displayAmount").asString()=="1700")
+        check(call(path,span+("excludedCookIds" to listOf(cook))).path("cooks").size()==17)
         call(path,input(start,second,true,2),409)
-        check(plan(plan).path("week").path("status").asString()=="DRAFT")
+        check(plan(plan).path("week").path("status").asString()=="PUBLISHED")
         val uri="/meal-plans/$next"
         fun revision()=plan(uri.substringAfterLast('/')).path("week").path("revision").longValue()
         val days=plan(uri.substringAfterLast('/')).path("days")
-        // A DRAFT is approved only by the durable outcome of the diary owner.
+        // A diary reservation and a committed fact independently prevent full regeneration.
         val factItem=days.first().path("items").first().path("planItemId").asString()
         val attempt=UUID.randomUUID()
         internal("plan-items/$factItem/diary-reservations",mapOf("accountId" to account,
             "attemptId" to attempt),true,200,"nutrition")
         check(revision()==1L)
+        fun denied()=call("$uri/regenerate",mapOf("expectedRevision" to revision(),"confirmDiscardChanges" to true),409)
+            .path("code").asString()
+        check(denied()=="DIARY_PROTECTED")
         internal("diary-attempts/$attempt/decision",mapOf("accountId" to account,"planItemId" to factItem,
             "outcome" to "COMMITTED","mealId" to UUID.randomUUID(),"dishId" to UUID.randomUUID(),
             "eatenDate" to second,"dayVersion" to 1,"factVersion" to 1),false,200,"nutrition")
-        check(plan(uri.substringAfterLast('/')).path("week").path("status").asString()=="APPROVED")
-        fun free(action:String): JsonNode {
-            val command=mapOf("expectedRevision" to revision(),"changes" to listOf(
-                mapOf("action" to action,"date" to second.plusDays(3))))
-            val proposal=call("$uri/changes",command)
-            if (proposal.path("status").asString()=="APPLIED") {
-                regressions.add("unconfirmed "+action)
-                return proposal
-            }
-            return call("$uri/changes",command+("confirmationDigest" to proposal.path("confirmationDigest").asString()))
-        }
-        extraFreeDay=true
-        val marked=plan(next.toString()).path("days").path(3)
-        check(marked.path("cheatDay").asBoolean() && marked.path("items")==days.path(3).path("items"))
-        free("CLEAR_CHEAT_DAY")
-        extraFreeDay=false
-        check(!plan(next.toString()).path("days").path(3).path("cheatDay").asBoolean())
-        val restored=free("RESTORE_TARGETS")
-        check(restored.path("warnings").any { it.asString()=="OUTSIDE_TARGETS" })
+        check(plan(uri.substringAfterLast('/')).path("week").path("status").asString()=="PUBLISHED")
+        check(denied()=="REGENERATION_FORBIDDEN")
+        val removed=days.path(3).path("items").first().path("planItemId").asString()
+        val remove=mapOf("expectedRevision" to revision(),"changes" to listOf(mapOf("action" to "REMOVE","itemId" to removed)))
+        val previewRemoval=call("$uri/changes",remove)
+        check(previewRemoval.path("status").asString()=="PROPOSAL")
+        call("$uri/changes",remove+("confirmationDigest" to previewRemoval.path("confirmationDigest").asString()))
         val moving=days.path(2).path("items").first()
         val move=mapOf("changes" to listOf(mapOf("action" to "MOVE","itemId" to moving.path("planItemId").asString(),
             "date" to second.plusDays(3),"mealType" to moving.path("mealType").asString())),"expectedRevision" to revision())
@@ -1129,6 +1143,9 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
         internal(startPath,body(attempt),true,403,"nutrition")
         repeat(2) { internal(startPath,body(attempt),true) }
         check(plan(planId).path("cooks").any { it.path("status").asString()=="RESERVED" })
+        fun regenerationError()=call("$uri/regenerate",mapOf("expectedRevision" to plan(planId).path("week").path("revision").longValue(),
+            "confirmDiscardChanges" to true),409).path("code").asString()
+        check(regenerationError()=="COOK_RESERVED")
         call("$uri/changes",mapOf("changes" to listOf(mapOf("action" to "SHUFFLE",
             "itemId" to item.path("planItemId").asString())),"expectedRevision" to initial),409)
         val diaryAttempt=UUID.randomUUID()
@@ -1141,6 +1158,7 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
         internal("diary-attempts/$diaryAttempt/decision",mapOf("accountId" to account,
             "planItemId" to diaryItem,"outcome" to "ABORTED"),false,200,"nutrition")
         decide(attempt,abort,409)
+        check(regenerationError()=="REGENERATION_FORBIDDEN")
         val completed=mapOf("accountId" to account,"sessionId" to session,"version" to 3,"status" to "COMPLETED",
             "actualYield" to "1","completedAt" to "2026-12-14T01:00:00.123456789Z")
         repeat(2) { internal("planned-cooks/$id/session",completed,false) }
@@ -1211,7 +1229,7 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
         remove(409)
         fact(dishes[1],base+mapOf("mealId" to meal,"factVersion" to 2,"active" to false,"eatenDate" to start,"dayVersion" to 4))
         check(first().path("confirmedLinkCount").intValue()==0)
-        check(current().path("week").path("status").asString()=="APPROVED")
+        check(current().path("week").path("status").asString()=="PUBLISHED")
         check(remove(200).path("status").asString()=="PROPOSAL")
         check(call("$uri/days/$start/recalculation",mapOf("expectedRevision" to version()),503)
             .path("code").asString()=="NUTRITION_UNAVAILABLE")

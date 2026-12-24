@@ -10,8 +10,6 @@ object PlanningCalendar {
         return offsets.firstOrNull()?.let { local.toInstant(it) } ?: zone.rules.getTransition(local).instant
     }
     fun next(start: LocalDate, zone: ZoneId) = at(start.plusDays(4),10,zone)
-    fun reminder(start: LocalDate, zone: ZoneId, ready: Instant): Instant? =
-        at(start.minusDays(1),18,zone).takeIf { !ready.isAfter(it.minusSeconds(7200)) }
 
     data class Window(val start: LocalDate,val index: Int,val kind: String,val newCycle: Boolean)
     fun due(now: Instant, zone: ZoneId, activation: Instant, lastWeek: LocalDate?, today: LocalDate): Window? {

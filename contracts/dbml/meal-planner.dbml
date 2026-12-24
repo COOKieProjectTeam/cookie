@@ -284,7 +284,6 @@ Table plan_changes {
   revision bigint [not null]
   operation text [not null]
   created_at timestamptz [not null]
-  before_days jsonb [not null]
   indexes {
     (account_id,plan_id,change_id) [unique]
     (account_id,plan_id,revision) [unique]

@@ -133,7 +133,7 @@ object ReminderPlanner {
 
         return when (kind) {
             ReminderKind.FIRST_PLAN_READY, ReminderKind.NEXT_PLAN_READY,
-            ReminderKind.PLAN_GENERATION_FAILED, ReminderKind.PLAN_APPROVAL_REMINDER ->
+            ReminderKind.PLAN_GENERATION_FAILED ->
                 settings.mealPlannerEnabled && state.plannerIntents.any { it.kind==kind && it.cycle==cycle &&
                     it.scheduledAt<=now && it.expiresAt>now }
             ReminderKind.FOOD -> {

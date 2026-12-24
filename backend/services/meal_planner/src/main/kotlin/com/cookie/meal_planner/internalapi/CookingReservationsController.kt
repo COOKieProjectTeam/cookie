@@ -75,7 +75,7 @@ class CookingReservationsController(
                     sql.update("INSERT INTO cook_session_facts VALUES(?,?,1,'IN_PROGRESS',NULL,NULL)",accountId,sessionId)
                     val status=sql.queryForObject("SELECT status FROM plans WHERE account_id=? AND plan_id=?",
                         String::class.java,accountId,plan)
-                    if(status!="ARCHIVED") jobs.revise(accountId,plan,"APPROVED","COOK_STARTED")
+                    if(status!="ARCHIVED") jobs.revise(accountId,plan,"PUBLISHED","COOK_STARTED")
                 }
             }
             state(outcome.value)
@@ -108,7 +108,7 @@ class CookingReservationsController(
             sql.update("UPDATE planned_cooks SET status=?,version=version+1 WHERE account_id=? AND planned_cook_id=?",
                 status.value,accountId,plannedCookId)
             val plan=row["plan_id"] as UUID
-            if (row["plan_status"]!="ARCHIVED") jobs.revise(accountId,plan,"APPROVED","COOK_FACT")
+            if (row["plan_status"]!="ARCHIVED") jobs.revise(accountId,plan,"PUBLISHED","COOK_FACT")
             state(status.value)
         }
     }

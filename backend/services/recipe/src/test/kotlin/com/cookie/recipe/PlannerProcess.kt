@@ -62,7 +62,7 @@ internal class PlannerProcess(private val keys: Path,private val issuer:String,p
             sql.update("""INSERT INTO planning_cycles(account_id,cycle_id,period_id,anchor_date,zone_id,status)
                 VALUES(?,?,?,?,'UTC','ACTIVE')""",a,cycle,cycle,start)
             sql.update("""INSERT INTO plans(account_id,plan_id,cycle_id,week_index,start_date,end_date,status,revision,context_digest,recipe_revision)
-                VALUES(?,?,?,0,?,?,'DRAFT',1,'ctx','r')""",a,plan,cycle,start,start.plusDays(6))
+                VALUES(?,?,?,0,?,?,'PUBLISHED',1,'ctx','r')""",a,plan,cycle,start,start.plusDays(6))
             sql.update("INSERT INTO plan_revisions VALUES(?,?,1,'GENERATE','v1')",a,plan)
             val amount=card.serving.value.toBigDecimal()
             val unit=card.serving.unit.value
@@ -112,7 +112,7 @@ internal class PlannerProcess(private val keys: Path,private val issuer:String,p
         val id=started.id("sessionId")
         check(owner.queryForObject("""SELECT next_attempt_at IS NULL AND reported_version=1
             FROM planned_start_attempts WHERE account_id=? AND session_id=?""",Boolean::class.java,user,id)==true)
-        check(sql.queryForObject("SELECT status FROM plans WHERE plan_id=?",String::class.java,plan)=="APPROVED")
+        check(sql.queryForObject("SELECT status FROM plans WHERE plan_id=?",String::class.java,plan)=="PUBLISHED")
         check(send(path,body,UUID.randomUUID(),409).text("code")=="PLANNED_COOK_USED")
         val session="/v1/cooking-sessions/$id"
         send("$session/cancel",mapOf("version" to 1),UUID.randomUUID(),200)

@@ -322,14 +322,15 @@ class ReminderDeliveryStateIntegrationTest {
         assertThat(status()).isEqualTo("CANCELLED")
     }
 
-    @Test
-    fun plannerIntentIsVersionedAndRecheckedBeforeDelivery() {
+    @ParameterizedTest
+    @ValueSource(strings = ["FIRST_PLAN_READY", "NEXT_PLAN_READY", "PLAN_GENERATION_FAILED"])
+    fun plannerIntentIsVersionedAndRecheckedBeforeDelivery(kind: String) {
         val user = user(false,false)
         val now = clock.get()
         val intent = UUID.randomUUID()
         val type = "meal.plan.notification.changed"
         fun change(revision: Long,active: Boolean,ttl:Long=600) {
-            val payload = mapOf("userId" to user,"intentId" to intent,"kind" to "FIRST_PLAN_READY",
+            val payload = mapOf("userId" to user,"intentId" to intent,"kind" to kind,
                 "cycleKey" to "cycle-1","notBefore" to now.minusSeconds(1).toString(),
                 "expiresAt" to now.plusSeconds(ttl).toString(),"active" to active)
             val snapshot = mapper.writeValueAsBytes(mapOf("event_id" to UUID.randomUUID(),"event_type" to type,
@@ -340,7 +341,7 @@ class ReminderDeliveryStateIntegrationTest {
         }
         change(1,true)
         val occurrence = jdbc.queryForObject("SELECT id FROM reminder_occurrences WHERE user_id=?",UUID::class.java,user)!!
-        fun eligible() = eligibility.isEligible(user,"FIRST_PLAN_READY",occurrence,now)
+        fun eligible() = eligibility.isEligible(user,kind,occurrence,now)
         change(2,true,1200)
         change(1,true)
         fun expiry() = jdbc.queryForObject("SELECT expires_at FROM delivery_jobs WHERE occurrence_id=?",

@@ -19,9 +19,9 @@ BEGIN
     INSERT INTO planner_accounts VALUES(a,1,now());
     INSERT INTO subscription_periods VALUES(a,period,now(),now()+interval '30 days',1,'ACTIVE');
     INSERT INTO planning_cycles VALUES(a,cycle,period,'2026-01-01','UTC','ACTIVE',1,NULL);
-    INSERT INTO plans VALUES(a,plan,cycle,0,'2026-01-01','2026-01-07','DRAFT',2,now(),'ctx','recipes');
+    INSERT INTO plans VALUES(a,plan,cycle,0,'2026-01-01','2026-01-07','PUBLISHED',2,now(),'ctx','recipes');
     INSERT INTO plan_revisions VALUES(a,plan,1,'GENERATE','fixture',now()),(a,plan,2,'EDIT','fixture',now());
-    INSERT INTO plans VALUES(a,next_plan,cycle,1,'2026-01-08','2026-01-14','DRAFT',1,now(),'ctx','recipes');
+    INSERT INTO plans VALUES(a,next_plan,cycle,1,'2026-01-08','2026-01-14','PUBLISHED',1,now(),'ctx','recipes');
     INSERT INTO plan_revisions VALUES(a,next_plan,1,'GENERATE','fixture',now());
     INSERT INTO planned_cooks VALUES
       (a,plan,cook,cook,recipe,2,chosen,'a','b','{}',6,4,1,'SERVING',4,'PLANNED',1),
