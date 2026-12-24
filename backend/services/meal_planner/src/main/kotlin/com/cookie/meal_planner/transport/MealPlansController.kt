@@ -16,29 +16,50 @@ import java.time.LocalDate
 @Controller
 @ConditionalOnProperty(name=["cookie.meal-planner.mode"],havingValue="api",matchIfMissing=true)
 internal class MealPlansController(
+    private val nutrition: com.cookie.meal_planner.application.NutritionPlanningPort?,
     private val checks: PlanAvailability,
     private val scheduler: PlanningScheduler, private val jobs: GenerationJobs,
     private val commands: PlannerCommands, private val notifications: PlannerNotifications,
     private val db: MealPlannerDatabase,
     private val access: PlanningAccess, private val plans: PlanRepository,
 ) : MealPlanApi {
-    override fun getMealPlanByDate(date: LocalDate) = access.authenticate().let { caller ->
-        ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(
-            access.transact(caller) { plans.calendar(caller.period, date) })
+    override fun listMealPlans(from: LocalDate,to: LocalDate): ResponseEntity<MealPlanCalendarResult> {
+        val caller=access.authenticate()
+        val span=to.toEpochDay()-from.toEpochDay()
+        require(from.year in 1..9999 && to.year in 1..9999 && span in 0L..30L)
+        val index=access.transact(caller) { plans.calendar(caller.period,from,to) }
+        val menus=index.weeks.map { week ->
+            val menu=checks.read(caller,week.planId)
+            val days=menu.days.filter { it.date in from..to }
+            val cooks=days.flatMap { it.items }.mapTo(mutableSetOf()) { it.plannedCookId }
+            menu.copy(days=days,cooks=menu.cooks.filter { it.plannedCookId in cooks })
+        }
+        val covered=menus.flatMap { it.days }.mapTo(mutableSetOf()) { it.date }
+        val missing=(0L..span).map(from::plusDays).filterNot(covered::contains).map { date ->
+            val job=index.jobs.singleOrNull { date in it.weekStart..it.weekEnd }
+            val reason=when {
+                job!=null -> job.errorCode
+                index.waiting!=null && index.waiting.anchor==null -> "PROFILE_INCOMPLETE"
+                index.waiting?.anchor?.let { date in it..it.plusDays(6) }==true -> "WAITING_FOR_INPUT"
+                else -> "NO_PLAN"
+            }
+            UnplannedDay(date=date,jobId=job?.jobId,status=job?.status?.value,reason=reason)
+        }
+        return respond(access.transact(caller) {
+            if (plans.calendar(caller.period,from,to)!=index) conflict("PLAN_CHANGED")
+            MealPlanCalendarResult(from=from,to=to,accessUntil=caller.period.validUntil.atOffset(java.time.ZoneOffset.UTC),
+                plans=menus,missingDays=missing,jobs=index.jobs,recalculationAvailable=nutrition!=null)
+        })
     }
 
     private fun <T:Any> respond(value:T, status:Int=200) =
         ResponseEntity.status(status).cacheControl(CacheControl.noStore()).body(value)
 
-    override fun startMealPlanGeneration(idempotencyKey: UUID,mealPlanGenerationInput: MealPlanGenerationInput) =
-        respond(scheduler.start(access.authenticate(),idempotencyKey,mealPlanGenerationInput),202)
+    override fun regenerateMealPlan(planId: UUID,idempotencyKey: UUID,mealPlanGenerationInput: MealPlanGenerationInput) =
+        respond(scheduler.regenerate(access.authenticate(),idempotencyKey,planId,mealPlanGenerationInput),202)
 
     override fun getMealPlanGenerationStatus(jobId: UUID) = access.authenticate().let { caller ->
         respond(access.transact(caller) { jobs.job(caller.account,jobId).dto() })
-    }
-
-    override fun getMealPlan(planId: UUID) = access.authenticate().let { caller ->
-        respond(checks.read(caller,planId))
     }
 
     override fun approveMealPlan(planId: UUID,idempotencyKey: UUID,plannerApproval: PlannerApproval) =

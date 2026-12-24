@@ -78,7 +78,7 @@ class SnapshotFactory(private val editors: Editors, private val drafts: DraftSto
         val draft = drafts.draft(key)
         expect(draft["editVersion"] as Long,expected)
         require(draft["validationState"] in setOf("READY_FOR_REVIEW","REVIEWED"))
-        val doc = draft["document"] as JsonNode
+        val doc = drafts.validatedDocument(draft)
         require(doc.rows("variants").count { it.path("default").asBoolean() } == 1)
         require(doc.path("activeSeconds").asInt() in 0..doc.path("totalSeconds").asInt() && doc.rows("mealTypes").isNotEmpty())
         require(doc.rows("dietTags").all { tag ->

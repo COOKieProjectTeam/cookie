@@ -1,7 +1,6 @@
 package com.cookie.meal_planner.worker
 
 import com.cookie.meal_planner.MealPlannerFailure
-import com.cookie.meal_planner.transport.constrain
 import com.cookie.meal_planner.application.*
 import com.cookie.meal_planner.config.MealPlannerProperties
 import com.cookie.meal_planner.domain.*
@@ -96,7 +95,7 @@ class GenerationWorker(
             if (job.duty !in period.assignments) conflict("INPUT_CHANGED")
             val context=sources.context(period,job.duty)
             if (context.calendar.lastStartedDay>=job.duty.weekStart) conflict("MISSED_WEEK")
-            val week=context.week().constrain(publisher.settings(job))
+            val week=context.week()
             phase("CANDIDATES")
             val candidates=sources.candidates(period,job.duty,week,budget)
             db.metrics.summary("cookie.meal_planner.candidates.accepted").record(candidates.cards.size.toDouble())

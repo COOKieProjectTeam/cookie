@@ -398,7 +398,7 @@
       "description": "Тест запускает сервисы отдельными процессами и ждёт, пока Notification получит из progress.day.updated v2 цель по воде, цель по калориям и фактическую калорийность. Затем переносит запись о воде с вечера на утро и проверяет, что время отключения напоминаний изменилось при той же дневной сумме.",
       "source": {
         "path": "backend/services/progress/src/test/kotlin/com/cookie/progress/ProgressProcessE2eTest.kt",
-        "line": 177
+        "line": 179
       }
     },
     {

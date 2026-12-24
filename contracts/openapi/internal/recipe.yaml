@@ -15,7 +15,15 @@ paths:
       tags:
       - recipePlanning
       operationId: listRecipePlanningCandidates
-      summary: listRecipePlanningCandidates
+      summary: Search reviewed recipe configurations for a user's meal plan
+      description: |
+        Read-only catalog search. POST carries the week, dietary filters and up to 512 excluded
+        ingredients in the body. Manual searches and explicit lookups may include discouraged
+        recipes. To verify a chosen version, configuration and serving count use resolveRecipePlanningBatch.
+        Repeat the same query with nextCursor as cursor, even when items is empty. Stop when
+        nextCursor is absent. Restart without a cursor after 409 CANDIDATE_SET_STALE (catalog or
+        preference change, or 15-minute cursor expiry). A malformed cursor or a different query,
+        account, week or caller mode returns 400 INVALID_CURSOR.
       security:
       - workloadIdentity: []
       x-cookie-permission: recipe.planning.candidates
@@ -174,7 +182,15 @@ paths:
       tags:
       - recipePlanning
       operationId: listScheduledRecipeCandidates
-      summary: listScheduledRecipeCandidates
+      summary: Find reviewed recipes for scheduled menu generation
+      description: |
+        Read-only catalog search. POST carries the week, dietary filters and up to 512 excluded
+        ingredients in the body. Discouraged recipes are excluded. Manual searches and explicit
+        lookups are forbidden. Use resolveScheduledRecipeBatch for exact serving calculations.
+        Repeat the same query with nextCursor as cursor, even when items is empty. Stop when
+        nextCursor is absent. Restart without a cursor after 409 CANDIDATE_SET_STALE (catalog or
+        preference change, or 15-minute cursor expiry). A malformed cursor or a different query,
+        account, week or caller mode returns 400 INVALID_CURSOR.
       security:
       - workloadIdentity: []
       x-cookie-permission: recipe.planning.candidates
@@ -540,7 +556,18 @@ components:
         allergies: {type: array, items: {type: string}, maxItems: 14}
         excludedIngredientIds: {type: array, items: {type: string, format: uuid}, maxItems: 512}
         explicitRecipeId: {type: string, format: uuid, description: Manual lookup only}
-        cursor: {type: string, maxLength: 2048}
+        cursor: {type: string, minLength: 1, maxLength: 2048}
+        titleContains:
+          type: string
+          maxLength: 160
+          description: Literal substring of the normalized recipe title before paging. Blank matches all titles.
+        alternativeScope:
+          type: string
+          minLength: 1
+          maxLength: 256
+          description: >
+            Delegated manual search only. Opaque Planner binding for the plan, revision, item and user context.
+            Limits the page to 15 configurations so both serving sizes fit in 30 alternatives.
     RecipeDistributionPolicy:
       type: object
       required: [allowed, maxElapsedHours, storageMode, conditions, reheatingRequired, policyVersion, reviewed]
@@ -574,6 +601,10 @@ components:
       required: [title, selection, selectionDigest, reviewDigest, profile, baseServings, serving, allocations, ingredientIds, preference, algorithm]
       properties:
         title: {type: string}
+        photoUrl:
+          type: string
+          maxLength: 1024
+          description: Optional public HTTPS image from the reviewed publication.
         selection: {$ref: '../public/recipe.yaml#/components/schemas/RecipeSelection'}
         selectionDigest: {type: string}
         reviewDigest: {type: string}
@@ -593,7 +624,7 @@ components:
       properties:
         revision: {type: string}
         catalogEmpty: {type: boolean}
-        nextCursor: {type: string}
+        nextCursor: {type: string, minLength: 1, maxLength: 2048}
         items:
           type: array
           maxItems: 50

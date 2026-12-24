@@ -63,11 +63,6 @@ CREATE TABLE plan_items (
 CREATE UNIQUE INDEX active_position ON plan_items(account_id,plan_id,day_id,position) WHERE active;
 CREATE UNIQUE INDEX active_type ON plan_items(account_id,plan_id,day_id,meal_type) WHERE active;
 CREATE INDEX item_cook ON plan_items(account_id,planned_cook_id);
-CREATE TABLE plan_week_settings (
- account_id uuid NOT NULL REFERENCES planner_accounts ON DELETE CASCADE, plan_id uuid NOT NULL,
- version bigint NOT NULL CHECK(version>0), settings jsonb NOT NULL,
- PRIMARY KEY(account_id,plan_id), FOREIGN KEY(account_id,plan_id) REFERENCES plans(account_id,plan_id)
-);
 
 CREATE FUNCTION assert_week() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
@@ -101,10 +96,9 @@ BEGIN
  RETURN NEW;
 END $$;
 CREATE TRIGGER status_guard BEFORE UPDATE ON plans FOR EACH ROW EXECUTE FUNCTION protect_plan_status();
-GRANT SELECT,INSERT ON plans,plan_revisions,plan_days,planned_cooks,plan_items,plan_week_settings TO meal_planner_app;
+GRANT SELECT,INSERT ON plans,plan_revisions,plan_days,planned_cooks,plan_items TO meal_planner_app;
 GRANT SELECT,INSERT,DELETE ON active_plan_dates TO meal_planner_app;
 GRANT UPDATE(status,revision) ON plans TO meal_planner_app;
 GRANT UPDATE(kind,targets) ON plan_days TO meal_planner_app;
 GRANT UPDATE(status,version) ON planned_cooks TO meal_planner_app;
 GRANT UPDATE(active,version) ON plan_items TO meal_planner_app;
-GRANT UPDATE(version,settings) ON plan_week_settings TO meal_planner_app;

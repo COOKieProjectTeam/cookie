@@ -51,7 +51,7 @@ INSERT INTO planner_privileges(relation,rights,mutable) VALUES
  ('account_tombstones','si','{}'),('inbox_events','si','{}'),('message_quarantine','si','{}'),
  ('meal_planner_delivery_guard','s','{}'),('plans','si','{status,revision}'),('plan_revisions','si','{}'),
  ('plan_days','si','{kind,targets}'),('active_plan_dates','sid','{}'),('planned_cooks','si','{status,version}'),
- ('plan_items','si','{active,version}'),('plan_week_settings','si','{version,settings}'),
+ ('plan_items','si','{active,version}'),
  ('generation_jobs','si','{state,phase,attempt_number,fencing_token,lease_until,heartbeat_at,next_attempt_at,completed_at,error_code,retryable,result_plan_id,result_revision,notify_ready}'),
  ('generation_inputs','si','{}'),('planner_commands','si','{}');
 CREATE FUNCTION meal_planner_privileges_ok(principal name) RETURNS boolean

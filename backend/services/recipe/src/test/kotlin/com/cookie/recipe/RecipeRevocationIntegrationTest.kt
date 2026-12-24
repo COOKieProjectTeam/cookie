@@ -64,13 +64,15 @@ class RecipeRevocationIntegrationTest {
     fun planningReviewAndWithdrawalArePrivilegedAndImmutable() {
         val editor = editors()
         val dictionary = Dictionary(editor)
-        val store = DraftStore(editor,EditorialSchema(mapper))
+        properties.photoHosts = setOf("photos.example.test")
+        val store = DraftStore(editor,EditorialSchema(mapper, properties))
         val drafts = Drafts(editor,dictionary,store)
         val factory = SnapshotFactory(editor,store)
         val review = Review(editor,store,factory)
         val publisher = Publications(editor,store,factory)
         val doc = mapper.readTree(Path.of("examples/planning-standard.json").toFile()) as ObjectNode
         doc.put("editorialKey","published")
+        doc.put("photoUrl","https://photos.example.test/recipe/rice.webp")
         val batch = mapper.convertValue(mapOf("formatVersion" to 1,"items" to listOf(mapOf("expectedEditVersion" to 0,"document" to doc))),
             ImportBatch::class.java)
         val batchId = mapper.node(drafts.importRecipeBatch(UUID.randomUUID(),batch).body!!).id("batchId")

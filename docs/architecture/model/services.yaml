@@ -106,9 +106,9 @@ services:
     name: User Service
     kind: domain_service
     stateful: true
-    purpose: profile, onboarding state, persisted nutrition and hydration goals, allergies, diet, planning preferences, versioned goals and conditional calendar overrides
+    purpose: profile, onboarding state, persisted nutrition and hydration goals, allergies, diet, mandatory ingredient exclusions, versioned goals and conditional calendar overrides
     synchronous_dependencies: [identity]
-    openapi_tags: [profile, planningPreferences]
+    openapi_tags: [profile, ingredientExclusions]
     dbml: contracts/dbml/user.dbml
     publishes:
       - user.profile.updated
@@ -275,8 +275,8 @@ services:
     name: Meal Planner Service
     kind: domain_service
     stateful: true
-    purpose: 7-day plans, planned cooks and per-meal allocations
-    openapi_tags: [meal-plan, plan-changes, plan-recalculation, purchases]
+    purpose: planning preferences, 7-day plans, planned cooks and per-meal allocations
+    openapi_tags: [meal-plan, plan-changes, plan-recalculation, purchases, planningPreferences]
     dbml: contracts/dbml/meal-planner.dbml
     consumes: [account.deletion.requested]
     publishes: [meal.plan.notification.changed]

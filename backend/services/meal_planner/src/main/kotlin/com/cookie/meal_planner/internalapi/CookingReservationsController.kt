@@ -40,16 +40,6 @@ class CookingReservationsController(
             val until=row.periodEnd()
             if (clock.instant()>=until) throw MealPlannerFailure("PRO_REQUIRED",403)
             if (row["status"]!="PLANNED") conflict("COOK_UNAVAILABLE")
-            val patch=sql.queryForList("SELECT settings::text FROM plan_week_settings WHERE account_id=? AND plan_id=?",
-                String::class.java,accountId,row["plan_id"]).singleOrNull()
-            if (patch!=null) {
-                val settings=mapper.readValue(patch,com.cookie.meal_planner.generated.model.WeekSettingsPatch::class.java)
-                val candidate=mapper.treeToValue(mapper.readTree(row["snapshot"].toString()).path("candidate"),
-                    com.cookie.recipe.client.generated.model.RecipeCandidate::class.java)
-                if (candidate.profile.confirmedAllergens.any(settings.additionalAllergies.orEmpty()::contains) ||
-                    !candidate.profile.verifiedRestrictions.containsAll(settings.additionalRestrictions.orEmpty()) ||
-                    candidate.ingredientIds.any(settings.excludedIngredientIds.orEmpty()::contains)) conflict("RESTRICTIONS_CHANGED")
-            }
             if (previous==null && sql.update("""INSERT INTO cook_start_reservations
                 (account_id,attempt_id,planned_cook_id,plan_id,state) VALUES(?,?,?,?,'RESERVED') ON CONFLICT DO NOTHING""",
                 accountId,attemptId,plannedCookId,row["plan_id"])!=1) conflict("COOK_RESERVED")

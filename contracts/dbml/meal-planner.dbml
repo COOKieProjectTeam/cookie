@@ -5,6 +5,17 @@ Table planner_accounts {
   created_at timestamptz [not null]
 }
 
+Table planner_preferences {
+  account_id uuid [pk]
+  revision bigint [not null]
+  meal_template text[] [not null]
+  avoided_ingredients uuid[] [not null]
+  weekday_active_minutes integer
+  weekend_active_minutes integer
+  preferred_difficulty text
+  batch_cooking_preference text [not null]
+}
+
 Table subscription_periods {
   account_id uuid [not null]
   period_id uuid [not null]
@@ -165,16 +176,6 @@ Table plan_items {
   version bigint [not null]
   indexes {
     (account_id,plan_id,plan_item_id) [unique]
-  }
-}
-
-Table plan_week_settings {
-  account_id uuid [not null]
-  plan_id uuid [not null]
-  version bigint [not null]
-  settings jsonb [not null]
-  indexes {
-    (account_id,plan_id) [pk]
   }
 }
 
@@ -401,6 +402,7 @@ Table recalculation_previews {
   proposal jsonb [not null]
 }
 
+Ref: planner_preferences.account_id > planner_accounts.account_id
 Ref: subscription_periods.account_id > planner_accounts.account_id
 Ref: planning_cycles.account_id > planner_accounts.account_id
 Ref: planning_cycles.(account_id,period_id) > subscription_periods.(account_id,period_id)
@@ -417,8 +419,6 @@ Ref: planned_cooks.(account_id,plan_id) > plans.(account_id,plan_id)
 Ref: plan_items.account_id > planner_accounts.account_id
 Ref: plan_items.(account_id,plan_id,day_id) > plan_days.(account_id,plan_id,day_id)
 Ref: plan_items.(account_id,plan_id,planned_cook_id,serving_size,planned_unit) > planned_cooks.(account_id,plan_id,planned_cook_id,serving_size,planned_unit)
-Ref: plan_week_settings.account_id > planner_accounts.account_id
-Ref: plan_week_settings.(account_id,plan_id) > plans.(account_id,plan_id)
 Ref: generation_jobs.account_id > planner_accounts.account_id
 Ref: generation_jobs.(account_id,cycle_id) > planning_cycles.(account_id,cycle_id)
 Ref: generation_jobs.(account_id,source_plan_id,source_revision) > plan_revisions.(account_id,plan_id,revision)

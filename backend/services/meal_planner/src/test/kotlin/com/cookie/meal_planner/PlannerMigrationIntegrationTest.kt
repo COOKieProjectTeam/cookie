@@ -290,7 +290,11 @@ class PlannerMigrationIntegrationTest {
         val account = UUID.fromString("019a0000-0000-7000-8000-000000000022")
         val other = UUID.fromString("019a0000-0000-7000-8000-000000000033")
         val plan = UUID.randomUUID()
-        seed(account,plan)
+        val cycle=seed(account,plan)
+        sql.update("""INSERT INTO generation_jobs(account_id,job_id,cycle_id,week_index,week_start,kind,state,
+            grant_id,grant_revision,algorithm_version,seed,result_plan_id,result_revision,completed_at)
+            VALUES(?,?,?,0,?,'INITIAL','COMPLETED',gen_random_uuid(),1,'fixture',1,?,1,now())""",
+            account,UUID.randomUUID(),cycle,start,plan)
         val seededPeriod=sql.queryForObject("SELECT period_id FROM subscription_periods WHERE account_id=?",UUID::class.java,account)
         val secret = UUID.randomUUID().toString()
         val key = ECKeyGenerator(Curve.P_256).keyID("identity").keyUse(KeyUse.SIGNATURE).algorithm(JWSAlgorithm.ES256).generate()
@@ -333,7 +337,7 @@ class PlannerMigrationIntegrationTest {
             ).use { ctx ->
                 val client = HttpClient.newHttpClient()
                 val base = "http://127.0.0.1:"+(ctx as WebServerApplicationContext).webServer!!.port
-                fun get(jwt:String,path:String="/v1/meal-plans/by-date?date=$start",code:Int=200): String {
+                fun get(jwt:String,path:String="/v1/meal-plans?from=$start&to=$start",code:Int=200): String {
                     val result = client.send(HttpRequest.newBuilder(URI.create(base+path))
                         .header("Authorization","Bearer $jwt").GET().build(),HttpResponse.BodyHandlers.ofString())
                     check(result.statusCode()==code) { result.statusCode().toString()+" "+result.body() }
@@ -343,7 +347,7 @@ class PlannerMigrationIntegrationTest {
                 get(owned,"/healthz")
                 get(owned,"/readyz",503) // Workload trust is deliberately absent in this fixture.
                 get("invalid",code=401)
-                check(mapper.readTree(get(owned)).path("planId").asString()==plan.toString())
+                check(mapper.readTree(get(owned)).path("plans").single().path("week").path("planId").asString()==plan.toString())
                 val empty = get(token(other))
                 check(plan.toString() !in empty && "NO_PLAN" in empty)
                 allowed.set(false)
@@ -357,7 +361,7 @@ class PlannerMigrationIntegrationTest {
 
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings=["CONTEXT","PUBLISH","ROLLOVER","STORAGE","EXCLUSIONS","ZONE",
-        "WAITING","LARGE","INTERNAL","FRESH","TRAVEL","AUTH","FRACTION","KEY","TRACE","RECALC"])
+        "WAITING","LARGE","INTERNAL","FRESH","TRAVEL","AUTH","FRACTION","KEY","TRACE","RECALC","PROFILE"])
     fun periodFencing(checkpoint:String, @org.junit.jupiter.api.io.TempDir dir: java.nio.file.Path) {
         owner.update("UPDATE meal_planner_delivery_guard SET checked_at=clock_timestamp()")
         GenerationScenario(pg.jdbcUrl,sql,dir,checkpoint).run()
@@ -366,6 +370,32 @@ class PlannerMigrationIntegrationTest {
     @Test fun firstWeekThroughHttpAndLeaseRecovery(@org.junit.jupiter.api.io.TempDir dir: java.nio.file.Path) {
         owner.update("UPDATE meal_planner_delivery_guard SET checked_at=clock_timestamp()")
         GenerationScenario(pg.jdbcUrl,sql,dir).run()
+    }
+
+    @Test fun calendarUsesOnlyLatestAttemptForWeek() {
+        val account = UUID.randomUUID()
+        val plan = UUID.randomUUID()
+        val cycle = seed(account,plan)
+        try {
+            val current = com.cookie.meal_planner.application.PlanningPeriod(account, UUID.randomUUID(),
+                Instant.EPOCH, Instant.parse("2030-01-01T00:00:00Z"),1,true,emptyList())
+            val repo = PlanRepository(db,mapper)
+            val pending = UUID.randomUUID()
+            sql.update("""INSERT INTO generation_jobs(account_id,job_id,cycle_id,week_index,week_start,kind,state,
+                grant_id,grant_revision,algorithm_version,seed,error_code,created_at)
+                VALUES(?,?,?,0,?,'INITIAL','FAILED',gen_random_uuid(),1,'fixture',1,'DEPENDENCY_UNAVAILABLE',now()-interval '2 hours')""",
+                account,UUID.randomUUID(),cycle,start)
+            sql.update("""INSERT INTO generation_jobs(account_id,job_id,cycle_id,week_index,week_start,kind,state,
+                grant_id,grant_revision,algorithm_version,seed,result_plan_id,result_revision,completed_at,created_at)
+                VALUES(?,?,?,0,?,'INITIAL','COMPLETED',gen_random_uuid(),1,'fixture',1,?,1,now(),now()-interval '1 hour')""",
+                account,UUID.randomUUID(),cycle,start,plan)
+            check(repo.calendar(current,start,start).jobs.singleOrNull()?.jobId==null) { "A failed job survived successful retry" }
+            sql.update("""INSERT INTO generation_jobs(account_id,job_id,cycle_id,week_index,week_start,kind,state,
+                grant_id,grant_revision,algorithm_version,seed,source_plan_id,source_revision,lease_until)
+                VALUES(?,?,?,0,?,'REGENERATE','RUNNING',gen_random_uuid(),1,'fixture',1,?,1,now()+interval '30 seconds')""",
+                account,pending,cycle,start,plan)
+            check(repo.calendar(current,start,start).jobs.singleOrNull()?.jobId==pending)
+        } finally { erase(account) }
     }
 
     companion object {

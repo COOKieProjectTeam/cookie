@@ -1,12 +1,9 @@
 package com.cookie.meal_planner.persistence
 
 import com.cookie.meal_planner.application.PlanningPeriod
-import com.cookie.meal_planner.generated.model.WeekSettingsPatch
-import com.cookie.meal_planner.transport.constrain
 import com.cookie.meal_planner.domain.*
 import com.cookie.meal_planner.integration.*
 import com.cookie.meal_planner.messaging.PlannerNotifications
-import com.cookie.user.client.generated.model.PlanningContext
 import org.springframework.stereotype.Component
 import tools.jackson.databind.ObjectMapper
 import java.sql.Timestamp
@@ -15,32 +12,24 @@ import java.util.UUID
 
 @Component
 class PlanPublisher(
+    private val preferences: PlannerPreferences,
     private val db: MealPlannerDatabase,private val jobs: GenerationJobs,private val notifications: PlannerNotifications,
     private val mapper: ObjectMapper,private val clock: Clock,private val allocations: PlanAllocations,
 ) {
     private val sql get()=db.jdbc
     private fun json(value: Any) = mapper.writeValueAsString(value)
 
-    fun settings(job: Job): WeekSettingsPatch? {
-        val source=job.source ?: return null
-        return db.forAccount(job.account) {
-            sql.queryForList("""SELECT settings::text FROM plan_week_settings JOIN plans USING(account_id,plan_id)
-                WHERE account_id=? AND plan_id=? AND revision=?""",String::class.java,job.account,source,job.sourceRevision)
-                .map { mapper.readValue(requireNotNull(it),WeekSettingsPatch::class.java) }
-        }.singleOrNull()
-    }
-
-    fun publish(claim: Job, context: PlanningContext, pool: Pool, exact: VerifiedWeek,
+    fun publish(claim: Job, context: PlannerContext, pool: Pool, exact: VerifiedWeek,
                 period: PlanningPeriod, validUntil: Instant): UUID {
         val a = claim.account
-        val patch = settings(claim)
-        val week = context.week().constrain(patch)
+        val week = context.week()
         val start = claim.duty.weekStart
         val menu = exact.menu
         require(context.accountId==a && period.accountId==a && context.days.first().localDate==start &&
             context.days.last().localDate==claim.duty.weekEnd && PlanValidator.valid(week,menu))
         val inputs=json(pool.cards.values)
         return db.forAccount(a,true) {
+            preferences.checkRevision(a,context.preferences.revision)
             val current=jobs.active(a)
             if (current?.get("cycle_id")!=claim.duty.cycleId || current["status"]!="ACTIVE" ||
                 current["period_revision"]!=period.revision || current["period_id"]!=period.subscriptionPeriodId)
@@ -63,8 +52,6 @@ class PlanPublisher(
                     context_digest,recipe_revision) VALUES(?,?,?,?,?,?,'DRAFT',1,?,?)""",
                 a,plan,claim.duty.cycleId,claim.week,start,claim.duty.weekEnd,context.contextDigest,pool.revision)
             sql.update("INSERT INTO plan_revisions VALUES(?,?,1,?,?)",a,plan,claim.kind,WeeklySolver.VERSION)
-            if (patch!=null) sql.update("""INSERT INTO plan_week_settings VALUES(?,?,1,?::jsonb)""",
-                a,plan,json(patch.copy(expectedRevision=1)))
             val days = context.days.mapIndexed { i, day ->
                 val id=UUID.randomUUID()
                 val kind=when {

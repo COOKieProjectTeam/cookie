@@ -82,17 +82,21 @@ class MealPlannerProcessE2eTest {
                 fun role(mode:String)=start(mode,dir,origin,scenario.flags())
                 val (first,address)=role("api")
                 until("first delivery proof") { probe(address,"readyz")==200 }
+                scenario.processCheck(address) { configureTemplate("LUNCH","DINNER") }
+                val (worker,workerUrl)=role("worker")
+                until("automatic generation accepted") {
+                    sql.queryForObject("SELECT count(*) FROM generation_jobs",Long::class.java)==1L
+                }
                 val command=UUID.randomUUID()
                 val receipt=scenario.processCheckAndReturn(address,command)
                 stop(first)
                 val (_,again)=role("api")
                 check(receipt==scenario.processCheckAndReturn(again,command))
-                val (worker,workerUrl)=role("worker")
                 check(probe(workerUrl,"readyz")==200)
-                check(probe(workerUrl,"v1/meal-plans/by-date?date=2026-01-01")==404)
+                check(probe(workerUrl,"v1/meal-plans?from=2026-01-01&to=2026-01-01")==404)
                 scenario.processCheck(again) {
                     until("published generation") { status().path("status").asString()=="COMPLETED" }
-                    optIn()
+                    check(status().path("notifyWhenReady").asBoolean())
                 }
                 stop(worker)
                 check(sql.queryForObject("SELECT count(*) FROM active_plan_dates",Long::class.java)==7L)

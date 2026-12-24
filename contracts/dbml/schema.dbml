@@ -248,22 +248,12 @@ Table user_allergies as Allergies {
   Note: 'Service: User'
 }
 
-Table user_planning_preferences as PlanningPreferences {
+Table user_planning_constraints as PlanningConstraints {
   user_id uuid [pk, ref: > Profiles.user_id]
   planning_revision bigint [not null, default: 1]
   override_revision bigint [not null, default: 0]
   calendar_revision bigint [not null, default: 1]
-  meal_template text[] [not null]
-  weekday_active_minutes integer
-  weekend_active_minutes integer
-  preferred_difficulty text
-  batch_cooking_preference text [not null, default: 'SOMETIMES']
-}
-
-Table user_excluded_ingredients as ExcludedIngredients {
-  user_id uuid [not null, ref: > PlanningPreferences.user_id]
-  ingredient_id uuid [not null]
-  indexes { (user_id, ingredient_id) [pk] }
+  excluded_ingredient_ids uuid[] [not null, default: '{}', note: 'Up to 256 distinct Recipe ingredient IDs, including manual choices']
 }
 
 Table user_override_changes as OverrideChanges {
@@ -289,19 +279,23 @@ Table user_override_changes as OverrideChanges {
 Table user_cheat_month_slots as CheatMonthSlots {
   user_id uuid [not null, ref: > Profiles.user_id]
   calendar_month date [not null]
+  slot_no smallint [not null, note: '1..user_cheat_day_limit() (currently 1)']
   override_date date
   state text [not null, note: 'AVAILABLE | RESERVED | PENDING_CHANGE | SPENT']
   version bigint [not null]
   pending_change_id uuid
   consumed_at timestamptz
   indexes {
-    (user_id, calendar_month) [pk]
+    (user_id, calendar_month, slot_no) [pk]
+    (user_id, override_date) [unique]
+    (user_id, calendar_month, pending_change_id) [unique]
   }
 }
 
 Ref: CheatMonthSlots.(user_id,pending_change_id) > OverrideChanges.(user_id,change_id)
 
 Table user_daily_goal_overrides as DailyGoalOverrides {
+  slot_no smallint [not null, default: 1, note: '1..user_cheat_day_limit() (currently 1)']
   revision bigint [not null, default: 1]
   id uuid [pk]
   user_id uuid [not null, ref: > Profiles.user_id]
@@ -311,7 +305,7 @@ Table user_daily_goal_overrides as DailyGoalOverrides {
   fat_g decimal(8,2) [null]
   carbs_g decimal(8,2) [null]
   fiber_g decimal(8,2) [null]
-  unlimited_calories boolean [not null, default: false]
+  unlimited_calories boolean [not null, note: 'true for CHEAT_DAY']
   type varchar [not null, note: 'CHEAT_DAY']
   cheat_month date [null, note: 'Generated from local_date for CHEAT_DAY; NULL otherwise']
   created_at timestamptz [not null]
@@ -319,7 +313,7 @@ Table user_daily_goal_overrides as DailyGoalOverrides {
 
   indexes {
     (user_id, local_date) [unique]
-    (user_id, cheat_month) [unique, note: 'Generated nullable cheat_month enforces one cheat day per account/month']
+    (user_id, cheat_month, slot_no) [unique]
   }
 
   Note: 'Service: User'
@@ -1680,6 +1674,17 @@ Table meal_planner_planner_accounts {
   created_at timestamptz [not null]
 }
 
+Table meal_planner_planner_preferences {
+  account_id uuid [pk]
+  revision bigint [not null]
+  meal_template text[] [not null]
+  avoided_ingredients uuid[] [not null]
+  weekday_active_minutes integer
+  weekend_active_minutes integer
+  preferred_difficulty text
+  batch_cooking_preference text [not null]
+}
+
 Table meal_planner_subscription_periods {
   account_id uuid [not null]
   period_id uuid [not null]
@@ -1840,16 +1845,6 @@ Table meal_planner_plan_items {
   version bigint [not null]
   indexes {
     (account_id,plan_id,plan_item_id) [unique]
-  }
-}
-
-Table meal_planner_plan_week_settings {
-  account_id uuid [not null]
-  plan_id uuid [not null]
-  version bigint [not null]
-  settings jsonb [not null]
-  indexes {
-    (account_id,plan_id) [pk]
   }
 }
 
@@ -2076,6 +2071,7 @@ Table meal_planner_recalculation_previews {
   proposal jsonb [not null]
 }
 
+Ref: meal_planner_planner_preferences.account_id > meal_planner_planner_accounts.account_id
 Ref: meal_planner_subscription_periods.account_id > meal_planner_planner_accounts.account_id
 Ref: meal_planner_planning_cycles.account_id > meal_planner_planner_accounts.account_id
 Ref: meal_planner_planning_cycles.(account_id,period_id) > meal_planner_subscription_periods.(account_id,period_id)
@@ -2092,8 +2088,6 @@ Ref: meal_planner_planned_cooks.(account_id,plan_id) > meal_planner_plans.(accou
 Ref: meal_planner_plan_items.account_id > meal_planner_planner_accounts.account_id
 Ref: meal_planner_plan_items.(account_id,plan_id,day_id) > meal_planner_plan_days.(account_id,plan_id,day_id)
 Ref: meal_planner_plan_items.(account_id,plan_id,planned_cook_id,serving_size,planned_unit) > meal_planner_planned_cooks.(account_id,plan_id,planned_cook_id,serving_size,planned_unit)
-Ref: meal_planner_plan_week_settings.account_id > meal_planner_planner_accounts.account_id
-Ref: meal_planner_plan_week_settings.(account_id,plan_id) > meal_planner_plans.(account_id,plan_id)
 Ref: meal_planner_generation_jobs.account_id > meal_planner_planner_accounts.account_id
 Ref: meal_planner_generation_jobs.(account_id,cycle_id) > meal_planner_planning_cycles.(account_id,cycle_id)
 Ref: meal_planner_generation_jobs.(account_id,source_plan_id,source_revision) > meal_planner_plan_revisions.(account_id,plan_id,revision)

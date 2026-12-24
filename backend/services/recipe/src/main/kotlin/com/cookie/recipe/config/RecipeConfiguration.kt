@@ -42,6 +42,7 @@ class RecipeProperties {
     var natsTruststorePassword = ""
     var messagingEnabled = true
     var retentionReport = ""
+    var photoHosts: Set<String> = emptySet()
 }
 
 @Configuration

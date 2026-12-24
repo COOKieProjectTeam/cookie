@@ -8,7 +8,6 @@ import com.cookie.meal_planner.domain.OutputUnit
 import com.cookie.meal_planner.integration.*
 import com.cookie.meal_planner.persistence.*
 import com.cookie.meal_planner.security.*
-import com.cookie.user.client.generated.model.PlanningContext
 import tools.jackson.databind.ObjectMapper
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.stereotype.Component
@@ -24,9 +23,9 @@ internal class PlanAvailability(
     private val mapper: ObjectMapper,
 ) {
     // The full digest fences writes. Display freshness ignores only normal passage of time.
-    private fun PlanningContext.sameInputs(other: PlanningContext): Boolean =
-        profileVersion==other.profileVersion && preferences==other.preferences && safety==other.safety &&
-            dietPreferences==other.dietPreferences && calendar.nextTimezone==other.calendar.nextTimezone &&
+    private fun PlannerContext.sameInputs(other: PlannerContext): Boolean =
+        user.profileVersion==other.user.profileVersion && preferences==other.preferences && safety==other.safety &&
+            user.dietPreferences==other.user.dietPreferences && calendar.nextTimezone==other.calendar.nextTimezone &&
             days.zip(other.days).all { (a,b) ->
                 (a.calendarState.value=="TRAVEL_SKIPPED")== (b.calendarState.value=="TRAVEL_SKIPPED") &&
                     a.copy(calendarState=b.calendarState)==b
@@ -38,13 +37,13 @@ internal class PlanAvailability(
             val state=repo.load(a,id,plan.week.revision)
             val original=db.jdbc.queryForList("""SELECT context::text FROM generation_inputs
                 WHERE account_id=? AND job_id=? AND fencing_token=?""",String::class.java,
-                a.account,state.job.id,state.job.fence).singleOrNull()?.let { mapper.readValue(it,PlanningContext::class.java) }
+                a.account,state.job.id,state.job.fence).singleOrNull()?.let { mapper.readValue(it,PlannerContext::class.java) }
             Triple(plan,state,original)
         }
         val entries=state.items.associateBy { it.id }
         val slots=plan.days.flatMap { it.items }.associateBy { it.planItemId }
         val groups=state.items.groupBy { it.cook }
-        val estimates=plan.copy(days=plan.days.map { day -> day.copy(items=day.items.map { item ->
+        val estimates=plan.copy(preferences=original?.preferences,days=plan.days.map { day -> day.copy(items=day.items.map { item ->
             val entry=entries.getValue(item.planItemId)
             if(entry.actual==null) item else {
                 val n=entry.estimate().values.map { it.toPlainString() }
@@ -53,7 +52,7 @@ internal class PlanAvailability(
         }) })
         val checked=try {
             val context=sources.context(a.period,state.job.duty,a.jwt)
-            val week=context.week().constrain(state.settings)
+            val week=context.week()
             val pins=PinChecks(sources).check(a,state,state.items.distinctBy { it.cook })
             val cooks=plan.cooks.associateBy { it.plannedCookId }
             val unsafeCooks=mutableSetOf<UUID>()
@@ -94,7 +93,9 @@ internal class PlanAvailability(
                     !week.usableAt(now,last,card.policy)
                 cook.copy(storageWarning=warn)
             }
-            estimates.copy(cooks=batches,freshness=freshness,days=estimates.days.map { day -> day.copy(items=day.items.map {
+            val currentDays=context.days.associateBy { it.localDate }
+            estimates.copy(cooks=batches,freshness=freshness,days=estimates.days.map { day ->
+                day.copy(cheatDay=currentDays.getValue(day.date).cheatDay,items=day.items.map {
                 it.copy(availability=if(it.planItemId in blocked) "BLOCKED" else "AVAILABLE",
                     suggestedServingCount=suggestions[it.planItemId])
             }) })

@@ -2,7 +2,7 @@
 
 Status: Accepted
 
-User owns the effective calendar, preferences and accepted goals. Recipe owns reviewed configurations.
+User owns the effective calendar, mandatory exclusions and accepted goals. Recipe owns reviewed configurations.
 Planner may ask for one seven-day window per background duty. Every provider independently
 authenticates the workload and exactly one of a delegated user token or a planning grant.
 Only Recipe with delegated user authority may request the minimal cooking restrictions.

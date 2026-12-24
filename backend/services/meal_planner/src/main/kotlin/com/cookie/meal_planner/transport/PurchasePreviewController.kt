@@ -45,10 +45,10 @@ internal class PurchasePreviewController(
     private val sql get()=db.jdbc
 
     private fun load(a:Access,input:PurchasePreviewInput):List<PurchaseWeek> {
-        val dates=sql.query("""SELECT d.local_date,d.plan_id,c.zone_id FROM active_plan_dates d
+        val dates=sql.query("""SELECT d.local_date,d.plan_id,c.zone_id,p.revision FROM active_plan_dates d
             JOIN plans p USING(account_id,plan_id) JOIN planning_cycles c USING(account_id,cycle_id)
             WHERE d.account_id=? AND d.local_date BETWEEN ? AND ? ORDER BY d.local_date""",{ rs,_ ->
-                rs.getObject(1,LocalDate::class.java) to (rs.getObject(2,UUID::class.java) to ZoneId.of(rs.getString(3)))
+                rs.getObject(1,LocalDate::class.java) to Triple(rs.getObject(2,UUID::class.java),ZoneId.of(rs.getString(3)),rs.getLong(4))
             },a.account,input.from,input.to).toMap()
         if (input.to.toEpochDay()-input.from.toEpochDay()+1!=dates.size.toLong()) {
             // Bound error size even if the request crosses millions of missing days.
@@ -57,12 +57,14 @@ internal class PurchasePreviewController(
             throw MealPlannerFailure("DATE_RANGE_INCOMPLETE",409,mapOf(
                 "unknownDates" to absent.take(256).joinToString(","),"hasMore" to (absent.size>256).toString()))
         }
-        val revisions=input.planVersions.associate { it.planId to it.revision }
-        require(revisions.size==input.planVersions.size && revisions.values.all { it>0 })
-        val zones=dates.values.toMap()
-        if(zones.keys!=revisions.keys) conflict("PLAN_VERSION_CONFLICT")
-        return zones.map { (id,zone) ->
-            val state=repo.load(a,id,revisions.getValue(id))
+        val weeks=dates.values.distinctBy { it.first }
+        input.planVersions?.let { supplied ->
+            val versions=supplied.associate { it.planId to it.revision }
+            require(versions.size==supplied.size && versions.values.all { it>0 })
+            if(versions!=weeks.associate { it.first to it.third }) conflict("PLAN_VERSION_CONFLICT")
+        }
+        return weeks.map { (id,zone,revision) ->
+            val state=repo.load(a,id,revision)
             val snapshots=sql.query("""SELECT planned_cook_id,snapshot->'composition' FROM planned_cooks
                 WHERE account_id=? AND plan_id=? AND status IN ('PLANNED','IN_PROGRESS','COMPLETED')""",
                 { rs,_ -> rs.getObject(1,UUID::class.java) to mapper.readValue(rs.getString(2),Composition::class.java) },
@@ -80,7 +82,7 @@ internal class PurchasePreviewController(
     override fun getMealPlanIngredients(purchasePreviewInput:PurchasePreviewInput):ResponseEntity<PurchasePreview> {
         val caller=access.authenticate()
         val input=purchasePreviewInput
-        require(input.from<=input.to)
+        require(input.from.year in 1..9999 && input.to.year in 1..9999 && input.from<=input.to)
         val weeks=access.transact(caller) { load(caller,input) }
         val assignments=weeks.flatMap { w -> w.state.items.map {
             PurchaseAssignment(w.state.days[it.day].date,it.cook,it.status)
@@ -99,7 +101,7 @@ internal class PurchasePreviewController(
             // Week digests contain different dates. The underlying safety snapshot must agree.
             if (profile!=null && profile!=context.safety) conflict("INPUT_CHANGED")
             profile=context.safety
-            val safety=context.week().constrain(state.settings)
+            val safety=context.week()
             if(rows.any { !it.card.eligible(safety,true) }) conflict("RESTRICTIONS_CHANGED")
             if(PinChecks(sources).check(caller,state,rows).values.any { !it }) conflict("RECIPE_REVOKED")
             for(row in rows) {
@@ -128,7 +130,7 @@ internal class PurchasePreviewController(
             val covered=weeks.all { w ->
                 until>=minOf(input.to,w.state.days.last().date).plusDays(1).atStartOfDay(w.zone).toInstant()
             }
-            PurchasePreview(input.planVersions,result,batches,until.atOffset(ZoneOffset.UTC),covered,!covered)
+            PurchasePreview(weeks.map { PurchasePlanVersion(it.state.plan,it.state.revision) },result,batches,until.atOffset(ZoneOffset.UTC),covered,!covered)
         }
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(response)
     }

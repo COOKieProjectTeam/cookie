@@ -19,12 +19,14 @@ import java.math.BigDecimal
 import java.util.UUID
 
 private data class DailyEdit(
+    val preferencesRevision: Long,
     val factsDigest:String,val preview:RecalculationPreview,val plan:CurrentPlan,val edit:Edit,val exact:Map<UUID,Composition>,
 )
 
 @Controller
 @ConditionalOnProperty(name=["cookie.meal-planner.mode"],havingValue="api",matchIfMissing=true)
 internal class DayRecalculationController(
+    private val preferences: PlannerPreferences,
     private val repo:PlanChangeRepository,private val commands:PlannerCommands,private val access:PlanningAccess,
     private val db:MealPlannerDatabase,private val mapper:ObjectMapper,private val sources:PlanningSources,
     private val clock:Clock,private val provider:NutritionPlanningPort?,
@@ -46,7 +48,7 @@ internal class DayRecalculationController(
         val facts=provider?.day(a.account,date) ?: unavailable()
         if(facts.consumed==null || facts.digest.isBlank()) unavailable()
         val context=sources.context(a.period,state.job.duty,a.jwt)
-        val week=context.week().constrain(state.settings)
+        val week=context.week().forEdit(state)
         if(context.calendar.awaitingOpening || date!=context.calendar.openDay ||
             context.days[index].calendarState.value!="OPEN" || week.days[index].skip) conflict("DAY_UNAVAILABLE")
         val budget=AttemptBudget()
@@ -110,7 +112,8 @@ internal class DayRecalculationController(
                 if(!choice.replacement && !old.started) lineage[cook]=old.cook
             }
             val family=if(choice.newCook && cook !in lineage) cook else old.family
-            after+=old.copy(id=UUID.randomUUID(),halves=choice.halves,cook=cook,family=family,raw=raw,ordered=count)
+            val updated=old.copy(id=UUID.randomUUID(),halves=choice.halves,cook=cook,family=family,raw=raw,ordered=count)
+            after+=if (choice.newCook) updated.copy(status="PLANNED",actual=null,completed=null,total=null) else updated
             details+=PlanAdjustmentDetail(date,old.meal.name,choice.halves.toBigDecimal().divide(BigDecimal.TWO).toPlainString(),
                 mapper.convertValue(raw.selection,RecipeSelection::class.java),count,old.id)
         }
@@ -120,7 +123,7 @@ internal class DayRecalculationController(
         val preview=RecalculationPreview(id,revision,facts.revision,digest,
             minOf(clock.instant().plusSeconds(300),context.calendar.closesAt.toInstant()).atOffset(ZoneOffset.UTC),
             details,if(result.exhausted) listOf("PARTIAL_SEARCH") else emptyList())
-        return DailyEdit(facts.digest,preview,state,Edit(before,after,predecessors=lineage),exact)
+        return DailyEdit(context.preferences.revision,facts.digest,preview,state,Edit(before,after,predecessors=lineage),exact)
     }
 
     override fun previewMealPlanDayRecalculation(planId:UUID,date:LocalDate,recalculationInput:RecalculationInput)=
@@ -149,15 +152,13 @@ internal class DayRecalculationController(
         if(facts.digest!=value.factsDigest || facts.revision!=value.preview.factsRevision || facts.consumed==null) conflict("FACTS_CHANGED")
         return ok(access.transact(a,true) {
             commands.replay(cmd,ChangeResult::class.java)?.let { return@transact it }
+            preferences.checkRevision(a.account,value.preferencesRevision)
             checkVersion(a.account,planId,date,input.expectedRevision,facts.revision)
             if(sql.queryForObject("""SELECT EXISTS(SELECT FROM recalculation_previews WHERE account_id=? AND plan_id=?
                 AND local_date=? AND preview_id=? AND revision=? AND digest=? AND expires_at>clock_timestamp())""",
                 Boolean::class.java,a.account,planId,date,input.previewId,input.expectedRevision,input.digest)!=true)
                 conflict("PREVIEW_EXPIRED")
-            val change=UUID.randomUUID()
-            val revision=repo.save(a.account,value.plan,value.edit,"RECALCULATION",value.exact,change)
-            commands.save(cmd,ChangeResult(planId,revision,ChangeResult.Status.APPLIED,value.edit.before.map { it.id },
-                value.edit.before.map { it.cook }.distinct(),value.preview.allocations,value.preview.warnings,change))
+            commands.save(cmd,repo.save(a.account,value.plan,value.edit,"RECALCULATION",value.exact,value.preview.warnings))
         })
     }
 }

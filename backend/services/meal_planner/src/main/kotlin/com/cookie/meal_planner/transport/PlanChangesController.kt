@@ -7,7 +7,6 @@ import com.cookie.meal_planner.integration.*
 import com.cookie.meal_planner.persistence.*
 import com.cookie.meal_planner.security.*
 import com.cookie.recipe.client.generated.model.RecipeCandidate
-import com.cookie.recipe.client.generated.model.RecipeAllergen
 import com.cookie.recipe.client.generated.model.RecipePreview as Composition
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.http.CacheControl
@@ -17,61 +16,49 @@ import tools.jackson.databind.ObjectMapper
 import java.time.*
 import java.util.UUID
 
-internal fun WeekInput.constrain(patch: WeekSettingsPatch?): WeekInput {
-    if (patch==null) return this
-    return copy(allergies=allergies+patch.additionalAllergies.orEmpty(),
-        restrictions=restrictions+patch.additionalRestrictions.orEmpty(),
-        excluded=excluded+patch.excludedIngredientIds.orEmpty(),
-        batch=patch.batchCookingPreference?.let { BatchPreference.valueOf(it.value) } ?: batch,
-        difficulty=patch.preferredDifficulty?.let { Difficulty.valueOf(it.value) } ?: difficulty,
-        weekdayMinutes=patch.weekdayActiveMinutes ?: weekdayMinutes,weekendMinutes=patch.weekendActiveMinutes ?: weekendMinutes)
-        .also { require(it.excluded.size<=512) }
-}
+/** Slot types and order belong to the published week. Always use today's safety constraints. */
+internal fun WeekInput.forEdit(plan: CurrentPlan): WeekInput =
+    copy(template=plan.publishedTemplate ?: template)
 
 private data class Choice(val option: MealPlanAlternative,val card: RecipeCandidate,val score: Double)
-private data class Inputs(val week: WeekInput,val pool: Pool,val digest: String,val today: LocalDate,
+
+/** Read only what this edit needs, pinning every Recipe response to the same catalogue revision. */
+private class EditCatalog(private val load: (UUID?)->Pool) {
+    private val byRecipe=mutableMapOf<UUID?,Pool>()
+    val revision get()=byRecipe.values.firstOrNull()?.revision
+
+    fun fetch(recipe: UUID?=null): Pool = byRecipe.getOrPut(recipe) {
+        val page=load(recipe)
+        if (revision!=null && page.revision!=revision) conflict("INPUT_CHANGED")
+        page
+    }
+}
+
+private data class Inputs(val preferencesRevision: Long,val week: WeekInput,val catalog: EditCatalog,val digest: String,val today: LocalDate,
                           val closes: Instant,val targets: List<String?>, val travel: Set<Int>)
 private data class Proposal(val entries: List<Entry>,val days: Map<Int,String> = emptyMap(),
-                            val retry: Set<UUID> = emptySet(),val shuffle: Pair<Entry,UUID>? = null)
+                            val retry: Set<UUID> = emptySet(),val shuffles: List<Pair<Entry,UUID>> = emptyList())
 
 @Controller
 @ConditionalOnProperty(name=["cookie.meal-planner.mode"],havingValue="api",matchIfMissing=true)
 internal class PlanChangesController(
+    private val preferences: PlannerPreferences,
     private val repo: PlanChangeRepository, private val commands: PlannerCommands, private val access: PlanningAccess,
     private val sources: PlanningSources,private val mapper: ObjectMapper,private val clock: Clock,
 ): PlanChangesApi {
     private fun <T:Any> ok(value:T) = ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(value)
     private fun selection(card: RecipeCandidate)=mapper.convertValue(card.selection,RecipeSelection::class.java)
-    override fun updateMealPlanSettings(planId: UUID,idempotencyKey: UUID,weekSettingsPatch: WeekSettingsPatch) =
-        access.authenticate().let { a ->
-            val cmd=commands.intent(a.account,idempotencyKey,"settings",listOf(planId,weekSettingsPatch))
-            ok(access.transact(a,true) {
-                commands.replay(cmd,MealPlanMutationResult::class.java)?.let { return@transact it }
-                with(weekSettingsPatch) {
-                    require(additionalAllergies.orEmpty().all { code -> RecipeAllergen.entries.any { it.value==code } })
-                    require(additionalRestrictions.orEmpty().all { it in setOf("VEGAN","VEGETARIAN","PESCATARIAN","GLUTEN_FREE","LACTOSE_FREE") })
-                    require(excludedIngredientIds.orEmpty().size<=256)
-                    require(listOfNotNull(weekdayActiveMinutes,weekendActiveMinutes).all { it>0 })
-                }
-                commands.save(cmd,repo.settings(a.account,planId,weekSettingsPatch))
-            })
-        }
 
-    private fun inputs(a: Access,s: CurrentPlan,budget: AttemptBudget,explicit: UUID?=null): Inputs {
+    private fun inputs(a: Access,s: CurrentPlan,budget: AttemptBudget): Inputs {
         val ctx=sources.context(a.period,s.job.duty,a.jwt)
-        val week=ctx.week().constrain(s.settings)
+        val week=ctx.week().forEdit(s)
         val targets=ctx.days.map { day -> if (day.cheatDay) null else day.targets?.let { mapper.writeValueAsString(it) } }
-        var pool=sources.candidates(a.period,s.job.duty,week,budget,a.jwt)
-        if (explicit!=null) {
-            val more=sources.candidates(a.period,s.job.duty,week,budget,a.jwt,explicit)
-            if (pool.revision!=more.revision) conflict("INPUT_CHANGED")
-            pool=pool.copy(cards=pool.cards+more.cards)
-        }
+        val catalog=EditCatalog { id -> sources.candidates(a.period,s.job.duty,week,budget,a.jwt,id) }
         val travel=ctx.days.indices.filter { ctx.days[it].calendarState.value=="TRAVEL_SKIPPED" }.toSet()
-        return Inputs(week,pool,ctx.contextDigest,ctx.calendar.openDay,ctx.calendar.nextBoundary,targets,travel)
+        return Inputs(ctx.preferences.revision,week,catalog,ctx.contextDigest,ctx.calendar.openDay,ctx.calendar.nextBoundary,targets,travel)
     }
 
-    private fun choices(s: CurrentPlan,old: Entry,input: Inputs,explicit: UUID?,title: String?): List<Choice> {
+    private fun choices(s: CurrentPlan,old: Entry,input: Inputs,pool: Pool,manual: Boolean): List<Choice> {
         val others=s.items.filter { it.day==old.day && it.id!=old.id }.fold(Nutrition.ZERO) { sum,row ->
             sum+row.estimate()
         }
@@ -79,10 +66,10 @@ internal class PlanChangesController(
         val same=s.items.filter { it.cook==old.cook }
         val day=input.week.days[old.day]
         if (day.date<input.today || day.skip || old.status=="CANCELLED") return emptyList()
-        return input.pool.cards.values.flatMap { raw ->
+        return pool.cards.values.flatMap { raw ->
             val card=raw.domain()
             if (card.digest==old.card.digest || old.meal !in card.meals ||
-                !card.eligible(input.week,card.recipeId==explicit) || !raw.title.contains(title.orEmpty(),true))
+                !card.eligible(input.week,manual))
                 return@flatMap emptyList()
             listOf(2,4).filter(card::permits).map { h ->
                 val row=Allocation(Slot(old.day,old.meal),card,h)
@@ -107,53 +94,34 @@ internal class PlanChangesController(
         }.sortedWith(compareBy<Choice> { !it.option.withinTargets }.thenBy { it.score }.thenBy { it.option.selectionDigest })
     }
 
-    private fun Choice.personal()=option.warnings.none {
-        it in setOf("OUTSIDE_TARGETS","REPEATED_RECIPE","DO_NOT_RECOMMEND","FRACTIONAL_REMAINDER")
+    private fun Choice.personal(allowCorrection: Boolean=false)=option.warnings.none {
+        it in setOf("OUTSIDE_TARGETS","REPEATED_RECIPE","DO_NOT_RECOMMEND") ||
+            (!allowCorrection && it=="FRACTIONAL_REMAINDER")
     }
 
     override fun listMealPlanAlternatives(planId: UUID,itemId: UUID,alternativeQuery: AlternativeQuery): ResponseEntity<AlternativePage> {
         val a=access.authenticate()
         val state=access.transact(a) { repo.load(a,planId,alternativeQuery.expectedRevision) }
         val row=state.find(itemId)
-        val explicit=alternativeQuery.explicitRecipeId
-        val input=inputs(a,state,AttemptBudget(),explicit)
-        val list=choices(state,row,input,explicit,alternativeQuery.titleContains)
-        val found=list.filter { explicit==null || it.card.selection.recipeId==explicit }
+        val budget=AttemptBudget()
+        val input=inputs(a,state,budget)
+        val page=sources.search(a.period,state.job.duty,input.week,budget,a.jwt,alternativeQuery.explicitRecipeId,
+            alternativeQuery.titleContains,alternativeQuery.cursor,"$planId:${state.revision}:$itemId:${input.digest}",row.meal)
+        val found=choices(state,row,input,page,manual=true)
         access.transact(a) { repo.version(a.account,planId,state.revision) }
-        return ok(AlternativePage(list.filter { it.personal() }.take(20).map { it.option },found.take(30).map { it.option },
-            input.pool.truncated || found.size>30,state.revision))
+        return ok(AlternativePage(personal=found.filter { it.personal() && it.card.domain().eligible(input.week) }.take(20).map { it.option },
+            search=found.map { it.option },truncated=page.nextCursor!=null,revision=state.revision,nextCursor=page.nextCursor))
     }
 
-    override fun replaceMealPlanItem(planId: UUID,itemId: UUID,idempotencyKey: UUID,replacementInput: ReplacementInput) =
-        with(replacementInput) {
-            val shuffle=mode==ReplacementInput.Mode.SHUFFLE
-            require(if (shuffle) selection==null && servingCount==null && correction==null else selection!=null && servingCount!=null)
-            change(planId,expectedRevision,idempotencyKey,mode.value,listOf(itemId,this),confirmationDigest,selection?.recipeId) { s,input ->
-                val old=s.find(itemId)
-                val options=choices(s,old,input,selection?.recipeId,null)
-                val choice=if (shuffle) {
-                    val pool=options.filter { it.personal() && !it.option.requiresConfirmation }
-                    val picked=PlanChanges.shuffle(pool.map { it.card.selection.recipeId },s.options(old),idempotencyKey.leastSignificantBits)
-                    pool.firstOrNull { it.card.selection.recipeId==picked } ?: return@change null
-                } else options.singleOrNull { it.option.selection==selection &&
-                    PlanChanges.halves(it.option.servingCount)==PlanChanges.halves(requireNotNull(servingCount)) }
-                    ?: conflict("RECIPE_UNAVAILABLE")
-                val id=UUID.randomUUID()
-                val next=old.copy(cook=id,family=id,raw=choice.card,status="PLANNED",ordered=choice.option.requestedCookServings,
-                    halves=choice.option.requestedCookServings*2,actual=null,completed=null,total=null)
-                val remaining=s.items-old
-                val adjusted=correction?.let { adjustment ->
-                    require(!old.started && old.halves%2!=0 && adjustment.action.value=="RESIZE" &&
-                        adjustment.date==null && adjustment.mealType==null)
-                    val other=remaining.singleOrNull { it.id==adjustment.itemId && it.cook==old.cook }
-                        ?: throw IllegalArgumentException()
-                    val halves=PlanChanges.halves(requireNotNull(adjustment.servingCount))
-                    require(kotlin.math.abs(other.halves-halves)==1 && other.card.permits(halves))
-                    remaining-other+other.copy(halves=halves)
-                } ?: remaining
-                Proposal(adjusted+next,shuffle=if (shuffle) old to choice.card.selection.recipeId else null)
-            }
-        }
+    private fun selected(op: AllocationAdjustment,input: Inputs,day: Int,meal: Meal,id: UUID): Entry {
+        val wanted=requireNotNull(op.selection)
+        val halves=PlanChanges.halves(requireNotNull(op.servingCount))
+        require(halves%2==0)
+        val card=input.catalog.fetch(wanted.recipeId).cards.values.singleOrNull { selection(it)==wanted }
+            ?: conflict("RECIPE_UNAVAILABLE")
+        val cook=UUID.randomUUID()
+        return Entry(id,day,input.week.template.indexOf(meal),meal,halves,cook,cook,"PLANNED",halves/2,card)
+    }
 
     override fun changeMealPlanAllocations(planId: UUID,idempotencyKey: UUID,allocationChangeInput: AllocationChangeInput) =
         change(planId,allocationChangeInput.expectedRevision,idempotencyKey,"ALLOCATE",allocationChangeInput,
@@ -162,7 +130,27 @@ internal class PlanChangesController(
             val rows=s.items.associateBy { it.id }.toMutableMap()
             val days=mutableMapOf<Int,String>()
             val retries=mutableSetOf<UUID>()
+            val shuffles=mutableListOf<Pair<Entry,UUID>>()
             for (op in allocationChangeInput.changes) {
+                val action=op.action.value
+                require((op.selection!=null)==(action=="REPLACE" || action=="ADD"))
+                if (action=="ADD" || action=="MOVE") {
+                    val day=s.days.indexOfFirst { it.date==op.date }
+                    val meal=Meal.valueOf(requireNotNull(op.mealType).value)
+                    require(day>=0 && meal in input.week.template)
+                    if (input.week.days[day].date<input.today) conflict("DAY_CLOSED")
+                    if (input.week.days[day].skip) conflict("DAY_UNAVAILABLE")
+                    if (action=="ADD") {
+                        require(op.itemId==null)
+                        val id=UUID.randomUUID()
+                        rows[id]=selected(op,input,day,meal,id)
+                    } else {
+                        require(op.servingCount==null)
+                        val old=rows[requireNotNull(op.itemId)] ?: missing()
+                        rows[old.id]=old.copy(day=day,meal=meal,position=input.week.template.indexOf(meal))
+                    }
+                    continue
+                }
                 if (op.itemId==null) {
                     val day=s.days.indexOfFirst { it.date==op.date }
                     require(day>=0 && op.mealType==null && op.servingCount==null && day !in days)
@@ -175,28 +163,41 @@ internal class PlanChangesController(
                     if (op.action.value=="CLEAR_CHEAT_DAY") rows.values.removeIf { it.day==day }
                     continue
                 }
+                require(op.date==null && op.mealType==null)
                 val row=rows[op.itemId] ?: missing()
-                when(op.action.value) {
-                    "MOVE" -> {
-                        val day=s.days.indexOfFirst { it.date==op.date }
-                        val meal=Meal.valueOf(requireNotNull(op.mealType).value)
-                        require(day>=0 && meal in input.week.template && op.servingCount==null)
-                        if (input.week.days[day].skip) conflict("DAY_UNAVAILABLE")
-                        rows[row.id]=row.copy(day=day,meal=meal,position=input.week.template.indexOf(meal))
+                if (s.days[row.day].date<input.today) conflict("DAY_CLOSED")
+                when(action) {
+                    "REPLACE","SHUFFLE" -> {
+                        if (row.status=="CANCELLED" || input.week.days[row.day].skip) conflict("DAY_UNAVAILABLE")
+                        if (action=="REPLACE") {
+                            val next=selected(op,input,row.day,row.meal,row.id)
+                            require(next.card.digest!=row.card.digest)
+                            rows[row.id]=next.copy(position=row.position)
+                        } else {
+                            require(op.servingCount==null)
+                            val options=choices(s,row,input,input.catalog.fetch(),manual=false)
+                                .filter { it.personal(allowCorrection=true) }
+                            // Confirmations have a new command key. A given slot and revision must still choose the same dish.
+                            val picked=PlanChanges.shuffle(options.map { it.card.selection.recipeId },s.options(row),
+                                row.id.leastSignificantBits xor s.revision)
+                            val choice=options.firstOrNull { it.card.selection.recipeId==picked } ?: return@change null
+                            val id=UUID.randomUUID()
+                            val count=choice.option.requestedCookServings
+                            rows[row.id]=row.copy(cook=id,family=id,raw=choice.card,status="PLANNED",
+                                ordered=count,halves=count*2,actual=null,completed=null,total=null)
+                            shuffles+=row to choice.card.selection.recipeId
+                        }
                     }
-                    "RESIZE" -> {
-                        require(op.date==null && op.mealType==null)
-                        rows[row.id]=row.copy(halves=PlanChanges.halves(requireNotNull(op.servingCount)))
-                    }
+                    "RESIZE" -> rows[row.id]=row.copy(halves=PlanChanges.halves(requireNotNull(op.servingCount)))
                     "REMOVE","RETRY_COOK" -> {
-                        require(op.date==null && op.mealType==null && op.servingCount==null)
-                        if(op.action.value=="REMOVE") rows.remove(row.id)
+                        require(op.servingCount==null)
+                        if (action=="REMOVE") rows.remove(row.id)
                         else { require(row.status=="CANCELLED"); retries.add(row.cook) }
                     }
                     else -> throw IllegalArgumentException()
                 }
             }
-            Proposal(rows.values.toList(),days,retries)
+            Proposal(rows.values.toList(),days,retries,shuffles)
         }
 
     override fun undoMealPlanChange(planId: UUID,changeId: UUID,idempotencyKey: UUID,undoInput: UndoInput) =
@@ -210,7 +211,7 @@ internal class PlanChangesController(
         }
 
     private fun change(plan: UUID,revision: Long,key: UUID,kind: String,body: Any,confirmation: String?,
-                       explicit: UUID?=null,undoId: UUID?=null,prepare: (CurrentPlan,Inputs)->Proposal?): ResponseEntity<ChangeResult> {
+                       undoId: UUID?=null,prepare: (CurrentPlan,Inputs)->Proposal?): ResponseEntity<ChangeResult> {
         val a=access.authenticate()
         val cmd=commands.intent(a.account,key,kind,listOf(plan,revision,body))
         val (prior,state)=access.transact(a) {
@@ -220,18 +221,20 @@ internal class PlanChangesController(
         if (prior!=null) return ok(prior)
         val s=requireNotNull(state)
         val budget=AttemptBudget()
-        val input=inputs(a,s,budget,explicit)
-        fun finish(result: ChangeResult,edit: Edit?=null,snapshots: Map<UUID,Composition> = emptyMap()) =
+        val input=inputs(a,s,budget)
+        fun finish(result: ChangeResult?=null,edit: Edit?=null,snapshots: Map<UUID,Composition> = emptyMap(),
+                   warnings: List<String> = emptyList()) =
             ok(access.transact(a,true) {
                 commands.replay(cmd,ChangeResult::class.java)?.let { return@transact it }
+                preferences.checkRevision(a.account,input.preferencesRevision)
                 if (clock.instant()>=input.closes) conflict("INPUT_CHANGED")
-                if (result.status==ChangeResult.Status.APPLIED) {
-                    repo.save(a.account,s,requireNotNull(edit),kind,snapshots,requireNotNull(result.changeId))
+                if (result==null) {
+                    commands.save(cmd,repo.save(a.account,s,requireNotNull(edit),kind,snapshots,warnings))
                 } else {
                     repo.version(a.account,plan,revision)
                     if (edit!=null) repo.checkProtection(a.account,plan,edit)
+                    commands.save(cmd,result)
                 }
-                commands.save(cmd,result)
             })
         val proposal=prepare(s,input) ?: return finish(ChangeResult(plan,revision,ChangeResult.Status.NO_ALTERNATIVE,
             emptyList(),emptyList(),emptyList(),emptyList()))
@@ -286,18 +289,21 @@ internal class PlanChangesController(
             }
             if (original.size>1 && original.size!=group.size) warnings.add("SHARED_COOK")
             if (!recreate) continue
-            val verified=input.pool.cards[card.digest] ?: conflict("RECIPE_UNAVAILABLE")
-            if (verified.reviewDigest!=card.review || verified.selection!=row.raw.selection) conflict("RECIPE_UNAVAILABLE")
+            // A manual selection can be discouraged or outside the bounded recommendation pool.
+            val pool=input.catalog.fetch(card.recipeId)
+            val verified=pool.cards[card.digest] ?: conflict("RECIPE_UNAVAILABLE")
+            if (verified.reviewDigest!=card.review || verified.selection!=row.raw.selection ||
+                !verified.domain().eligible(input.week,true)) conflict("RECIPE_UNAVAILABLE")
             if (old!=null && original.size>1) warnings.add("SHARED_COOK")
             val newId=UUID.randomUUID()
             if (old!=null || row.status in setOf("REMOVED","SUPERSEDED")) predecessors[newId]=id
             val pattern=CookPattern(card,group.map { Allocation(Slot(it.day,it.meal),card,it.halves) })
-            val exact=sources.exact(a.period,s.job.duty,input.pool,Menu(listOf(pattern)),budget,a.jwt)
+            val exact=sources.exact(a.period,s.job.duty,pool,Menu(listOf(pattern)),budget,a.jwt)
                 ?: conflict("RECIPE_UNAVAILABLE")
             snapshots[newId]=exact.snapshots.getValue(card.digest)
             removed.addAll(original)
             added.removeAll(group.toSet())
-            added.addAll(group.map { it.copy(cook=newId,status="PLANNED",ordered=batch.ordered) })
+            added.addAll(group.map { it.copy(cook=newId,status="PLANNED",ordered=batch.ordered,raw=verified) })
         }
         if (pins.isNotEmpty() && PinChecks(sources).check(a,s,pins).values.any { !it }) conflict("RECIPE_REVOKED")
         if ((removed+added).any { s.days[it.day].date<input.today }) conflict("DAY_CLOSED")
@@ -318,10 +324,10 @@ internal class PlanChangesController(
                 servingCount=it.halves.toBigDecimal().divide(java.math.BigDecimal.TWO).toPlainString(),
                 selection=selection(it.raw),requestedCookServings=it.ordered,itemId=it.id.takeIf(oldIds::contains))
         }
-        val digest=commands.intent(a.account,key,"proposal",listOf(plan,revision,kind,input.digest,input.pool.revision,
+        val digest=commands.intent(a.account,key,"proposal",listOf(plan,revision,kind,input.digest,input.catalog.revision,
             oldIds,cooks,details,proposal.days.toSortedMap(),warnings.sorted())).hash
         if (confirmation!=null && confirmation!=digest) conflict("INPUT_CHANGED")
-        val edit=Edit(removed.toList(),added.map { it.copy(id=UUID.randomUUID()) },proposal.days,predecessors,proposal.shuffle,
+        val edit=Edit(removed.toList(),added.map { it.copy(id=UUID.randomUUID()) },proposal.days,predecessors,proposal.shuffles,
             proposal.days.keys.associateWith { input.targets[it] })
         if (warnings.isNotEmpty() && confirmation==null)
             return finish(ChangeResult(plan,revision,ChangeResult.Status.PROPOSAL,oldIds,cooks,details,warnings.sorted(),
@@ -329,7 +335,6 @@ internal class PlanChangesController(
         if (kind=="UNDO" && added.any { it.status=="CANCELLED" }) conflict("UNDO_UNAVAILABLE")
         val fresh=sources.context(a.period,s.job.duty,a.jwt)
         if(fresh.contextDigest!=input.digest) conflict("INPUT_CHANGED")
-        return finish(ChangeResult(plan,revision+1,ChangeResult.Status.APPLIED,oldIds,cooks,details,warnings.sorted(),
-            changeId=UUID.randomUUID()),edit,snapshots)
+        return finish(edit=edit,snapshots=snapshots,warnings=warnings.sorted())
     }
 }

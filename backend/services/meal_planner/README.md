@@ -8,6 +8,23 @@ COOKIE_MEAL_PLANNER_DATABASE_PASSWORD. Only /v1 routes are public. Keep /readyz 
 No production entitlement source is registered. For dev/test configure the [separate issuer](../../tools/planning-fixture/README.md)
 and set COOKIE_PLANNER_FIXTURE_ORIGIN and COOKIE_PLANNER_FIXTURE_CREDENTIAL. No private signing keys belong here.
 
+## Mobile API
+
+GET and PATCH /v1/meal-planner/preferences manage an ordered template, time and difficulty preferences,
+batch cooking and ingredients to avoid in suggestions. Use expectedRevision and a UUIDv4 command key.
+Mandatory exclusions remain in User under /v1/me/ingredient-exclusions and apply to manual choices.
+
+Read 1–31 inclusive dates with GET /v1/meal-plans?from=…&to=…. Each week contains only the requested
+days and their cooks, with preparation times and an optional public photo. Check missingDays and jobs
+for outstanding work. Use recalculationAvailable before offering a remaining-day recalculation.
+The scheduler starts the first and subsequent weeks automatically. POST /v1/meal-plans/{planId}/regenerate
+accepts an expected revision and explicit confirmation. No caller-supplied generation dates are accepted.
+
+Submit ADD, REMOVE, MOVE, RESIZE, REPLACE and SHUFFLE through the same /changes endpoint.
+Use the returned affectedDays and cooks to refresh local state. Keep changeId and revision for quick undo.
+Follow nextCursor even on an empty search page. Restart the search if the filters or catalog change.
+POST /v1/meal-plan-ingredients/preview accepts from and to alone. Its planVersions can fence a later request.
+
 ## Solver
 
 The domain uses half servings, exact per-allocation nutrition from Recipe and a single growable
@@ -24,7 +41,7 @@ Use JDK 25, Docker Compose v2 with !reset support, Python 3, OpenSSL and keytool
 make meal-planner-dev-credentials
 make meal-planner-up
 python3 backend/services/meal_planner/ops/verify-compose.py
-curl --cacert .cache/meal-planner/public/ca.pem -i https://localhost:8091/v1/meal-plans/by-date?date=2026-12-15
+curl --cacert .cache/meal-planner/public/ca.pem -i 'https://localhost:8091/v1/meal-plans?from=2026-12-15&to=2026-12-21'
 make meal-planner-down
 ~~~
 

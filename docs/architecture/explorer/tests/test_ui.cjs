@@ -775,7 +775,12 @@ test("Recipe separates mobile, operator and delegated snapshot access", () => {
 test("Planner separates live operations, diary provider and future imports", () => {
   const ui = harness();
   const planner = ui.data.operations.filter(op => op.service === "meal_planner");
-  assert.equal(planner.filter(op => op.visibility === "public").length, 14);
+  const active = planner.filter(op => op.visibility === "public").map(op => op.originalOperationId).sort();
+  assert.deepEqual(Array.from(active), [
+    "listMealPlans", "regenerateMealPlan", "getMealPlanGenerationStatus", "setMealPlanGenerationNotification",
+    "approveMealPlan", "listMealPlanAlternatives", "changeMealPlanAllocations", "undoMealPlanChange",
+    "getPlanningPreferences", "updatePlanningPreferences", "previewMealPlanDayRecalculation", "confirmMealPlanDayRecalculation", "getMealPlanIngredients"
+  ].sort());
   assert.equal(planner.filter(op => op.visibility === "workload").length, 6);
   assert.ok(!planner.some(op => op.originalOperationId === "addMealPlanToCart" && op.visibility === "public"));
   const calls = ui.data.calls;

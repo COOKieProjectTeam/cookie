@@ -44,8 +44,9 @@ class UserMigrationIntegrationTest {
         owner.update("UPDATE profiles SET activity_level='HIGH' WHERE user_id=?",id)
         owner.update("""INSERT INTO daily_goal_overrides(id,user_id,local_date,type,calorie_target,unlimited_calories)
             VALUES (?,?,DATE '2026-10-22','CUSTOM',2300,false)""",UUID.randomUUID(),id)
+        val cheatDayId = UUID.randomUUID()
         owner.update("""INSERT INTO daily_goal_overrides(id,user_id,local_date,type,unlimited_calories)
-            VALUES (?,?,DATE '2026-10-23','CHEAT_DAY',true)""",UUID.randomUUID(),id)
+            VALUES (?,?,DATE '2026-10-23','CHEAT_DAY',true)""",cheatDayId,id)
         owner.execute("GRANT ALL ON ALL TABLES IN SCHEMA public TO user_app")
         owner.execute("ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO user_app")
         owner.execute("ALTER DEFAULT PRIVILEGES GRANT USAGE ON SEQUENCES TO user_app")
@@ -65,6 +66,11 @@ class UserMigrationIntegrationTest {
             assertThat(owner.queryForObject("SELECT activity_level FROM legacy_profile_activity WHERE user_id=?",String::class.java,id)).isEqualTo("HIGH")
             assertThat(owner.queryForObject("SELECT count(*) FROM legacy_custom_overrides WHERE user_id=?",Int::class.java,id)).isEqualTo(1)
             assertThat(runtime.queryForObject("SELECT type FROM daily_goal_overrides WHERE user_id=?",String::class.java,id)).isEqualTo("CHEAT_DAY")
+            assertThat(runtime.queryForObject("""SELECT count(*) FROM daily_goal_overrides d
+                JOIN cheat_month_slots s ON s.user_id=d.user_id AND s.calendar_month=d.cheat_month AND s.slot_no=d.slot_no
+                WHERE d.id=? AND d.user_id=? AND d.local_date=DATE '2026-10-23' AND d.revision=1
+                AND s.override_date=d.local_date AND s.slot_no=1 AND s.state='RESERVED'""",
+                Int::class.java, cheatDayId, id)).isOne()
             assertThat(runtime.queryForList("SELECT DISTINCT event_version FROM outbox_events",Int::class.java)).containsOnly(1)
             assertThat(runtime.queryForMap("SELECT profile_version,aggregate_version,goal_revision,hydration_revision FROM profiles WHERE user_id=?",id))
                 .containsEntry("profile_version",8L).containsEntry("aggregate_version",8L)

@@ -50,6 +50,7 @@ fun Publication.planningProfiles(mapper: ObjectMapper): List<ReviewedConfigurati
 fun Publication.projectPlanning(mapper: ObjectMapper, jdbc: JdbcTemplate) {
     val entries = planningProfiles(mapper)
     if (entries.isEmpty()) return
+    val photo = metadata.get("photoUrl")?.let { mapOf("photoUrl" to it.asString()) }.orEmpty()
     val versions = jdbc.queryForList("""SELECT ingredient_id,ingredient_version FROM draft_ingredient_bindings
         WHERE recipe_id=? AND confirmed AND frozen IS NULL""", recipeId).associate {
         it["ingredient_id"] as UUID to (it["ingredient_version"] as Long)
@@ -60,7 +61,7 @@ fun Publication.projectPlanning(mapper: ObjectMapper, jdbc: JdbcTemplate) {
         val composition = entry.composition
         arrayOf<Any>(recipeId, version, composition.selection.variantId, entry.profile.profileKey,
             entry.selectionDigest, mapper.writeValueAsString(composition.selection),
-            mapper.writeValueAsString(entry.profile), mapper.writeValueAsString(mapOf(
+            mapper.writeValueAsString(entry.profile), mapper.writeValueAsString(photo + mapOf(
                 "ingredientVersions" to composition.lines.associate { it.ingredientId to versions.getValue(it.ingredientId) },
                 "title" to metadata.text("title"), "serving" to composition.serving,
                 "baseServings" to composition.baseServings, "allocations" to composition.allocationNutrition())),

@@ -34,7 +34,7 @@ https://planning-tls:8447 {
 
 https://localhost:8091 {
     import local_tls
-    @planner path /v1/meal-plans/* /v1/meal-plan-generations /v1/meal-plan-generations/* /v1/meal-plan-ingredients/preview
+    @planner path /v1/meal-planner/preferences /v1/meal-plans /v1/meal-plans/* /v1/meal-plan-generations/* /v1/meal-plan-ingredients/preview
     handle @planner {
         reverse_proxy meal-planner-api:8090
     }

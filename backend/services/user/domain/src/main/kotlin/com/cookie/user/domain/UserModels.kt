@@ -61,18 +61,8 @@ data class NutritionGoal(val id: UUID, val effectiveFrom: LocalDate, val revisio
                          val value: NutritionGoalCommand, val source: String = "MANUAL")
 data class HydrationGoal(val id: UUID, val effectiveFrom: LocalDate, val revision: Long, val targetMl: Int)
 data class GoalPage(val items: List<NutritionGoal>, val nextCursor: String?)
-enum class OverrideType { CUSTOM, CHEAT_DAY }
-data class OverrideCommand(val type: OverrideType, val calories: BigDecimal? = null,
-                           val proteinG: BigDecimal? = null, val fatG: BigDecimal? = null,
-                           val carbsG: BigDecimal? = null, val fiberG: BigDecimal? = null,
-                           val unlimitedCalories: Boolean = false) {
-    fun validate() {
-        val values = listOf(calories, proteinG, fatG, carbsG, fiberG)
-        values.filterNotNull().forEach { ensure(it.signum() >= 0 && it <= BigDecimal("999999.99") && it.stripTrailingZeros().scale() <= 2) }
-        when(type) {
-            OverrideType.CUSTOM -> ensure(calories != null && !unlimitedCalories)
-            OverrideType.CHEAT_DAY -> ensure(unlimitedCalories && values.all { it == null })
-        }
-    }
+
+data class CheatDayRecord(val id: UUID, val localDate: LocalDate, val revision: Long)
+data class CheatDayCalendar(val limit: Int, val days: List<CheatDayRecord>) {
+    val remaining get() = limit - days.size
 }
-data class DailyOverride(val id: UUID, val localDate: LocalDate, val value: OverrideCommand, val revision: Long = 1)

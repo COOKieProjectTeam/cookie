@@ -3,8 +3,10 @@
 Status: Accepted
 
 Meal Planner owns seven consecutive calendar dates per week. Identity owns accounts, User owns
-planning inputs and effective goals, Recipe owns reviewed versions and cooking facts. Planner stores
-only pinned snapshots, its own assignments and links to external facts. It never writes diary or streak data.
+mandatory constraints and effective goals, Recipe owns reviewed versions and cooking facts.
+Planner stores menu preferences, pinned snapshots, its own assignments and links to external facts.
+The published template fixes the type and order of each slot. New automatic suggestions avoid
+the ingredients in the current Planner preferences. User exclusions apply even to manual selections. It never writes diary or streak data.
 
 The runtime uses PostgreSQL advisory account locks followed by a separate tombstone query under
 READ COMMITTED. No authorization network I/O occurs inside these transactions. Subscription and

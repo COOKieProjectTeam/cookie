@@ -3,6 +3,8 @@ package com.cookie.meal_planner.integration
 import com.cookie.contracts.planning.*
 import com.cookie.platform.web.outgoingTrace
 import com.cookie.meal_planner.MealPlannerFailure
+import com.cookie.meal_planner.generated.model.PlanningPreferences
+import com.cookie.meal_planner.persistence.PlannerPreferences
 import com.cookie.meal_planner.application.*
 import com.cookie.meal_planner.config.MealPlannerProperties
 import com.cookie.meal_planner.domain.*
@@ -32,7 +34,16 @@ private fun unavailable(): Nothing = throw MealPlannerFailure("DEPENDENCY_UNAVAI
 private fun noGoal(): Nothing = throw MealPlannerFailure("NO_CALORIE_GOAL",409)
 private fun changed(): Nothing = throw MealPlannerFailure("INPUT_CHANGED",409)
 
-fun PlanningContext.week(): WeekInput {
+/** Immutable independently versioned inputs. Neither service can override the other's constraints. */
+data class PlannerContext(val user: PlanningContext, val preferences: PlanningPreferences)
+val PlannerContext.accountId get()=user.accountId
+val PlannerContext.calendar get()=user.calendar
+val PlannerContext.days get()=user.days
+val PlannerContext.safety get()=user.safety
+val PlannerContext.planningRevision get()=user.planningRevision
+val PlannerContext.contextDigest get()=user.contextDigest + ":" + preferences.revision
+
+fun PlannerContext.week(): WeekInput = with(user) {
     if (!onboardingCompleted) throw MealPlannerFailure("PROFILE_INCOMPLETE",409)
     fun bound(target: HealthNutritionTarget?): Target = when (target?.kind?.value) {
         "RANGE" -> Target(target.low ?: noGoal(),target.high ?: noGoal(),target.center)
@@ -47,11 +58,12 @@ fun PlanningContext.week(): WeekInput {
             GoalDay(day.localDate,listOf(t.calories,t.proteinG,t.fatG,t.carbsG).map(::bound),t.fiberG?.low)
         }
     }
-    return WeekInput(ZoneId.of(calendar.nextTimezone),goals,preferences.mealTemplate.map { Meal.valueOf(it.value) },
+    WeekInput(ZoneId.of(calendar.nextTimezone),goals,preferences.mealTemplate.map { Meal.valueOf(it.value) },
         safety.restrictions.toSet(),safety.allergies.toSet(),safety.excludedIngredientIds.toSet(),dietPreferences.toSet(),
         BatchPreference.valueOf(preferences.batchCookingPreference.value),
         preferences.preferredDifficulty?.let { Difficulty.valueOf(it.value) },
         preferences.weekdayActiveMinutes,preferences.weekendActiveMinutes,
+        avoided=preferences.avoidedIngredientIds.toSet(),
         open=OpenWindow(calendar.openDay,ZoneId.of(calendar.timezone),calendar.openedAt.toInstant(),calendar.closesAt.toInstant()))
 }
 
@@ -70,7 +82,8 @@ fun RecipeCandidate.domain(): Candidate {
         difficulty=Difficulty.valueOf(profile.difficulty),styles=profile.dietStyles.toSet(),mealPrep=profile.mealPrep)
 }
 
-data class Pool(val revision: String, val cards: Map<String,RecipeCandidate>, val truncated: Boolean, val empty: Boolean)
+data class Pool(val revision: String, val cards: Map<String,RecipeCandidate>, val truncated: Boolean,
+                val empty: Boolean, val nextCursor: String? = null)
 data class VerifiedWeek(val menu: Menu,val snapshots: Map<String,RecipePreview>)
 
 class AttemptBudget {
@@ -88,6 +101,7 @@ class AttemptBudget {
 
 @Component
 class PlanningSources(
+    private val preferences: PlannerPreferences,
     private val settings: MealPlannerProperties, private val grants: PlanningGrantProvider,
     private val jobs: com.cookie.meal_planner.persistence.GenerationJobs,
     private val provider: PlanningEntitlementProvider, private val clock: Clock, environment: Environment,
@@ -112,6 +126,7 @@ class PlanningSources(
         if (e.code in setOf("PROFILE_INCOMPLETE","NO_CALORIE_GOAL")) throw MealPlannerFailure(requireNotNull(e.code),409)
         unavailable()
     } catch (e: RecipeRemoteException) {
+        if (e.status==400 && e.code=="INVALID_CURSOR") throw MealPlannerFailure("INVALID_CURSOR")
         if (e.status==409) changed()
         if (e.status==500) throw MealPlannerFailure("RECIPE_ERROR",503)
         unavailable()
@@ -125,7 +140,7 @@ class PlanningSources(
         }.also { require(it.accountId==period.accountId) }
     }
 
-    fun context(period: PlanningPeriod, duty: Duty, jwt: String? = null, trace: String? = outgoingTrace()): PlanningContext = remote {
+    fun context(period: PlanningPeriod, duty: Duty, jwt: String? = null, trace: String? = outgoingTrace()): PlannerContext = remote {
         val account = period.accountId
         val token = jwt ?: grants.grant(period,duty.jobId,"user.planning.scheduled")
         (users ?: unavailable()).call(workload(settings.userWorkloadPath)) {
@@ -134,19 +149,49 @@ class PlanningSources(
                 ScheduledPlanningWindow(account,duty.jobId,duty.cycleId,duty.weekStart,duty.weekEnd),trace)
         }.also { value ->
             require(value.accountId==account && value.safety.accountId==account && value.calendar.accountId==account)
-            require(value.planningRevision==value.safety.planningRevision && value.planningRevision==value.preferences.planningRevision)
+            require(value.planningRevision==value.safety.planningRevision)
             require(value.days.size==7 && value.days.indices.all { value.days[it].localDate==duty.weekStart.plusDays(it.toLong()) })
-        }
+        }.let { PlannerContext(it,preferences.snapshot(account)) }
     }
 
     fun scope(period: PlanningPeriod,duty: Duty) = RecipePlanningScope(period.accountId,duty.jobId,duty.cycleId,
         duty.weekStart,duty.weekEnd,period.revision)
 
+    private fun query(period: PlanningPeriod, duty: Duty, input: WeekInput, explicit: UUID?, meal: Meal? = null): RecipeCandidateQuery {
+        // Preferences can change after generation. Explicit edits validate each assigned slot
+        // against the recipe's meals in PlanChanges.distribution, independent of the new template.
+        val meals = when {
+            meal != null -> listOf(meal)
+            explicit != null -> Meal.entries
+            else -> input.template
+        }
+        val excluded=if (explicit==null && meal==null) input.excluded+input.avoided else input.excluded
+        return RecipeCandidateQuery(scope(period,duty),meals.map { it.name },
+            input.restrictions.sorted(),input.allergies.sorted(),excluded.sorted(),explicitRecipeId=explicit)
+    }
+
+    /** One signed Recipe page per search. A configuration offers at most two serving sizes. */
+    fun search(period: PlanningPeriod, duty: Duty, input: WeekInput, budget: AttemptBudget,
+               jwt: String, explicit: UUID?, titleContains: String?, cursor: String?, binding: String,
+               meal: Meal? = null): Pool {
+        require(titleContains.orEmpty().length <= 160 && '\u0000' !in titleContains.orEmpty())
+        if (cursor != null && cursor.length !in 1..2048) throw MealPlannerFailure("INVALID_CURSOR")
+        val request = query(period,duty,input,explicit,meal).copy(
+            titleContains=titleContains, cursor=cursor, alternativeScope=binding)
+        return remote {
+            budget.count()
+            val page = (recipes ?: unavailable()).candidates(request,workload(settings.recipeWorkloadPath),
+                jwt,false,outgoingTrace())
+            require(page.items.size <= 15)
+            Pool(page.revision,page.items.associateBy { it.selectionDigest },page.nextCursor != null,
+                page.catalogEmpty,page.nextCursor)
+        }
+    }
+
     fun candidates(period: PlanningPeriod,duty: Duty,input: WeekInput,budget: AttemptBudget,
                    jwt: String?=null,explicit: UUID?=null,trace: String?=outgoingTrace()): Pool = remote {
         val token = jwt ?: grants.grant(period,duty.jobId,"recipe.planning.candidates")
-        val query = RecipeCandidateQuery(scope(period,duty),input.template.map { it.name },
-            input.restrictions.sorted(),input.allergies.sorted(),input.excluded.sorted(),explicit)
+        val query = query(period,duty,input,explicit)
         val cards = linkedMapOf<String,RecipeCandidate>()
         var cursor: String? = null
         var pages = 0

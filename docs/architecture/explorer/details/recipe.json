@@ -117,7 +117,7 @@
           "detail": "Фиксированный origin. Соединение до 2 с, полный обмен до 3 с, без переходов.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/config/RecipeConfiguration.kt",
-            "line": 81
+            "line": 82
           }
         },
         {
@@ -189,7 +189,7 @@
           "detail": "Проверка структуры и версии каждого документа.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/operator/EditorialSchema.kt",
-            "line": 13
+            "line": 16
           }
         },
         {
@@ -198,7 +198,7 @@
           "detail": "Точка сохранения на элемент. Ошибка БД откатывает пакет.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/operator/Drafts.kt",
-            "line": 347
+            "line": 350
           }
         },
         {
@@ -207,7 +207,7 @@
           "detail": "Для прямого PUT сверяем название или синоним, состояние, единицу и профиль. Ошибка в одной строке откатывает замену черновика.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/operator/Drafts.kt",
-            "line": 142
+            "line": 145
           }
         }
       ],
@@ -230,7 +230,7 @@
           "detail": "Поиск по нормализованному имени и состоянию.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/operator/Drafts.kt",
-            "line": 73
+            "line": 76
           }
         },
         {
@@ -239,7 +239,7 @@
           "detail": "ETag относится к требованию. Индивидуальная привязка меняет версии требования и партии.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/operator/Drafts.kt",
-            "line": 419
+            "line": 422
           }
         },
         {
@@ -248,7 +248,7 @@
           "detail": "Если профиль устарел, все связанные строки пакета теряют подтверждение. Прежний ETag даёт 412. Индивидуальные замены проверяются отдельно.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/operator/Drafts.kt",
-            "line": 241
+            "line": 244
           }
         }
       ],
@@ -365,7 +365,7 @@
           "detail": "Пока редактор не выбрал действующие ключи, восстановленный состав сохраняет исходные значения. Перепривязка сбрасывает проверку.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/operator/Drafts.kt",
-            "line": 182
+            "line": 185
           }
         }
       ],
@@ -814,7 +814,7 @@
           "detail": "Разрешить точный состав до десяти готовок в одной согласованной выборке.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/RecipePlanningQueries.kt",
-            "line": 121
+            "line": 127
           }
         },
         {
@@ -823,7 +823,7 @@
           "detail": "Для предпросмотра вернуть только допуск конкретного выбора. Проверить отзыв, digest и версии ингредиентов.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/RecipePlanningQueries.kt",
-            "line": 105
+            "line": 111
           }
         }
       ]

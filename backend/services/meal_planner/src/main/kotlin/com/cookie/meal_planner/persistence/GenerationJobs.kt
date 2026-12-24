@@ -20,8 +20,19 @@ data class Job(
 ) {
     val id get() = duty.jobId
     fun dto() = MealPlanJob(jobId=id, weekStart=duty.weekStart,weekEnd=duty.weekEnd,kind=kind,
-        status=MealPlanJob.Status.valueOf(state),phase=phase,attemptNumber=attempt,retryable=retryable,
+        status=MealPlanJob.Status.valueOf(state),notifyWhenReady=notify,phase=phase,attemptNumber=attempt,retryable=retryable,
         resultPlanId=result,resultRevision=resultRevision,errorCode=code,createdAt=created.atOffset(ZoneOffset.UTC))
+}
+
+internal fun readJob(rs: java.sql.ResultSet): Job {
+    val start = rs.getObject("week_start",LocalDate::class.java)
+    return Job(rs.getObject("account_id",UUID::class.java),Duty(rs.getObject("job_id",UUID::class.java),rs.getObject("grant_id",UUID::class.java),rs.getObject("cycle_id",UUID::class.java),
+        start,start.plusDays(6)),rs.getLong("grant_revision"),rs.getInt("week_index"),rs.getString("kind"),
+        rs.getString("state"),rs.getLong("fencing_token"),rs.getInt("attempt_number"),
+        rs.getObject("source_plan_id",UUID::class.java),rs.getObject("source_revision") as Long?,rs.getBoolean("notify_ready"),
+        rs.getObject("result_plan_id",UUID::class.java),rs.getObject("result_revision") as Long?,
+        rs.getTimestamp("created_at").toInstant(),rs.getTimestamp("completed_at")?.toInstant(),rs.getString("phase"),
+        rs.getString("error_code"),rs.getBoolean("retryable"),rs.getLong("seed"))
 }
 
 data class RequestWindow(
@@ -42,14 +53,7 @@ class GenerationJobs(
 
     fun job(account: UUID,id: UUID): Job = sql.query(
         "SELECT * FROM generation_jobs WHERE account_id=? AND job_id=?", { rs,_ ->
-        val start = rs.getObject("week_start",LocalDate::class.java)
-        Job(account,Duty(id,rs.getObject("grant_id",UUID::class.java),rs.getObject("cycle_id",UUID::class.java),
-            start,start.plusDays(6)),rs.getLong("grant_revision"),rs.getInt("week_index"),rs.getString("kind"),
-            rs.getString("state"),rs.getLong("fencing_token"),rs.getInt("attempt_number"),
-            rs.getObject("source_plan_id",UUID::class.java),rs.getObject("source_revision") as Long?,rs.getBoolean("notify_ready"),
-            rs.getObject("result_plan_id",UUID::class.java),rs.getObject("result_revision") as Long?,
-            rs.getTimestamp("created_at").toInstant(),rs.getTimestamp("completed_at")?.toInstant(),rs.getString("phase"),
-            rs.getString("error_code"),rs.getBoolean("retryable"),rs.getLong("seed"))
+        readJob(rs)
     },account,id).singleOrNull() ?: missing()
 
     fun active(account: UUID) = sql.queryForList("""SELECT c.*,s.valid_until,s.valid_until_submicro_ns,s.revision AS period_revision FROM planning_cycles c

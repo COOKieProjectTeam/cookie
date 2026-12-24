@@ -35,6 +35,16 @@ internal fun golden(): Pair<WeekInput,List<Candidate>> {
 }
 
 class WeeklySolverGoldenTest {
+    @Test fun explicitChoiceMayOverrideOnlyPlannerPreferences() {
+        val ingredient=UUID.randomUUID()
+        val (week,cards)=golden()
+        val food=cards.first().copy(ingredients=setOf(ingredient))
+        val soft=week.copy(avoided=setOf(ingredient))
+        assertFalse(food.eligible(soft))
+        assertTrue(food.eligible(soft,explicit=true))
+        assertFalse(food.eligible(soft.copy(excluded=setOf(ingredient)),explicit=true))
+    }
+
     @Test fun weeklyGoldenBacktracking() {
         val (input,cards) = golden()
         val solver = WeeklySolver()

@@ -54,7 +54,43 @@ erDiagram
     varchar allergen
   }
 
+  PlanningConstraints {
+    uuid user_id PK
+    bigint planning_revision
+    bigint override_revision
+    bigint calendar_revision
+    uuid[] excluded_ingredient_ids
+  }
+
+  OverrideChanges {
+    uuid user_id PK
+    uuid change_id PK
+    text operation
+    uuid command_key
+    date old_date
+    date new_date
+    uuid override_id
+    bigint revision
+    bigint first_seq
+    bigint last_seq
+    timestamptz valid_before
+    text decision
+  }
+
+  CheatMonthSlots {
+    uuid user_id PK
+    date calendar_month PK
+    smallint slot_no PK
+    date override_date
+    text state
+    bigint version
+    uuid pending_change_id
+    timestamptz consumed_at
+  }
+
   DailyGoalOverrides {
+    smallint slot_no
+    bigint revision
     uuid id PK
     uuid user_id
     date local_date
@@ -74,6 +110,10 @@ erDiagram
   Profiles ||--o{ HydrationGoalVersions : "user_id"
   Profiles ||--o{ DietPreferences : "user_id"
   Profiles ||--o{ Allergies : "user_id"
+  Profiles ||--|| PlanningConstraints : "user_id"
+  Profiles ||--o{ CheatMonthSlots : "user_id"
+  Profiles ||--o{ OverrideChanges : "user_id"
+  OverrideChanges |o--o{ CheatMonthSlots : "user_id, pending_change_id"
   Profiles ||--o{ DailyGoalOverrides : "user_id"
 
   UserTombstones {

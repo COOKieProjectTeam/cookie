@@ -32,21 +32,33 @@ internal class CheatMonthSlots(
 ) {
     private val db get() = store.jdbc
 
-    fun requireSettled(user: UUID, day: LocalDate) {
+    private val record = org.springframework.jdbc.core.RowMapper { row, _ ->
+        CheatDayRecord(
+            row.getObject("id", UUID::class.java), row.getObject("local_date", LocalDate::class.java), row.getLong("revision"),
+        )
+    }
+
+    private fun monthlyLimit() = db.queryForObject("SELECT user_cheat_day_limit()", Int::class.java)!!
+
+    fun list(user: UUID, month: YearMonth): CheatDayCalendar {
         if (db.queryForObject("""SELECT EXISTS(SELECT FROM cheat_month_slots WHERE user_id=? AND
-            calendar_month=? AND state='PENDING_CHANGE')""", Boolean::class.java, user, day.withDayOfMonth(1)) == true
+            calendar_month=? AND state='PENDING_CHANGE')""", Boolean::class.java, user, month.atDay(1)) == true
         ) throw UserFailure("OVERRIDE_PENDING", 503)
+        val days = db.query("""SELECT id,local_date,revision FROM daily_goal_overrides
+            WHERE user_id=? AND cheat_month=? ORDER BY local_date""", record, user, month.atDay(1))
+        return CheatDayCalendar(monthlyLimit(), days)
     }
 
     /** Never hold the account lock or a JDBC connection while waiting for logical decoding. */
-    fun <T : Any> confirm(user: UUID, key: UUID, operation: String, submit: () -> T): T {
+    fun <T : Any> confirm(user: UUID, key: UUID, operation: String, until: Instant, submit: () -> T): T {
         ensure(key.version() == 4 && key.variant() == 2)
         check(!org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive())
-        store.read(user) { Unit } // Bootstrap separately so capture can prove the first timezone.
+        store.read(user, until) { Unit } // Bootstrap separately so capture can prove the first timezone.
         // Settle already closed slots before the command transaction. Its rejection must
         // not roll back consumption. A missing proof never frees an occupied slot.
         store.transactions.executeWithoutResult {
             store.lock(user)
+            store.checkAccess(until)
             if (store.deleted(user)) throw UserFailure("ACCOUNT_DELETED", 403)
             val day = try { store.verifiedDay(user) } catch (_: UserFailure) { return@executeWithoutResult }
             db.update("""UPDATE cheat_month_slots SET state='SPENT',consumed_at=clock_timestamp(),version=version+1
@@ -57,12 +69,12 @@ internal class CheatMonthSlots(
         while (true) {
             try {
                 if (result == null) result = submit()
-                val decision = store.read(user) {
+                val decision = store.read(user, until) {
                     db.query("""SELECT decision FROM override_changes WHERE user_id=? AND operation=? AND command_key=?""",
-                        { row, _ -> row.getString(1) }, user, operation, key).singleOrNull() ?: "LEGACY"
+                        { row, _ -> row.getString(1) }, user, operation, key).singleOrNull() ?: throw UserFailure("OVERRIDE_PENDING", 503)
                 }
                 when (decision) {
-                    "APPLIED", "LEGACY" -> return result
+                    "APPLIED" -> return result
                     "REJECTED" -> throw UserFailure("DAY_CLOSED", 409)
                     else -> throw UserFailure("OVERRIDE_PENDING", 503)
                 }
@@ -73,32 +85,35 @@ internal class CheatMonthSlots(
         }
     }
 
+    /** A move within a month reuses the source slot even when all other slots are occupied. */
     fun reserve(
-        user: UUID, key: UUID, operation: String, date: LocalDate, target: LocalDate?, expected: Long? = null,
-    ): DailyOverride {
+        user: UUID, key: UUID, operation: String, sourceId: UUID?, target: LocalDate?, expected: Long?,
+    ): CheatDayRecord {
         val open = calendar(user)
-        if (date < open.date || (target != null && target < open.date)) throw UserFailure("DAY_CLOSED", 409)
-        val old = store.loadOverride(user, date)
-        if (target != date && old == null) throw UserFailure("OVERRIDE_NOT_FOUND", 404)
-        if (expected != null && expected != old?.revision) throw UserFailure("VERSION_CONFLICT", 409)
+        val old = sourceId?.let {
+            db.query("SELECT id,local_date,revision FROM daily_goal_overrides WHERE user_id=? AND id=?",
+                record, user, it).singleOrNull() ?: throw UserFailure("CHEAT_DAY_NOT_FOUND", 404)
+        }
+        if (expected != old?.revision) throw UserFailure("VERSION_CONFLICT", 409)
+        ensure(old?.localDate != target)
+        val touched = listOfNotNull(old?.localDate, target)
+        if (touched.min() < open.date) throw UserFailure("DAY_CLOSED", 409)
+        if (target != null && db.queryForObject(
+                "SELECT EXISTS(SELECT FROM daily_goal_overrides WHERE user_id=? AND local_date=?)",
+                Boolean::class.java, user, target) == true
+        ) throw UserFailure("CHEAT_DAY_ALREADY_EXISTS", 409)
+
         val change = store.newId()
-        val months = listOfNotNull(date, target).map { it.withDayOfMonth(1) }.distinct().sorted()
-        for (month in months) {
-            // A spent or pending row is deliberately invisible to UPDATE under RLS.
-            // Avoid ON CONFLICT DO UPDATE, which can fail its policy check before the WHERE filter.
-            val reserved = db.update("""UPDATE cheat_month_slots
+        if (old != null) {
+            val changed = db.update("""UPDATE cheat_month_slots
                 SET state='PENDING_CHANGE',version=version+1,pending_change_id=?
-                WHERE user_id=? AND calendar_month=?
-                AND (state='AVAILABLE' OR (state='RESERVED' AND override_date=?))""",
-                change, user, month, date)
-            if (reserved == 1) continue
-            val changed = db.update("""INSERT INTO cheat_month_slots
-                (user_id,calendar_month,state,version,pending_change_id) VALUES (?,?,'PENDING_CHANGE',1,?)
-                ON CONFLICT (user_id,calendar_month) DO NOTHING""", user, month, change)
-            if (changed != 1) throw UserFailure("CHEAT_DAY_LIMIT_REACHED", 409)
+                WHERE user_id=? AND override_date=? AND state='RESERVED'""", change, user, old.localDate)
+            if (changed != 1) throw UserFailure("DAY_CLOSED", 409)
+        }
+        if (target != null && old?.localDate?.withDayOfMonth(1) != target.withDayOfMonth(1)) {
+            reserveFreeSlot(user, target.withDayOfMonth(1), change)
         }
         val id = old?.id ?: store.newId()
-        val touched = listOfNotNull(date, target).distinct()
         val deadline = open.deadline(touched.min())
         val first = db.queryForObject("SELECT latest_seq+1 FROM progress_source_accounts WHERE user_id=?",
             Long::class.java, user)!!
@@ -115,6 +130,20 @@ internal class CheatMonthSlots(
             override_id,revision,first_seq,last_seq,valid_before) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
             user, change, operation, key, old?.localDate, target, id, revision, first, first + touched.size - 1,
             deadline.atOffset(ZoneOffset.UTC))
-        return DailyOverride(id, target ?: date, OverrideCommand(OverrideType.CHEAT_DAY, unlimitedCalories = true), revision)
+        return CheatDayRecord(id, target ?: requireNotNull(old).localDate, revision)
+    }
+
+    private fun reserveFreeSlot(user: UUID, month: LocalDate, change: UUID) {
+        // The account lock covers selection and mutation. RLS excludes spent and pending slots from updates.
+        val used = db.queryForList("""SELECT slot_no FROM cheat_month_slots
+            WHERE user_id=? AND calendar_month=? AND state<>'AVAILABLE'""", Int::class.java, user, month)
+        val slot = (1..monthlyLimit()).firstOrNull { it !in used }
+            ?: throw UserFailure("CHEAT_DAY_LIMIT_REACHED", 409)
+        val changed = db.update("""UPDATE cheat_month_slots
+            SET state='PENDING_CHANGE',version=version+1,pending_change_id=?
+            WHERE user_id=? AND calendar_month=? AND slot_no=? AND state='AVAILABLE'""", change, user, month, slot)
+        if (changed == 0) db.update("""INSERT INTO cheat_month_slots
+            (user_id,calendar_month,slot_no,state,version,pending_change_id)
+            VALUES (?,?,?,'PENDING_CHANGE',1,?)""", user, month, slot, change)
     }
 }

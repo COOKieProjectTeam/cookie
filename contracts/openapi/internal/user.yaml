@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: COOKie User planning context
-  version: 1.0.0
+  version: 2.0.0
 servers:
 - url: /
 tags:
@@ -316,7 +316,11 @@ components:
         planningRevision: {type: integer, format: int64}
         restrictions: {type: array, items: {type: string}}
         allergies: {type: array, items: {type: string}}
-        excludedIngredientIds: {type: array, items: {type: string, format: uuid}}
+        excludedIngredientIds:
+          type: array
+          description: Mandatory for all recipes, including manually selected recipes.
+          maxItems: 256
+          items: {type: string, format: uuid}
     PlanningDay:
       type: object
       required: [localDate, cheatDay, overrideRevision, calendarState]
@@ -341,7 +345,7 @@ components:
         fiberG: {$ref: '../public/user.yaml#/components/schemas/HealthNutritionTarget'}
     PlanningContext:
       type: object
-      required: [accountId, profileVersion, planningRevision, goalRevision, overrideRevision, contextDigest, onboardingCompleted, calendar, safety, preferences, days, dietPreferences]
+      required: [accountId, profileVersion, planningRevision, goalRevision, overrideRevision, contextDigest, onboardingCompleted, calendar, safety, days, dietPreferences]
       properties:
         accountId: {type: string, format: uuid}
         profileVersion: {type: integer, format: int64}
@@ -353,7 +357,6 @@ components:
         calendar: {$ref: '#/components/schemas/PlanningCalendar'}
         safety: {$ref: '#/components/schemas/CookingRestrictions'}
         dietPreferences: {type: array, items: {type: string}}
-        preferences: {$ref: '../public/user.yaml#/components/schemas/PlanningPreferences'}
         days:
           type: array
           minItems: 7

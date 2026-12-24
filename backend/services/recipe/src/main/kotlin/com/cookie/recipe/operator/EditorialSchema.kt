@@ -1,19 +1,29 @@
 package com.cookie.recipe.operator
 
 import com.cookie.recipe.*
+import com.cookie.recipe.config.RecipeProperties
+import java.net.URI
 import org.springframework.stereotype.Component
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectMapper
 
 @Component
 @OperatorOnly
-class EditorialSchema(private val mapper: ObjectMapper) {
+class EditorialSchema(private val mapper: ObjectMapper, properties: RecipeProperties = RecipeProperties()) {
+    private val photoHosts = properties.photoHosts.map { it.lowercase() }.toSet()
     private val schema = checkNotNull(javaClass.getResourceAsStream("/recipe-document-v2.schema.json")).use { mapper.readTree(it) }
 
     fun validate(document: JsonNode) {
         if (mapper.writeValueAsBytes(document).size > 262144) throw RecipeFailure("DOCUMENT_TOO_LARGE", 413)
         require(document.path("formatVersion").asInt() == 2 || !document.has("planningProfiles"))
         checkField(document, schema, 0)
+        document.get("photoUrl")?.let {
+            require(document.path("formatVersion").asInt() == 2)
+            val photo = URI.create(it.asString())
+            require(photo.scheme == "https" && photo.host?.lowercase() in photoHosts &&
+                photo.rawAuthority == photo.host && photo.rawQuery == null && photo.rawFragment == null &&
+                photo.rawPath.length > 1)
+        }
     }
 
     private fun checkField(node: JsonNode, definition: JsonNode, depth: Int) {
@@ -41,5 +51,5 @@ class EditorialSchema(private val mapper: ObjectMapper) {
     }
 
     fun missing(doc: JsonNode) = schema.path("properties").propertyNames()
-        .filter { it !in setOf("storage", "reheating", "planningProfiles") && !doc.has(it) }
+        .filter { it !in setOf("storage", "reheating", "planningProfiles", "photoUrl") && !doc.has(it) }
 }

@@ -244,6 +244,8 @@ class RecipeInternalHttp {
                 fails(400) { client.candidates(input.copy(allergies=listOf("milk")),workload,access,false) }
                 val page = client.candidates(input,workload,access,false)
                 val entry = page.items.single()
+                check(entry.photoUrl == "https://photos.example.test/recipe/rice.webp")
+                check(entry.profile.activeSeconds == 600 && entry.profile.totalSeconds == 1800)
                 Files.writeString(plannerCredential,workloadToken("recipe","meal_planner"))
                 planner.checkStart(user,origin,entry,access,owner)
                 check(entry.selection.recipeId == recipe && entry.allocations.size == 4)
@@ -262,18 +264,20 @@ class RecipeInternalHttp {
                 fails(400) { client.candidates(input.copy(cursor="tampered"),workload,access,false) }
                 // Copy isolated, reviewed projection rows for keyset traversal. Only the owner can seed these.
                 owner.update("""INSERT INTO recipes(id,editorial_key)
-                    SELECT gen_random_uuid(),'page-'||n FROM generate_series(1,202) AS n""")
+                    SELECT ('00000000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid,'page-'||n
+                    FROM generate_series(1,202) AS n""")
                 owner.update("""INSERT INTO recipe_versions(recipe_id,version_number,snapshot_schema_version,document,
                     document_hash,default_variant_id,published_by)
-                    SELECT r.id,1,1,jsonb_set(v.document,'{recipeId}',to_jsonb(r.id)),
+                    SELECT r.id,1,1,jsonb_set(jsonb_set(jsonb_set(v.document,'{recipeId}',to_jsonb(r.id)),
+                    '{normalizedTitle}',to_jsonb(r.editorial_key)),'{metadata,title}',to_jsonb(r.editorial_key)),
                     v.document_hash,v.default_variant_id,v.published_by
                     FROM recipe_versions v CROSS JOIN recipes r
                     WHERE r.editorial_key LIKE 'page-%' AND v.recipe_id=? AND v.version_number=1""",recipe)
                 owner.update("UPDATE recipes SET status='PUBLISHED',current_version=1 WHERE editorial_key LIKE 'page-%'")
                 owner.update("""INSERT INTO recipe_planning_candidates
-                    SELECT r.id,1,p.variant_id,p.preset_key,p.selection_digest,
+                    SELECT r.id,1,p.variant_id,p.preset_key,r.id::text,
                     jsonb_set(p.canonical_selection,'{recipeId}',to_jsonb(r.id)),
-                    p.profile,p.compact,p.review_digest,p.ingredient_ids,p.algorithm
+                    p.profile,jsonb_set(p.compact,'{title}',to_jsonb(r.editorial_key)),p.review_digest,p.ingredient_ids,p.algorithm
                     FROM recipe_planning_candidates p CROSS JOIN recipes r
                     WHERE r.editorial_key LIKE 'page-%' AND p.recipe_id=?""",recipe)
                 val seen = mutableSetOf<UUID>()
@@ -284,13 +288,48 @@ class RecipeInternalHttp {
                     next = part.nextCursor
                 } while (next != null)
                 check(seen.size == 203)
+                // The original title sorts after 202 other rows, beyond the 100-row scan budget.
+                val search = input.copy(alternativeScope="plan:1:item:context")
+                val byTitle = search.copy(titleContains="РИС   с ОвОЩ")
+                val match = client.candidates(byTitle,workload,access,false)
+                check(match.items == listOf(entry) && match.nextCursor == null)
+                check(client.candidates(search.copy(titleContains="%"),workload,access,false).items.isEmpty())
+                fails(400) { client.candidates(search,workload,grant("candidates"),true) }
+                fails(400) { client.candidates(search.copy(titleContains="x".repeat(161)),workload,access,false) }
+                val first = client.candidates(search,workload,access,false)
+                val resume = search.copy(cursor=requireNotNull(first.nextCursor))
+                val second = client.candidates(resume,workload,access,false)
+                val third = client.candidates(search.copy(cursor=requireNotNull(second.nextCursor)),workload,access,false)
+                val pages = listOf(first,second,third)
+                check(pages.all { it.items.size == 15 })
+                check(pages.flatMap { it.items }.map { it.selectionDigest }.distinct().size == 45)
+                check(third.items.first().title == "page-31")
+                fails(400) { client.candidates(resume.copy(titleContains="page"),workload,access,false) }
+                fails(400) { client.candidates(resume.copy(alternativeScope="another-item"),workload,access,false) }
                 val filtered = input.copy(excludedIngredientIds=entry.ingredientIds)
                 val blank = client.candidates(filtered,workload,access,false)
                 check(blank.items.isEmpty() && blank.nextCursor != null)
                 check(client.candidates(filtered.copy(cursor=blank.nextCursor),workload,access,false).nextCursor != null)
                 owner.update("""INSERT INTO recipe_account_state(account_id,preference_revision) VALUES (?,1)
                     ON CONFLICT(account_id) DO UPDATE SET preference_revision=recipe_account_state.preference_revision+1""", user)
+                owner.update("INSERT INTO recipe_preferences(account_id,recipe_id,preference) VALUES (?,?,'DO_NOT_RECOMMEND')",user,recipe)
                 fails(409) { client.candidates(filtered.copy(cursor=blank.nextCursor),workload,access,false) }
+                fails(409) { client.candidates(resume,workload,access,false) }
+                // Recommendation suppression does not revoke a user's manually selected configuration.
+                val recommendation = input.copy(titleContains=entry.title)
+                check(client.candidates(recommendation,workload,access,false).items.isEmpty())
+                check(client.candidates(recommendation,workload,grant("candidates"),true).items.isEmpty())
+                check(client.candidates(byTitle,workload,access,false).items.single().preference == "DO_NOT_RECOMMEND")
+                val lookup = input.copy(explicitRecipeId=recipe)
+                fails(400) { client.candidates(lookup,workload,grant("candidates"),true) }
+                val explicit = client.candidates(lookup,workload,access,false)
+                check(explicit.items.single() == entry.copy(preference="DO_NOT_RECOMMEND"))
+                check(client.candidates(lookup.copy(excludedIngredientIds=entry.ingredientIds),workload,access,false).items.isEmpty())
+                val resize = RecipeBatchQuery(scope,explicit.revision,listOf(cook.copy(requestedServings=2),cook.copy(recipeVersion=2)))
+                val resized = client.resolve(resize,workload,access,false)
+                check(resized.items.first().composition?.requestedServings == 2)
+                check(resized.items.last().errorCode == "RECIPE_NOT_ELIGIBLE")
+                check(client.resolve(resize,workload,grant("resolve"),true).items.all { it.errorCode == "RECIPE_NOT_ELIGIBLE" })
                 val current = client.candidates(input,workload,access,false)
                 owner.update("UPDATE catalog_state SET revision=revision+1")
                 fails(409) { client.candidates(input.copy(cursor=current.nextCursor),workload,access,false) }
@@ -301,6 +340,7 @@ class RecipeInternalHttp {
                 owner.update("UPDATE catalog_state SET revision=revision+1")
                 val fresh = client.candidates(input.copy(allergies=listOf("MILK")),workload,access,false)
                 check(fresh.items.isEmpty() && !fresh.catalogEmpty)
+                check(client.candidates(lookup,workload,access,false).items.isEmpty())
                 check(client.resolve(batch.copy(revision=fresh.revision),workload,access,false)
                     .items.all { it.errorCode == "RECIPE_NOT_ELIGIBLE" })
             }

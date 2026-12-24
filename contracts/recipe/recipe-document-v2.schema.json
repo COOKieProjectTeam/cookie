@@ -598,6 +598,11 @@
       "type": "string",
       "maxLength": 160
     },
+    "photoUrl": {
+      "type": "string",
+      "maxLength": 1024,
+      "description": "Version 2 only. Permanent HTTPS image on an approved public host. No credentials, port, query or fragment."
+    },
     "type": {
       "type": "string",
       "enum": [

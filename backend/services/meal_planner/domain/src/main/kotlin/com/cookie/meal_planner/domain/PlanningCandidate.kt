@@ -87,7 +87,7 @@ data class Candidate(
         return (halves * servingSize).toBigDecimal().divide(BigDecimal.TWO)
     }
     fun eligible(input: WeekInput, explicit: Boolean = false) =
-        verified && available && (explicit || !discouraged) && restrictions.containsAll(input.restrictions) &&
+        verified && available && (explicit || (!discouraged && ingredients.none(input.avoided::contains))) && restrictions.containsAll(input.restrictions) &&
             allergens.none(input.allergies::contains) && ingredients.none(input.excluded::contains)
 }
 
@@ -101,6 +101,7 @@ data class WeekInput(
     val weekdayMinutes: Int? = null, val weekendMinutes: Int? = null,
     val storage: Set<String> = setOf("REFRIGERATED","FROZEN","AMBIENT"),
     val open: OpenWindow? = null,
+    val avoided: Set<UUID> = emptySet(),
 ) {
     init {
         require(days.size==7 && days.indices.all { days[it].date == days.first().date.plusDays(it.toLong()) })

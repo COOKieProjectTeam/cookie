@@ -1589,6 +1589,10 @@ components:
           - 1
           - 2
         planningProfiles: {"type": "array", "maxItems": 24, "items": {"$ref": "#/components/schemas/PlanningProfile"}}
+        photoUrl:
+          type: string
+          maxLength: 1024
+          description: Version 2 only. Permanent HTTPS image on an approved public host. No credentials, port, query or fragment.
         editorialKey:
           type: string
           pattern: ^[a-z][a-z0-9_-]{0,63}$

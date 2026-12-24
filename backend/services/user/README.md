@@ -18,7 +18,7 @@ cheat-day overrides. The asynchronous assessment request itself does
 not change these Progress projections. See [ADR 0017](../../../docs/adr/0017-progress-day-boundaries.md).
 
 User owns profile, dietary preferences,
-allergies, immutable nutrition/hydration goal revisions and daily goal overrides.
+allergies, mandatory ingredient exclusions, immutable nutrition/hydration goal revisions and daily goal overrides.
 Identity owns accounts and credentials; Health owns weight measurements.
 
 ## Behavioral invariants (implementation contract)
@@ -41,15 +41,21 @@ Identity owns accounts and credentials; Health owns weight measurements.
    and break ties by revision. Revisions are independent of each other and of
    profile and event versions. A zone change can make a stored target temporarily
    ineligible. A manual water goal survives onboarding and recalculation.
-5. A daily override belongs only to its account/date; at most one CHEAT_DAY exists
-   per account/calendar month, enforced by PostgreSQL under competing requests.
-   MP14: the WAL certificate decides a conditional change at the pinned day boundary.
-   The capture worker must run before serving mutations. Retry 503 with the same key.
+5. Each account gets one CHEAT_DAY per calendar month. The immutable SQL function
+   user_cheat_day_limit() sets the limit for reads, reservations and constraints.
+   Only the isolated multi-slot integration fixture uses a limit of three.
+   After each account lock, reads, changes and retries recheck the token and signing
+   key expiry before accessing the calendar or command receipt.
+   The list includes both spent and future days. A move keeps its ID and uses the
+   current revision, as does cancellation. A full destination, stale revision,
+   duplicate date or late commit leaves every original date and quota intact.
+   A pending month returns 503 until WAL capture decides the whole change.
+   Run the capture worker before serving mutations and retry 503 with the same key.
    See [ADR 0023](../../../docs/adr/0023-calendar-override-commit.md).
 6. Retried commands with the same account, operation and idempotency key return
    the original response. A changed payload with that key conflicts. Evidence is
    deleted with the account. Tombstones still reject subsequent replay.
-   Current override receipts take precedence over pre-V004 names. Archived
+   Archived
    LOW, MODERATE and HIGH values replay as null, as in the migrated profile.
 7. Inbox, lifecycle effects and resulting events share one PostgreSQL transaction;
    broker ACK follows commit. Invalid envelopes are quarantined as metadata only.
@@ -236,12 +242,22 @@ request/response schemas with the domain, including redundant trailing zeros.
 Health processes. The Progress process test covers the independent downstream
 path. See ADRs 0015 through 0017 for the ownership and delivery rules.
 
-## Настройки планирования
+## Обязательные исключения ингредиентов
 
-GET и PATCH /v1/me/planning-preferences возвращают planningRevision. Передавайте expectedRevision
-и UUIDv4 Idempotency-Key при изменении. Список из 2–4 различных типов сохраняет порядок.
-Явный null снимает ограничение времени или сложности. Пропущенные поля сохраняются.
-Учитываются только идентификаторы кулинарных ингредиентов Recipe.
+GET /v1/me/ingredient-exclusions возвращает planningRevision и excludedIngredientIds.
+PATCH по тому же адресу заменяет список целиком. Передавайте текущую ревизию
+в expectedRevision, новый список из максимум 256 разных UUID ингредиентов Recipe
+и UUIDv4 Idempotency-Key. Пустой список снимает все исключения. Порядок ID не влияет
+на результат повтора. При конфликте ревизии обновите снимок перед новой командой.
+
+В одной транзакции под блокировкой аккаунта User проверяет срок доступа и версию,
+сохраняет список, повышает ревизию и записывает ответ для повторов. Ревизия общая
+с профилем, принятыми целями и подтверждёнными читдеями. Изменение исключений
+сохраняет версию профиля. Удаление аккаунта очищает список и квитанции.
+
+Один и тот же список входит в safety для обычного и фонового планирования
+и в getCookingRestrictions для Recipe. Исключения действуют и при ручном выборе.
+Шаблон приёмов пищи и предпочтения для подбора блюд хранит Meal Planner.
 
 Внутренние операции требуют COOKIE_WORKLOAD_ISSUER и COOKIE_WORKLOAD_JWKS_PATH.
 Для фонового чтения дополнительно нужны COOKIE_PLANNING_ISSUER и COOKIE_PLANNING_JWKS_PATH.

@@ -37,6 +37,14 @@ for the base revision, verification runs and dependencies.
   A replay restores original progress from its receipt and the pinned session. Cancellation hides the snapshot.
 - R23 Explicit catalog sorting takes priority over match counts. A cursor resumes the exact same total order.
   Ingredient filtering matches any requested ingredient. Available alternatives need only fit individually.
+- R24 Candidate search filters the normalized title before paging. Each signed cursor resumes the
+  same account, week, filters, caller mode and optional alternative search, or fails on expiry
+  or a changed catalog or preference revision. Manual selection can include discouraged recipes.
+  Scheduled recommendations cannot. Both require current, visible and unrevoked publications,
+  reviewed configurations and unchanged ingredients. Exact resolution checks the selected
+  version and both digests before recalculating the requested number of servings.
+- R25 A planning photo is optional and pinned to the editorial version. Only a v2 draft with
+  a permanent HTTPS URL on an explicitly approved host can publish one.
 
 ## Local development
 
@@ -85,6 +93,12 @@ correction. The editor sets `yieldPrompt` to `COUNT` only for comparable pieces.
 ordinary dishes and pieces that vary in size. Both STANDARD and BUILDER support the same rules.
 
 Production provides Free only. A local list in cookie.recipe.local-pro works only with explicit dev or test profiles.
+For optional planning photos, configure the operator's `cookie.recipe.photo-hosts` with exact
+public image host names. An empty set disables new photo references. A v2 document can include
+`photoUrl` with a permanent HTTPS path, no credentials, port, query or fragment. The operator
+checks the configured hosts when saving, reviewing and publishing. The URL is part of the frozen
+publication and calendar snapshot. Use a stable, versioned asset path. The service never fetches it.
+
 Planning requires meal_planner workload and either current user Pro or a job-specific grant. Configure cookie.recipe.planning-issuer and cookie.recipe.planning-jwks-path separately from workload keys. See [planning batches](../../../docs/architecture/recipe-service.md).
 
 The Nutrition edge is provider_ready. To enable the internal verifier set cookie.recipe.workload-issuer and

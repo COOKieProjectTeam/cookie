@@ -5,7 +5,18 @@ import com.cookie.user.client.UserPlanningFailure
 import com.cookie.user.client.generated.model.PlanningWindow
 import com.cookie.user.client.generated.model.ScheduledPlanningWindow
 import com.cookie.user.client.generated.model.PlanningActivation
+import com.cookie.user.application.UserService
+import com.cookie.user.generated.model.CreateCheatDayInput
 import com.cookie.user.messaging.UserBroker
+import com.cookie.user.persistence.AcceptedGoalHistory
+import com.cookie.user.persistence.GoalAttempts
+import com.cookie.user.persistence.JdbcUserStore
+import com.cookie.user.security.IdentityTokens
+import com.cookie.user.transport.ProfileController
+import org.springframework.mock.web.MockHttpServletRequest
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import com.cookie.user.messaging.UserConsumer
 import com.cookie.user.messaging.UserPublisher
 import com.cookie.user.persistence.LifecycleEvents
@@ -115,28 +126,45 @@ class UserRuntimeIntegrationTest {
         return signed(grantKey, "planning-grant+jwt", claims)
     }
 
-    @Test fun planningPreferencesAreOrderedVersionedAndReplayable() {
+    @Test fun ingredientExclusionsRejectPlanningOptionsAndReplayCanonicalSets() {
         val jwt = token(id())
-        val path = "/v1/me/planning-preferences"
-        val initial = mapper.readTree(send("GET", path, jwt).body())
+        val path = "/v1/me/ingredient-exclusions"
+        fun read(auth: String) = mapper.readTree(send("GET", path, auth).body())
+        val initial = read(jwt)
+        assertThat(initial.properties().map { it.key }).containsExactlyInAnyOrder("planningRevision", "excludedIngredientIds")
         assertThat(initial.path("planningRevision").longValue()).isOne()
+        assertThat(initial.path("excludedIngredientIds").toList()).isEmpty()
         val key = UUID.randomUUID()
-        val input = """{"expectedRevision":1,"mealTemplate":["DINNER","LUNCH"],"weekdayActiveMinutes":10}"""
+        val first = id()
+        val last = UUID.fromString("f7777777-7777-4777-8777-777777777777")
+        val input = """{"expectedRevision":1,"excludedIngredientIds":["$last","$first"]}"""
         val response = send("PATCH", path, jwt, input, key)
         assertThat(response.statusCode()).withFailMessage(response.body()).isEqualTo(200)
         val changed = mapper.readTree(response.body())
-        assertThat(changed.path("mealTemplate").toList().map { it.stringValue() }).containsExactly("DINNER","LUNCH")
+        assertThat(changed.path("excludedIngredientIds").toList().map { it.stringValue() })
+            .containsExactly(first.toString(), last.toString())
         assertThat(changed.path("planningRevision").longValue()).isEqualTo(2)
+        assertThat(read(jwt)).isEqualTo(changed)
+        assertThat(read(token(id()))).isEqualTo(initial)
         assertThat(send("PATCH", path, jwt, input, UUID.randomUUID()).statusCode()).isEqualTo(409)
-        for (invalid in listOf("""["LUNCH"]""", """["LUNCH","LUNCH"]""", """["LUNCH","DINNER","UNKNOWN"]""")) {
-            assertThat(send("PATCH", path, jwt, """{"expectedRevision":2,"mealTemplate":$invalid}""",
+        val excessive = List(257) { id() }
+        for (invalid in listOf("null", """["abc"]""", """["$first","$first"]""", mapper.writeValueAsString(excessive))) {
+            assertThat(send("PATCH", path, jwt, """{"expectedRevision":2,"excludedIngredientIds":$invalid}""",
                 UUID.randomUUID()).statusCode()).isEqualTo(400)
         }
-        val cleared = send("PATCH", path, jwt, """{"expectedRevision":2,"weekdayActiveMinutes":null}""", UUID.randomUUID())
+        for (extra in listOf("mealTemplate", "weekdayActiveMinutes", "preferredDifficulty", "batchCookingPreference")) {
+            assertThat(send("PATCH", path, jwt, """{"expectedRevision":2,"excludedIngredientIds":[],"$extra":1}""",
+                UUID.randomUUID()).statusCode()).isEqualTo(400)
+        }
+        val empty = """{"expectedRevision":2,"excludedIngredientIds":[]}"""
+        val cleared = send("PATCH", path, jwt, empty, UUID.randomUUID())
         assertThat(cleared.statusCode()).isEqualTo(200)
-        assertThat(mapper.readTree(cleared.body()).get("weekdayActiveMinutes")?.isNull != false).isTrue()
-        assertThat(send("PATCH", path, jwt, input, key).body()).isEqualTo(response.body())
-        assertThat(send("PATCH", path, jwt, input.replace("10","15"), key).statusCode()).isEqualTo(409)
+        assertThat(read(jwt).path("excludedIngredientIds").toList()).isEmpty()
+        val reordered = """{"expectedRevision":1,"excludedIngredientIds":["$first","$last"]}"""
+        assertThat(send("PATCH", path, jwt, reordered, key).body()).isEqualTo(response.body())
+        assertThat(send("PATCH", path, jwt, empty, key).statusCode()).isEqualTo(409)
+        assertThat(read(jwt).path("planningRevision").longValue()).isEqualTo(3)
+        assertThat(mapper.readTree(send("GET", "/v1/me/profile", jwt).body()).path("version").longValue()).isOne()
     }
 
     @Test fun generatedPlanningClientSeparatesWorkloadsAndNeverBootstraps() {
@@ -185,6 +213,23 @@ class UserRuntimeIntegrationTest {
         assertThat(updated.contextDigest).isNotEqualTo(first.contextDigest)
         assertThat(updated.planningRevision).isGreaterThan(first.planningRevision)
         assertThat(updated.safety.allergies).containsExactly("MILK")
+
+        val ingredient = id()
+        val input = """{"expectedRevision":${updated.planningRevision},"excludedIngredientIds":["$ingredient"]}"""
+        val saved = send("PATCH", "/v1/me/ingredient-exclusions", jwt, input, UUID.randomUUID())
+        assertThat(saved.statusCode()).withFailMessage(saved.body()).isEqualTo(200)
+        val revision = mapper.readTree(saved.body()).path("planningRevision").longValue()
+        val manual = client.call(caller) { it.getUserPlanningContext(jwt, publicWindow) }
+        val scheduled = client.call(caller) { it.getScheduledUserPlanningContext(grant, window) }
+        assertThat(manual.contextDigest).isNotEqualTo(updated.contextDigest).isEqualTo(scheduled.contextDigest)
+        assertThat(manual.safety.excludedIngredientIds).containsExactly(ingredient)
+        assertThat(manual.safety).isEqualTo(scheduled.safety)
+        assertThat(manual.planningRevision).isEqualTo(revision)
+        checkError(409) { client.call(workload("recipe")) { it.getCookingRestrictions(jwt) } }
+        // Fixture for the completed onboarding required by the Recipe endpoint.
+        jdbc.update("UPDATE profiles SET onboarding_completed=true WHERE user_id=?", user)
+        val cooking = client.call(workload("recipe")) { it.getCookingRestrictions(jwt) }
+        assertThat(cooking).isEqualTo(manual.safety)
     }
 
     private fun activate(user:UUID) {
@@ -254,25 +299,27 @@ class UserRuntimeIntegrationTest {
     }
     @Test fun `cheat day rejects numerical overrides`() {
         val jwt=token(id())
-        val response=send("PUT","/v1/me/goals/overrides/2026-10-23",jwt,
-            """{"type":"CHEAT_DAY","unlimitedCalories":true,"calories":2000}""",UUID.randomUUID())
+        val response=send("POST", "/v1/me/cheat-days", jwt,
+            """{"localDate":"2026-10-23","calories":2000}""", UUID.randomUUID())
         assertThat(response.statusCode()).isEqualTo(400)
     }
-    @Test fun `override dates outside the Progress range leave the next sequence available`() {
+
+    @Test fun `cheat day dates outside the Progress range leave the next sequence available`() {
         val user = id()
         activate(user)
         val jwt = token(user)
-        val body = """{"type":"CHEAT_DAY","unlimitedCalories":true}"""
-        for (date in listOf("0000-12-31", "+10000-01-01")) {
-            val path = "/v1/me/goals/overrides/$date"
-            assertThat(send("PUT", path, jwt, body, UUID.randomUUID()).statusCode()).isEqualTo(400)
-            assertThat(send("GET", path, jwt).statusCode()).isEqualTo(400)
-            assertThat(send("DELETE", path, jwt, key = UUID.randomUUID()).statusCode()).isEqualTo(400)
+        val path = "/v1/me/cheat-days"
+        fun create(date: String) = send("POST", path, jwt, """{"localDate":"$date"}""", UUID.randomUUID())
+        for (date in listOf("0000-12-31", "+10000-01-01", "2026-02-30", "2026-03-10T00:00:00")) {
+            assertThat(create(date).statusCode()).describedAs(date).isEqualTo(400)
+        }
+        for (month in listOf("0000-12", "2026-1", "2026-13", "2026-01&month=2026-02")) {
+            assertThat(send("GET", "$path?month=$month", jwt).statusCode()).describedAs(month).isEqualTo(400)
         }
         val boundaryDates = listOf("0001-01-01", "9999-12-31")
         for (date in boundaryDates) {
-            val response = send("PUT", "/v1/me/goals/overrides/$date", jwt, body, UUID.randomUUID())
-            assertThat(response.statusCode()).withFailMessage(response.body()).isEqualTo(if (date == boundaryDates.first()) 409 else 200)
+            val response = create(date)
+            assertThat(response.statusCode()).withFailMessage(response.body()).isEqualTo(if (date == boundaryDates.first()) 409 else 201)
         }
         val facts = jdbc.query(
             "SELECT source_seq, envelope->'payload'->>'localDate' FROM progress_source_facts WHERE user_id=? ORDER BY source_seq",
@@ -369,7 +416,7 @@ class UserRuntimeIntegrationTest {
     }
     @Test fun `malformed HTTP parameters are client errors`() {
         val jwt = token(id())
-        for (path in listOf("goals/history?limit=abc", "goals/overrides/2026-02-30", "goal-attempts/not-a-uuid", "goal-attempts/1-1-4000-8000-1")) {
+        for (path in listOf("goals/history?limit=abc", "cheat-days?month=2026-13", "goal-attempts/not-a-uuid", "goal-attempts/1-1-4000-8000-1")) {
             val result = send("GET", "/v1/me/$path", jwt)
             assertThat(result.statusCode()).describedAs(path).isEqualTo(400)
             assertThat(result.body()).contains("INVALID_REQUEST")
@@ -418,26 +465,119 @@ class UserRuntimeIntegrationTest {
         }
     }
 
-    @Test fun `changed cheat day retry does not change the stored day or append a fact`() {
+    @Test fun expiredCheatDayAccessCannotCreateAfterWaitingForTheAccountLock() {
+        val user = id()
+        val key = UUID.randomUUID()
+        val jwt = token(user)
+        val tokens = context.getBean(IdentityTokens::class.java)
+        val until = tokens.authenticate(jwt).validUntil
+        val runtime = context.getBean(JdbcUserStore::class.java)
+        // Advance only the access clock while a verified request is blocked in PostgreSQL.
+        val now = AtomicReference(runtime.calendarNow())
+        val store = JdbcUserStore(runtime.jdbc, runtime.transactions, mapper, Clock.systemUTC(), now::get)
+        val request = MockHttpServletRequest("POST", "/v1/me/cheat-days").apply {
+            addHeader("Authorization", "Bearer $jwt")
+            addHeader("Idempotency-Key", key.toString())
+        }
+        val controller = ProfileController(UserService(store), tokens, request,
+            context.getBean(GoalAttempts::class.java), context.getBean(AcceptedGoalHistory::class.java), mapper)
+        val call = requireNotNull(runtime.transactions.execute {
+            runtime.lock(user)
+            val pid = runtime.jdbc.queryForObject("SELECT pg_backend_pid()", Int::class.java)!!
+            val pending = CompletableFuture.supplyAsync {
+                controller.createCheatDay(key, CreateCheatDayInput(LocalDate.parse("9998-03-08")))
+            }
+            await().atMost(Duration.ofSeconds(3)).until {
+                jdbc.queryForObject("""SELECT EXISTS(SELECT FROM pg_stat_activity
+                    WHERE usename='user_app' AND ?=ANY(pg_blocking_pids(pid)))""", Boolean::class.java, pid) == true
+            }
+            now.set(until)
+            pending
+        })
+        assertThatThrownBy { call.get(5, TimeUnit.SECONDS) }.hasRootCauseMessage("INVALID_ACCESS_TOKEN")
+        for (table in listOf("profiles", "idempotency_commands", "override_changes", "progress_source_facts")) {
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM $table WHERE user_id=?", Int::class.java, user))
+                .describedAs(table).isZero()
+        }
+    }
+
+    @Test fun oneCheatDayPerMonthIsEnforcedByHttpAndSqlEvenAfterClosure() {
         val user = id()
         val jwt = token(user)
+        val path = "/v1/me/cheat-days"
+        val first = LocalDate.now(ZoneOffset.UTC).plusMonths(1).withDayOfMonth(10)
+        val second = first.plusDays(2)
+        fun create(date: LocalDate) = send("POST", path, jwt, """{"localDate":"$date"}""", UUID.randomUUID())
+        fun assertFull() {
+            val rejected = create(second)
+            assertThat(rejected.statusCode()).withFailMessage(rejected.body()).isEqualTo(409)
+            assertThat(mapper.readTree(rejected.body()).path("code").stringValue()).isEqualTo("CHEAT_DAY_LIMIT_REACHED")
+            val month = mapper.readTree(send("GET", "$path?month=${YearMonth.from(first)}", jwt).body())
+            assertThat(month.path("limit").intValue()).isOne()
+            assertThat(month.path("remaining").intValue()).isZero()
+            assertThat(month.path("days").toList().map { it.path("localDate").stringValue() }).containsExactly(first.toString())
+        }
+        val created = create(first)
+        assertThat(created.statusCode()).withFailMessage(created.body()).isEqualTo(201)
+        assertFull()
+
+        // Advance the calendar deterministically for the close. A later HTTP call still sees the spent slot.
+        val runtime = context.getBean(JdbcUserStore::class.java)
+        val after = Clock.fixed(first.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant(), ZoneOffset.UTC)
+        val closed = UserService(JdbcUserStore(runtime.jdbc, runtime.transactions, mapper, after, after::instant))
+        val day = mapper.readTree(created.body())
+        assertThatThrownBy {
+            closed.deleteCheatDay(user, UUID.randomUUID(), UUID.fromString(day.path("id").stringValue()),
+                day.path("revision").longValue(), Instant.MAX)
+        }.hasMessage("DAY_CLOSED")
+        assertThat(jdbc.queryForObject("SELECT state FROM cheat_month_slots WHERE user_id=?", String::class.java, user))
+            .isEqualTo("SPENT")
+        assertFull()
+        assertThatThrownBy { jdbc.update("""INSERT INTO daily_goal_overrides(id,user_id,local_date,unlimited_calories,type,slot_no)
+            VALUES (?,?,?,true,'CHEAT_DAY',2)""", id(), user, second) }
+            .isInstanceOf(org.springframework.dao.DataIntegrityViolationException::class.java)
+        assertThatThrownBy { jdbc.update("""INSERT INTO cheat_month_slots(user_id,calendar_month,slot_no,state,version)
+            VALUES (?,?,2,'AVAILABLE',1)""", user, first.withDayOfMonth(1)) }
+            .isInstanceOf(org.springframework.dao.DataIntegrityViolationException::class.java)
+    }
+
+    @Test fun `monthly calendar includes future dates and guards retry ownership and revision`() {
+        val user = id()
+        val jwt = token(user)
+        val other = token(id())
         val key = UUID.randomUUID()
-        val path = "/v1/me/goals/overrides/9998-03-08"
-        val body = """{"type":"CHEAT_DAY","unlimitedCalories":true}"""
-        val original = send("PUT", path, jwt, body, key)
-        assertThat(original.statusCode()).isEqualTo(200)
-        assertThat(send("PUT", path, jwt, body.replace("true", "false"), key).statusCode()).isEqualTo(400)
-        assertThat(send("PUT", path, jwt, body, key).body()).isEqualTo(original.body())
-        assertThat(send("GET", path, jwt).body()).isEqualTo(original.body())
+        val path = "/v1/me/cheat-days"
+        val body = """{"localDate":"9998-03-08"}"""
+        val original = send("POST", path, jwt, body, key)
+        assertThat(original.statusCode()).withFailMessage(original.body()).isEqualTo(201)
+        assertThat(send("POST", path, jwt, body.replace("08", "09"), key).statusCode()).isEqualTo(409)
+        assertThat(send("POST", path, jwt, body, key).body()).isEqualTo(original.body())
         assertThat(jdbc.queryForObject("SELECT count(*) FROM progress_source_facts WHERE user_id=?", Int::class.java, user)).isEqualTo(2)
-        val version = mapper.readTree(original.body()).path("revision").longValue()
+        val day = mapper.readTree(original.body())
+        val resource = "$path/${day.path("id").stringValue()}"
+        val version = day.path("revision").longValue()
         val move = """{"targetDate":"9998-04-10","expectedRevision":$version}"""
         val moveKey = UUID.randomUUID()
-        val moved = send("POST", "$path/move", jwt, move, moveKey)
+        fun calendar(month: String, token: String = jwt) = mapper.readTree(send("GET", "$path?month=$month", token).body())
+        val march = calendar("9998-03")
+        assertThat(march.path("month").stringValue()).isEqualTo("9998-03")
+        assertThat(march.path("limit").intValue()).isOne()
+        assertThat(march.path("remaining").intValue()).isZero()
+        assertThat(march.path("days").toList()).containsExactly(day)
+        assertThat(calendar("9998-03", other).path("days").toList()).isEmpty()
+        assertThat(send("PATCH", resource, other, move, UUID.randomUUID()).statusCode()).isEqualTo(404)
+        assertThat(send("DELETE", "$resource?expectedRevision=$version", other, key = UUID.randomUUID()).statusCode()).isEqualTo(404)
+        val moved = send("PATCH", resource, jwt, move, moveKey)
         assertThat(moved.statusCode()).withFailMessage(moved.body()).isEqualTo(200)
-        assertThat(send("POST", "$path/move", jwt, move, moveKey).body()).isEqualTo(moved.body())
-        assertThat(send("GET", path, jwt).statusCode()).isEqualTo(404)
-        assertThat(send("GET", "/v1/me/goals/overrides/9998-04-10", jwt).body()).isEqualTo(moved.body())
+        assertThat(send("PATCH", resource, jwt, move, moveKey).body()).isEqualTo(moved.body())
+        assertThat(send("DELETE", "$resource?expectedRevision=$version", jwt, key = UUID.randomUUID()).statusCode()).isEqualTo(409)
+        val movedDay = mapper.readTree(moved.body())
+        assertThat(movedDay.path("id")).isEqualTo(day.path("id"))
+        assertThat(calendar("9998-03").path("remaining").intValue()).isOne()
+        assertThat(calendar("9998-04").path("days").toList()).containsExactly(movedDay)
+        val revision = movedDay.path("revision").longValue()
+        assertThat(send("DELETE", "$resource?expectedRevision=$revision", jwt, key = UUID.randomUUID()).statusCode()).isEqualTo(204)
+        assertThat(calendar("9998-04").path("remaining").intValue()).isOne()
     }
 
     companion object {

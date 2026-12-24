@@ -39,6 +39,11 @@ class RecipePlanningQueries(
         require(input.allergies.all { code -> com.cookie.recipe.generated.model.RecipeAllergen.entries.any { it.value == code } })
         require(input.restrictions.all { it in setOf("VEGAN","VEGETARIAN","PESCATARIAN","GLUTEN_FREE","LACTOSE_FREE") })
         require(input.mealTypes.all { it in setOf("BREAKFAST","LUNCH","DINNER","SNACK") })
+        val manual = input.alternativeScope != null
+        require(input.alternativeScope?.let { !scheduled && it.isNotBlank() && it.length <= 256 } != false)
+        val title = input.titleContains.orEmpty()
+        require(title.length <= 160 && '\u0000' !in title)
+        val limit = if (manual) 15 else 50
         val revision = revision(input.scope)
         val scope = mapper.digest(listOf("planning-v1", scheduled, input.copy(cursor=null)))
         val after = try {
@@ -59,9 +64,10 @@ class RecipePlanningQueries(
             LEFT JOIN recipe_preferences pref ON pref.recipe_id=p.recipe_id AND pref.account_id=?
             WHERE r.status='PUBLISHED' AND i.catalog_visible AND $freshPlanningConfiguration
                 AND NOT EXISTS(SELECT FROM recipe_version_revocations q WHERE q.recipe_id=p.recipe_id AND q.version_number=p.version_number)
+                AND strpos(i.normalized_title,?) > 0
                 AND (?::uuid IS NULL OR p.recipe_id=?)
                 AND (?::uuid IS NULL OR (p.recipe_id,p.preset_key) > (?,?))
-            ORDER BY p.recipe_id,p.preset_key LIMIT 101""", input.scope.accountId,
+            ORDER BY p.recipe_id,p.preset_key LIMIT 101""", input.scope.accountId, normalize(title),
             input.explicitRecipeId, input.explicitRecipeId, after?.first()?.let(UUID::fromString),
             after?.first()?.let(UUID::fromString), after?.last())
         val items = mutableListOf<Document>()
@@ -70,14 +76,14 @@ class RecipePlanningQueries(
         var last: String? = null
         var more = false
         for ((index, row) in rows.withIndex()) {
-            if (index == 100 || items.size == 50) { more = true; break }
+            if (index == 100 || items.size == limit) { more = true; break }
             val profile = mapper.readValue(row["profile"] as String, PlanningProfile::class.java)
             val ids = mapper.readTree(row["ids"] as String).toList().map { UUID.fromString(it.asString()) }
             if (profile.allergensReviewed && profile.distributionPolicy.reviewed && row["algorithm"] == 1 &&
                 profile.eligibleMealTypes.any(input.mealTypes::contains) &&
                 profile.verifiedRestrictions.containsAll(input.restrictions) &&
                 profile.confirmedAllergens.none(input.allergies::contains) && ids.none(excluded::contains) &&
-                (input.explicitRecipeId != null || row["preference"] != "DO_NOT_RECOMMEND")) {
+                (manual || input.explicitRecipeId != null || row["preference"] != "DO_NOT_RECOMMEND")) {
                 val candidate = mapper.document(mapper.readTree(row["compact"] as String)) + mapOf(
                     "selection" to mapper.readTree(row["canonical_selection"] as String),
                     "selectionDigest" to row.getValue("selection_digest")!!, "reviewDigest" to row.getValue("review_digest")!!,

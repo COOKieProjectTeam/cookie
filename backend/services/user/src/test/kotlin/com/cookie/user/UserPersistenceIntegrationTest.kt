@@ -161,12 +161,35 @@ class UserPersistenceIntegrationTest {
         UserProgressEvents(store).handle("cookie.events.progress.user_cut.requested.v1", request)
         assertThat(owner.queryForObject("SELECT count(*) FROM progress_source_facts", Int::class.java)).isZero()
     }
+    @Test fun concurrentExclusionUpdatesCannotLoseAChangeOrRewriteTheRevision() {
+        val user = activate()
+        val repo = PlanningContextRepository(store)
+        val barrier = CyclicBarrier(2)
+        val calls = Executors.newFixedThreadPool(2).use { pool ->
+            listOf(id(), id()).map { ingredient ->
+                CompletableFuture.supplyAsync({
+                    barrier.await(5, TimeUnit.SECONDS)
+                    runCatching { repo.replaceExclusions(user, UUID.randomUUID(), 1, setOf(ingredient), Instant.MAX) }
+                }, pool)
+            }.map { it.get(10, TimeUnit.SECONDS) }
+        }
+        assertThat(calls.mapNotNull { it.exceptionOrNull()?.message }).containsExactly("VERSION_CONFLICT")
+        val winner = calls.single { it.isSuccess }.getOrThrow()
+        assertThat(winner.planningRevision).isEqualTo(2)
+        assertThat(repo.exclusions(user, Instant.MAX)).isEqualTo(winner)
+        assertThatThrownBy { store.jdbc.update("UPDATE planning_constraints SET planning_revision=1 WHERE user_id=?", user) }
+            .isInstanceOf(org.springframework.dao.DataAccessException::class.java)
+        events.handle("cookie.events.account.deletion.requested.v1", event(user, "account.deletion.requested"))
+        assertThat(owner.queryForObject("SELECT count(*) FROM planning_constraints WHERE user_id=?", Int::class.java, user)).isZero()
+        assertThatThrownBy { repo.exclusions(user, Instant.MAX) }.hasMessage("ACCOUNT_DELETED")
+    }
+
     @Test fun expiredPlanningAccessCannotReadWriteOrReplayAfterLockWait() {
         val user = activate()
         val repo = com.cookie.user.persistence.PlanningContextRepository(store)
-        val patch = mapper.readTree("""{"expectedRevision":1,"weekdayActiveMinutes":42}""")
+        val excluded = setOf(id())
         val key = UUID.randomUUID()
-        val saved = repo.patch(user, key, patch, java.time.Instant.MAX)
+        val saved = repo.replaceExclusions(user, key, 1, excluded, java.time.Instant.MAX)
         owner.dataSource!!.connection.use { blocker ->
             blocker.autoCommit = false
             blocker.prepareStatement("SELECT pg_advisory_xact_lock(?)").use {
@@ -175,10 +198,9 @@ class UserPersistenceIntegrationTest {
             }
             val until = store.calendarNow().plusMillis(500)
             val attempts = listOf(
-                CompletableFuture.supplyAsync { repo.preferences(user, until) },
-                CompletableFuture.supplyAsync { repo.patch(user, key, patch, until) },
-                CompletableFuture.supplyAsync { repo.patch(user, UUID.randomUUID(),
-                    mapper.readTree("""{"expectedRevision":2,"weekdayActiveMinutes":16}"""), until) },
+                CompletableFuture.supplyAsync { repo.exclusions(user, until) },
+                CompletableFuture.supplyAsync { repo.replaceExclusions(user, key, 1, excluded, until) },
+                CompletableFuture.supplyAsync { repo.replaceExclusions(user, UUID.randomUUID(), 2, emptySet(), until) },
             )
             try {
                 assertThatThrownBy { attempts.first().get(150, TimeUnit.MILLISECONDS) }.isInstanceOf(TimeoutException::class.java)
@@ -187,7 +209,7 @@ class UserPersistenceIntegrationTest {
             for (call in attempts) assertThatThrownBy { call.get(3, TimeUnit.SECONDS) }
                 .hasRootCauseMessage("INVALID_ACCESS_TOKEN")
         }
-        assertThat(repo.preferences(user, java.time.Instant.MAX)).isEqualTo(saved)
+        assertThat(repo.exclusions(user, java.time.Instant.MAX)).isEqualTo(saved)
     }
 
     @Test fun `existing account reads share locks while deletion waits for readers`() {

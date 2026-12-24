@@ -34,7 +34,7 @@ internal data class DayRow(val id: UUID,val date: LocalDate,val kind: String)
 internal data class UndoRows(val before: List<Entry>, val after: Set<UUID>, val days: Map<Int,String>)
 internal data class CurrentPlan(
     val plan: UUID,val revision: Long,val status: String,val job: Job,val days: List<DayRow>,val items: List<Entry>,
-    val settings: WeekSettingsPatch?, val recent: Map<Pair<UUID,Int>,Set<UUID>>, val undo: UndoRows?,
+    val publishedTemplate: List<Meal>?, val recent: Map<Pair<UUID,Int>,Set<UUID>>, val undo: UndoRows?,
 ) {
     fun find(id: UUID?)=items.singleOrNull { it.id==id } ?: missing()
     fun options(row: Entry)=recent[days[row.day].id to row.position].orEmpty()
@@ -42,7 +42,7 @@ internal data class CurrentPlan(
 
 internal data class Edit(
     val before: List<Entry>,val after: List<Entry>,val days: Map<Int,String> = emptyMap(),
-    val predecessors: Map<UUID,UUID> = emptyMap(), val shuffle: Pair<Entry,UUID>? = null, val targets: Map<Int,String?> = emptyMap(),
+    val predecessors: Map<UUID,UUID> = emptyMap(), val shuffles: List<Pair<Entry,UUID>> = emptyList(), val targets: Map<Int,String?> = emptyMap(),
 ) {
     val cooks=(before+after).map { it.cook }.distinct()
 }
@@ -50,7 +50,7 @@ internal data class Edit(
 @Repository
 internal class PlanChangeRepository(
     private val db: MealPlannerDatabase,private val jobs: GenerationJobs,private val mapper: ObjectMapper,
-    private val allocations: PlanAllocations,
+    private val allocations: PlanAllocations,private val plans: PlanRepository,
 ) {
     private val sql get()=db.jdbc
     private fun json(value: Any) = mapper.writeValueAsString(value)
@@ -88,10 +88,13 @@ internal class PlanChangeRepository(
         val days=sql.query("SELECT * FROM plan_days WHERE account_id=? AND plan_id=? ORDER BY day_index",
             { rs,_ -> DayRow(rs.getObject("day_id",UUID::class.java),rs.getObject("local_date",LocalDate::class.java),
                 rs.getString("kind")) },a,plan)
-        val job=jobs.job(a,sql.queryForObject("SELECT job_id FROM generation_jobs WHERE account_id=? AND result_plan_id=?",
-            UUID::class.java,a,plan)!!)
-        val prefs=sql.queryForList("SELECT settings::text FROM plan_week_settings WHERE account_id=? AND plan_id=?",
-            String::class.java,a,plan).singleOrNull()?.let { mapper.readValue(it,WeekSettingsPatch::class.java) }
+        val (job,template)=sql.query("""SELECT j.*,i.context->'preferences'->'mealTemplate' AS meal_template
+            FROM generation_jobs j LEFT JOIN generation_inputs i USING(account_id,job_id,fencing_token)
+            WHERE j.account_id=? AND j.result_plan_id=?""", { rs,_ ->
+            readJob(rs) to rs.getString("meal_template")?.let { json ->
+                mapper.readTree(json).toList().map { Meal.valueOf(it.asString()) }
+            }
+        },a,plan).singleOrNull() ?: missing()
         val recent=sql.query("SELECT * FROM alternative_history WHERE account_id=? AND plan_id=?", { rs,_ ->
             (rs.getObject("day_id",UUID::class.java) to rs.getInt("position")) to
                 (rs.getArray("recipes").array as Array<*>).filterIsInstance<UUID>().toSet()
@@ -104,17 +107,7 @@ internal class PlanChangeRepository(
                 AND change_id=? AND after_id IS NOT NULL""",UUID::class.java,a,plan,id).filterNotNull().toSet()
             UndoRows(entries(a,plan,id),after,mapper.readTree(old).properties().associate { it.key.toInt() to it.value.asString() })
         }
-        return CurrentPlan(plan,expected,status,job,days,entries(a,plan),prefs,recent,undo)
-    }
-
-    fun settings(a: UUID,plan: UUID,patch: WeekSettingsPatch): MealPlanMutationResult {
-        val status=version(a,plan,patch.expectedRevision)
-        if (sql.queryForObject("""SELECT EXISTS(SELECT FROM cook_start_reservations
-            WHERE account_id=? AND plan_id=? AND state='RESERVED')""",Boolean::class.java,a,plan)==true) conflict("COOK_RESERVED")
-        val revision=jobs.revise(a,plan,status,"SETTINGS")
-        sql.update("""INSERT INTO plan_week_settings AS w VALUES(?,?,?,jsonb_strip_nulls(?::jsonb)) ON CONFLICT(account_id,plan_id)
-            DO UPDATE SET version=excluded.version,settings=w.settings || jsonb_strip_nulls(excluded.settings)""",a,plan,revision,json(patch))
-        return MealPlanMutationResult(plan,revision,status)
+        return CurrentPlan(plan,expected,status,job,days,entries(a,plan),template,recent,undo)
     }
 
     fun checkProtection(a: UUID,plan: UUID,edit: Edit) {
@@ -127,7 +120,10 @@ internal class PlanChangeRepository(
         if (edit.before.any { it.id in protected }) conflict("DIARY_PROTECTED")
     }
 
-    fun save(a: UUID,state: CurrentPlan,edit: Edit,kind: String,exact: Map<UUID,Composition>,change: UUID): Long {
+    /** Build the receipt under the same account lock as the write, using only live slot and cook IDs. */
+    fun save(a: UUID,state: CurrentPlan,edit: Edit,kind: String,exact: Map<UUID,Composition>,
+             warnings: List<String>): ChangeResult {
+        val change=UUID.randomUUID()
         val plan=state.plan
         val status=version(a,plan,state.revision)
         checkProtection(a,plan,edit)
@@ -142,7 +138,8 @@ internal class PlanChangeRepository(
             if (sql.update("""UPDATE plan_items SET active=false,version=version+1
                 WHERE account_id=? AND plan_id=? AND plan_item_id=? AND active""",a,plan,old.id)!=1) conflict("PLAN_CHANGED")
         }
-        val kept=(state.items-edit.before.toSet()+edit.after).mapTo(hashSetOf()) { it.cook }
+        val current=(state.items-edit.before.toSet()+edit.after).associateBy { it.id }
+        val kept=current.values.mapTo(hashSetOf()) { it.cook }
         edit.before.filter { it.status=="PLANNED" && it.cook !in kept }.distinctBy { it.cook }.forEach { old ->
             val end=if (old.cook in edit.predecessors.values) "SUPERSEDED" else "REMOVED"
             if(sql.update("""UPDATE planned_cooks SET status=?,version=version+1 WHERE account_id=? AND plan_id=?
@@ -166,11 +163,35 @@ internal class PlanChangeRepository(
         edit.before.forEach { old -> history(old.id,edit.after.singleOrNull { it.position==old.position && it.day==old.day }?.id) }
         edit.after.filter { row -> edit.before.none { it.day==row.day && it.position==row.position } }
             .forEach { history(null,it.id) }
-        edit.shuffle?.let { (slot,recipe) ->
+        edit.shuffles.forEach { (slot,recipe) ->
             sql.update("""INSERT INTO alternative_history AS h VALUES(?,?,?,?,ARRAY[?::uuid])
                 ON CONFLICT(account_id,plan_id,day_id,position) DO UPDATE SET
                 recipes=(excluded.recipes||h.recipes)[1:5]""",a,plan,state.days[slot.day].id,slot.position,recipe)
         }
-        return next
+        // A shared cook may affect days whose assignment itself did not move.
+        val dates=(state.items+edit.after).filter { it.cook in edit.cooks }.map { it.day }+edit.days.keys
+        val affected=dates.map { state.days[it].date }.toSet()
+        val days=plans.days(a,plan).filter { it.date in affected }.map { day ->
+            day.copy(items=day.items.map { item ->
+                val row=current.getValue(item.planItemId)
+                if (row.actual==null) item else {
+                    val n=row.estimate().values.map { it.toPlainString() }
+                    item.copy(nutrition=RecipeNutrition(n[0],n[1],n[2],n[3],n[4]))
+                }
+            })
+        }
+        val items=days.flatMap { it.items }
+        val ids=items.map { it.plannedCookId }.toSet()+edit.cooks
+        val cooks=plans.cooks(a,plan).filter { it.plannedCookId in ids }
+        val changed=items.filter { it.plannedCookId in edit.cooks }
+        val details=edit.after.sortedWith(compareBy<Entry> { it.day }.thenBy { it.position }).map { row ->
+            PlanAdjustmentDetail(date=state.days[row.day].date,mealType=row.meal.name,
+                servingCount=row.halves.toBigDecimal().divide(java.math.BigDecimal.TWO).toPlainString(),
+                selection=mapper.convertValue(row.raw.selection,RecipeSelection::class.java),
+                requestedCookServings=row.ordered,itemId=row.id)
+        }
+        return ChangeResult(plan,next,ChangeResult.Status.APPLIED,changed.map { it.planItemId },
+            cooks.map { it.plannedCookId }.filter { it in edit.cooks },details,warnings,
+            changeId=change,affectedDays=days,cooks=cooks)
     }
 }

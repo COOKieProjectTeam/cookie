@@ -16,7 +16,7 @@ import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectMapper
 import com.cookie.user.persistence.GoalAttempts
 import com.cookie.user.persistence.AcceptedGoalHistory
-import java.time.LocalDate
+import java.time.YearMonth
 import java.util.UUID
 import com.cookie.user.generated.model.Profile as ProfileDto
 import com.cookie.user.generated.model.NutritionGoal as GoalDto
@@ -26,11 +26,12 @@ import com.cookie.user.generated.model.GoalHistoryPage as HistoryDto
 @Controller
 class ProfileController(private val service:UserService,private val tokens:IdentityTokens,private val request:HttpServletRequest,
     private val attempts: GoalAttempts, private val goals: AcceptedGoalHistory, private val mapper: ObjectMapper):ProfileApi {
-    private fun account():UUID {
+    private fun principal(): com.cookie.platform.web.security.IdentityAccessTokenVerifier.Principal {
         val headers=request.getHeaders("Authorization").toList()
         if(headers.size!=1 || !headers.single().startsWith("Bearer ",true)) throw UserFailure("INVALID_ACCESS_TOKEN",401)
-        return tokens.verify(headers.single().substring(7))
+        return tokens.authenticate(headers.single().substring(7))
     }
+    private fun account() = principal().accountId
     private fun commandKey(key: UUID): UUID {
         val raw = request.getHeaders("Idempotency-Key").toList().singleOrNull()
         ensure(key.toString().equals(raw, ignoreCase = true))
@@ -71,21 +72,41 @@ class ProfileController(private val service:UserService,private val tokens:Ident
 
     override fun getHydrationGoal()=ok(service.hydration(account()).dto())
     override fun setHydrationGoal(idempotencyKey:UUID,hydrationGoalInput:HydrationGoalInput)=ok(service.setHydration(account(),commandKey(idempotencyKey),hydrationGoalInput.targetMl).dto())
-    override fun getDailyGoalOverride(date:LocalDate)=ok(service.override(account(),date).dto())
-    override fun setDailyGoalOverride(date:LocalDate,idempotencyKey:UUID,dailyGoalOverrideInput:DailyGoalOverrideInput):ResponseEntity<DailyGoalOverride> {
-        val p=dailyGoalOverrideInput
-        return ok(service.setOverride(account(),commandKey(idempotencyKey),date,OverrideCommand(OverrideType.valueOf(p.type.value),unlimitedCalories=p.unlimitedCalories)).dto())
+
+    override fun listCheatDays(month: String): ResponseEntity<CheatDayMonth> {
+        val user = principal()
+        ensure(request.getParameterValues("month")?.size == 1 && month.matches(Regex("[0-9]{4}-(0[1-9]|1[0-2])")))
+        val calendar = service.cheatDays(user.accountId, YearMonth.parse(month), user.validUntil)
+        return ok(CheatDayMonth(month, calendar.days.map { it.dto() }, calendar.limit, calendar.remaining))
     }
-    override fun moveDailyGoalOverride(date: LocalDate, idempotencyKey: UUID,
-        moveDailyGoalOverrideInput: MoveDailyGoalOverrideInput): ResponseEntity<DailyGoalOverride> =
-        ok(service.moveOverride(account(), commandKey(idempotencyKey), date, moveDailyGoalOverrideInput.targetDate,
-            moveDailyGoalOverrideInput.expectedRevision).dto())
-    override fun deleteDailyGoalOverride(date:LocalDate,idempotencyKey:UUID):ResponseEntity<Unit> {
-        service.deleteOverride(account(),commandKey(idempotencyKey),date);return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build()
+
+    override fun createCheatDay(idempotencyKey: UUID, createCheatDayInput: CreateCheatDayInput): ResponseEntity<CheatDay> {
+        val user = principal()
+        val day = service.createCheatDay(user.accountId, commandKey(idempotencyKey), createCheatDayInput.localDate, user.validUntil)
+        return ResponseEntity.created(URI.create("/v1/me/cheat-days/${day.id}")).cacheControl(CacheControl.noStore()).body(day.dto())
+    }
+
+    private fun cheatDayId(id: UUID): UUID {
+        val path = request.getAttribute(HandlerMapping.URI_TEMPLATE_VARIABLES_ATTRIBUTE) as? Map<*, *>
+        ensure(id.toString().equals(path?.get("id") as? String, ignoreCase = true))
+        return id
+    }
+
+    override fun moveCheatDay(id: UUID, idempotencyKey: UUID, moveCheatDayInput: MoveCheatDayInput): ResponseEntity<CheatDay> {
+        val user = principal()
+        return ok(service.moveCheatDay(user.accountId, commandKey(idempotencyKey), cheatDayId(id),
+            moveCheatDayInput.targetDate, moveCheatDayInput.expectedRevision, user.validUntil).dto())
+    }
+
+    override fun deleteCheatDay(id: UUID, idempotencyKey: UUID, expectedRevision: Long): ResponseEntity<Unit> {
+        val user = principal()
+        ensure(request.getParameterValues("expectedRevision")?.singleOrNull() == expectedRevision.toString())
+        service.deleteCheatDay(user.accountId, commandKey(idempotencyKey), cheatDayId(id), expectedRevision, user.validUntil)
+        return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build()
     }
 }
 fun com.cookie.user.domain.Profile.dto()=ProfileDto(sex?.name?.let(com.cookie.user.generated.model.Sex::forValue),birthDate,heightCm?.toDouble(),
     activityLevel?.name?.let(com.cookie.user.generated.model.ActivityLevel::forValue),timezone,ProfileDto.Locale.forValue(locale),
     dietPreferences.map { com.cookie.user.generated.model.DietType.forValue(it.name) }.toSet(),allergies.map { com.cookie.user.generated.model.Allergen.forValue(it.name) }.toSet(),onboardingCompleted,version,userId)
 fun com.cookie.user.domain.HydrationGoal.dto()=WaterDto(id,effectiveFrom,revision,targetMl)
-fun DailyOverride.dto()=DailyGoalOverride(revision,id,localDate,DailyGoalOverride.Type.forValue(value.type.name),value.unlimitedCalories,value.calories,value.proteinG,value.fatG,value.carbsG,value.fiberG)
+private fun CheatDayRecord.dto() = CheatDay(id, localDate, revision)

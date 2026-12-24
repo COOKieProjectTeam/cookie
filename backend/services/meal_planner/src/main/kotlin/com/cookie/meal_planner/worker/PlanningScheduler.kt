@@ -18,12 +18,16 @@ class PlanningScheduler(
     private val provider: PlanningEntitlementProvider,private val sources: PlanningSources,
     private val settings: MealPlannerProperties,private val clock: Clock,
 ) {
-    fun start(caller: Access,key: UUID,input: MealPlanGenerationInput): MealPlanJob {
-        val regen=input.mode==MealPlanGenerationInput.Mode.REGENERATE
-        if (regen) require(input.confirmDiscardChanges==true && input.planId!=null && input.expectedRevision!=null)
-        else require(input.confirmDiscardChanges==null && input.planId==null && input.expectedRevision==null)
-        val command=commands.intent(caller.account,key,"generation",input)
-        return request(caller.period,caller,command,input.planId,input.expectedRevision) ?: conflict("WEEK_NOT_DUE")
+    fun regenerate(caller: Access,key: UUID,id: UUID,input: MealPlanGenerationInput): MealPlanJob {
+        require(input.confirmDiscardChanges && input.expectedRevision>0)
+        val command=commands.intent(caller.account,key,"regenerate",listOf(id,input))
+        return request(caller.period,caller,command,id,input.expectedRevision) ?: conflict("WEEK_NOT_DUE")
+    }
+
+    internal fun schedulePeriod(period: PlanningPeriod): MealPlanJob? {
+        if (period.covers(clock.instant())) return request(period)
+        jobs.withdraw(period)
+        return null
     }
 
     private fun request(period: PlanningPeriod,caller: Access?=null,command: PlannerCommands.Command?=null,
@@ -37,7 +41,13 @@ class PlanningScheduler(
         if (caller==null) jobs.synchronize(period,waiting=true)
         val replay=db.forAccount(a) { listOfNotNull(receipt()) }.firstOrNull()
         if (replay!=null) return replay
-        val calendar=sources.calendar(period)
+        val calendar=try {
+            sources.calendar(period)
+        } catch (e: MealPlannerFailure) {
+            // No zone yet. Leave the automatic cycle waiting without inventing a local date.
+            if (caller==null && e.code=="PROFILE_INCOMPLETE") return null
+            throw e
+        }
         val zone=ZoneId.of(calendar.timezone)
         db.forAccount(a,true) { jobs.reschedule(period,zone,calendar.lastStartedDay) }
         fun window()=jobs.window(period,calendar.lastStartedDay,zone,source,expected)
@@ -65,7 +75,7 @@ class PlanningScheduler(
             val result = when {
                 current == selected -> jobs.enqueue(period,selected)
                 current == null && source == null -> {
-                    // The scheduler may publish this exact job while the caller waits for the grant.
+                    // Another worker may publish this exact job while the scheduler waits for the grant.
                     val finished = jobs.job(a,duty.jobId)
                     val active = jobs.active(a)
                     if (finished.duty != duty || finished.kind != selected.kind || finished.week != selected.week ||
@@ -88,7 +98,7 @@ class PlanningScheduler(
             return
         }
         for (period in periods) runCatching {
-            if (period.covers(clock.instant())) request(period) else jobs.withdraw(period)
+            schedulePeriod(period)
         }.onFailure { db.metrics.counter("cookie.meal_planner.scheduler.failures").increment() }
     }
 }

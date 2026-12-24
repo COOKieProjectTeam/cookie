@@ -103,8 +103,12 @@ changes to a session denominator. They follow the session lifetime and are remov
 The history endpoint reads the current measurement. No public audit endpoint is exposed.
 
 The card owns one preference. FAVORITE and DO_NOT_RECOMMEND replace each other. Manual search
-keeps both visible. The agreed MVP uses protein sorting, exposes difficulty as metadata and defers
-photos to Media. A quick completed session supports “already cooked” in one request. These are server
+keeps both visible. The catalog supports protein sorting and exposes difficulty as metadata.
+Photo uploads and private URL resolution remain deferred to Media. An editor may supply a stable,
+public HTTPS image for Planner in v2 metadata. The operator checks its host against
+`cookie.recipe.photo-hosts` at save, review and publication. Recipe copies the URL into the
+immutable candidate alongside its reviewed timing and makes no network request for the image.
+A quick completed session supports “already cooked” in one request. These are server
 contracts. A mobile screen, plan start and store checkout remain separate integrations.
 
 ## Account transaction
@@ -159,9 +163,18 @@ See [operator recovery](../../backend/services/recipe/ops/recovery.md) and
 с конкретной неделей, аккаунтом, циклом, задачей и областью чтения. Смешанные заголовки запрещены.
 При отсутствии доверенного источника разрешений доступ закрыт.
 
-Курсор подписан для фильтров, режима и scope. Один запрос просматривает до 100 конфигураций,
-возвращает до 50 и до 512 КиБ. Пустая страница с nextCursor требует продолжения.
-Изменение ревизии каталога или предпочтений даёт 409 CANDIDATE_SET_STALE.
+Оба POST-запроса подбора только читают каталог. До ограничения страницы Recipe ищет
+подстроку titleContains в нормализованном названии с теми же правилами, что и каталог.
+В режиме ручного поиска alternativeScope связывает запрос с планом, ревизией, позицией
+и контекстом пользователя. Для ручного поиска доступно до 15 конфигураций на страницу,
+для остальных запросов до 50. В каждом случае просматривается до 100 конфигураций
+и возвращается до 512 КиБ. При наличии nextCursor следует повторить тот же запрос
+с cursor даже после пустой страницы. Курсор подписан для фильтров, режима и scope.
+При смене каталога, предпочтений или через 15 минут Recipe возвращает 409 CANDIDATE_SET_STALE.
+Поиск нужно начать заново. Изменённый курсор или другие фильтры дают 400 INVALID_CURSOR.
+Ручной поиск и прямой запрос по explicitRecipeId сохраняют DO_NOT_RECOMMEND с пометкой.
+Оба режима запрещены для фонового планирования. При изменении объёма Planner запрашивает
+рецепт по ID и сверяет версию, выбранный состав и редакционную проверку до точного расчёта.
 Пакет точного расчёта содержит 1–10 приготовлений, максимум 1 МиБ в ответе. Ошибка допуска
 одной конфигурации не отменяет остальные результаты. Значения для половин порций получены из
 исходных рациональных количеств с округлением каждой строки до трёх знаков.

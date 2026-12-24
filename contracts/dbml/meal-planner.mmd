@@ -4,6 +4,16 @@ erDiagram
         bigint state_version
         timestamptz created_at
     }
+    planner_preferences {
+        uuid account_id
+        bigint revision
+        text[] meal_template
+        uuid[] avoided_ingredients
+        integer weekday_active_minutes
+        integer weekend_active_minutes
+        text preferred_difficulty
+        text batch_cooking_preference
+    }
     subscription_periods {
         uuid account_id
         uuid period_id
@@ -119,12 +129,6 @@ erDiagram
         jsonb nutrition
         boolean active
         bigint version
-    }
-    plan_week_settings {
-        uuid account_id
-        uuid plan_id
-        bigint version
-        jsonb settings
     }
     generation_jobs {
         uuid account_id
@@ -304,8 +308,6 @@ erDiagram
     planner_accounts ||--o{ plan_items : "account_id"
     plan_days ||--o{ plan_items : "account_id,plan_id,day_id"
     planned_cooks ||--o{ plan_items : "account_id,plan_id,planned_cook_id,serving_size,planned_unit"
-    planner_accounts ||--o{ plan_week_settings : "account_id"
-    plans ||--o{ plan_week_settings : "account_id,plan_id"
     planner_accounts ||--o{ generation_jobs : "account_id"
     planning_cycles ||--o{ generation_jobs : "account_id,cycle_id"
     plan_revisions ||--o{ generation_jobs : "account_id,source_plan_id,source_revision"
@@ -339,3 +341,4 @@ erDiagram
     planner_accounts ||--o{ diary_day_versions : "account_id"
     planner_accounts ||--o{ recalculation_previews : "account_id"
     plan_revisions ||--o{ recalculation_previews : "account_id,plan_id,revision"
+    planner_accounts ||--o| planner_preferences : "account_id"
