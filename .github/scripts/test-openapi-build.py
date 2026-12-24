@@ -132,7 +132,7 @@ tasks.register("inspectContracts") {
         self.assertIn('"accessToken"', diary_method, "Diary API lost inherited security")
         bundle_text = json.dumps(bundle)
         for operation in ("listMealPlans", "regenerateMealPlan", "getPlanningPreferences",
-                          "getMealPlanGenerationStatus", "changeMealPlanAllocations", "getMealPlanIngredients"):
+                          "getMealPlanGenerationStatus", "listEmptyMealSlotAlternatives", "changeMealPlanAllocations", "getMealPlanIngredients"):
             self.assertTrue(f"fun {operation}(" in client, f"Missing generated public API: {operation}")
         for removed in ("getMealPlan", "getMealPlanByDate", "startMealPlanGeneration",
                         "replaceMealPlanItem", "updateMealPlanSettings"):

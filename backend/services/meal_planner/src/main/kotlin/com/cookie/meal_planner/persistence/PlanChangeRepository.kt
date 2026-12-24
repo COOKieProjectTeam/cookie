@@ -45,12 +45,16 @@ internal data class Edit(
     val predecessors: Map<UUID,UUID> = emptyMap(), val shuffles: List<Pair<Entry,UUID>> = emptyList(), val targets: Map<Int,String?> = emptyMap(),
 ) {
     val cooks=(before+after).map { it.cook }.distinct()
+
+    // Same order as entries() so actual-yield corrections favour the same meals in both views.
+    fun resultingItems(state:CurrentPlan) = (state.items-before.toSet()+after)
+        .sortedWith(compareBy<Entry> { it.day }.thenBy { it.position })
 }
 
 @Repository
 internal class PlanChangeRepository(
     private val db: MealPlannerDatabase,private val jobs: GenerationJobs,private val mapper: ObjectMapper,
-    private val allocations: PlanAllocations,private val plans: PlanRepository,
+    private val allocations: PlanAllocations,private val plans: PlanRepository,private val clock:java.time.Clock,
 ) {
     private val sql get()=db.jdbc
     private fun json(value: Any) = mapper.writeValueAsString(value)
@@ -122,7 +126,7 @@ internal class PlanChangeRepository(
 
     /** Build the receipt under the same account lock as the write, using only live slot and cook IDs. */
     fun save(a: UUID,state: CurrentPlan,edit: Edit,kind: String,exact: Map<UUID,Composition>,
-             warnings: List<String>): ChangeResult {
+             warnings: List<String>,presentation:PlanPresentation): ChangeResult {
         val change=UUID.randomUUID()
         val plan=state.plan
         val status=version(a,plan,state.revision)
@@ -138,8 +142,8 @@ internal class PlanChangeRepository(
             if (sql.update("""UPDATE plan_items SET active=false,version=version+1
                 WHERE account_id=? AND plan_id=? AND plan_item_id=? AND active""",a,plan,old.id)!=1) conflict("PLAN_CHANGED")
         }
-        val current=(state.items-edit.before.toSet()+edit.after).associateBy { it.id }
-        val kept=current.values.mapTo(hashSetOf()) { it.cook }
+        val current=edit.resultingItems(state)
+        val kept=current.mapTo(hashSetOf()) { it.cook }
         edit.before.filter { it.status=="PLANNED" && it.cook !in kept }.distinctBy { it.cook }.forEach { old ->
             val end=if (old.cook in edit.predecessors.values) "SUPERSEDED" else "REMOVED"
             if(sql.update("""UPDATE planned_cooks SET status=?,version=version+1 WHERE account_id=? AND plan_id=?
@@ -171,18 +175,13 @@ internal class PlanChangeRepository(
         // A shared cook may affect days whose assignment itself did not move.
         val dates=(state.items+edit.after).filter { it.cook in edit.cooks }.map { it.day }+edit.days.keys
         val affected=dates.map { state.days[it].date }.toSet()
-        val days=plans.days(a,plan).filter { it.date in affected }.map { day ->
-            day.copy(items=day.items.map { item ->
-                val row=current.getValue(item.planItemId)
-                if (row.actual==null) item else {
-                    val n=row.estimate().values.map { it.toPlainString() }
-                    item.copy(nutrition=RecipeNutrition(n[0],n[1],n[2],n[3],n[4]))
-                }
-            })
-        }
+        // A shortfall must account for allocations and protected facts outside the affected days as well.
+        val view=presentation.project(plans.days(a,plan).withEstimates(current.associateBy { it.id }),
+            plans.cooks(a,plan),current,clock.instant())
+        val days=view.days.filter { it.date in affected }
         val items=days.flatMap { it.items }
         val ids=items.map { it.plannedCookId }.toSet()+edit.cooks
-        val cooks=plans.cooks(a,plan).filter { it.plannedCookId in ids }
+        val cooks=view.cooks.filter { it.plannedCookId in ids }
         val changed=items.filter { it.plannedCookId in edit.cooks }
         val details=edit.after.sortedWith(compareBy<Entry> { it.day }.thenBy { it.position }).map { row ->
             PlanAdjustmentDetail(date=state.days[row.day].date,mealType=row.meal.name,

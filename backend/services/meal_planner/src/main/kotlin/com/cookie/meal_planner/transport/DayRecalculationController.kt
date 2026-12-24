@@ -19,7 +19,7 @@ import java.math.BigDecimal
 import java.util.UUID
 
 private data class DailyEdit(
-    val preferencesRevision: Long,
+    val context:PlannerContext,
     val factsDigest:String,val preview:RecalculationPreview,val plan:CurrentPlan,val edit:Edit,val exact:Map<UUID,Composition>,
 )
 
@@ -123,7 +123,7 @@ internal class DayRecalculationController(
         val preview=RecalculationPreview(id,revision,facts.revision,digest,
             minOf(clock.instant().plusSeconds(300),context.calendar.closesAt.toInstant()).atOffset(ZoneOffset.UTC),
             details,if(result.exhausted) listOf("PARTIAL_SEARCH") else emptyList())
-        return DailyEdit(context.preferences.revision,facts.digest,preview,state,Edit(before,after,predecessors=lineage),exact)
+        return DailyEdit(context,facts.digest,preview,state,Edit(before,after,predecessors=lineage),exact)
     }
 
     override fun previewMealPlanDayRecalculation(planId:UUID,date:LocalDate,recalculationInput:RecalculationInput)=
@@ -148,17 +148,19 @@ internal class DayRecalculationController(
         val input=recalculationConfirmation
         val value=calculate(a,planId,date,input.expectedRevision,input.previewId)
         if(value.preview.digest!=input.digest) conflict("FACTS_CHANGED")
+        val presentation=sources.forChange(a,value.plan,value.edit,value.context.contextDigest)
         val facts=provider?.day(a.account,date) ?: unavailable()
         if(facts.digest!=value.factsDigest || facts.revision!=value.preview.factsRevision || facts.consumed==null) conflict("FACTS_CHANGED")
         return ok(access.transact(a,true) {
             commands.replay(cmd,ChangeResult::class.java)?.let { return@transact it }
-            preferences.checkRevision(a.account,value.preferencesRevision)
+            preferences.checkRevision(a.account,value.context.preferences.revision)
+            if(clock.instant()>=value.context.calendar.nextBoundary) conflict("INPUT_CHANGED")
             checkVersion(a.account,planId,date,input.expectedRevision,facts.revision)
             if(sql.queryForObject("""SELECT EXISTS(SELECT FROM recalculation_previews WHERE account_id=? AND plan_id=?
                 AND local_date=? AND preview_id=? AND revision=? AND digest=? AND expires_at>clock_timestamp())""",
                 Boolean::class.java,a.account,planId,date,input.previewId,input.expectedRevision,input.digest)!=true)
                 conflict("PREVIEW_EXPIRED")
-            commands.save(cmd,repo.save(a.account,value.plan,value.edit,"RECALCULATION",value.exact,value.preview.warnings))
+            commands.save(cmd,repo.save(a.account,value.plan,value.edit,"RECALCULATION",value.exact,value.preview.warnings,presentation))
         })
     }
 }

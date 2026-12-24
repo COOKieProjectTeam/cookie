@@ -778,7 +778,7 @@ test("Planner separates live operations, diary provider and future imports", () 
   const active = planner.filter(op => op.visibility === "public").map(op => op.originalOperationId).sort();
   assert.deepEqual(Array.from(active), [
     "listMealPlans", "regenerateMealPlan", "getMealPlanGenerationStatus", "setMealPlanGenerationNotification",
-    "approveMealPlan", "listMealPlanAlternatives", "changeMealPlanAllocations", "undoMealPlanChange",
+    "approveMealPlan", "listMealPlanAlternatives", "listEmptyMealSlotAlternatives", "changeMealPlanAllocations", "undoMealPlanChange",
     "getPlanningPreferences", "updatePlanningPreferences", "previewMealPlanDayRecalculation", "confirmMealPlanDayRecalculation", "getMealPlanIngredients"
   ].sort());
   assert.equal(planner.filter(op => op.visibility === "workload").length, 6);

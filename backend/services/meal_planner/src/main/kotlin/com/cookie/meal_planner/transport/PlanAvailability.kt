@@ -2,9 +2,6 @@ package com.cookie.meal_planner.transport
 
 import com.cookie.meal_planner.MealPlannerFailure
 import com.cookie.meal_planner.generated.model.MealPlan
-import com.cookie.meal_planner.generated.model.RecipeNutrition
-import com.cookie.meal_planner.domain.DayRecalculation
-import com.cookie.meal_planner.domain.OutputUnit
 import com.cookie.meal_planner.integration.*
 import com.cookie.meal_planner.persistence.*
 import com.cookie.meal_planner.security.*
@@ -40,69 +37,31 @@ internal class PlanAvailability(
                 a.account,state.job.id,state.job.fence).singleOrNull()?.let { mapper.readValue(it,PlannerContext::class.java) }
             Triple(plan,state,original)
         }
-        val entries=state.items.associateBy { it.id }
-        val slots=plan.days.flatMap { it.items }.associateBy { it.planItemId }
-        val groups=state.items.groupBy { it.cook }
-        val estimates=plan.copy(preferences=original?.preferences,days=plan.days.map { day -> day.copy(items=day.items.map { item ->
-            val entry=entries.getValue(item.planItemId)
-            if(entry.actual==null) item else {
-                val n=entry.estimate().values.map { it.toPlainString() }
-                item.copy(nutrition=RecipeNutrition(n[0],n[1],n[2],n[3],n[4]))
-            }
-        }) })
+        val estimates=plan.copy(preferences=original?.preferences,days=plan.days.withEstimates(state.items.associateBy { it.id }))
         val checked=try {
             val context=sources.context(a.period,state.job.duty,a.jwt)
-            val week=context.week()
             val pins=PinChecks(sources).check(a,state,state.items.distinctBy { it.cook })
-            val cooks=plan.cooks.associateBy { it.plannedCookId }
-            val unsafeCooks=mutableSetOf<UUID>()
-            val blocked=state.items.filter { row ->
-                val cook=cooks.getValue(row.cook)
-                val date=state.days[row.day].date
-                val unsafe=row.completed?.let { !week.usableAt(it,date,row.card.policy) }==true
-                if (unsafe) unsafeCooks.add(row.cook)
-                unsafe || pins[row.cook]!=true || !row.card.eligible(week,true) || cook.status=="CANCELLED" ||
-                    cook.shortfall?.toBigDecimal()?.signum()==1
-            }.map { it.id }.toSet()
+            val view=PlanPresentation(context,pins).project(estimates.days,plan.cooks,state.items,clock.instant())
             val freshness=when {
-                blocked.isNotEmpty() -> "REQUIRES_REVIEW"
+                view.blocked -> "REQUIRES_REVIEW"
                 original?.sameInputs(context)!=true -> "INPUT_CHANGED"
                 else -> "CURRENT"
             }
-            val suggestions=mutableMapOf<UUID,String>()
-            val today=context.calendar.openDay
-            val now=clock.instant()
-            val batches=plan.cooks.map { cook ->
-                val rows=groups[cook.plannedCookId].orEmpty()
-                if(rows.isEmpty()) return@map cook
-                val card=rows.first().card
-                if (cook.plannedCookId !in unsafeCooks && cook.shortfall?.toBigDecimal()?.signum()==1 && pins[cook.plannedCookId]==true && card.eligible(week,true)) {
-                    val protected=rows.indices.filter { i ->
-                        val item=slots.getValue(rows[i].id)
-                        week.days[rows[i].day].date<today || item.completion=="PENDING" || (item.confirmedLinkCount ?: 0)>0
-                    }.toSet()
-                    val sizes=DayRecalculation.fit(rows.map { it.halves },card.servingSize,
-                        requireNotNull(cook.actualYield).toBigDecimal(),protected,card.unit==OutputUnit.PIECE)
-                    sizes?.forEachIndexed { i,h ->
-                        if(h!=rows[i].halves && card.permits(h))
-                            suggestions[rows[i].id]=h.toBigDecimal().divide(java.math.BigDecimal.TWO).toPlainString()
-                    }
-                }
-                val last=rows.maxOf { week.days[it.day].date }
-                val warn=cook.status in setOf("PLANNED","IN_PROGRESS") && today<last &&
-                    !week.usableAt(now,last,card.policy)
-                cook.copy(storageWarning=warn)
-            }
-            val currentDays=context.days.associateBy { it.localDate }
-            estimates.copy(cooks=batches,freshness=freshness,days=estimates.days.map { day ->
-                day.copy(cheatDay=currentDays.getValue(day.date).cheatDay,items=day.items.map {
-                it.copy(availability=if(it.planItemId in blocked) "BLOCKED" else "AVAILABLE",
-                    suggestedServingCount=suggestions[it.planItemId])
-            }) })
+            estimates.copy(cooks=view.cooks,freshness=freshness,days=view.days)
         } catch (_: MealPlannerFailure) { estimates }
         return access.transact(a) {
             repo.version(a.account,id,state.revision)
             checked
         }
     }
+}
+
+/** Check surviving assignments, including neighbours. Only a changed cook can veto the edit. */
+internal fun PlanningSources.forChange(a:Access,state:CurrentPlan,edit:Edit,digest:String):PlanPresentation {
+    val rows=edit.resultingItems(state).distinctBy { it.cook }
+    val pins=PinChecks(this).check(a,state,rows)
+    if (rows.any { it.cook in edit.cooks && pins[it.cook]!=true }) conflict("RECIPE_REVOKED")
+    val context=context(a.period,state.job.duty,a.jwt)
+    if(context.contextDigest!=digest) conflict("INPUT_CHANGED")
+    return PlanPresentation(context,pins)
 }

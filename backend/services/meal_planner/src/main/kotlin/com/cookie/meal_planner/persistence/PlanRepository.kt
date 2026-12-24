@@ -30,7 +30,13 @@ class PlanRepository(private val db: MealPlannerDatabase, private val mapper: to
     }
 
     private fun weeks(period: PlanningPeriod, filter: String, vararg args: Any) =
-        db.jdbc.query("""SELECT p.*,c.zone_id FROM plans p JOIN planning_cycles c USING(account_id,cycle_id)
+        db.jdbc.query("""SELECT p.*,c.zone_id,notice.job_id AS notice_job,notice.notify_ready
+            FROM plans p JOIN planning_cycles c USING(account_id,cycle_id)
+            LEFT JOIN LATERAL (
+                SELECT job_id,notify_ready FROM generation_jobs j
+                WHERE j.account_id=p.account_id AND j.result_plan_id=p.plan_id AND j.week_index=0
+                ORDER BY j.created_at DESC,j.job_id DESC LIMIT 1
+            ) notice ON p.week_index=0
             WHERE p.account_id=? AND p.status<>'ARCHIVED' AND $filter ORDER BY p.start_date""", { row, _ ->
             val start = row.getObject("start_date",LocalDate::class.java)
             val end = row.getObject("end_date",LocalDate::class.java)
@@ -38,7 +44,10 @@ class PlanRepository(private val db: MealPlannerDatabase, private val mapper: to
             val covered = period.validUntil >= end.plusDays(1).atStartOfDay(ZoneId.of(zone)).toInstant()
             PlannerWeek(planId=row.getObject("plan_id",UUID::class.java),revision=row.getLong("revision"),
                 startDate=start,endDate=end,status=row.getString("status"),zoneId=zone,
-                renewalConfirmed=covered,coverageWarning=!covered)
+                renewalConfirmed=covered,coverageWarning=!covered,
+                firstWeekNotification=row.getObject("notice_job",UUID::class.java)?.let {
+                    PlannerNotificationPreference(it,row.getBoolean("notify_ready"))
+                })
         },period.accountId,*args)
 
     fun week(period: PlanningPeriod,id: UUID): PlannerWeek =

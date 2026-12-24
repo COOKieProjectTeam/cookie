@@ -20,8 +20,18 @@ for outstanding work. Use recalculationAvailable before offering a remaining-day
 The scheduler starts the first and subsequent weeks automatically. POST /v1/meal-plans/{planId}/regenerate
 accepts an expected revision and explicit confirmation. No caller-supplied generation dates are accepted.
 
+First-week push is off unless the user opts in. Recover the job ID and choice in the calendar
+from jobs[].notifyWhenReady while pending or running, then from week.firstWeekNotification.
+Only send PUT /v1/meal-plan-generations/{jobId}/notification when the user changes that choice.
+Set enabled=false with a fresh command key to withdraw consent. The latest intent cancels queued
+delivery once consumed. A push accepted by the external provider cannot be recalled.
+Subsequent weeks follow the Notification category settings.
+
 Submit ADD, REMOVE, MOVE, RESIZE, REPLACE and SHUFFLE through the same /changes endpoint.
 Use the returned affectedDays and cooks to refresh local state. Keep changeId and revision for quick undo.
+For a replacement use POST /v1/meal-plans/{planId}/items/{itemId}/alternatives.
+For an empty slot use POST /v1/meal-plans/{planId}/days/{date}/meals/{mealType}/alternatives
+with the current expectedRevision. Pass the selected selection and servingCount to ADD.
 Follow nextCursor even on an empty search page. Restart the search if the filters or catalog change.
 POST /v1/meal-plan-ingredients/preview accepts from and to alone. Its planVersions can fence a later request.
 

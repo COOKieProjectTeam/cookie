@@ -245,6 +245,16 @@ paths:
   /meal-plan-generations/{jobId}/notification:
     put:
       operationId: setMealPlanGenerationNotification
+      summary: Opt in to or withdraw the one-time first-week ready notification
+      description: |
+        The first week starts automatically. GET /meal-plans returns the current job with
+        notifyWhenReady during generation and week.firstWeekNotification after publication.
+        The choice defaults to false. Send
+        enabled=true only after explicit consent, and enabled=false with a new command key
+        to withdraw it. Both work during generation and after publication while still eligible.
+        A cancellation supersedes the pending intent. Delivery already accepted by the push
+        provider cannot be recalled. Global push permissions and mealPlanner.enabled also apply.
+        Subsequent weeks use the category setting and do not require this operation.
       tags: [meal-plan]
       security:
         - accessToken: []
@@ -268,6 +278,58 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/PlannerNotificationPreference'}
+        '400':
+          $ref: '#/components/responses/Planner400'
+        '401':
+          $ref: '#/components/responses/Planner401'
+        '403':
+          $ref: '#/components/responses/Planner403'
+        '404':
+          $ref: '#/components/responses/Planner404'
+        '409':
+          $ref: '#/components/responses/Planner409'
+        '413':
+          $ref: '#/components/responses/Planner413'
+        '500':
+          $ref: '#/components/responses/Planner500'
+        '503':
+          $ref: '#/components/responses/Planner503'
+  /meal-plans/{planId}/days/{date}/meals/{mealType}/alternatives:
+    post:
+      operationId: listEmptyMealSlotAlternatives
+      summary: Find recipes for an empty meal in the published week
+      description: |
+        Use the calendar date and meal type without a previous item ID. The slot must belong to
+        the published template and still be empty. Use selection and servingCount with ADD.
+        Deltas use a zero baseline for the empty slot. No existing items or cooks are affected.
+        Follow nextCursor even for an empty page. Restart after a filter or revision change.
+      tags: [plan-changes]
+      security:
+        - accessToken: []
+      parameters:
+        - name: planId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - name: date
+          in: path
+          required: true
+          schema: {type: string, format: date}
+        - name: mealType
+          in: path
+          required: true
+          schema: {type: string, pattern: '^(BREAKFAST|LUNCH|DINNER|SNACK)$'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AlternativeQuery'}
+      responses:
+        '200':
+          description: Successful result.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AlternativePage'}
         '400':
           $ref: '#/components/responses/Planner400'
         '401':
@@ -332,7 +394,8 @@ paths:
       operationId: changeMealPlanAllocations
       description: |
         Apply the whole list atomically at expectedRevision. REPLACE and SHUFFLE may be
-        combined with RESIZE of a shared cook's other portions. When a proposal requires
+        combined with RESIZE of a shared cook's other portions. SHUFFLE uses the day after
+        explicit changes, in stable item ID order for multiple shuffles. When a proposal requires
         confirmation, repeat the same list with its confirmationDigest and a fresh command key.
       tags: [plan-changes]
       security:
@@ -690,6 +753,8 @@ components:
         zoneId: {type: string}
         renewalConfirmed: {type: boolean}
         coverageWarning: {type: boolean}
+        firstWeekNotification:
+          $ref: '#/components/schemas/PlannerNotificationPreference'
     MealPlanGenerationInput:
       type: object
       additionalProperties: false
@@ -710,6 +775,7 @@ components:
       properties:
         enabled: {type: boolean}
     PlannerNotificationPreference:
+      description: One-time ready notification consent for this first-week job, also available on the completed week.
       type: object
       additionalProperties: false
       required: [jobId, enabled]
@@ -729,7 +795,9 @@ components:
         phase: {type: string}
         attemptNumber: {type: integer}
         retryable: {type: boolean}
-        notifyWhenReady: {type: boolean}
+        notifyWhenReady:
+          type: boolean
+          description: One-time consent for this first-week job. Later weeks follow Notification settings. This flag is not a delivery receipt.
         createdAt: {type: string, format: date-time}
         resultPlanId: {type: string, format: uuid}
         resultRevision: {type: integer, format: int64}
@@ -815,7 +883,7 @@ components:
         expectedRevision: {type: integer, format: int64}
         explicitRecipeId: {type: string, format: uuid}
         titleContains: {type: string, maxLength: 160}
-        cursor: {type: string, minLength: 1, maxLength: 2048, description: Continue the same search at the same item and revision.}
+        cursor: {type: string, minLength: 1, maxLength: 2048, description: Continue the same search at the same item or empty slot and revision.}
     PlanNutritionDelta:
       type: object
       additionalProperties: false
@@ -900,6 +968,9 @@ components:
       description: |
         APPLIED contains the new revision and current identifiers in affectedItems,
         affectedCooks and allocations. Replace affectedDays in the calendar as a unit.
+        Affected days and cooks include calendar availability, warnings, portions and cheat-day flags
+        as evaluated for the edit. Replaying a command returns that same snapshot. Refresh the
+        calendar to see later changes to restrictions or cooking facts.
         Proposals and corrections refer to existing identifiers before the edit.
       additionalProperties: false
       required: [planId, revision, status, affectedItems, affectedCooks, allocations, warnings]

@@ -43,7 +43,7 @@
           "detail": "Сверить состав, отзыв, фактический выход и параметры рациона. Открытие нового дня само по себе не меняет рацион.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/transport/PlanAvailability.kt",
-            "line": 59
+            "line": 44
           }
         },
         {
@@ -341,7 +341,7 @@
         {
           "node": "meal_planner",
           "label": "Сохранить согласие",
-          "detail": "Сериализовать с завершением задания.",
+          "detail": "При изменении выбора сохранить согласие или его отмену под блокировкой аккаунта. Вернуть действующий выбор в задании и опубликованной первой неделе.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/transport/MealPlansController.kt",
             "line": 88
@@ -390,7 +390,7 @@
           "detail": "Взять опубликованный порядок приёмов и текущие обязательные ограничения User.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/persistence/PlanChangeRepository.kt",
-            "line": 91
+            "line": 95
           }
         },
         {
@@ -408,7 +408,7 @@
           "detail": "Вернуть актуальные идентификаторы, назначения и готовки всех затронутых дней вместе с новой ревизией.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/persistence/PlanChangeRepository.kt",
-            "line": 161
+            "line": 165
           }
         }
       ]
@@ -416,9 +416,10 @@
     {
       "id": "planner-replacement",
       "title": "Подобрать замену",
-      "description": "Предложить персональные варианты и последствия ручного выбора.",
+      "description": "Подобрать замену по идентификатору блюда или заполнить свободный приём по дате и типу. Показать последствия ручного выбора.",
       "operationIds": [
-        "listMealPlanAlternatives"
+        "listMealPlanAlternatives",
+        "listEmptyMealSlotAlternatives"
       ],
       "steps": [
         {
@@ -427,7 +428,7 @@
           "detail": "Фильтровать по названию в Recipe до пагинации. Передавать курсор для следующей страницы. Порции выбранной карточки проверять отдельно.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/transport/PlanChangesController.kt",
-            "line": 108
+            "line": 130
           }
         },
         {
@@ -445,7 +446,7 @@
           "detail": "Сверить версию, исходные данные и состав изменений.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/transport/PlanChangesController.kt",
-            "line": 329
+            "line": 362
           }
         }
       ]
@@ -464,7 +465,7 @@
           "detail": "Использовать неизменяемые назначения до последней операции.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/persistence/PlanChangeRepository.kt",
-            "line": 102
+            "line": 106
           }
         },
         {
@@ -473,7 +474,7 @@
           "detail": "Отклонить восстановление начатой готовки или отозванной конфигурации.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/transport/PlanChangesController.kt",
-            "line": 206
+            "line": 238
           }
         }
       ]
@@ -735,7 +736,7 @@
           "detail": "Команда содержит ожидаемую версию и ключ повтора.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/transport/PlanChangesController.kt",
-            "line": 126
+            "line": 153
           }
         },
         {
@@ -753,7 +754,7 @@
           "detail": "Позиция и история обновляются вместе с изменением плана.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/persistence/PlanChangeRepository.kt",
-            "line": 166
+            "line": 170
           }
         }
       ]
@@ -779,7 +780,7 @@
           "detail": "Начатый объём зафиксирован. Резерв и факты проверяются перед записью.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/persistence/PlanChangeRepository.kt",
-            "line": 113
+            "line": 117
           }
         },
         {
@@ -788,7 +789,7 @@
           "detail": "История сохраняет связь между изменёнными назначениями.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/persistence/PlanChangeRepository.kt",
-            "line": 160
+            "line": 164
           }
         }
       ]
@@ -860,6 +861,10 @@
     },
     "changeMealPlanAllocations": {
       "flowId": "planner-edits",
+      "factIds": []
+    },
+    "listEmptyMealSlotAlternatives": {
+      "flowId": "planner-replacement",
       "factIds": []
     },
     "listMealPlanAlternatives": {

@@ -375,7 +375,7 @@ class PlannerMigrationIntegrationTest {
 
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings=["CONTEXT","PUBLISH","ROLLOVER","STORAGE","EXCLUSIONS","ZONE",
-        "WAITING","LARGE","INTERNAL","FRESH","TRAVEL","AUTH","FRACTION","KEY","TRACE","RECALC","PROFILE"])
+        "WAITING","LARGE","INTERNAL","FRESH","TRAVEL","AUTH","FRACTION","KEY","TRACE","RECALC","PROFILE","PRESENTATION"])
     fun periodFencing(checkpoint:String, @org.junit.jupiter.api.io.TempDir dir: java.nio.file.Path) {
         owner.update("UPDATE meal_planner_delivery_guard SET checked_at=clock_timestamp()")
         GenerationScenario(pg.jdbcUrl,sql,dir,checkpoint).run()
