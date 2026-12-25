@@ -633,6 +633,7 @@ jobs:
         run: >-
           deploy/docker/verify-pinned-images.sh
           deploy/docker/compose.yaml
+          deploy/docker/web-bff.compose.yaml
           deploy/production/compose.yaml
           deploy/docker/*.Dockerfile
 

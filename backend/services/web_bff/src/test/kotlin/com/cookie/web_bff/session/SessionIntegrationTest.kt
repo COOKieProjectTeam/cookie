@@ -193,8 +193,62 @@ class SessionIntegrationTest {
     }
 
     @Test
+    fun damagedReceiptDoesNotStarveAnIndependentLogout() {
+        val first = replica().login("alice", "test")
+        val second = replica().login("bob", "test")
+        identity.unavailable = true
+        replica().logout(first)
+        replica().logout(second)
+        sql.update("UPDATE web_bff.sessions SET retry_at = now()")
+        sql.update("UPDATE web_bff.sessions SET refresh_cipher = ? WHERE session_hash = ?", byteArrayOf(1), id(first))
+        identity.unavailable = false
+        replica().maintain()
+        assertEquals("bob-refresh", identity.lastLogout)
+        assertEquals(id(first), sql.queryForObject("SELECT session_hash FROM web_bff.sessions", String::class.java))
+    }
+
+    @Test
+    fun unreadableCredentialsFailClosedWithoutPretendingTheBrowserIsAnonymous() {
+        val a = replica().login("alice", "test")
+        sql.update("UPDATE web_bff.sessions SET access_cipher = ?", byteArrayOf(1))
+        assertThrows<SessionUnavailable> { replica().current(a) }
+        val b = expiredAccess("bob")
+        sql.update("UPDATE web_bff.sessions SET refresh_cipher = ? WHERE session_hash = ?", byteArrayOf(1), id(b))
+        assertThrows<SessionUnavailable> { replica().current(b) }
+        assertEquals(0, identity.rotations.get())
+    }
+
+    @Test
+    fun lateSuccessOrRejectionObservesTheReplacementSessionsState() {
+        for (rejected in listOf(false, true)) {
+            val cookie = expiredAccess()
+            identity.rotate = { _, _ ->
+                sql.update("UPDATE web_bff.sessions SET lease_until = now() WHERE session_hash = ?", id(cookie))
+                val replacement = store().access(cookie) as SessionStore.Claim
+                assertTrue(store().complete(replacement, Credentials("current", "successor", 50, 900)))
+                if (rejected) throw LoginDenied()
+                Credentials("late", "stale", 50, 900)
+            }
+            assertTrue(replica().current(cookie), "rejected=$rejected")
+            replica().logout(cookie)
+            assertEquals("successor", identity.lastLogout)
+        }
+    }
+
+    @Test
     fun expiryWhileWaitingForTheRowLockIsEnforced() {
         val cookie = replica().login("alice", "test")
+        verifyExpiryDuringLock { replica().current(cookie) }
+    }
+
+    @Test
+    fun expiryWhileCommittingARefreshIsEnforced() {
+        val cookie = expiredAccess()
+        val claim = store().access(cookie) as SessionStore.Claim
+        verifyExpiryDuringLock { store().complete(claim, Credentials("new", "successor", 50, 900)) }
+    }
+
+    private fun verifyExpiryDuringLock(action: () -> Boolean) {
         connection.connection.use { holder ->
             holder.autoCommit = false
             holder.createStatement().use { lock ->
@@ -202,7 +256,7 @@ class SessionIntegrationTest {
                 holder.commit()
                 lock.execute("SELECT session_hash FROM web_bff.sessions FOR UPDATE")
                 Executors.newSingleThreadExecutor().use { pool ->
-                    val reader = pool.submit<Boolean> { replica().current(cookie) }
+                    val reader = pool.submit<Boolean> { action() }
                     try {
                         lock.execute("SELECT pg_sleep(1.1)")
                     } finally {

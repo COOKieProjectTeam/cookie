@@ -109,7 +109,8 @@ class SessionStore(
         UUID.fromString(secrets.open(claim.id, "rotation", checkNotNull(claim.pending)))
 
     // A logout, expiry or later lease invalidates the old fence, even if its response arrives last.
-    internal fun complete(claim: Claim, pair: Credentials): Boolean =
+    internal fun complete(claim: Claim, pair: Credentials): Boolean = tx.execute {
+        if (active(claim.id) == null) return@execute false
         db.update(
             """UPDATE web_bff.sessions
                SET access_cipher = ?, refresh_cipher = ?, pending_cipher = NULL, claim_id = NULL, lease_until = NULL,
@@ -119,6 +120,7 @@ class SessionStore(
             secrets.seal(claim.id, "access", pair.access), secrets.seal(claim.id, "refresh", pair.refresh),
             pair.accessSeconds, pair.refreshSeconds, claim.id, claim.fence,
         ) == 1
+    } == true
 
     internal fun postpone(claim: Claim, seconds: Long) {
         db.update(
@@ -152,9 +154,8 @@ class SessionStore(
         claim(row, null)
     }
 
-    internal fun discard(claim: Claim) {
-        db.update("DELETE FROM web_bff.sessions WHERE session_hash = ? AND claim_id = ?", claim.id, claim.fence)
-    }
+    internal fun discard(claim: Claim): Boolean =
+        db.update("DELETE FROM web_bff.sessions WHERE session_hash = ? AND claim_id = ?", claim.id, claim.fence) == 1
 
     internal fun purgeExpired() {
         db.update(

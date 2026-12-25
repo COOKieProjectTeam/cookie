@@ -23,7 +23,7 @@ calls:
   - caller: web_bff
     callee: user
     implementation: planned
-    purpose: read the authenticated user's profile and update only their locale after Identity integration
+    purpose: read and update only the authenticated user's locale after Identity integration
 
   - caller: mobile_bff
     callee: user

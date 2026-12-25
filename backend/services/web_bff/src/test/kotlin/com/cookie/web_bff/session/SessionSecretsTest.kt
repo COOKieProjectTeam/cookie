@@ -6,7 +6,6 @@ import org.junit.jupiter.api.assertThrows
 import org.springframework.mock.env.MockEnvironment
 import java.util.Base64
 import java.util.UUID
-import javax.crypto.AEADBadTagException
 
 class SessionSecretsTest {
     private val master = ByteArray(32) { it.toByte() }
@@ -22,11 +21,11 @@ class SessionSecretsTest {
         assertFalse(admin.csrfKey.encoded.contentEquals(site.csrfKey.encoded))
         assertEquals("synthetic", site.open(id, "refresh", cipher))
         assertFalse(site.seal(id, "refresh", "synthetic").contentEquals(cipher))
-        assertThrows<AEADBadTagException> { site.open("other", "refresh", cipher) }
-        assertThrows<AEADBadTagException> { site.open(id, "access", cipher) }
-        assertThrows<AEADBadTagException> { admin.open(id, "refresh", cipher) }
+        assertThrows<SessionUnavailable> { site.open("other", "refresh", cipher) }
+        assertThrows<SessionUnavailable> { site.open(id, "access", cipher) }
+        assertThrows<SessionUnavailable> { admin.open(id, "refresh", cipher) }
         cipher[5] = cipher[5].inc()
-        assertThrows<AEADBadTagException> { site.open(id, "refresh", cipher) }
+        assertThrows<SessionUnavailable> { site.open(id, "refresh", cipher) }
     }
 
     @Test

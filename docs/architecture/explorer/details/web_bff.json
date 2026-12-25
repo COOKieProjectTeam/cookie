@@ -28,7 +28,7 @@
       "description": "Для поиска служит хеш непрозрачной cookie с привязкой к типу приложения и origin. При шифровании токенов и ключа повтора учитываются также сессия и назначение поля.",
       "source": {
         "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/SessionSecrets.kt",
-        "line": 27
+        "line": 28
       }
     },
     {
@@ -58,7 +58,7 @@
       "description": "Пока другая реплика обновляет токены, запрос повторяет чтение с паузами. Если сессия всё ещё занята, клиент получает 503 и Retry-After на 1 с.",
       "source": {
         "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/SessionService.kt",
-        "line": 19
+        "line": 18
       }
     },
     {
@@ -78,7 +78,7 @@
       "description": "За проход удаляются до 100 истёкших сессий, затем выбираются доступные для повторного отзыва записи. Заблокированные строки пропускаются.",
       "source": {
         "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/SessionService.kt",
-        "line": 63
+        "line": 58
       }
     },
     {
@@ -129,6 +129,16 @@
       "source": {
         "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/runtime/SystemController.kt",
         "line": 18
+      }
+    },
+    {
+      "id": "web-bff-decrypt",
+      "label": "Ошибка расшифровки",
+      "value": "Повтор через 60 с",
+      "description": "При чтении сессии повреждённые данные или неверный ключ приводят к 503 с Retry-After. При отзыве сервис откладывает повтор, сохраняя запрет на доступ.",
+      "source": {
+        "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/SessionSecrets.kt",
+        "line": 51
       }
     }
   ],
@@ -331,7 +341,7 @@
           "detail": "Для найденной активной строки сервис отмечает время отзыва, очищает данные доступа и незавершённой ротации. Новый идентификатор попытки исключает позднее обновление.",
           "source": {
             "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/SessionStore.kt",
-            "line": 137
+            "line": 139
           }
         },
         {
@@ -340,7 +350,7 @@
           "detail": "Для встроенного провайдера отзыв не требует сетевого запроса. При временной ошибке интерфейс допускает повтор по оставшейся записи.",
           "source": {
             "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/SessionService.kt",
-            "line": 44
+            "line": 43
           }
         },
         {
@@ -386,10 +396,19 @@
         {
           "node": "web_bff_db",
           "label": "Принять результат только действующей попытки",
-          "detail": "UPDATE проверяет идентификатор попытки, отсутствие отзыва и срок сессии. После выхода или передачи работы другой реплике поздний ответ не восстанавливает доступ.",
+          "detail": "Транзакция повторно проверяет срок сессии после захвата блокировки. UPDATE требует совпадения идентификатора попытки и отсутствия отзыва. Поздний ответ не восстанавливает доступ.",
           "source": {
             "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/SessionStore.kt",
-            "line": 117
+            "line": 113
+          }
+        },
+        {
+          "node": "web_bff",
+          "label": "Перечитать состояние при смене исполнителя",
+          "detail": "Если другая реплика уже завершила обновление, проигравшая попытка возвращается к проверке сессии. Это исключает ошибочное разрешение на повторный вход.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/SessionService.kt",
+            "line": 23
           }
         }
       ]
@@ -406,7 +425,7 @@
           "detail": "После завершения предыдущего прохода сервис ждёт 30 секунд. За проход обрабатывает до 32 запросов на отзыв.",
           "source": {
             "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/SessionService.kt",
-            "line": 63
+            "line": 58
           }
         },
         {
@@ -415,7 +434,7 @@
           "detail": "Удаление ограничено 100 строками за проход. FOR UPDATE SKIP LOCKED позволяет не ждать строки, которыми заняты другие транзакции.",
           "source": {
             "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/SessionStore.kt",
-            "line": 163
+            "line": 164
           }
         },
         {
@@ -424,7 +443,7 @@
           "detail": "Выбирается отозванная, ещё не истёкшая сессия. Действующая аренда или будущий retry_at исключают её из текущей выборки.",
           "source": {
             "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/SessionStore.kt",
-            "line": 150
+            "line": 152
           }
         },
         {
@@ -433,7 +452,7 @@
           "detail": "После успеха или окончательного отказа удаляется запись своей попытки. При временном сбое сервис откладывает отзыв, при ошибке расшифровки ждёт 60 с.",
           "source": {
             "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/SessionService.kt",
-            "line": 49
+            "line": 48
           }
         }
       ]
@@ -494,7 +513,8 @@
         "web-bff-ttl",
         "web-bff-lease",
         "web-bff-contention",
-        "web-bff-retry"
+        "web-bff-retry",
+        "web-bff-decrypt"
       ],
       "notes": [
         "Ответ содержит статус сессии и csrfToken. У панели статус всегда отрицательный."
@@ -520,7 +540,8 @@
         "web-bff-cookie",
         "web-bff-csrf",
         "web-bff-cleanup",
-        "web-bff-retry"
+        "web-bff-retry",
+        "web-bff-decrypt"
       ],
       "notes": [
         "Выход очищает обе cookie текущего хоста. У сайта и панели разные имена cookie."

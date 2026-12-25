@@ -53,6 +53,7 @@ def request(host, path, *, status=200, method="GET", cookies=None, proof=None, l
 def smoke():
     settings = Path(".cache/web-bff/site-api.credentials").read_text(encoding="ascii")
     password = dict(line.split("=", 1) for line in settings.splitlines())["COOKIE_WEB_BFF_DEMO_PASSWORD"]
+    sensitive = [password]
     login = {"email": "demo@example.invalid", "password": password}
     for host in (SITE, ADMIN):
         for path in ("/healthz", "/readyz", "/actuator", "/v1/auth/jwks", "/api/login"):
@@ -62,6 +63,7 @@ def smoke():
         if anonymous["authenticated"] or set(cookies) != {"__Host-web-csrf" if host == SITE else "__Host-admin-csrf"}:
             raise AssertionError("Invalid anonymous state")
         proof = anonymous["csrfToken"]
+        sensitive.extend([proof, *cookies.values()])
         if host == ADMIN:
             request(host, "/api/login", method="POST", status=403, cookies=cookies, proof=proof, login=login)
             continue
@@ -72,9 +74,13 @@ def smoke():
         if request(ADMIN, "/api/session", cookies={"__Host-admin": cookies["__Host-web"]})["authenticated"]:
             raise AssertionError("Site credential accepted as an admin")
         stale = cookies.copy()
+        sensitive.extend([signed["csrfToken"], *stale.values()])
         request(host, "/api/logout", method="POST", status=204, cookies=cookies, proof=signed["csrfToken"])
         if cookies or request(host, "/api/session", cookies=stale)["authenticated"]:
             raise AssertionError("Session survived logout")
+    logs = subprocess.check_output([*COMPOSE, "logs", "--tail=300", "site", "admin", "gateway"])
+    if any(secret.encode() in logs for secret in sensitive):
+        raise AssertionError("A browser credential was written to application or gateway logs")
 
 
 if __name__ == "__main__":

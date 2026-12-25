@@ -48,6 +48,7 @@
     const [view, query = ""] = location.hash.slice(1).split("?");
     const params = new URLSearchParams(query);
     state = {...state, view:views.includes(view) ? view : "map", item:params.get("item") || "", service:params.get("service") || "", planned:params.get("plan") === "1", direction:["published","consumed"].includes(params.get("direction"))?params.get("direction"):"all", flow:params.get("flow") || "", response:"",step:-1,query:""};
+    if (state.view==="map" && state.flow) state.step=0;
     if (!serviceById.has(state.service) && !details.some(d => d.serviceId === state.service)) state.service = "";
     if (!state.service) state.direction = "all";
     $("search").value = "";
@@ -61,7 +62,10 @@
       const headingHeight = group?.querySelector(".catalog-group-heading")?.offsetHeight || 0;
       list.scrollTop = Math.max(0, (first===active?group.offsetTop:active.offsetTop-headingHeight) - list.offsetTop - 15);
     }
-    if(state.view==="map")panToSelectedNode();
+    if (state.view==="map") {
+      if (state.flow) $("main").scrollIntoView({block:"start"});
+      panToSelectedNode();
+    }
     if(filterFocus){document.querySelector(filterFocus)?.focus({preventScroll:true});filterFocus="";}
   }
   const icons = {

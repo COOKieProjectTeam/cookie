@@ -1,5 +1,6 @@
 package com.cookie.web_bff.session
 
+import java.security.GeneralSecurityException
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
@@ -47,8 +48,13 @@ class SessionSecrets(master: ByteArray, realm: String, origin: String) {
     }
 
     internal fun open(id: String, field: String, value: ByteArray): String {
-        require(value.size >= 28) { "Invalid encrypted credential" }
-        return cipher(Cipher.DECRYPT_MODE, value.copyOf(12), id, field)
-            .doFinal(value, 12, value.size - 12).decodeToString()
+        if (value.size < 28) throw SessionUnavailable(60)
+        return try {
+            cipher(Cipher.DECRYPT_MODE, value.copyOf(12), id, field)
+                .doFinal(value, 12, value.size - 12).decodeToString()
+        } catch (_: GeneralSecurityException) {
+            // A corrupted record or misconfigured replica must not look like a logged-out user.
+            throw SessionUnavailable(60)
+        }
     }
 }
