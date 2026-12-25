@@ -35,6 +35,7 @@ jobs:
       progress: ${{ steps.scope.outputs.progress }}
       media: ${{ steps.scope.outputs.media }}
       recipe: ${{ steps.scope.outputs.recipe }}
+      web_bff: ${{ steps.scope.outputs.web_bff }}
       notification_image: ${{ steps.scope.outputs.notification_image }}
       notification_container: ${{ steps.scope.outputs.notification_container }}
       notification_sink: ${{ steps.scope.outputs.notification_sink }}
@@ -303,6 +304,29 @@ jobs:
       - name: Build standalone Food Catalog image
         run: docker build -f deploy/docker/food_catalog.Dockerfile -t cookie-food-catalog:ci .
 
+  web_bff:
+    name: Web BFF
+    if: needs.changes.outputs.web_bff == 'true'
+    needs: changes
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: temurin
+          java-version: "25"
+      - uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
+        with:
+          cache-provider: basic
+      - run: docker info
+      - run: make web-bff-test
+      - name: Check both HTTPS origins with isolated PostgreSQL instances
+        run: make web-bff-smoke
+      - if: always()
+        run: make web-bff-down
+
   recipe:
     name: Recipe service
     if: needs.changes.outputs.recipe == 'true'
@@ -438,7 +462,7 @@ jobs:
       - run: pnpm test:e2e
 
   typescript_client:
-    name: TypeScript public client
+    name: TypeScript public and browser clients
     if: needs.changes.outputs.typescript_client == 'true'
     needs: changes
     runs-on: ubuntu-24.04
@@ -455,8 +479,9 @@ jobs:
       - uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
         with:
           cache-provider: basic
-      - run: ./gradlew generateTypeScriptPublicClient
+      - run: ./gradlew generateTypeScriptPublicClient generateTypeScriptBrowserClient
       - run: pnpm check:client
+      - run: pnpm check:browser-client
       - run: git diff --exit-code
 
   mobile:
@@ -708,6 +733,7 @@ jobs:
       - progress
       - media
       - recipe
+      - web_bff
       - notification_sink
       - service_contracts
       - planned_openapi
@@ -749,6 +775,8 @@ jobs:
           MEDIA_EXPECTED: ${{ needs.changes.outputs.media }}
           MEDIA_RESULT: ${{ needs.media.result }}
           RECIPE_RESULT: ${{ needs.recipe.result }}
+          WEB_BFF_EXPECTED: ${{ needs.changes.outputs.web_bff }}
+          WEB_BFF_RESULT: ${{ needs.web_bff.result }}
           NOTIFICATION_EXPECTED: ${{ needs.changes.outputs.notification }}
           NOTIFICATION_RESULT: ${{ needs.notification.result }}
           NOTIFICATION_CONTAINER_EXPECTED: ${{ github.event_name == 'pull_request' && needs.changes.outputs.notification_container == 'true' }}
@@ -800,6 +828,7 @@ jobs:
               "progress:${PROGRESS_EXPECTED}" \
               "media:${MEDIA_EXPECTED}" \
               "recipe:${RECIPE_EXPECTED}" \
+              "web_bff:${WEB_BFF_EXPECTED}" \
               "notification:${NOTIFICATION_EXPECTED}" \
               "notification_image:${NOTIFICATION_IMAGE_SELECTED}" \
               "notification_container:${NOTIFICATION_CONTAINER_SELECTED}" \
@@ -854,6 +883,7 @@ jobs:
             "progress:${PROGRESS_EXPECTED}:${PROGRESS_RESULT}" \
             "media:${MEDIA_EXPECTED}:${MEDIA_RESULT}" \
             "recipe:${RECIPE_EXPECTED}:${RECIPE_RESULT}" \
+            "web_bff:${WEB_BFF_EXPECTED}:${WEB_BFF_RESULT}" \
             "notification:${NOTIFICATION_EXPECTED}:${NOTIFICATION_RESULT}" \
             "notification_container:${NOTIFICATION_CONTAINER_EXPECTED}:${NOTIFICATION_CONTAINER_RESULT}" \
             "notification_sink:${NOTIFICATION_SINK_EXPECTED}:${NOTIFICATION_SINK_RESULT}" \

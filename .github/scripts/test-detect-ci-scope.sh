@@ -36,7 +36,8 @@ for path in apps/web/src/app/root.tsx apps/admin/index.html packages/ui/src/styl
   expect_flag public_client false
   expect_flag identity false
 done
-for path in pnpm-lock.yaml pnpm-workspace.yaml package.json tools/frontend/tsconfig.client.json .github/workflows/ci.yml; do
+for path in pnpm-lock.yaml pnpm-workspace.yaml package.json tools/frontend/tsconfig.client.json \
+  tools/frontend/tsconfig.browser-client.json tools/frontend/browser/sessions.ts .github/workflows/ci.yml; do
   classify "$path"
   expect_flag frontend true
   expect_flag typescript_client true
@@ -211,6 +212,7 @@ for unmapped_path in \
   apps/mobile/iosApp/example.swift \
   backend/clients/new-service/src/main/kotlin/example.kt \
   contracts/openapi/internal/new-service.yaml \
+  contracts/openapi/browser/new-service.yaml \
   contracts/openapi/openapi.yaml \
   deploy/new-environment/compose.yaml \
   infra/terraform/environments/new-environment/main.tf \
@@ -488,5 +490,26 @@ for config in user-consumer user-nats-permissions; do
 done
 classify apps/mobile/shared/src/commonMain/kotlin/Transport.kt
 expect_flag health true
+
+classify contracts/openapi/browser/web_bff.yaml
+expect_flag web_bff true
+expect_flag typescript_client true
+expect_flag service_contracts true
+expect_flag public_client false
+expect_flag mobile false
+expect_flag identity false
+classify backend/services/web_bff/src/main/kotlin/Example.kt
+expect_flag web_bff true
+expect_flag typescript_client false
+expect_flag public_client false
+for path in settings.gradle.kts .github/workflows/ci.yml contracts/openapi/runtime.yaml \
+  backend/platform/starter-web/src/main/kotlin/Example.kt backend/platform/starter-postgres/src/main/kotlin/Example.kt \
+  backend/platform/starter-testing/src/main/kotlin/Example.kt deploy/docker/web-bff.Caddyfile \
+  deploy/docker/web-bff.compose.yaml deploy/docker/web_bff.Dockerfile; do
+  classify "$path"
+  expect_flag web_bff true
+done
+classify backend/platform/starter-messaging/src/main/kotlin/Example.kt
+expect_flag web_bff false
 
 echo "CI scope mapping tests passed."

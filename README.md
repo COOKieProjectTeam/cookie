@@ -12,6 +12,7 @@
 | `apps/admin` | панель управления Ritoma (SPA) |
 | `packages/ui` | стили и Storybook общей библиотеки |
 | `backend/services/identity` | Kotlin/JVM Identity Service v1 (email/password) |
+| [`backend/services/web_bff`](backend/services/web_bff/README.md) | Серверные сессии Ritoma. Локальная проверка сайта и админки через `make web-bff-smoke` |
 | `backend/services/notification` | Notification: SMTP email, FCM push for Android/iOS, inbox, Redis reminders, devices/settings |
 | `backend/tools/service-template` | воспроизводимый Kotlin service scaffold |
 | `backend/platform` | тонкие Kotlin runtime/test starters |

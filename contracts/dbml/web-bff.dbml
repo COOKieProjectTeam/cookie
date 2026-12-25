@@ -1,0 +1,27 @@
+// V001__sessions.sql applies independently to web_bff_site and web_bff_admin.
+Table web_bff.sessions {
+  session_hash text [pk, note: '43-character digest of the opaque session cookie']
+  access_cipher bytea [note: 'Cleared on local revocation']
+  refresh_cipher bytea [not null]
+  access_until timestamptz [not null]
+  expires_at timestamptz [not null]
+  pending_cipher bytea [note: 'Encrypted idempotency key for a pending refresh']
+  retry_at timestamptz
+  revoked_at timestamptz
+  claim_id uuid
+  lease_until timestamptz
+
+  indexes {
+    expires_at [name: 'sessions_expiry']
+    revoked_at [name: 'sessions_logout', note: 'Partial index WHERE revoked_at IS NOT NULL']
+  }
+
+  checks {
+    `length(session_hash) = 43`
+    `(claim_id IS NULL) = (lease_until IS NULL)`
+    `(revoked_at IS NULL) = (access_cipher IS NOT NULL)`
+    `revoked_at IS NULL OR pending_cipher IS NULL`
+    `claim_id IS NULL OR pending_cipher IS NOT NULL OR revoked_at IS NOT NULL`
+    `retry_at IS NULL OR claim_id IS NULL`
+  }
+}

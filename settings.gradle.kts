@@ -22,6 +22,7 @@ include(
     "backend:platform:starter-postgres",
     "backend:platform:starter-messaging",
     "backend:platform:starter-testing",
+    "backend:services:web_bff",
     "backend:services:food_catalog",
     "backend:services:food_catalog:domain",
     "backend:services:food_catalog:application",

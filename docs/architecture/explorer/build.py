@@ -30,6 +30,7 @@ SOURCE_SUFFIXES = {".kt", ".kts", ".yaml", ".yml", ".json", ".md", ".sql", ".dbm
 NODE_ALIASES = {"mobile_client", "gateway", "identity_db", "notification_db", "user_db", "nutrition_db", "health_db", "health_gateway", "nutrition_client", "nutrition_jwks", "nats", "redis", "smtp", "apns", "fcm", "object_storage"}
 NODE_ALIASES.update({"catalog_gateway", "catalog_db", "catalog_redis", "progress_db", "progress_gateway", "media_db", "media_jwks", "media_client"})
 NODE_ALIASES.update({"recipe_db", "recipe_operator", "recipe_client"})
+NODE_ALIASES.update({"web_gateway", "web_bff_db", "web_bff_admin", "web_bff_admin_db"})
 
 
 class BuildError(ValueError):
@@ -101,7 +102,8 @@ class Repository:
     def read_source(self, relative: str | Path) -> str:
         path = self.path(relative)
         name = self.relative(path)
-        local_gateways = {"deploy/docker/food-catalog.Caddyfile", "deploy/docker/health.Caddyfile", "deploy/docker/progress.Caddyfile"}
+        local_gateways = {"deploy/docker/food-catalog.Caddyfile", "deploy/docker/health.Caddyfile",
+                          "deploy/docker/progress.Caddyfile", "deploy/docker/web-bff.Caddyfile"}
         supported_type = path.suffix in SOURCE_SUFFIXES or name in local_gateways
         client_food = name.startswith("apps/mobile/shared/src/commonMain/kotlin/com/cookie/mobile/food/") and path.suffix == ".kt"
         if not (name.startswith(SOURCE_ROOTS) or name == KMP_PHOTO_CLIENT or client_food) or not supported_type:
@@ -341,6 +343,8 @@ def build_data(root: Path) -> dict:
         public = descriptor.get("public_openapi")
         if public:
             operations.extend(operations_for(repository, service_id, public["source"], "public"))
+        if descriptor.get("browser_openapi"):
+            operations.extend(operations_for(repository, service_id, descriptor["browser_openapi"]["source"], "browser"))
         if descriptor.get("runtime_openapi"):
             operations.extend(operations_for(repository, service_id, descriptor["runtime_openapi"], "internal"))
         if descriptor.get("operator_openapi"):

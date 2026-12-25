@@ -245,7 +245,7 @@ test("catalogs group every item once by its owner and distinguish API visibility
         `${view}: items belong to their group`);
       if (view === "api") {
         const subgroups = [...group.markup.matchAll(/<h3 class="catalog-subheading">[\s\S]*?<\/h3>([\s\S]*?)(?=<h3 class="catalog-subheading">|$)/g)];
-        const orderedVisibility = ["public", "operator", "workload", "internal"];
+        const orderedVisibility = ["public", "browser", "operator", "workload", "internal"];
         const expectedSubgroups = orderedVisibility.map(visibility =>
           ui.data.operations.filter(operation => operation.service === group.owner && operation.visibility === visibility)
             .map(operation => operation.id)).filter(ids => ids.length);
@@ -253,7 +253,7 @@ test("catalogs group every item once by its owner and distinguish API visibility
         const actual = subgroups.map(([, markup]) => [...markup.matchAll(/<a href="([^"]+)"/g)]
           .map(([, href]) => new URLSearchParams(decode(href).split("?")[1]).get("item")));
         assert.deepEqual(actual, expectedSubgroups,
-          "Public operations, workload operations and operational probes have separate lists");
+          "Each transport has a separate list");
       }
     }
   }
@@ -741,6 +741,68 @@ test("Both Food Catalog operations display the local Caddy route", () => {
     const strip = ui.markup().match(/<div class="flow-strip">([\s\S]*?)<\/div>/)[1];
     assert.match(visibleText(strip), /Локальный Caddy :8090.*Food Catalog/);
     assert.doesNotMatch(visibleText(strip), /API Gateway/);
+  }
+});
+
+test("Web BFF separates local hosts, session stores and planned dependencies", () => {
+  const ui = harness(undefined, "#map?item=web_bff");
+  for (const id of ["web-site", "web-admin", "web-site-db", "web-admin-db"])
+    assert.ok(ui.markup().includes(`data-edge="${id}"`));
+  const calls = ui.data.calls.filter(c=>c.caller==="web_bff");
+  assert.deepEqual(calls.map(c=>[c.callee, c.status]).sort(), [["identity","planned"], ["user","planned"]]);
+  assert.doesNotMatch(ui.markup(), /data-edge="model-web_bff:/);
+  ui.togglePlan(true);
+  for (const call of calls) assert.ok(ui.markup().includes(`data-edge="model-web_bff:${call.callee}:planned"`));
+  ui.click('[data-edge="model-web_bff:identity:planned"]');
+  assert.match(ui.markup(), /class="map-edge planned highlighted"/);
+  ui.togglePlan(false);
+  assert.doesNotMatch(ui.markup(), /edge:model-web_bff:|data-edge="model-web_bff:/);
+  assert.equal(new URLSearchParams(ui.hash().split("?")[1]).get("item"), "web_bff");
+  ui.navigate("#events?service=web_bff&plan=1");
+  assert.deepEqual(catalogIds(ui), []);
+  ui.navigate("#map?item=web_gateway");
+  ui.click('[data-edge="web-site"]');
+  ui.click('a[href^="#api?item=web_bff%3AloginBrowser"]');
+  assert.match(visibleText(detailMarkup(ui)), /__Host-web-csrf/);
+  ui.click('a[href="#flows?item=web-bff-admin"]');
+  ui.click('a[href="#map?flow=web-bff-admin"]');
+  assert.match(ui.markup(), /class="diagram-node web_bff_admin +" data-action/);
+  assert.match(ui.markup(), /class="diagram-node web_bff_db +dimmed"/);
+  ui.navigate("#api?item=web_bff%3AgetBrowserSession");
+  ui.click('a[href="#flows?item=web-bff-refresh"]');
+  assert.equal(ui.hash(), "#flows?item=web-bff-refresh");
+  ui.click('a[href="#map?flow=web-bff-refresh"]');
+  assert.match(ui.markup(), /class="diagram-node web_bff_db +selected/);
+  ui.click('[data-action="next-step"]');
+  assert.match(ui.markup(), /class="diagram-node web_bff +selected/);
+});
+
+test("Web BFF browser routes use cookies and trace only local sessions", () => {
+  const ui = harness();
+  const detail = ui.data.details.find(d=>d.serviceId==="web_bff");
+  const ops = ui.data.operations.filter(o=>o.service==="web_bff");
+  assert.deepEqual(ops.filter(o=>o.visibility==="browser").map(o=>o.method+" "+o.path).sort(),
+    ["GET /api/session", "POST /api/login", "POST /api/logout"]);
+  assert.deepEqual(ops.filter(o=>o.visibility!=="browser").map(o=>o.path).sort(), ["/healthz", "/readyz"]);
+  for (const op of ops) {
+    const note = detail.operationNotes[op.id];
+    const flow = detail.flows.find(item=>item.id===note.flowId);
+    assert.ok(flow.operationIds.includes(op.id));
+    ui.navigate(`#api?service=web_bff&item=${encodeURIComponent(op.id)}`);
+    const panel = visibleText(detailMarkup(ui));
+    if (op.visibility==="browser") {
+      assert.match(panel, /__Host-/);
+      assert.doesNotMatch(panel, /Bearer|API Gateway|Оркестратор/);
+      if (op.method==="POST") assert.match(panel, /X-CSRF-Token/);
+      else assert.match(panel, /Без авторизации/);
+    } else {
+      assert.doesNotMatch(panel, /__Host-/);
+    }
+    ui.click(`a[href="#map?flow=${flow.id}"]`);
+    for (const step of flow.steps) {
+      assert.ok(ui.markup().includes(`data-node="${step.node}"`));
+      assert.ok(!["identity","user","nats"].includes(step.node));
+    }
   }
 });
 

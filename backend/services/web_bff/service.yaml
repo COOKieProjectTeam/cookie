@@ -1,0 +1,35 @@
+schema_version: 1
+id: web_bff
+runtime: kotlin_jvm
+stateful: true
+database: web_bff
+browser_openapi:
+  source: contracts/openapi/browser/web_bff.yaml
+runtime_openapi: contracts/openapi/runtime.yaml
+messaging:
+  publishes: []
+  consumes: []
+synchronous_dependencies: []
+infrastructure_dependencies: [postgresql, session_encryption_key]
+probes:
+  liveness: /healthz
+  readiness: /readyz
+ci: {
+  "check": "web_bff",
+  "image": null,
+  "runtime_inputs": [
+    "backend/platform/starter-web/**",
+    "backend/platform/starter-postgres/**",
+    "contracts/openapi/browser/web_bff.yaml",
+    "contracts/openapi/runtime.yaml",
+    "contracts/openapi/generation.yaml"
+  ],
+  "test_inputs": [
+    "backend/platform/starter-testing/**",
+    "deploy/docker/web_bff.Dockerfile",
+    "deploy/docker/web-bff.*",
+    ".dockerignore",
+    "Makefile"
+  ],
+  "descriptor_outputs": ["service_contracts"]
+}

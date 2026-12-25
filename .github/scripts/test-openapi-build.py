@@ -28,7 +28,8 @@ class OpenApiBuildTests(unittest.TestCase):
         # project graph is minimal, so no Kotlin service needs compiling here.
         for file in ("gradle/libs.versions.toml", "docs/architecture/model/services.yaml",
                      "backend/services/recipe/service.yaml", "contracts/recipe/recipe-document-v1.schema.json",
-                     API / "planned.yaml", API / "internal/recipe.yaml", API / "operator/recipe.yaml"):
+                     API / "planned.yaml", API / "internal/recipe.yaml", API / "operator/recipe.yaml",
+                     API / "browser/web_bff.yaml"):
             (cls.root / file).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / file, cls.root / file)
         shutil.copytree(ROOT / API / "public", cls.root / API / "public")
@@ -54,7 +55,7 @@ tasks.register("inspectContracts") {
     val bundle = layout.buildDirectory.file("generated/openapi/bundled/public.yaml")
     val files = listOf(bundle.get().asFile, file("contracts/openapi/planned.yaml"),
         file("contracts/openapi/public/recipe.yaml"), file("contracts/openapi/internal/recipe.yaml"),
-        file("contracts/openapi/operator/recipe.yaml"))
+        file("contracts/openapi/operator/recipe.yaml"), file("contracts/openapi/browser/web_bff.yaml"))
     val target = file("inspection.json")
     doLast {
         val yaml = Yaml(SafeConstructor(LoaderOptions()))
@@ -105,7 +106,8 @@ tasks.register("inspectContracts") {
         self.addCleanup(recipe.write_text, original, encoding="utf-8")
         recipe.write_text(original + "\nsecurity: [{accessToken: []}]\n", encoding="utf-8")
         self.gradle("inspectContracts")
-        bundle, planned, public, internal, operator = json.loads((self.root / "inspection.json").read_text(encoding="utf-8"))
+        bundle, planned, public, internal, operator, browser = json.loads(
+            (self.root / "inspection.json").read_text(encoding="utf-8"))
         self.assertEqual([{"accessToken": []}], bundle["security"])
         self.assertNotIn("security", bundle["paths"]["/diary/days/{date}"]["get"])
         self.assertTrue(all(path.startswith("contracts/openapi/public/") for path in bundle["x-service-contracts"]))
@@ -115,11 +117,13 @@ tasks.register("inspectContracts") {
         diary_method = client.partition("fun getDiaryDay(")[2].partition("localVariableBody")[0]
         self.assertIn('"accessToken"', diary_method, "Diary API lost inherited security")
         bundle_text = json.dumps(bundle)
-        private_ids = {op["operationId"] for spec in (operator, internal) for route in spec["paths"].values()
+        private_ids = {op["operationId"] for spec in (operator, internal, browser) for route in spec["paths"].values()
                        for op in route.values() if isinstance(op, dict) and "operationId" in op}
         self.assertIn(OPERATION, private_ids)
         self.assertIn("importRecipeBatch", private_ids)
-        for private in private_ids | {"/operator/", "/internal/", "/healthz", "/readyz", "operatorPassword"}:
+        self.assertIn("getBrowserSession", private_ids)
+        for private in private_ids | {"/operator/", "/internal/", "/healthz", "/readyz", "operatorPassword",
+                                      "/api/session", "__Host-web", "X-CSRF-Token"}:
             self.assertFalse(private in bundle_text or private in client, f"Private API leaked into public output: {private}")
         recipe.write_text(original + "\nsecurity: []\n", encoding="utf-8")
         self.gradle("bundlePublicOpenApi", error="conflicting top-level security")

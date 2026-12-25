@@ -1,0 +1,36 @@
+spring:
+  application:
+    name: web-bff
+  datasource:
+    url: ${COOKIE_WEB_BFF_DATABASE_URL}
+    username: ${COOKIE_WEB_BFF_DATABASE_USER}
+    password: ${COOKIE_WEB_BFF_DATABASE_PASSWORD}
+    hikari:
+      maximum-pool-size: 12
+      connection-timeout: 2000
+      validation-timeout: 1000
+      data-source-properties:
+        options: "-c statement_timeout=5000 -c lock_timeout=2000"
+        connectTimeout: 2
+        socketTimeout: 10
+  flyway:
+    enabled: false
+  jackson:
+    default-property-inclusion: non_null
+    deserialization:
+      fail-on-unknown-properties: true
+  mvc:
+    log-request-details: false
+server:
+  port: ${PORT:8090}
+  forward-headers-strategy: none
+management:
+  endpoints:
+    web:
+      exposure:
+        exclude: "*"
+web-bff:
+  origin: ${COOKIE_WEB_BFF_ORIGIN}
+  realm: ${COOKIE_WEB_BFF_REALM}
+  key: ${COOKIE_WEB_BFF_KEY}
+  demo-password: ${COOKIE_WEB_BFF_DEMO_PASSWORD:}
