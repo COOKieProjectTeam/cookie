@@ -11,13 +11,17 @@ class SessionUnavailable(val retryAfterSeconds: Long = 2L) : RuntimeException()
 class Credentials(
     val access: String,
     val refresh: String,
-    val accessSeconds: Long,
+    accessSeconds: Long,
     val refreshSeconds: Long,
 ) {
     init {
         require(access.isNotEmpty() && refresh.isNotEmpty())
-        require(accessSeconds in 1..refreshSeconds)
+        require(accessSeconds > 0 && refreshSeconds >= 0)
     }
+
+    // Identity issues a fixed access TTL even in the final seconds of a refresh family.
+    // Zero remaining seconds is a valid, terminal response.
+    val accessSeconds = minOf(accessSeconds, refreshSeconds)
 }
 
 /**

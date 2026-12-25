@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito.mock
+import org.mockito.Mockito.clearInvocations
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.verifyNoInteractions
 import org.mockito.Mockito.`when`
@@ -60,7 +61,10 @@ class BrowserHttpTest {
             return response
         }
 
-        fun bootstrap() = expect(get("/api/session"), 200)
+        fun bootstrap(): MockHttpServletResponse {
+            `when`(sessions.anonymousNonce(null)).thenAnswer { randomId() }
+            return expect(get("/api/session"), 200).also { clearInvocations(sessions) }
+        }
 
         fun login(bootstrap: MockHttpServletResponse) = post("/api/login")
             .cookie(*bootstrap.cookies)
@@ -80,9 +84,10 @@ class BrowserHttpTest {
     fun `anonymous bootstrap login session and logout use host-only cookies and rotate proofs`() {
         val site = Browser()
         val id = randomId()
-        `when`(sessions.login("demo@example.invalid", "synthetic")).thenReturn(id)
         `when`(sessions.current(id)).thenReturn(true)
         val anonymous = site.bootstrap()
+        val intent = anonymous.cookies.single().value
+        `when`(sessions.login("demo@example.invalid", "synthetic", intent)).thenReturn(id)
         assertEquals("__Host-web-csrf", anonymous.cookies.single().name)
         assertFalse(json.readTree(anonymous.contentAsByteArray).path("authenticated").asBoolean())
         val loggedIn = site.expect(site.login(anonymous), 200)
@@ -101,14 +106,39 @@ class BrowserHttpTest {
         assertEquals(loggedIn.proof(), current.proof())
         assertTrue(json.readTree(current.contentAsByteArray).path("authenticated").asBoolean())
         site.expect(site.login(loggedIn), 409)
-        verify(sessions).login("demo@example.invalid", "synthetic")
+        verify(sessions).login("demo@example.invalid", "synthetic", intent)
         val logout = site.expect(
             post("/api/logout").cookie(*loggedIn.cookies).header("Origin", site.origin)
                 .header("X-CSRF-Token", loggedIn.proof()), 204,
         )
-        verify(sessions).logout(id)
-        assertEquals(setOf("__Host-web", "__Host-web-csrf"), logout.cookies.map { it.name }.toSet())
-        assertTrue(logout.cookies.all { it.maxAge == 0 })
+        verify(sessions).logout(id, loggedIn.getCookie("__Host-web-csrf")!!.value)
+        assertTrue(logout.getHeaders("Set-Cookie").isEmpty())
+    }
+
+    @Test
+    fun `a delayed logout response cannot delete cookies set by a later login`() {
+        val site = Browser()
+        val anonymous = site.bootstrap()
+        val logout = site.expect(
+            post("/api/logout").cookie(*anonymous.cookies).header("Origin", site.origin)
+                .header("X-CSRF-Token", anonymous.proof()), 204,
+        )
+        assertTrue(logout.getHeaders("Set-Cookie").isEmpty())
+    }
+
+    @Test
+    fun `login validates Unicode code points independently of UTF-8 bytes`() {
+        val site = Browser()
+        val anonymous = site.bootstrap()
+        val symbol = String(Character.toChars(0x1f642))
+        fun submit(email: String, password: String, status: Int) {
+            if (status == 401) `when`(sessions.login(email, password, anonymous.cookies.single().value)).thenThrow(LoginDenied())
+            site.expect(site.login(anonymous).content(json.writeValueAsBytes(mapOf("email" to email, "password" to password))), status)
+        }
+        submit("demo@example.invalid", symbol.repeat(513), 401)
+        submit(symbol.repeat(254), symbol.repeat(1024), 401)
+        submit(symbol.repeat(255), "test", 400)
+        submit("demo@example.invalid", symbol.repeat(1025), 400)
     }
 
     @Test
@@ -175,8 +205,9 @@ class BrowserHttpTest {
     @Test
     fun `denied login and unavailable session keep cookies and hide provider diagnostics`() {
         val site = Browser()
-        `when`(sessions.login("demo@example.invalid", "synthetic")).thenThrow(LoginDenied())
-        site.expect(site.login(site.bootstrap()), 401)
+        val initial = site.bootstrap()
+        `when`(sessions.login("demo@example.invalid", "synthetic", initial.cookies.single().value)).thenThrow(LoginDenied())
+        site.expect(site.login(initial), 401)
         val id = randomId()
         `when`(sessions.current(id)).thenThrow(SessionUnavailable(9), DataAccessResourceFailureException("private"))
         fun current() = site.expect(get("/api/session").cookie(Cookie(site.name, id)), 503)

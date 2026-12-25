@@ -22,7 +22,8 @@ class SessionConfiguration(env: Environment) {
     private val realm = env.getRequiredProperty("web-bff.realm")
     private val origin = env.getRequiredProperty("web-bff.origin")
     private val password = env.getProperty("web-bff.demo-password", "")
-    private val secrets = SessionSecrets(Base64.getDecoder().decode(env.getRequiredProperty("web-bff.key")), realm, origin)
+    private val secrets: SessionSecrets
+    private val binding: StoreBinding
 
     init {
         require(realm == "site" || realm == "admin") { "Expected site or admin realm" }
@@ -33,7 +34,13 @@ class SessionConfiguration(env: Environment) {
         require(password.isEmpty() || (realm == "site" && uri.host == "site.localhost" && password.isNotBlank())) {
             "The synthetic login is restricted to the local site"
         }
+        val master = Base64.getDecoder().decode(env.getRequiredProperty("web-bff.key"))
+        secrets = SessionSecrets(master, realm, origin)
+        binding = StoreBinding(realm, origin, master)
     }
+
+    @Bean
+    fun storeBinding() = binding
 
     @Bean
     fun browserSettings() = BrowserSettings(
@@ -42,7 +49,9 @@ class SessionConfiguration(env: Environment) {
 
     @Bean
     fun sessionService(dataSource: DataSource): SessionService {
-        val store = SessionStore(JdbcTemplate(dataSource), JdbcTransactionManager(dataSource), secrets)
+        val db = JdbcTemplate(dataSource)
+        binding.requireReady(db)
+        val store = SessionStore(db, JdbcTransactionManager(dataSource), secrets)
         return SessionService(store, DemoIdentity(password, secrets), enabled = password.isNotEmpty())
     }
 }

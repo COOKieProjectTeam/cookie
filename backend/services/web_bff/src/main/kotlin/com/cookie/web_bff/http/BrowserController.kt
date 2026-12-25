@@ -5,6 +5,7 @@ import com.cookie.web_bff.generated.browser.model.BrowserLogin
 import com.cookie.web_bff.generated.browser.model.BrowserSession
 import com.cookie.web_bff.session.BrowserSettings
 import com.cookie.web_bff.session.LoginDenied
+import com.cookie.web_bff.session.LoginConflict
 import com.cookie.web_bff.session.SessionService
 import com.cookie.web_bff.session.SessionUnavailable
 import com.cookie.web_bff.session.randomId
@@ -27,20 +28,21 @@ class BrowserController(
         val session = request.cookieValue(settings.cookieName)
         val authenticated = session != null && !settings.admin && sessions.current(session)
         val existing = request.cookieValue(settings.nonceName)?.takeIf { it.matches(NONCE) }
-        val nonce = existing ?: randomId()
+        val nonce = if (authenticated || settings.admin) existing ?: randomId() else sessions.anonymousNonce(existing)
         val response = ResponseEntity.ok()
-        if (existing == null) response.header(HttpHeaders.SET_COOKIE, hostCookie(settings.nonceName, nonce))
+        if (existing != nonce) response.header(HttpHeaders.SET_COOKIE, hostCookie(settings.nonceName, nonce))
         return response.body(BrowserSession(authenticated, settings.proof(nonce, session)))
     }
 
     override fun loginBrowser(xCSRFToken: String, browserLogin: BrowserLogin): ResponseEntity<BrowserSession> {
-        if (browserLogin.email.length !in 1..254 || browserLogin.password.length !in 1..1024) {
+        if (browserLogin.email.codePointsCount() !in 1..254 || browserLogin.password.codePointsCount() !in 1..1024) {
             return ResponseEntity.badRequest().build()
         }
         if (request.cookieValue(settings.cookieName)?.let(sessions::current) == true) {
             return ResponseEntity.status(409).build()
         }
-        val session = sessions.login(browserLogin.email, browserLogin.password)
+        val intent = request.cookieValue(settings.nonceName) ?: return ResponseEntity.status(403).build()
+        val session = sessions.login(browserLogin.email, browserLogin.password, intent)
         val nonce = randomId()
         return ResponseEntity.ok()
             .header(HttpHeaders.SET_COOKIE, hostCookie(settings.cookieName, session), hostCookie(settings.nonceName, nonce))
@@ -48,11 +50,15 @@ class BrowserController(
     }
 
     override fun logoutBrowser(xCSRFToken: String): ResponseEntity<Unit> {
-        request.cookieValue(settings.cookieName)?.let(sessions::logout)
-        return ResponseEntity.noContent()
-            .header(HttpHeaders.SET_COOKIE, hostCookie(settings.cookieName, null), hostCookie(settings.nonceName, null))
-            .build()
+        sessions.logout(request.cookieValue(settings.cookieName), request.cookieValue(settings.nonceName))
+        // A delayed Set-Cookie with Max-Age=0 would erase a subsequent login on the same origin.
+        return ResponseEntity.noContent().build()
     }
+
+    private fun String.codePointsCount() = codePointCount(0, length)
+
+    @ExceptionHandler(LoginConflict::class)
+    fun conflict(): ResponseEntity<Unit> = ResponseEntity.status(409).build()
 
     @ExceptionHandler(LoginDenied::class)
     fun denied(): ResponseEntity<Unit> = ResponseEntity.status(401).build()

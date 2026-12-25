@@ -31,6 +31,8 @@ def request(host, path, *, status=200, method="GET", cookies=None, proof=None, l
         response = connection.getresponse()
         if response.status != status:
             raise AssertionError(f"{host} {method} {path} expected {status}, got {response.status}")
+        if status == 204 and response.headers.get_all("Set-Cookie"):
+            raise AssertionError("Late logout could overwrite a later session")
         if cookies is not None:
             for value in response.headers.get_all("Set-Cookie", []):
                 for name, cookie in SimpleCookie(value).items():
@@ -76,8 +78,11 @@ def smoke():
         stale = cookies.copy()
         sensitive.extend([signed["csrfToken"], *stale.values()])
         request(host, "/api/logout", method="POST", status=204, cookies=cookies, proof=signed["csrfToken"])
-        if cookies or request(host, "/api/session", cookies=stale)["authenticated"]:
+        if cookies != stale or request(host, "/api/session", cookies=cookies)["authenticated"]:
             raise AssertionError("Session survived logout")
+        if stale["__Host-web-csrf"] == cookies["__Host-web-csrf"]:
+            raise AssertionError("Expected new anonymous proof after logout")
+        request(host, "/api/login", method="POST", status=403, cookies=cookies, proof=signed["csrfToken"], login=login)
     logs = subprocess.check_output([*COMPOSE, "logs", "--tail=300", "site", "admin", "gateway"])
     if any(secret.encode() in logs for secret in sensitive):
         raise AssertionError("A browser credential was written to application or gateway logs")

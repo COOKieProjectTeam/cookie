@@ -28,6 +28,12 @@ ci: {
     "backend/platform/starter-testing/**",
     "deploy/docker/web_bff.Dockerfile",
     "deploy/docker/web-bff.*",
+    "tools/frontend/browser/**",
+    "tools/frontend/tsconfig.browser-client.json",
+    ".github/actions/setup-frontend/**",
+    "package.json",
+    "pnpm-lock.yaml",
+    "pnpm-workspace.yaml",
     ".dockerignore",
     "Makefile"
   ],

@@ -16,7 +16,9 @@ services:
   site-postgres:
     <<: *postgres
     environment: {POSTGRES_DB: web_bff_site}
-    env_file: ../../.cache/web-bff/site-postgres.credentials
+    env_file:
+      - ../../.cache/web-bff/site-postgres.credentials
+      - ../../.cache/web-bff/site-binding.credentials
     networks: [site-db]
     volumes:
       - site-postgres:/var/lib/postgresql
@@ -27,7 +29,10 @@ services:
     environment:
       SPRING_FLYWAY_URL: jdbc:postgresql://site-postgres:5432/web_bff_site
       SPRING_FLYWAY_USER: web_bff_owner
-    env_file: ../../.cache/web-bff/site-migrate.credentials
+      COOKIE_WEB_BFF_REALM: site
+    env_file:
+      - ../../.cache/web-bff/site-migrate.credentials
+      - ../../.cache/web-bff/site-binding.credentials
     networks: [site-db]
     depends_on:
       site-postgres: {condition: service_healthy}
@@ -47,7 +52,9 @@ services:
   admin-postgres:
     <<: *postgres
     environment: {POSTGRES_DB: web_bff_admin}
-    env_file: ../../.cache/web-bff/admin-postgres.credentials
+    env_file:
+      - ../../.cache/web-bff/admin-postgres.credentials
+      - ../../.cache/web-bff/admin-binding.credentials
     networks: [admin-db]
     volumes:
       - admin-postgres:/var/lib/postgresql
@@ -58,7 +65,10 @@ services:
     environment:
       SPRING_FLYWAY_URL: jdbc:postgresql://admin-postgres:5432/web_bff_admin
       SPRING_FLYWAY_USER: web_bff_owner
-    env_file: ../../.cache/web-bff/admin-migrate.credentials
+      COOKIE_WEB_BFF_REALM: admin
+    env_file:
+      - ../../.cache/web-bff/admin-migrate.credentials
+      - ../../.cache/web-bff/admin-binding.credentials
     networks: [admin-db]
     depends_on:
       admin-postgres: {condition: service_healthy}

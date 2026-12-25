@@ -1,4 +1,22 @@
-// V001__sessions.sql applies independently to web_bff_site and web_bff_admin.
+// Flyway V001–V005 apply separately to web_bff_site and web_bff_admin.
+Table web_bff.store_binding {
+  singleton boolean [pk, default: true, note: 'Always true. Only the migration owner can write this row.']
+  realm text [not null, note: 'site or admin, matched against the current database name']
+  key_verifier text [not null, note: 'Realm, origin and key verifier, 43 URL-safe characters']
+}
+
+Table web_bff.login_intents {
+  nonce_hash text [pk, note: 'Digest of the anonymous nonce']
+  expires_at timestamptz [not null]
+  claimed_at timestamptz
+  session_hash text [note: 'Only until the browser acknowledges delivery or the attempt is cancelled']
+
+  indexes {
+    expires_at [name: 'login_intents_expiry']
+    session_hash [name: 'login_intents_delivery', unique, note: 'Partial index WHERE session_hash IS NOT NULL']
+  }
+}
+
 Table web_bff.sessions {
   session_hash text [pk, note: '43-character digest of the opaque session cookie']
   access_cipher bytea [note: 'Cleared on local revocation']
@@ -13,7 +31,7 @@ Table web_bff.sessions {
 
   indexes {
     expires_at [name: 'sessions_expiry']
-    revoked_at [name: 'sessions_logout', note: 'Partial index WHERE revoked_at IS NOT NULL']
+    (`COALESCE(retry_at, lease_until, revoked_at)`, session_hash) [name: 'sessions_logout_due', note: 'Partial index WHERE revoked_at IS NOT NULL']
   }
 
   checks {

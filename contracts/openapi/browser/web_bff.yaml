@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Ritoma browser sessions
-  version: 0.1.0
+  version: 0.2.0
   description: |
     Local synthetic sandbox. Use same-origin HTTPS fetch. The user agent manages Host,
     Origin and cookies. All responses are no-store. Never supply bearer or user headers.
@@ -17,7 +17,12 @@ paths:
       tags: [browser]
       operationId: getBrowserSession
       summary: Check the session and obtain a CSRF proof, including before login
-      description: An absent, unknown or expired session returns authenticated=false.
+      description: |
+        An absent, unknown or expired session returns authenticated=false.
+        For the site an anonymous proof permits one successful login within 15 minutes.
+        Serialize reads and mutations across tabs on this origin. Reread after an uncertain response.
+        A read with the new session cookie confirms delivery. A read with the old anonymous
+        nonce instead cancels that outstanding login. Confirmed sessions are independent of that nonce.
       security:
         - {}
         - siteSession: []
@@ -36,7 +41,11 @@ paths:
       tags: [browser]
       operationId: loginBrowser
       summary: Start a synthetic site session
-      description: Requires an exact same-origin Origin header. Admin sign-in is disabled.
+      description: |
+        Requires an exact same-origin Origin header and an available anonymous proof.
+        A definitive 401 allows corrected credentials within the original time limit.
+        Successful login rotates both cookies. Confirm delivery with GET /api/session
+        within one minute before using the result. Admin sign-in is disabled.
       security:
         - siteNonce: []
       parameters:
@@ -57,7 +66,7 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
         '409':
-          description: End the current session before starting another
+          description: Active session or stale, consumed, cancelled or expired login attempt. Read the current state again.
         '413':
           description: Request exceeds 8192 bytes
         '415':
@@ -68,8 +77,10 @@ paths:
     post:
       tags: [browser]
       operationId: logoutBrowser
-      summary: End the local session and clear both cookies
-      description: Requires an exact same-origin Origin header. Obtain a fresh CSRF proof before login.
+      summary: Revoke the local session or cancel an outstanding login
+      description: |
+        Requires an exact same-origin Origin header. The server invalidates the session immediately.
+        A late response never clears or replaces newer cookies. Read the session again after logout.
       security:
         - siteNonce: []
         - adminNonce: []
@@ -77,12 +88,7 @@ paths:
         - $ref: '#/components/parameters/CsrfToken'
       responses:
         '204':
-          description: Signed out, including if the session has already expired
-          headers:
-            Set-Cookie:
-              description: Clears the session and CSRF cookies with Max-Age=0
-              schema:
-                type: string
+          description: Signed out, including if already expired. No Set-Cookie header.
         '400':
           $ref: '#/components/responses/Invalid'
         '403':

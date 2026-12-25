@@ -1,9 +1,10 @@
 package com.cookie.web_bff
 
-import org.flywaydb.core.Flyway
+import com.cookie.web_bff.session.StoreBinding
 import org.springframework.boot.autoconfigure.SpringBootApplication
 import org.springframework.boot.runApplication
 import org.springframework.core.env.Environment
+import org.springframework.jdbc.datasource.DriverManagerDataSource
 import org.springframework.scheduling.annotation.EnableScheduling
 
 @SpringBootApplication
@@ -20,11 +21,14 @@ fun main(args: Array<String>) {
         fun required(name: String) = requireNotNull(System.getenv(name)?.takeIf(String::isNotBlank)) {
             "$name is required to migrate Web BFF"
         }
-        Flyway.configure().dataSource(
+        val owner = DriverManagerDataSource(
             required("SPRING_FLYWAY_URL"),
             required("SPRING_FLYWAY_USER"),
             required("SPRING_FLYWAY_PASSWORD"),
-        ).load().migrate()
+        )
+        StoreBinding.provisioned(
+            required("COOKIE_WEB_BFF_REALM"), required("COOKIE_WEB_BFF_BINDING"),
+        ).migrate(owner)
     } else {
         require(args.none { it.startsWith("--web-bff.mode") }) { "Unsupported Web BFF mode" }
         runApplication<WebBffApplication>(*args)

@@ -322,8 +322,13 @@ jobs:
           cache-provider: basic
       - run: docker info
       - run: make web-bff-test
+      - uses: ./.github/actions/setup-frontend
+      - run: ./gradlew generateTypeScriptBrowserClient
+      - run: pnpm exec playwright install --with-deps chromium --only-shell
       - name: Check both HTTPS origins with isolated PostgreSQL instances
         run: make web-bff-smoke
+      - name: Verify two browser tabs with the live Web BFF
+        run: pnpm test:web-bff
       - if: always()
         run: make web-bff-down
 

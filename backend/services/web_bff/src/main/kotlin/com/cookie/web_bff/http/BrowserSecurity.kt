@@ -22,10 +22,9 @@ internal val BrowserSettings.nonceName get() = "$cookieName-csrf"
 internal fun HttpServletRequest.cookieValue(name: String): String? =
     cookies?.singleOrNull { it.name == name }?.value
 
-internal fun hostCookie(name: String, value: String?): String =
-    ResponseCookie.from(name, value.orEmpty())
+internal fun hostCookie(name: String, value: String): String =
+    ResponseCookie.from(name, value)
         .secure(true).httpOnly(true).path("/").sameSite("Strict")
-        .apply { if (value == null) maxAge(0) }
         .build().toString()
 
 // The HttpOnly nonce bootstraps anonymous login. Binding the proof to the current

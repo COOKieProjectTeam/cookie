@@ -5,6 +5,7 @@ import org.springframework.jdbc.core.RowMapper
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.TransactionDefinition
 import org.springframework.transaction.support.TransactionTemplate
+import java.sql.Timestamp
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
@@ -18,6 +19,8 @@ class SessionStore(
     private val tx = TransactionTemplate(transactions).apply {
         propagationBehavior = TransactionDefinition.PROPAGATION_REQUIRES_NEW
     }
+
+    internal val intents = LoginIntents(db, tx, secrets)
 
     private class Row(
         val id: String,
@@ -51,18 +54,22 @@ class SessionStore(
         val fence: UUID,
         val encryptedRefresh: ByteArray,
         val pending: ByteArray?,
+        val startedAt: Instant,
     ) : Access
 
-    internal fun create(pair: Credentials): String {
+    internal fun create(pair: Credentials, startedAt: Instant): String {
         val cookie = randomId()
         val id = checkNotNull(secrets.hash(cookie))
-        db.update(
+        val accessUntil = Timestamp.from(startedAt.plusSeconds(pair.accessSeconds))
+        val refreshUntil = Timestamp.from(startedAt.plusSeconds(pair.refreshSeconds))
+        val created = db.update(
             """INSERT INTO web_bff.sessions
                (session_hash, access_cipher, refresh_cipher, access_until, expires_at)
-               VALUES (?, ?, ?, now() + ? * interval '1 second', now() + ? * interval '1 second')""",
+               SELECT ?, ?, ?, ?, ? WHERE ?::timestamptz > clock_timestamp()""",
             id, secrets.seal(id, "access", pair.access), secrets.seal(id, "refresh", pair.refresh),
-            pair.accessSeconds, pair.refreshSeconds,
+            accessUntil, refreshUntil, refreshUntil,
         )
+        if (created != 1) throw LoginDenied()
         return cookie
     }
 
@@ -78,6 +85,9 @@ class SessionStore(
 
     internal fun access(cookie: String): Access {
         val id = secrets.hash(cookie) ?: return Access.Missing
+        // Lock order is always intent before session, including cancellation and cleanup.
+        // A confirmed login can no longer be cancelled by its old anonymous snapshot.
+        intents.acknowledge(id)
         return checkNotNull(tx.execute {
             val row = active(id) ?: return@execute Access.Missing
             if (row.pending == null && row.validAccess) {
@@ -88,6 +98,8 @@ class SessionStore(
             row.retryAt?.let { due ->
                 if (due > row.now) throw SessionUnavailable(Duration.between(row.now, due).seconds + 1)
             }
+            // A replica with the wrong key must leave the pending rotation and retry state untouched.
+            secrets.open(id, "refresh", row.refresh)
             val key = row.pending ?: secrets.seal(id, "rotation", UUID.randomUUID().toString())
             claim(row, key)
         })
@@ -100,7 +112,7 @@ class SessionStore(
                pending_cipher = ?, retry_at = NULL WHERE session_hash = ?""",
             fence, pending, row.id,
         )
-        return Claim(row.id, fence, row.refresh, pending)
+        return Claim(row.id, fence, row.refresh, pending, row.now)
     }
 
     internal fun token(claim: Claim) = secrets.open(claim.id, "refresh", claim.encryptedRefresh)
@@ -110,16 +122,25 @@ class SessionStore(
 
     // A logout, expiry or later lease invalidates the old fence, even if its response arrives last.
     internal fun complete(claim: Claim, pair: Credentials): Boolean = tx.execute {
-        if (active(claim.id) == null) return@execute false
-        db.update(
+        val row = active(claim.id) ?: return@execute false
+        val expiresAt = claim.startedAt.plusSeconds(pair.refreshSeconds)
+        if (expiresAt <= row.now) {
+            discard(claim)
+            return@execute false
+        }
+        // Keep the new refresh credential if only the access token expired during the call.
+        // Return false to re-read the winning state instead of reporting expired access as valid.
+        db.query(
             """UPDATE web_bff.sessions
                SET access_cipher = ?, refresh_cipher = ?, pending_cipher = NULL, claim_id = NULL, lease_until = NULL,
-                   access_until = now() + ? * interval '1 second',
-                   expires_at = least(expires_at, now() + ? * interval '1 second')
-               WHERE session_hash = ? AND claim_id = ? AND revoked_at IS NULL AND expires_at > clock_timestamp()""",
+                   access_until = least(expires_at, ?::timestamptz),
+                   expires_at = least(expires_at, ?::timestamptz)
+               WHERE session_hash = ? AND claim_id = ? AND revoked_at IS NULL AND expires_at > clock_timestamp()
+               RETURNING access_until > clock_timestamp()""",
+            { rs, _ -> rs.getBoolean(1) },
             secrets.seal(claim.id, "access", pair.access), secrets.seal(claim.id, "refresh", pair.refresh),
-            pair.accessSeconds, pair.refreshSeconds, claim.id, claim.fence,
-        ) == 1
+            Timestamp.from(claim.startedAt.plusSeconds(pair.accessSeconds)), Timestamp.from(expiresAt), claim.id, claim.fence,
+        ).singleOrNull() == true
     } == true
 
     internal fun postpone(claim: Claim, seconds: Long) {
@@ -131,25 +152,31 @@ class SessionStore(
     }
 
     // The row becomes an outbox item in the same commit that removes browser access.
-    internal fun revoke(cookie: String): Claim? {
-        val id = secrets.hash(cookie) ?: return null
-        return tx.execute {
-            val row = active(id) ?: return@execute null
-            db.update(
-                """UPDATE web_bff.sessions SET revoked_at = clock_timestamp(), access_cipher = NULL,
-                   pending_cipher = NULL WHERE session_hash = ?""",
-                id,
-            )
-            claim(row, null)
-        }
+    internal fun revoke(cookie: String?, nonce: String? = null): Claim? = tx.execute {
+        // A logout may precede delivery of the login response. In that case the
+        // browser still sends the anonymous nonce and possibly an older, dead cookie.
+        val issued = nonce?.let(intents::cancel)
+        val id = issued ?: cookie?.let(secrets::hash) ?: return@execute null
+        revokeInTransaction(id)
+    }
+
+    internal fun revokeInTransaction(id: String): Claim? {
+        val row = active(id) ?: return null
+        db.update(
+            """UPDATE web_bff.sessions SET revoked_at = clock_timestamp(), access_cipher = NULL,
+               pending_cipher = NULL WHERE session_hash = ?""",
+            id,
+        )
+        return claim(row, null)
     }
 
     internal fun takeLogout(): Claim? = tx.execute {
         val row = db.query(
             """SELECT *, clock_timestamp() AS observed_at FROM web_bff.sessions
                WHERE revoked_at IS NOT NULL AND expires_at > now()
-                 AND (retry_at IS NULL OR retry_at <= now()) AND (lease_until IS NULL OR lease_until <= now())
-               ORDER BY revoked_at LIMIT 1 FOR UPDATE SKIP LOCKED""", mapper,
+                 AND COALESCE(retry_at, lease_until, revoked_at) <= now()
+               ORDER BY COALESCE(retry_at, lease_until, revoked_at), session_hash
+               LIMIT 1 FOR UPDATE SKIP LOCKED""", mapper,
         ).singleOrNull() ?: return@execute null
         claim(row, null)
     }
@@ -158,6 +185,7 @@ class SessionStore(
         db.update("DELETE FROM web_bff.sessions WHERE session_hash = ? AND claim_id = ?", claim.id, claim.fence) == 1
 
     internal fun purgeExpired() {
+        intents.purgeExpired()
         db.update(
             """DELETE FROM web_bff.sessions WHERE session_hash IN
                (SELECT session_hash FROM web_bff.sessions WHERE expires_at <= now()

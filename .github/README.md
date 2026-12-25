@@ -26,7 +26,7 @@ check is available in GitHub's selector.
 | Web, admin, UI kit, frontend tooling or shared lint configuration | Frontend and Storybook, including Chromium smoke checks |
 | Root package manifest, pnpm inputs or TypeScript client config | Frontend and Storybook plus TypeScript clients |
 | Every change selecting the public KMP client | Generate and compile both TypeScript clients from their separate public and browser contracts |
-| Web BFF source, local container or Caddy configuration | Web BFF checks, PostgreSQL integration and HTTPS smoke tests for both origins |
+| Web BFF source, browser adapter, frontend setup, local container or Caddy configuration | Web BFF checks, PostgreSQL integration, HTTPS smoke tests for both origins and Chromium with two tabs |
 | `contracts/openapi/browser/web_bff.yaml` | Web BFF, service contracts and TypeScript clients. The browser API is excluded from the public KMP client. |
 | Identity main source/build files | Identity and real Identity-to-Notification integration flow |
 | Identity test files | Identity only |

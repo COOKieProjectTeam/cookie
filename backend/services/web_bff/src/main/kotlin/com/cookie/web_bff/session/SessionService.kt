@@ -7,9 +7,21 @@ class SessionService(
     private val identity: IdentitySessions,
     private val enabled: Boolean,
 ) {
-    fun login(email: String, password: String): String {
+    fun anonymousNonce(existing: String?): String =
+        if (enabled) store.intents.prepare(existing) else existing ?: randomId()
+
+    fun login(email: String, password: String, nonce: String): String {
         if (!enabled) throw LoginDenied()
-        return store.create(identity.login(email, password))
+        val attempt = store.intents.claim(nonce)
+        val pair = try {
+            identity.login(email, password)
+        } catch (rejected: LoginDenied) {
+            store.intents.release(attempt)
+            throw rejected
+        }
+        val result = store.intents.finish(attempt, pair, store)
+        result.revocation?.let(::deliverLogout)
+        return result.cookie ?: throw LoginConflict()
     }
 
     fun current(cookie: String): Boolean {
@@ -39,8 +51,8 @@ class SessionService(
         return if (store.complete(claim, pair)) true else null
     }
 
-    fun logout(cookie: String) {
-        store.revoke(cookie)?.let(::deliverLogout)
+    fun logout(cookie: String?, nonce: String? = null) {
+        store.revoke(cookie, nonce)?.let(::deliverLogout)
     }
 
     private fun deliverLogout(claim: SessionStore.Claim) {

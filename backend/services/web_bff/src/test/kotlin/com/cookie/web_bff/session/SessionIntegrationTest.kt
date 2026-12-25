@@ -2,7 +2,6 @@ package com.cookie.web_bff.session
 
 import com.cookie.web_bff.generated.runtime.model.ProbeStatus
 import com.cookie.web_bff.runtime.SystemController
-import org.flywaydb.core.Flyway
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.BeforeEach
@@ -28,8 +27,9 @@ class SessionIntegrationTest {
     companion object {
         @Container
         @JvmStatic
-        val postgres = PostgreSQLContainer("postgres:18.6").withUsername("owner").withDatabaseName("web_bff")
+        val postgres = PostgreSQLContainer("postgres:18.6").withUsername("owner").withDatabaseName("web_bff_site")
 
+        private val binding = StoreBinding("site", "https://site.localhost", ByteArray(32) { it.toByte() })
         private val password = randomId()
         private lateinit var connection: DriverManagerDataSource
         private lateinit var sql: JdbcTemplate
@@ -39,9 +39,8 @@ class SessionIntegrationTest {
         fun migrate() {
             val admin = DriverManagerDataSource(postgres.jdbcUrl, postgres.username, postgres.password)
             JdbcTemplate(admin).execute("CREATE ROLE web_bff_app LOGIN PASSWORD '$password'")
-            val flyway = Flyway.configure().dataSource(admin).load()
-            assertTrue(flyway.migrate().migrationsExecuted > 0)
-            assertEquals(0, flyway.migrate().migrationsExecuted)
+            assertTrue(binding.migrate(admin).migrationsExecuted > 0)
+            assertEquals(0, binding.migrate(admin).migrationsExecuted)
             connection = DriverManagerDataSource(postgres.jdbcUrl, "web_bff_app", password)
             sql = JdbcTemplate(connection)
         }
@@ -51,10 +50,16 @@ class SessionIntegrationTest {
     private val identity = StubIdentity()
     private fun store() = SessionStore(sql, JdbcTransactionManager(connection), secrets)
     private fun replica() = SessionService(store(), identity, true)
+    private fun SessionService.login(user: String, password: String): String {
+        val cookie = login(user, password, anonymousNonce(null))
+        store().intents.acknowledge(id(cookie))
+        return cookie
+    }
     private fun id(cookie: String) = requireNotNull(secrets.hash(cookie))
 
     @BeforeEach
     fun clean() {
+        sql.update("DELETE FROM web_bff.login_intents")
         sql.update("DELETE FROM web_bff.sessions")
     }
 
@@ -287,12 +292,12 @@ class SessionIntegrationTest {
     @Test
     fun probesRejectOwnerAtStartupAndTrackRuntimeDatabaseAccess() {
         val owner = JdbcTemplate(DriverManagerDataSource(postgres.jdbcUrl, postgres.username, postgres.password))
-        assertThrows<IllegalStateException> { SystemController(owner) }
-        val probes = SystemController(sql)
+        assertThrows<IllegalStateException> { SystemController(owner, binding) }
+        val probes = SystemController(sql, binding)
         assertEquals(200, probes.getReadiness().statusCode.value())
         try {
             owner.execute("REVOKE DELETE ON web_bff.sessions FROM web_bff_app")
-            assertThrows<IllegalStateException> { SystemController(sql) }
+            assertThrows<IllegalStateException> { SystemController(sql, binding) }
             assertEquals(503, probes.getReadiness().statusCode.value())
             owner.execute("ALTER ROLE web_bff_app NOLOGIN")
             assertEquals(ProbeStatus.Status.not_ready, probes.getReadiness().body?.status)
@@ -302,6 +307,161 @@ class SessionIntegrationTest {
             owner.execute("GRANT DELETE ON web_bff.sessions TO web_bff_app")
         }
         assertEquals(ProbeStatus.Status.ok, probes.getReadiness().body?.status)
+    }
+
+    @Test
+    fun failingBatchCannotStarveTheNextLogoutForever() {
+        val service = replica()
+        // Same initial outage for all 33 sessions. Only the last provider call can now succeed.
+        repeat(32) { service.login("waiting$it", "test") }
+        val last = service.login("healthy", "test")
+        sql.update(
+            """UPDATE web_bff.sessions SET revoked_at = now() - interval '20 seconds',
+               access_cipher = NULL, retry_at = now() - interval '10 seconds'""",
+        )
+        sql.update(
+            """UPDATE web_bff.sessions SET revoked_at = now() - interval '5 seconds',
+               retry_at = now() - interval '1 second' WHERE session_hash = ?""", id(last),
+        )
+        var retries = 0
+        val provider = object : IdentitySessions by identity {
+            override fun logout(token: String) {
+                if (token != "healthy-refresh") {
+                    retries++
+                    throw SessionUnavailable(20)
+                }
+                identity.logout(token)
+            }
+        }
+        fun runBatch() = SessionService(store(), provider, true).maintain()
+        runBatch()
+        assertEquals(32, retries)
+        assertEquals(0, identity.logoutCalls)
+        assertFalse(service.current(last))
+        // Move time forward one scheduler period, including the due time of the untouched entry.
+        sql.update(
+            """UPDATE web_bff.sessions SET revoked_at = revoked_at - interval '30 seconds',
+               retry_at = retry_at - interval '30 seconds'""",
+        )
+        runBatch()
+        assertEquals("healthy-refresh", identity.lastLogout)
+        assertEquals(1, identity.logoutCalls)
+        assertEquals(32, sql.queryForObject("SELECT count(*) FROM web_bff.sessions", Int::class.java))
+    }
+
+    @Test
+    fun replicaWithWrongKeyCannotWritePendingRotationOrDelayRecovery() {
+        val cookie = expiredAccess()
+        val wrong = SessionSecrets(ByteArray(32) { 1 }, "site", "https://site.localhost")
+        val other = SessionStore(sql, JdbcTransactionManager(connection), wrong)
+        assertThrows<SessionUnavailable> { SessionService(other, identity, true).current(cookie) }
+        assertEquals(0, identity.rotations.get())
+        val row = sql.queryForMap("SELECT pending_cipher, claim_id, lease_until, retry_at FROM web_bff.sessions")
+        assertTrue(row.values.all { it == null })
+        identity.rotate = { _, _ -> Credentials("recovered", "new", 60, 900) }
+        assertTrue(replica().current(cookie))
+        assertEquals(1, identity.rotations.get())
+    }
+
+    @Test
+    fun refreshCapsLongAccessAtRemainingFamilyLifetime() {
+        val cookie = expiredAccess()
+        identity.rotate = { _, _ -> Credentials("short-access", "new", 900, 60) }
+        assertTrue(replica().current(cookie))
+        assertEquals(true, sql.queryForObject(
+            """SELECT access_until = expires_at AND expires_at <= now() + interval '60 seconds'
+               FROM web_bff.sessions""", Boolean::class.java,
+        ))
+    }
+
+    @Test
+    fun zeroFamilyLifetimeIsTerminalOnLoginAndRefresh() {
+        val cookie = expiredAccess()
+        identity.rotate = { _, _ -> Credentials("expired", "expired", 900, 0) }
+        assertFalse(replica().current(cookie))
+        assertFalse(replica().current(cookie))
+        assertEquals(1, identity.rotations.get())
+        val exhausted = object : IdentitySessions by identity {
+            override fun login(email: String, password: String) = Credentials("expired", "expired", 900, 0)
+        }
+        assertThrows<LoginDenied> { SessionService(store(), exhausted, true).login("alice", "test") }
+        assertEquals(0, sql.queryForObject("SELECT count(*) FROM web_bff.sessions", Int::class.java))
+    }
+
+    @Test
+    fun loginAndRefreshDoNotAddResponseDelayToProviderLifetimes() {
+        var issuedAt: java.sql.Timestamp? = null
+        fun response(): Credentials {
+            issuedAt = sql.queryForObject("SELECT clock_timestamp()", java.sql.Timestamp::class.java)
+            return Credentials("access", "refresh", 60, 900)
+        }
+        fun verifyDeadlines() {
+            assertEquals(true, sql.queryForObject(
+                """SELECT access_until <= ?::timestamptz + interval '60 seconds'
+                     AND expires_at <= ?::timestamptz + interval '900 seconds' FROM web_bff.sessions""",
+                Boolean::class.java, issuedAt, issuedAt,
+            ))
+        }
+        val provider = object : IdentitySessions by identity {
+            override fun login(email: String, password: String) = response()
+            override fun refresh(token: String, key: UUID) = response()
+        }
+        val service = SessionService(store(), provider, true)
+        val cookie = service.login("alice", "test")
+        verifyDeadlines()
+        sql.update("UPDATE web_bff.sessions SET access_until = now()")
+        assertTrue(service.current(cookie))
+        verifyDeadlines()
+    }
+
+    @Test
+    fun responseAlreadyExpiredDuringTransportDoesNotGrantAccess() {
+        val cookie = expiredAccess()
+        identity.rotate = { _, _ ->
+            sql.execute("SELECT pg_sleep(1.1)")
+            Credentials("expired", "expired", 1, 1)
+        }
+        assertFalse(replica().current(cookie))
+        assertFalse(replica().current(cookie))
+        assertEquals(1, identity.rotations.get())
+    }
+
+    @Test
+    fun longerProviderLifetimeCannotExtendTheOriginalFamily() {
+        val cookie = expiredAccess()
+        val original = sql.queryForObject(
+            "UPDATE web_bff.sessions SET expires_at = now() + interval '30 seconds' RETURNING expires_at",
+            java.sql.Timestamp::class.java,
+        )
+        identity.rotate = { _, _ -> Credentials("access", "refresh", 900, 3600) }
+        assertTrue(replica().current(cookie))
+        val row = sql.queryForMap("SELECT access_until, expires_at FROM web_bff.sessions")
+        assertEquals(original, row["expires_at"])
+        assertEquals(original, row["access_until"])
+    }
+
+    @Test
+    fun closingFamilyWhileWaitingToCommitCannotUseAnOlderDatabaseDeadline() {
+        val cookie = expiredAccess()
+        val claim = store().access(cookie) as SessionStore.Claim
+        // The existing row is still valid for minutes. The provider reports a shorter remaining life.
+        connection.connection.use { holder ->
+            holder.autoCommit = false
+            holder.createStatement().use { lock ->
+                lock.execute("SELECT session_hash FROM web_bff.sessions FOR UPDATE")
+                Executors.newSingleThreadExecutor().use { pool ->
+                    val worker = pool.submit<Boolean> { store().complete(claim, Credentials("last", "last", 1, 1)) }
+                    try {
+                        lock.execute("SELECT pg_sleep(1.1)")
+                    } finally {
+                        holder.rollback()
+                    }
+                    assertFalse(worker.get(5, TimeUnit.SECONDS))
+                }
+            }
+        }
+        assertFalse(replica().current(cookie))
+        assertEquals(0, identity.rotations.get())
     }
 
     private class StubIdentity : IdentitySessions {
