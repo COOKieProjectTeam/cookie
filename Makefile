@@ -23,13 +23,13 @@ notification-run:
 test:
 	$(GO_ENV) go test ./apps/api/...
 	$(GO_ENV) go vet ./apps/api/...
-	$(GRADLEW) :backend:services:food_catalog:check :backend:services:recipe:check validatePlannedOpenApi validateServiceDescriptors :backend:platform:starter-web:check :backend:platform:starter-postgres:check :backend:platform:starter-messaging:check :backend:platform:starter-testing:check :backend:services:identity:check :backend:services:notification:check :backend:services:user:check :backend:services:nutrition:check :backend:tools:notification-sink:check compileKmpPublicClient :backend:services:media:check :backend:clients:media:check
+	$(GRADLEW) :backend:services:web_bff:check :backend:services:food_catalog:check :backend:services:recipe:check validatePlannedOpenApi validateServiceDescriptors :backend:platform:starter-web:check :backend:platform:starter-postgres:check :backend:platform:starter-messaging:check :backend:platform:starter-testing:check :backend:services:identity:check :backend:services:notification:check :backend:services:user:check :backend:services:nutrition:check :backend:tools:notification-sink:check compileKmpPublicClient :backend:services:media:check :backend:clients:media:check
 
 fmt:
 	gofmt -w $$(find apps/api -name '*.go' -type f)
 
 openapi-generate:
-	$(GRADLEW) :backend:services:food_catalog:openApiGenerate :backend:services:food_catalog:generateRuntimeOpenApi :backend:services:recipe:generateOperatorOpenApi :backend:services:recipe:generateInternalOpenApi :backend:clients:recipe:openApiGenerate :backend:services:recipe:openApiGenerate :backend:services:recipe:generateRuntimeOpenApi :backend:services:identity:openApiGenerate :backend:services:identity:generateRuntimeOpenApi :backend:services:notification:openApiGenerate :backend:services:notification:generateRuntimeOpenApi :backend:services:user:openApiGenerate :backend:services:user:generateRuntimeOpenApi bundlePublicOpenApi validateBundledPublicOpenApi validatePlannedOpenApi validateServiceDescriptors compileKmpPublicClient :backend:services:media:openApiGenerate :backend:services:media:generateRuntimeOpenApi :backend:services:media:generateInternalOpenApi :backend:clients:media:openApiGenerate
+	$(GRADLEW) :backend:services:web_bff:openApiGenerate :backend:services:web_bff:generateRuntimeOpenApi :backend:services:food_catalog:openApiGenerate :backend:services:food_catalog:generateRuntimeOpenApi :backend:services:recipe:generateOperatorOpenApi :backend:services:recipe:generateInternalOpenApi :backend:clients:recipe:openApiGenerate :backend:services:recipe:openApiGenerate :backend:services:recipe:generateRuntimeOpenApi :backend:services:identity:openApiGenerate :backend:services:identity:generateRuntimeOpenApi :backend:services:notification:openApiGenerate :backend:services:notification:generateRuntimeOpenApi :backend:services:user:openApiGenerate :backend:services:user:generateRuntimeOpenApi bundlePublicOpenApi validateBundledPublicOpenApi validatePlannedOpenApi validateServiceDescriptors compileKmpPublicClient :backend:services:media:openApiGenerate :backend:services:media:generateRuntimeOpenApi :backend:services:media:generateInternalOpenApi :backend:clients:media:openApiGenerate
 
 dev-build: dev-build-identity dev-build-notification
 
@@ -77,6 +77,23 @@ architecture-check: architecture-setup
 
 architecture-serve:
 	$(PYTHON) -m http.server 8099 --bind 127.0.0.1 --directory docs/architecture/explorer
+
+WEB_BFF_COMPOSE = docker compose -f deploy/docker/web-bff.compose.yaml
+.PHONY: web-bff-up web-bff-down web-bff-test web-bff-smoke
+web-bff-up:
+	$(PYTHON) backend/services/web_bff/ops/dev-credentials.py
+	$(WEB_BFF_COMPOSE) config --quiet
+	$(WEB_BFF_COMPOSE) build site
+	$(WEB_BFF_COMPOSE) up --no-build -d
+
+web-bff-down:
+	$(WEB_BFF_COMPOSE) down
+
+web-bff-test:
+	$(GRADLEW) :backend:services:web_bff:check :backend:services:web_bff:integrationTest :backend:services:web_bff:bootJar
+
+web-bff-smoke: web-bff-up
+	$(PYTHON) backend/services/web_bff/ops/smoke.py
 
 RECIPE_COMPOSE = docker compose -f deploy/docker/compose.yaml -f deploy/docker/recipe.compose.yaml
 .PHONY: recipe-build recipe-up recipe-down recipe-test recipe-contracts

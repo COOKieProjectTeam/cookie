@@ -17,7 +17,9 @@
     "test": "vitest run --config tools/frontend/vitest.config.ts",
     "test:architecture": "node --test tools/frontend/architecture.test.mjs",
     "test:e2e": "playwright test --config tools/frontend/playwright.config.ts",
+    "test:web-bff": "node tools/frontend/browser/tabs.mjs",
     "check:client": "tsc -p tools/frontend/tsconfig.client.json",
+    "check:browser-client": "tsc -p tools/frontend/tsconfig.browser-client.json && vitest run tools/frontend/browser/client.test.ts",
     "check": "pnpm format:check && pnpm typecheck && pnpm lint && pnpm test:architecture && pnpm test"
   },
   "devDependencies": {

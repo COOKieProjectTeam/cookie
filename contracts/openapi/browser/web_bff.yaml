@@ -1,0 +1,173 @@
+openapi: 3.0.3
+info:
+  title: Ritoma browser sessions
+  version: 0.2.0
+  description: |
+    Local synthetic sandbox. Use same-origin HTTPS fetch. The user agent manages Host,
+    Origin and cookies. All responses are no-store. Never supply bearer or user headers.
+    Regenerate with ./gradlew :backend:services:web_bff:openApiGenerate generateTypeScriptBrowserClient.
+servers:
+  - url: /
+tags:
+  - name: browser
+    description: Browser session for the current host
+paths:
+  /api/session:
+    get:
+      tags: [browser]
+      operationId: getBrowserSession
+      summary: Check the session and obtain a CSRF proof, including before login
+      description: |
+        An absent, unknown or expired session returns authenticated=false.
+        For the site an anonymous proof permits one successful login within 15 minutes.
+        Serialize reads and mutations across tabs on this origin. Reread after an uncertain response.
+        A read with the new session cookie confirms delivery. A read with the old anonymous
+        nonce instead cancels that outstanding login. Confirmed sessions are independent of that nonce.
+      security:
+        - {}
+        - siteSession: []
+        - adminSession: []
+      responses:
+        '200':
+          $ref: '#/components/responses/Session'
+        '400':
+          $ref: '#/components/responses/Invalid'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /api/login:
+    post:
+      tags: [browser]
+      operationId: loginBrowser
+      summary: Start a synthetic site session
+      description: |
+        Requires an exact same-origin Origin header and an available anonymous proof.
+        A definitive 401 allows corrected credentials within the original time limit.
+        Successful login rotates both cookies. Confirm delivery with GET /api/session
+        within one minute before using the result. Admin sign-in is disabled.
+      security:
+        - siteNonce: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BrowserLogin'
+      responses:
+        '200':
+          $ref: '#/components/responses/Session'
+        '400':
+          $ref: '#/components/responses/Invalid'
+        '401':
+          description: Credentials rejected
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: Active session or stale, consumed, cancelled or expired login attempt. Read the current state again.
+        '413':
+          description: Request exceeds 8192 bytes
+        '415':
+          description: Expected application/json
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /api/logout:
+    post:
+      tags: [browser]
+      operationId: logoutBrowser
+      summary: Revoke the local session or cancel an outstanding login
+      description: |
+        Requires an exact same-origin Origin header. The server invalidates the session immediately.
+        A late response never clears or replaces newer cookies. Read the session again after logout.
+      security:
+        - siteNonce: []
+        - adminNonce: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '204':
+          description: Signed out, including if already expired. No Set-Cookie header.
+        '400':
+          $ref: '#/components/responses/Invalid'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+components:
+  securitySchemes:
+    siteSession:
+      type: apiKey
+      in: cookie
+      name: __Host-web
+    adminSession:
+      type: apiKey
+      in: cookie
+      name: __Host-admin
+    siteNonce:
+      type: apiKey
+      in: cookie
+      name: __Host-web-csrf
+    adminNonce:
+      type: apiKey
+      in: cookie
+      name: __Host-admin-csrf
+  parameters:
+    CsrfToken:
+      in: header
+      name: X-CSRF-Token
+      description: Proof from the latest session or login response, bound to this host and cookies
+      required: true
+      schema:
+        type: string
+        pattern: '^[A-Za-z0-9_-]{43}$'
+  responses:
+    Session:
+      description: Session status and the CSRF proof to use for subsequent mutations
+      headers:
+        Set-Cookie:
+          description: Host-only, Secure, HttpOnly, SameSite=Strict, Path=/ cookies when issued
+          schema:
+            type: string
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/BrowserSession'
+    Invalid:
+      description: Invalid body, query or ambiguous cookies
+    Forbidden:
+      description: Rejected host, origin, credentials channel, CSRF proof or admin login
+    Unavailable:
+      description: Temporary session failure
+      headers:
+        Retry-After:
+          description: Minimum delay in seconds before retrying session lookup
+          schema:
+            type: integer
+            minimum: 1
+  schemas:
+    BrowserLogin:
+      type: object
+      additionalProperties: false
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          minLength: 1
+          maxLength: 254
+        password:
+          type: string
+          writeOnly: true
+          minLength: 1
+          maxLength: 1024
+    BrowserSession:
+      type: object
+      additionalProperties: false
+      required: [authenticated, csrfToken]
+      properties:
+        authenticated:
+          type: boolean
+        csrfToken:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{43}$'

@@ -1,6 +1,6 @@
 schema_version: 1
 model_status: target
-updated_at: 2026-12-12
+updated_at: 2026-12-25
 source:
   miro_board: https://miro.com/app/board/uXjVGuhJKXc=/
   authority: docs/architecture/README.md
@@ -66,9 +66,10 @@ services:
     redis:
       - keyspace: rate_limit
         data: short-lived counters by IP, account and route
-    inbound: [mobile_client]
+    inbound: [mobile_client, browser]
     outbound:
       - mobile_bff
+      - web_bff
       - identity
       - user
       - food_catalog
@@ -88,6 +89,25 @@ services:
     purpose: aggregate domain APIs into mobile screen responses such as /today
     openapi_tags: [bff]
     synchronous_dependencies: [user, progress, recipe, nutrition]
+
+  - id: web_bff
+    name: Web BFF
+    kind: backend_for_frontend
+    runtime: kotlin_jvm
+    stateful: true
+    purpose: same-origin browser API and server-side sessions for the site and admin panel
+    openapi_tags: [browser]
+    dbml: contracts/dbml/web-bff.dbml
+    instances:
+      site: {database: web_bff_site}
+      admin: {database: web_bff_admin}
+    publishes: []
+    consumes: []
+    synchronous_dependencies: []
+    planned_synchronous_dependencies: [identity, user]
+    implementation_note: >-
+      Local Caddy routes each host to its own instance, keys and cookie.
+      Only the site supports synthetic local sign-in. Admin sign-in is disabled.
 
   - id: identity
     name: Identity Service
@@ -281,6 +301,8 @@ services:
     synchronous_dependencies: [user, recipe, shopping]
 
 external_systems:
+  - id: browser
+    name: Browser
   - id: mobile_client
     name: Kotlin Multiplatform mobile client
   - id: open_food_facts

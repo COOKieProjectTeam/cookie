@@ -1,6 +1,6 @@
 schema_version: 1
 model_status: target
-updated_at: 2026-12-12
+updated_at: 2026-12-25
 source:
   miro_board: https://miro.com/app/board/uXjVGuhJKXc=/
 
@@ -16,6 +16,15 @@ rules:
   - cross-service transactions are forbidden
 
 calls:
+  - caller: web_bff
+    callee: identity
+    implementation: planned
+    purpose: site authentication, refresh and revocation after the Identity session contract lands
+  - caller: web_bff
+    callee: user
+    implementation: planned
+    purpose: read and update only the authenticated user's locale after Identity integration
+
   - caller: mobile_bff
     callee: user
     purpose: profile and current goal for /today

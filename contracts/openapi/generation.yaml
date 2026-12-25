@@ -4,6 +4,7 @@ source_contracts:
   public_services: contracts/openapi/public/{service-id}.yaml
   public_bundle: build/generated/openapi/bundled/public.yaml
   public_roadmap: contracts/openapi/planned.yaml
+  browser: contracts/openapi/browser/web_bff.yaml
   runtime: contracts/openapi/runtime.yaml
   operator_service_contracts: contracts/openapi/operator/{service-id}.yaml
   internal_service_contracts: contracts/openapi/internal/{service-id}.yaml
@@ -32,6 +33,22 @@ targets:
   - id: kotlin_server_transport
     status: active
     source: public_services
+    language: kotlin
+    runtime: jvm
+    output: server_interfaces_routing_and_transport_models
+    partition: service_contract
+    generator_name: kotlin-spring
+    options:
+      interfaceOnly: true
+      skipDefaultInterface: true
+      useTags: true
+      useSpringBoot4: true
+      useJackson3: true
+      useBeanValidation: false
+
+  - id: kotlin_browser_transport
+    status: active
+    source: browser
     language: kotlin
     runtime: jvm
     output: server_interfaces_routing_and_transport_models
@@ -84,6 +101,14 @@ targets:
     language: typescript
     runtime: browser
     output: build/generated/openapi/typescript
+    generator_name: typescript-fetch
+
+  - id: typescript_browser_client
+    status: configured
+    source: browser
+    language: typescript
+    runtime: browser
+    output: build/generated/openapi/browser
     generator_name: typescript-fetch
 
   - id: kotlin_internal_clients

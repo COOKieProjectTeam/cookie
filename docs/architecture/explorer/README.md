@@ -13,6 +13,9 @@ KMP-библиотеке есть PhotoTransfers. Nutrition проверяет �
 внутренний API Media и после записи подтверждает их событием
 nutrition.media.attached. Для этого нужен настроенный клиент Media. В production пока подключены
 только Identity и Notification согласно конфигурации Compose и ingress.
+Для Web BFF карта разделяет локальные маршруты сайта и панели, их cookie и
+базы сессий. Сайт поддерживает тестовый вход через встроенный провайдер,
+вход в панель закрыт. Вызовы Identity и User видны в режиме планов.
 Целевая модель, ещё не реализованные producers и consumers отмечены отдельно.
 Legacy Go bootstrap и development notification sink не являются доменными
 сервисами и не входят в перечень активных сервисов.
@@ -78,7 +81,11 @@ CI выполняет эту проверку и тесты генератора
 
 1. Добавьте обычный `backend/services/<id>/service.yaml` и callee-owned
    OpenAPI-контракт, обновите канонические YAML в `docs/architecture/model/`.
-   Генератор автоматически обнаружит descriptor, ручки и probes. Один только
+   Генератор различает `public_openapi.source` для мобильного API,
+   `browser_openapi.source` для браузера, `operator_openapi.source` для
+   оператора, `internal_openapi.source` для сервисов и `runtime_openapi`
+   для probes. В сценариях только у публичных операций используется исходный
+   `operationId`, у остальных ID имеет вид `<service>:<operationId>`. Один только
    roadmap-контракт не переводит сервис в статус «реализовано».
 2. Добавьте `details/<id>.json` с фактическими сценариями и параметрами. Каждый
    факт и шаг ссылается на `{ "path": "<repo-relative>", "line": 123 }`.

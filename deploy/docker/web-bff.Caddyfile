@@ -1,0 +1,38 @@
+{
+    admin off
+    auto_https disable_redirects
+    servers {
+        strict_sni_host on
+    }
+    log {
+        exclude http.log.error
+    }
+}
+
+(browser) {
+    tls internal
+    header Cache-Control "no-store"
+    @session {
+        method GET
+        path /api/session
+    }
+    @mutations {
+        method POST
+        path /api/login /api/logout
+    }
+    handle @session {
+        reverse_proxy {args[0]}:8090
+    }
+    handle @mutations {
+        reverse_proxy {args[0]}:8090
+    }
+    respond 404
+}
+
+https://site.localhost {
+    import browser site
+}
+
+https://admin.localhost {
+    import browser admin
+}
