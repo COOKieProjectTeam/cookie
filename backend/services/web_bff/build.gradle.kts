@@ -104,6 +104,7 @@ tasks.named("compileKotlin") {
 
 tasks.named("check") {
     dependsOn(
+        ":validateOpenApiGenerationConfig",
         tasks.named("openApiValidate"),
         validateRuntimeOpenApi,
     )
