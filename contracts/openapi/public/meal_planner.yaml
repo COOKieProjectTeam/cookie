@@ -1,0 +1,1048 @@
+openapi: 3.0.3
+info:
+  title: COOKie Meal Planner
+  description: |
+    Send exactly one Idempotency-Key header (canonical UUIDv4) for each command that declares it.
+    Retry the same command with the same key. Reusing the key for another operation, resource,
+    expected revision or payload in the same account returns 409.
+  version: 1.0.0
+servers:
+  - url: /v1
+tags:
+  - name: purchases
+    description: Whole-cook ingredient preview
+  - name: plan-recalculation
+    description: Versioned remaining-day changes
+  - name: plan-changes
+    description: Confirmed changes to weekly assignments.
+  - name: meal-plan
+    description: Seven-day planning and scheduled preparation
+  - name: planningPreferences
+    description: Personal planning preferences, separate from mandatory User restrictions.
+paths:
+  /meal-planner/preferences:
+    get:
+      operationId: getPlanningPreferences
+      tags: [planningPreferences]
+      security:
+        - accessToken: []
+      responses:
+        '200':
+          description: Preferences for subsequent generation. Existing menus keep their own snapshot.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PlanningPreferences'}
+        '400':
+          $ref: '#/components/responses/Planner400'
+        '401':
+          $ref: '#/components/responses/Planner401'
+        '403':
+          $ref: '#/components/responses/Planner403'
+        '404':
+          $ref: '#/components/responses/Planner404'
+        '409':
+          $ref: '#/components/responses/Planner409'
+        '413':
+          $ref: '#/components/responses/Planner413'
+        '500':
+          $ref: '#/components/responses/Planner500'
+        '503':
+          $ref: '#/components/responses/Planner503'
+    patch:
+      operationId: updatePlanningPreferences
+      tags: [planningPreferences]
+      security:
+        - accessToken: []
+      description: Only supplied fields change. Use resetFields to remove optional time or difficulty preferences.
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PlanningPreferencesPatch'}
+      responses:
+        '200':
+          description: Preferences for subsequent generation. Existing menus keep their own snapshot.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PlanningPreferences'}
+        '400':
+          $ref: '#/components/responses/Planner400'
+        '401':
+          $ref: '#/components/responses/Planner401'
+        '403':
+          $ref: '#/components/responses/Planner403'
+        '404':
+          $ref: '#/components/responses/Planner404'
+        '409':
+          $ref: '#/components/responses/Planner409'
+        '413':
+          $ref: '#/components/responses/Planner413'
+        '500':
+          $ref: '#/components/responses/Planner500'
+        '503':
+          $ref: '#/components/responses/Planner503'
+  /meal-plans:
+    get:
+      operationId: listMealPlans
+      description: |
+        Inclusive local dates, 1 to 31 days. Only days in the requested interval and their cooks are returned.
+        Published weeks share one User override revision. A second mismatch after one retry returns 409 INPUT_CHANGED.
+        If User is unavailable, a single published week can omit cheatDay. Multiple published weeks require
+        a consistent snapshot and return 503 when unavailable.
+      tags: [meal-plan]
+      security:
+        - accessToken: []
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema: {type: string, format: date}
+        - name: to
+          in: query
+          required: true
+          schema: {type: string, format: date}
+      responses:
+        '200':
+          description: Menu by week, latest outstanding jobs and all uncovered dates.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MealPlanCalendarResult'}
+        '400':
+          $ref: '#/components/responses/Planner400'
+        '401':
+          $ref: '#/components/responses/Planner401'
+        '403':
+          $ref: '#/components/responses/Planner403'
+        '404':
+          $ref: '#/components/responses/Planner404'
+        '409':
+          $ref: '#/components/responses/Planner409'
+        '413':
+          $ref: '#/components/responses/Planner413'
+        '500':
+          $ref: '#/components/responses/Planner500'
+        '503':
+          $ref: '#/components/responses/Planner503'
+  /meal-plans/{planId}/regenerate:
+    post:
+      operationId: regenerateMealPlan
+      description: Replace a future unused week after explicit consent to discard edits. Active reservations and prior cooking or diary use prevent regeneration. The current menu remains visible until publication succeeds.
+      tags: [meal-plan]
+      security:
+        - accessToken: []
+      parameters:
+        - name: planId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/MealPlanGenerationInput'}
+      responses:
+        '202':
+          description: Accepted after durable commit.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MealPlanJob'}
+        '400':
+          $ref: '#/components/responses/Planner400'
+        '401':
+          $ref: '#/components/responses/Planner401'
+        '403':
+          $ref: '#/components/responses/Planner403'
+        '404':
+          $ref: '#/components/responses/Planner404'
+        '409':
+          $ref: '#/components/responses/Planner409'
+        '413':
+          $ref: '#/components/responses/Planner413'
+        '500':
+          $ref: '#/components/responses/Planner500'
+        '503':
+          $ref: '#/components/responses/Planner503'
+  /meal-plan-generations/{jobId}:
+    get:
+      operationId: getMealPlanGenerationStatus
+      tags: [meal-plan]
+      security:
+        - accessToken: []
+      parameters:
+        - name: jobId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Successful result.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MealPlanJob'}
+        '400':
+          $ref: '#/components/responses/Planner400'
+        '401':
+          $ref: '#/components/responses/Planner401'
+        '403':
+          $ref: '#/components/responses/Planner403'
+        '404':
+          $ref: '#/components/responses/Planner404'
+        '409':
+          $ref: '#/components/responses/Planner409'
+        '413':
+          $ref: '#/components/responses/Planner413'
+        '500':
+          $ref: '#/components/responses/Planner500'
+        '503':
+          $ref: '#/components/responses/Planner503'
+  /meal-plan-generations/{jobId}/notification:
+    put:
+      operationId: setMealPlanGenerationNotification
+      summary: Opt in to or withdraw the one-time first-week ready notification
+      description: |
+        The first week starts automatically. GET /meal-plans returns the current job with
+        notifyWhenReady during generation and week.firstWeekNotification after publication.
+        The choice defaults to false. Send
+        enabled=true only after explicit consent, and enabled=false with a new command key
+        to withdraw it. Both work during generation. After publication, a new opt-in must arrive
+        before the second day starts in the plan's time zone. At or after that boundary, enabling
+        returns 409 NOTIFICATION_UNAVAILABLE. Withdrawal and replay of a completed command remain
+        available with active Pro.
+        A cancellation supersedes the pending intent. Delivery already accepted by the push
+        provider cannot be recalled. Global push permissions and mealPlanner.enabled also apply.
+        Subsequent weeks use the category setting and do not require this operation.
+      tags: [meal-plan]
+      security:
+        - accessToken: []
+      parameters:
+        - name: jobId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/GenerationNotificationInput'}
+      responses:
+        '200':
+          description: Successful result.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PlannerNotificationPreference'}
+        '400':
+          $ref: '#/components/responses/Planner400'
+        '401':
+          $ref: '#/components/responses/Planner401'
+        '403':
+          $ref: '#/components/responses/Planner403'
+        '404':
+          $ref: '#/components/responses/Planner404'
+        '409':
+          $ref: '#/components/responses/Planner409'
+        '413':
+          $ref: '#/components/responses/Planner413'
+        '500':
+          $ref: '#/components/responses/Planner500'
+        '503':
+          $ref: '#/components/responses/Planner503'
+  /meal-plans/{planId}/days/{date}/meals/{mealType}/alternatives:
+    post:
+      operationId: listEmptyMealSlotAlternatives
+      summary: Find recipes for an empty meal in the published week
+      description: |
+        Use the calendar date and meal type without a previous item ID. The slot must belong to
+        the published template and still be empty. Use selection and servingCount with ADD.
+        Deltas use a zero baseline for the empty slot. No existing items or cooks are affected.
+        Follow nextCursor even for an empty page. Restart after a filter or revision change.
+      tags: [plan-changes]
+      security:
+        - accessToken: []
+      parameters:
+        - name: planId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - name: date
+          in: path
+          required: true
+          schema: {type: string, format: date}
+        - name: mealType
+          in: path
+          required: true
+          schema: {type: string, pattern: '^(BREAKFAST|LUNCH|DINNER|SNACK)$'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AlternativeQuery'}
+      responses:
+        '200':
+          description: Successful result.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AlternativePage'}
+        '400':
+          $ref: '#/components/responses/Planner400'
+        '401':
+          $ref: '#/components/responses/Planner401'
+        '403':
+          $ref: '#/components/responses/Planner403'
+        '404':
+          $ref: '#/components/responses/Planner404'
+        '409':
+          $ref: '#/components/responses/Planner409'
+        '413':
+          $ref: '#/components/responses/Planner413'
+        '500':
+          $ref: '#/components/responses/Planner500'
+        '503':
+          $ref: '#/components/responses/Planner503'
+  /meal-plans/{planId}/items/{itemId}/alternatives:
+    post:
+      operationId: listMealPlanAlternatives
+      description: Follow nextCursor even when search is empty. Restart after changing filters, INVALID_CURSOR or INPUT_CHANGED.
+      tags: [plan-changes]
+      security:
+        - accessToken: []
+      parameters:
+        - name: planId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - name: itemId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AlternativeQuery'}
+      responses:
+        '200':
+          description: Successful result.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AlternativePage'}
+        '400':
+          $ref: '#/components/responses/Planner400'
+        '401':
+          $ref: '#/components/responses/Planner401'
+        '403':
+          $ref: '#/components/responses/Planner403'
+        '404':
+          $ref: '#/components/responses/Planner404'
+        '409':
+          $ref: '#/components/responses/Planner409'
+        '413':
+          $ref: '#/components/responses/Planner413'
+        '500':
+          $ref: '#/components/responses/Planner500'
+        '503':
+          $ref: '#/components/responses/Planner503'
+  /meal-plans/{planId}/changes:
+    post:
+      operationId: changeMealPlanAllocations
+      description: |
+        Apply the whole list atomically at expectedRevision. REPLACE and SHUFFLE may be
+        combined with RESIZE of a shared cook's other portions. SHUFFLE uses the day after
+        explicit changes, in stable item ID order for multiple shuffles. When a proposal requires
+        confirmation, repeat the same list with its confirmationDigest and a fresh command key.
+      tags: [plan-changes]
+      security:
+        - accessToken: []
+      parameters:
+        - name: planId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AllocationChangeInput'}
+      responses:
+        '200':
+          description: Successful result.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ChangeResult'}
+        '400':
+          $ref: '#/components/responses/Planner400'
+        '401':
+          $ref: '#/components/responses/Planner401'
+        '403':
+          $ref: '#/components/responses/Planner403'
+        '404':
+          $ref: '#/components/responses/Planner404'
+        '409':
+          $ref: '#/components/responses/Planner409'
+        '413':
+          $ref: '#/components/responses/Planner413'
+        '500':
+          $ref: '#/components/responses/Planner500'
+        '503':
+          $ref: '#/components/responses/Planner503'
+  /meal-plans/{planId}/changes/{changeId}/undo:
+    post:
+      operationId: undoMealPlanChange
+      description: Undo only the last applied edit at its returned revision. A newer revision or a protected assignment prevents undo.
+      tags: [plan-changes]
+      security:
+        - accessToken: []
+      parameters:
+        - name: planId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - name: changeId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UndoInput'}
+      responses:
+        '200':
+          description: Successful result.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ChangeResult'}
+        '400':
+          $ref: '#/components/responses/Planner400'
+        '401':
+          $ref: '#/components/responses/Planner401'
+        '403':
+          $ref: '#/components/responses/Planner403'
+        '404':
+          $ref: '#/components/responses/Planner404'
+        '409':
+          $ref: '#/components/responses/Planner409'
+        '413':
+          $ref: '#/components/responses/Planner413'
+        '500':
+          $ref: '#/components/responses/Planner500'
+        '503':
+          $ref: '#/components/responses/Planner503'
+  /meal-plans/{planId}/days/{date}/recalculation:
+    post:
+      operationId: previewMealPlanDayRecalculation
+      tags: [plan-recalculation]
+      security:
+        - accessToken: []
+      parameters:
+        - name: planId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - name: date
+          in: path
+          required: true
+          schema: {type: string, format: date}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RecalculationInput'}
+      responses:
+        '200':
+          description: Successful result.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RecalculationPreview'}
+        '400':
+          $ref: '#/components/responses/Planner400'
+        '401':
+          $ref: '#/components/responses/Planner401'
+        '403':
+          $ref: '#/components/responses/Planner403'
+        '404':
+          $ref: '#/components/responses/Planner404'
+        '409':
+          $ref: '#/components/responses/Planner409'
+        '413':
+          $ref: '#/components/responses/Planner413'
+        '500':
+          $ref: '#/components/responses/Planner500'
+        '503':
+          $ref: '#/components/responses/Planner503'
+  /meal-plans/{planId}/days/{date}/recalculation/confirm:
+    post:
+      operationId: confirmMealPlanDayRecalculation
+      tags: [plan-recalculation]
+      security:
+        - accessToken: []
+      parameters:
+        - name: planId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - name: date
+          in: path
+          required: true
+          schema: {type: string, format: date}
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RecalculationConfirmation'}
+      responses:
+        '200':
+          description: Successful result.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ChangeResult'}
+        '400':
+          $ref: '#/components/responses/Planner400'
+        '401':
+          $ref: '#/components/responses/Planner401'
+        '403':
+          $ref: '#/components/responses/Planner403'
+        '404':
+          $ref: '#/components/responses/Planner404'
+        '409':
+          $ref: '#/components/responses/Planner409'
+        '413':
+          $ref: '#/components/responses/Planner413'
+        '500':
+          $ref: '#/components/responses/Planner500'
+        '503':
+          $ref: '#/components/responses/Planner503'
+  /meal-plan-ingredients/preview:
+    post:
+      operationId: getMealPlanIngredients
+      tags: [purchases]
+      security:
+        - accessToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PurchasePreviewInput'}
+      responses:
+        '200':
+          description: Successful result.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PurchasePreview'}
+        '400':
+          $ref: '#/components/responses/Planner400'
+        '401':
+          $ref: '#/components/responses/Planner401'
+        '403':
+          $ref: '#/components/responses/Planner403'
+        '404':
+          $ref: '#/components/responses/Planner404'
+        '409':
+          $ref: '#/components/responses/Planner409'
+        '413':
+          $ref: '#/components/responses/Planner413'
+        '500':
+          $ref: '#/components/responses/Planner500'
+        '503':
+          $ref: '#/components/responses/Planner503'
+components:
+  securitySchemes:
+    accessToken:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: 'Identity access JWT: ES256, typ=at+jwt, expected issuer and audience, and mandatory valid sub, sid, jti,
+        iat and exp claims.'
+  responses:
+    Planner400:
+      description: INVALID_REQUEST.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/MealPlannerError'}
+    Planner401:
+      description: INVALID_ACCESS_TOKEN.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/MealPlannerError'}
+    Planner403:
+      description: PRO_REQUIRED.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/MealPlannerError'}
+    Planner404:
+      description: NOT_FOUND.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/MealPlannerError'}
+    Planner409:
+      description: PLAN_VERSION_CONFLICT.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/MealPlannerError'}
+    Planner413:
+      description: PAYLOAD_TOO_LARGE.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/MealPlannerError'}
+    Planner500:
+      description: INTERNAL_ERROR.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/MealPlannerError'}
+    Planner503:
+      description: DEPENDENCY_UNAVAILABLE or RECONCILIATION_REQUIRED.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/MealPlannerError'}
+  schemas:
+    MealPlannerError:
+      type: object
+      required: [code, requestId]
+      properties:
+        code: {type: string}
+        requestId: {type: string, format: uuid}
+        details:
+          type: object
+          additionalProperties: {type: string}
+    PlanningMeal:
+      type: string
+      enum: [BREAKFAST, LUNCH, DINNER, SNACK]
+    PlanningDifficulty:
+      type: string
+      enum: [EASY, MEDIUM, HARD]
+    PlanningBatch:
+      type: string
+      enum: [FRESH, SOMETIMES, BATCH]
+    PlanningPreferences:
+      type: object
+      additionalProperties: false
+      required: [revision, mealTemplate, avoidedIngredientIds, batchCookingPreference]
+      properties:
+        revision: {type: integer, format: int64, minimum: 1}
+        mealTemplate:
+          type: array
+          minItems: 2
+          maxItems: 4
+          description: Ordered, distinct meal types.
+          items: {$ref: '#/components/schemas/PlanningMeal'}
+        avoidedIngredientIds:
+          type: array
+          maxItems: 256
+          description: Skip for automatic suggestions only. Manual choices must always satisfy mandatory User exclusions.
+          items: {type: string, format: uuid}
+        weekdayActiveMinutes: {type: integer, minimum: 1}
+        weekendActiveMinutes: {type: integer, minimum: 1}
+        preferredDifficulty: {$ref: '#/components/schemas/PlanningDifficulty'}
+        batchCookingPreference: {$ref: '#/components/schemas/PlanningBatch'}
+    PlanningPreferencesPatch:
+      type: object
+      additionalProperties: false
+      required: [expectedRevision]
+      properties:
+        expectedRevision: {type: integer, format: int64, minimum: 1}
+        resetFields:
+          type: array
+          items: {type: string, enum: [weekdayActiveMinutes, weekendActiveMinutes, preferredDifficulty]}
+        mealTemplate:
+          type: array
+          minItems: 2
+          maxItems: 4
+          description: Ordered, distinct meal types.
+          items: {$ref: '#/components/schemas/PlanningMeal'}
+        avoidedIngredientIds:
+          type: array
+          maxItems: 256
+          description: Skip for automatic suggestions only. Manual choices must always satisfy mandatory User exclusions.
+          items: {type: string, format: uuid}
+        weekdayActiveMinutes: {type: integer, minimum: 1}
+        weekendActiveMinutes: {type: integer, minimum: 1}
+        preferredDifficulty: {$ref: '#/components/schemas/PlanningDifficulty'}
+        batchCookingPreference: {$ref: '#/components/schemas/PlanningBatch'}
+    MealPlanCalendarResult:
+      type: object
+      required: [from, to, accessUntil, plans, missingDays, jobs, recalculationAvailable]
+      properties:
+        from: {type: string, format: date}
+        to: {type: string, format: date}
+        accessUntil: {type: string, format: date-time}
+        recalculationAvailable:
+          type: boolean
+          description: A Nutrition day snapshot provider is configured. A temporary outage may still cause 503.
+        plans: {type: array, items: {$ref: '#/components/schemas/MealPlan'}}
+        missingDays: {type: array, items: {$ref: '#/components/schemas/UnplannedDay'}}
+        jobs:
+          description: Latest pending, running or failed job per week, including regeneration of an existing plan.
+          type: array
+          items: {$ref: '#/components/schemas/MealPlanJob'}
+    UnplannedDay:
+      type: object
+      required: [date]
+      properties:
+        date: {type: string, format: date}
+        jobId: {type: string, format: uuid}
+        status: {type: string}
+        reason: {type: string}
+    PlannerWeek:
+      type: object
+      required: [planId, revision, startDate, endDate, status, zoneId, renewalConfirmed, coverageWarning]
+      properties:
+        planId: {type: string, format: uuid}
+        revision: {type: integer, format: int64}
+        startDate: {type: string, format: date}
+        endDate: {type: string, format: date}
+        status: {type: string, description: PUBLISHED plans are usable immediately. Replaced plans are archived.}
+        zoneId: {type: string}
+        renewalConfirmed: {type: boolean}
+        coverageWarning: {type: boolean}
+        firstWeekNotification:
+          $ref: '#/components/schemas/PlannerNotificationPreference'
+    MealPlanGenerationInput:
+      type: object
+      additionalProperties: false
+      required: [expectedRevision, confirmDiscardChanges]
+      properties:
+        expectedRevision: {type: integer, format: int64, minimum: 1}
+        confirmDiscardChanges: {type: boolean}
+    GenerationNotificationInput:
+      type: object
+      additionalProperties: false
+      required: [enabled]
+      properties:
+        enabled: {type: boolean}
+    PlannerNotificationPreference:
+      description: One-time ready notification consent for this first-week job, also available on the completed week.
+      type: object
+      additionalProperties: false
+      required: [jobId, enabled]
+      properties:
+        jobId: {type: string, format: uuid}
+        enabled: {type: boolean}
+    MealPlanJob:
+      type: object
+      additionalProperties: false
+      required: [jobId, weekStart, weekEnd, kind, status, phase, attemptNumber, retryable, createdAt, notifyWhenReady]
+      properties:
+        jobId: {type: string, format: uuid}
+        weekStart: {type: string, format: date}
+        weekEnd: {type: string, format: date}
+        kind: {type: string}
+        status: {type: string, enum: [PENDING, RUNNING, COMPLETED, FAILED]}
+        phase: {type: string}
+        attemptNumber: {type: integer}
+        retryable: {type: boolean}
+        notifyWhenReady:
+          type: boolean
+          description: One-time consent for this first-week job. Later weeks follow Notification settings. This flag is not a delivery receipt.
+        createdAt: {type: string, format: date-time}
+        resultPlanId: {type: string, format: uuid}
+        resultRevision: {type: integer, format: int64}
+        errorCode: {type: string}
+    MealPlanItem:
+      type: object
+      additionalProperties: false
+      required: [planItemId, plannedCookId, mealType, position, servingCount, amount, unit, nutrition, completion, availability]
+      properties:
+        planItemId: {type: string, format: uuid}
+        plannedCookId: {type: string, format: uuid}
+        mealType: {type: string}
+        position: {type: integer}
+        servingCount: {type: string, pattern: '^[0-9]+([.][0-9]+)?$'}
+        amount: {type: string, pattern: '^[0-9]+([.][0-9]+)?$'}
+        unit: {type: string}
+        nutrition: {$ref: './recipe.yaml#/components/schemas/RecipeNutrition'}
+        completion: {type: string}
+        availability: {type: string}
+        confirmedLinkCount: {type: integer, minimum: 0}
+        suggestedServingCount: {type: string, description: Proposed reduction after a confirmed yield shortfall. Requires explicit RESIZE.}
+    PlannedCook:
+      type: object
+      additionalProperties: false
+      required: [plannedCookId, selection, baseServings, requestedServings, expectedYield, unit, status, version, title]
+      properties:
+        plannedCookId: {type: string, format: uuid}
+        selection: {$ref: './recipe.yaml#/components/schemas/RecipeSelection'}
+        baseServings: {type: integer}
+        requestedServings: {type: integer}
+        expectedYield: {type: string, pattern: '^[0-9]+([.][0-9]+)?$'}
+        unit: {type: string}
+        status: {type: string}
+        version: {type: integer, format: int64}
+        title: {type: string}
+        sessionId: {type: string, format: uuid}
+        sessionVersion: {type: integer, format: int64}
+        completedAt: {type: string, format: date-time}
+        actualYield: {type: string}
+        shortfall: {type: string}
+        storageWarning: {type: boolean, description: Cooking now would extend beyond the reviewed storage policy.}
+        photoUrl: {type: string, description: Published HTTPS image when available.}
+        activeSeconds: {type: integer, minimum: 0}
+        totalSeconds: {type: integer, minimum: 0}
+        releasedAmount: {type: string}
+    MealPlanDay:
+      type: object
+      additionalProperties: false
+      required: [date, kind, items, planId, revision]
+      properties:
+        cheatDay:
+          type: boolean
+          description: Current User flag when available. Changing it preserves the menu, portions and nutrition targets used for planning.
+        planId: {type: string, format: uuid}
+        revision: {type: integer, format: int64}
+        date: {type: string, format: date}
+        kind: {type: string, description: ORDINARY includes cheat days. Only TRAVEL_SKIPPED omits the menu.}
+        items: {type: array, items: {$ref: '#/components/schemas/MealPlanItem'}}
+    MealPlan:
+      type: object
+      additionalProperties: false
+      required: [week, days, cooks, freshness, accessUntil]
+      properties:
+        week: {$ref: '#/components/schemas/PlannerWeek'}
+        preferences: {$ref: '#/components/schemas/PlanningPreferences'}
+        days: {type: array, items: {$ref: '#/components/schemas/MealPlanDay'}}
+        cooks: {type: array, items: {$ref: '#/components/schemas/PlannedCook'}}
+        freshness: {type: string}
+        accessUntil: {type: string, format: date-time}
+    AlternativeQuery:
+      type: object
+      additionalProperties: false
+      required: [expectedRevision]
+      properties:
+        expectedRevision: {type: integer, format: int64}
+        explicitRecipeId: {type: string, format: uuid}
+        titleContains: {type: string, maxLength: 160}
+        cursor: {type: string, minLength: 1, maxLength: 2048, description: Continue the same search at the same item or empty slot and revision.}
+    PlanNutritionDelta:
+      type: object
+      additionalProperties: false
+      required: [calories, proteinG, fatG, carbsG, fiberG]
+      properties:
+        calories: {type: string}
+        proteinG: {type: string}
+        fatG: {type: string}
+        carbsG: {type: string}
+        fiberG: {type: string}
+    MealPlanAlternative:
+      type: object
+      additionalProperties: false
+      required: [title, selection, selectionDigest, servingCount, requestedCookServings, nutritionDelta, resultingDayTotals, withinTargets, affectedItems, affectedCooks, requiresConfirmation, warnings]
+      properties:
+        title: {type: string}
+        selection: {$ref: './recipe.yaml#/components/schemas/RecipeSelection'}
+        selectionDigest: {type: string}
+        servingCount: {type: string, pattern: '^[0-9]+([.][0-9]+)?$'}
+        requestedCookServings: {type: integer}
+        nutritionDelta: {$ref: '#/components/schemas/PlanNutritionDelta'}
+        resultingDayTotals: {$ref: './recipe.yaml#/components/schemas/RecipeNutrition'}
+        withinTargets: {type: boolean}
+        affectedItems: {type: array, items: {type: string, format: uuid}}
+        affectedCooks: {type: array, items: {type: string, format: uuid}}
+        requiresConfirmation: {type: boolean}
+        warnings: {type: array, items: {type: string}}
+    AlternativePage:
+      type: object
+      additionalProperties: false
+      required: [personal, search, truncated, revision]
+      properties:
+        personal: {type: array, items: {$ref: '#/components/schemas/MealPlanAlternative'}}
+        search: {type: array, maxItems: 30, items: {$ref: '#/components/schemas/MealPlanAlternative'}}
+        nextCursor: {type: string, description: Omitted at the end of the search.}
+        truncated: {type: boolean, description: True when another search page is available.}
+        revision: {type: integer, format: int64}
+    AllocationAdjustment:
+      type: object
+      description: |
+        ADD takes date, mealType, selection and servingCount for an empty slot.
+        REPLACE takes itemId, selection and servingCount. SHUFFLE takes itemId.
+        RESIZE takes itemId and servingCount. MOVE takes itemId, date and mealType.
+        REMOVE and RETRY_COOK take itemId.
+      additionalProperties: false
+      required: [action]
+      properties:
+        action: {type: string, enum: [ADD, REPLACE, SHUFFLE, REMOVE, MOVE, RESIZE, RETRY_COOK]}
+        itemId: {type: string, format: uuid}
+        selection: {$ref: './recipe.yaml#/components/schemas/RecipeSelection'}
+        date: {type: string, format: date}
+        mealType: {type: string, enum: [BREAKFAST, LUNCH, DINNER, SNACK]}
+        servingCount: {type: string, pattern: '^[0-9]+([.][0-9]+)?$'}
+    AllocationChangeInput:
+      type: object
+      additionalProperties: false
+      required: [expectedRevision, changes]
+      properties:
+        expectedRevision: {type: integer, format: int64}
+        changes: {type: array, minItems: 1, maxItems: 28, items: {$ref: '#/components/schemas/AllocationAdjustment'}}
+        confirmationDigest: {type: string}
+    UndoInput:
+      type: object
+      additionalProperties: false
+      required: [expectedRevision]
+      properties:
+        expectedRevision: {type: integer, format: int64}
+        confirmationDigest: {type: string}
+    PlanAdjustmentDetail:
+      type: object
+      additionalProperties: false
+      required: [date, mealType, servingCount, selection, requestedCookServings]
+      properties:
+        itemId: {type: string, format: uuid}
+        date: {type: string, format: date}
+        mealType: {type: string}
+        servingCount: {type: string, pattern: '^[0-9]+([.][0-9]+)?$'}
+        selection: {$ref: './recipe.yaml#/components/schemas/RecipeSelection'}
+        requestedCookServings: {type: integer}
+    ChangeResult:
+      type: object
+      description: |
+        APPLIED contains the new revision and current identifiers in affectedItems,
+        affectedCooks and allocations. Replace affectedDays in the calendar as a unit.
+        Affected days and cooks include calendar availability, warnings, portions and cheat-day flags
+        as evaluated for the edit. Replaying a command returns that same snapshot. Refresh the
+        calendar to see later changes to restrictions or cooking facts.
+        Proposals and corrections refer to existing identifiers before the edit.
+      additionalProperties: false
+      required: [planId, revision, status, affectedItems, affectedCooks, allocations, warnings]
+      properties:
+        planId: {type: string, format: uuid}
+        revision: {type: integer, format: int64}
+        status: {type: string, enum: [APPLIED, PROPOSAL, NO_ALTERNATIVE, CORRECTION_REQUIRED]}
+        affectedItems: {type: array, items: {type: string, format: uuid}}
+        affectedCooks: {type: array, items: {type: string, format: uuid}}
+        allocations: {type: array, items: {$ref: '#/components/schemas/PlanAdjustmentDetail'}}
+        warnings: {type: array, items: {type: string}}
+        changeId: {type: string, format: uuid}
+        confirmationDigest: {type: string}
+        corrections: {type: array, items: {$ref: '#/components/schemas/AllocationAdjustment'}}
+        affectedDays:
+          type: array
+          description: Complete affected days after APPLIED, including other days sharing a changed cook.
+          items: {$ref: '#/components/schemas/MealPlanDay'}
+        cooks:
+          type: array
+          description: Active cooks for the returned days and any changed cook still in progress or completed.
+          items: {$ref: '#/components/schemas/PlannedCook'}
+    RecalculationInput:
+      type: object
+      additionalProperties: false
+      required: [expectedRevision]
+      properties:
+        expectedRevision: {type: integer, format: int64}
+    RecalculationConfirmation:
+      type: object
+      additionalProperties: false
+      required: [expectedRevision, previewId, digest]
+      properties:
+        expectedRevision: {type: integer, format: int64}
+        previewId: {type: string, format: uuid}
+        digest: {type: string}
+    RecalculationPreview:
+      type: object
+      additionalProperties: false
+      required: [previewId, revision, factsRevision, digest, expiresAt, allocations, warnings]
+      properties:
+        previewId: {type: string, format: uuid}
+        revision: {type: integer, format: int64}
+        factsRevision: {type: integer, format: int64}
+        digest: {type: string}
+        expiresAt: {type: string, format: date-time}
+        allocations: {type: array, items: {$ref: '#/components/schemas/PlanAdjustmentDetail'}}
+        warnings: {type: array, items: {type: string}}
+    PurchasePlanVersion:
+      type: object
+      additionalProperties: false
+      required: [planId, revision]
+      properties:
+        planId: {type: string, format: uuid}
+        revision: {type: integer, format: int64}
+    PurchaseGroupExclusion:
+      type: object
+      additionalProperties: false
+      required: [plannedCookId, groupId]
+      properties:
+        plannedCookId: {type: string, format: uuid}
+        groupId: {type: string, format: uuid}
+    PurchasePreviewInput:
+      type: object
+      additionalProperties: false
+      description: Inclusive dates. Omit planVersions to discover all active plans. Supply the returned versions to reject stale previews.
+      required: [from, to]
+      properties:
+        from: {type: string, format: date}
+        to: {type: string, format: date}
+        planVersions: {type: array, items: {$ref: '#/components/schemas/PurchasePlanVersion'}}
+        excludedCookIds: {type: array, items: {type: string, format: uuid}}
+        includedStartedCookIds: {type: array, items: {type: string, format: uuid}}
+        excludedGroups: {type: array, items: {$ref: '#/components/schemas/PurchaseGroupExclusion'}}
+    PurchaseFraction:
+      type: object
+      additionalProperties: false
+      required: [numerator, denominator]
+      properties:
+        numerator: {type: string}
+        denominator: {type: string}
+    PurchaseSource:
+      type: object
+      additionalProperties: false
+      required: [planId, plannedCookId, groupId, lineId, exactAmount]
+      properties:
+        planId: {type: string, format: uuid}
+        plannedCookId: {type: string, format: uuid}
+        groupId: {type: string, format: uuid}
+        lineId: {type: string, format: uuid}
+        exactAmount: {$ref: '#/components/schemas/PurchaseFraction'}
+    PurchaseIngredient:
+      type: object
+      additionalProperties: false
+      required: [ingredientId, name, state, unit, exactAmount, displayAmount, sources]
+      properties:
+        ingredientId: {type: string, format: uuid}
+        name: {type: string}
+        state: {type: string}
+        unit: {type: string}
+        exactAmount: {$ref: '#/components/schemas/PurchaseFraction'}
+        displayAmount: {type: string, pattern: '^[0-9]+([.][0-9]+)?$'}
+        sources: {type: array, items: {$ref: '#/components/schemas/PurchaseSource'}}
+    PurchaseCook:
+      type: object
+      additionalProperties: false
+      required: [planId, plannedCookId, purchaseFamilyId, requestedServings, ingredients]
+      properties:
+        planId: {type: string, format: uuid}
+        plannedCookId: {type: string, format: uuid}
+        purchaseFamilyId: {type: string, format: uuid}
+        requestedServings: {type: integer}
+        ingredients: {type: array, items: {$ref: '#/components/schemas/PurchaseIngredient'}}
+    PurchasePreview:
+      type: object
+      additionalProperties: false
+      required: [planVersions, ingredients, cooks, accessUntil, renewalConfirmed, coverageWarning]
+      properties:
+        planVersions: {type: array, items: {$ref: '#/components/schemas/PurchasePlanVersion'}}
+        ingredients: {type: array, items: {$ref: '#/components/schemas/PurchaseIngredient'}}
+        cooks: {type: array, items: {$ref: '#/components/schemas/PurchaseCook'}}
+        accessUntil: {type: string, format: date-time}
+        renewalConfirmed: {type: boolean}
+        coverageWarning: {type: boolean}

@@ -8,7 +8,7 @@
       "description": "Shared platform verifier: issuer/audience/time/signature; fixed-origin JWKS only. Time is checked after discovery.",
       "source": {
         "path": "backend/platform/starter-web/src/main/kotlin/com/cookie/platform/web/security/IdentityAccessTokenVerifier.kt",
-        "line": 92
+        "line": 100
       }
     },
     {
@@ -18,7 +18,7 @@
       "description": "Обновление каждые 240 с с минимальным интервалом 30 с. Пока один запрос загружает ключи, другие используют действующий кеш или получают 503.",
       "source": {
         "path": "backend/platform/starter-web/src/main/kotlin/com/cookie/platform/web/security/IdentityAccessTokenVerifier.kt",
-        "line": 55
+        "line": 59
       }
     },
     {
@@ -28,17 +28,17 @@
       "description": "Чтения существующего профиля разделяют блокировку аккаунта. При отсутствии профиля User отпускает её, берёт исключительную блокировку и повторно проверяет удаление.",
       "source": {
         "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/JdbcUserStore.kt",
-        "line": 29
+        "line": 34
       }
     },
     {
       "id": "user-idempotency",
       "label": "Повтор команды",
       "value": "UUIDv4 · account + operation",
-      "description": "User сохраняет отпечаток команды и ответ в одной транзакции. Изменённый запрос с тем же ключом получает 409. Для исключений ключ привязан к дате. При повторе учитываются и записи до V004.",
+      "description": "User сохраняет отпечаток команды и ответ в одной транзакции. Изменённый запрос с тем же ключом получает 409. При переносе читдея в намерение входят его идентификатор, версия и целевая дата.",
       "source": {
         "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/JdbcUserStore.kt",
-        "line": 67
+        "line": 75
       }
     },
     {
@@ -48,7 +48,7 @@
       "description": "User выбирает цель воды с последней наступившей датой в часовом поясе профиля. При совпадении дат действует старшая ревизия. Ручная цель сохраняется при онбординге и пересчёте.",
       "source": {
         "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/JdbcUserStore.kt",
-        "line": 164
+        "line": 171
       }
     },
     {
@@ -58,7 +58,7 @@
       "description": "PATCH и подтверждённый результат Health меняют версию профиля. У целей питания и воды свои счётчики. Версия доменного события и номер факта Progress учитываются отдельно.",
       "source": {
         "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/JdbcUserStore.kt",
-        "line": 131
+        "line": 138
       }
     },
     {
@@ -88,7 +88,7 @@
       "description": "Production gateway пока не маршрутизирует /v1/me/*. Production deployment не активирован.",
       "source": {
         "path": "backend/services/user/README.md",
-        "line": 89
+        "line": 99
       }
     }
   ],
@@ -101,7 +101,7 @@
         "getCurrentGoal",
         "getGoalHistory",
         "getHydrationGoal",
-        "getDailyGoalOverride"
+        "listCheatDays"
       ],
       "description": "Аккаунт задаёт проверенный JWT. При первом обращении User может создать неполный профиль.",
       "steps": [
@@ -111,7 +111,7 @@
           "detail": "GET /v1/me/*; no-store response. Доступный User runtime; production ingress ещё не активирован.",
           "source": {
             "path": "backend/services/user/src/main/kotlin/com/cookie/user/transport/ProfileController.kt",
-            "line": 41
+            "line": 42
           }
         },
         {
@@ -120,7 +120,7 @@
           "detail": "Shared fixed-origin JWKS verifier; verified access JWT, no trusted owner headers. Refresh does not block other request threads.",
           "source": {
             "path": "backend/platform/starter-web/src/main/kotlin/com/cookie/platform/web/security/IdentityAccessTokenVerifier.kt",
-            "line": 92
+            "line": 100
           }
         },
         {
@@ -129,6 +129,15 @@
           "detail": "Shared account lock and one deletion/existence query; existing profiles skip bootstrap writes. Missing profile releases shared ownership, then exclusive bootstrap rechecks deletion before owner-scoped read. Historical activation may have expired.",
           "source": {
             "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/JdbcUserStore.kt",
+            "line": 52
+          }
+        },
+        {
+          "node": "user_db",
+          "label": "Прочитать читдни",
+          "detail": "Вернуть даты месяца с идентификаторами, ревизиями и остатком лимита.",
+          "source": {
+            "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/CheatMonthSlots.kt",
             "line": 43
           }
         }
@@ -140,8 +149,9 @@
       "operationIds": [
         "updateProfile",
         "setHydrationGoal",
-        "setDailyGoalOverride",
-        "deleteDailyGoalOverride"
+        "createCheatDay",
+        "deleteCheatDay",
+        "moveCheatDay"
       ],
       "nextFlows": [
         "user-publish"
@@ -154,16 +164,34 @@
           "detail": "User проверяет JWT и один ключ UUIDv4. JSON до 16 КиБ. В PATCH пропущенные поля сохраняются, null и повторяющиеся имена полей запрещены.",
           "source": {
             "path": "backend/services/user/src/main/kotlin/com/cookie/user/transport/ProfileController.kt",
-            "line": 34
+            "line": 35
           }
         },
         {
           "node": "user_db",
           "label": "Single commit",
-          "detail": "Под блокировкой аккаунта User проверяет ключ и версию. PostgreSQL ограничивает CHEAT_DAY одним днём в календарном месяце. Изменение, ответ, outbox и журнал Progress фиксируются вместе.",
+          "detail": "После блокировки аккаунта проверяются квитанция и ревизия. Для изменения Cheat day квитанция остаётся предварительной до подтверждения WAL.",
           "source": {
             "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/JdbcUserStore.kt",
-            "line": 59
+            "line": 69
+          }
+        },
+        {
+          "node": "user",
+          "label": "Резерв месяца",
+          "detail": "Доступны три даты за календарный месяц. Перенос в том же месяце сохраняет остаток и идентификатор читдея. При смене месяца User резервирует оба месяца и записывает оба события v3 под общим changeId.",
+          "source": {
+            "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/CheatMonthSlots.kt",
+            "line": 89
+          }
+        },
+        {
+          "node": "user_db",
+          "label": "Решение по WAL",
+          "detail": "Изменение применяется только строго до закрытия открытого дня. При ожидании клиент повторяет исходный ключ.",
+          "source": {
+            "path": "backend/services/user/src/main/resources/db/migration/V007__cheat_month_slots.sql",
+            "line": 104
           }
         }
       ]
@@ -202,7 +230,7 @@
           "detail": "Existing consumer compares aggregate_version and updates locale only when not explicitly overridden. Timezone belongs to Notification.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/messaging/NotificationEventHandler.kt",
-            "line": 81
+            "line": 85
           }
         },
         {
@@ -321,6 +349,84 @@
       "nextFlows": [
         "user-publish"
       ]
+    },
+    {
+      "id": "user-planning-settings",
+      "operationIds": [
+        "getIngredientExclusions",
+        "updateIngredientExclusions"
+      ],
+      "title": "Исключить ингредиенты",
+      "description": "Обязательные исключения действуют и при ручном выборе. При изменении нужна актуальная ревизия.",
+      "steps": [
+        {
+          "node": "user",
+          "label": "Настройки",
+          "detail": "Проверить пользователя и команду.",
+          "source": {
+            "path": "backend/services/user/src/main/kotlin/com/cookie/user/transport/IngredientExclusionsController.kt",
+            "line": 33
+          }
+        },
+        {
+          "node": "user_db",
+          "label": "Версия",
+          "detail": "При повторе вернуть квитанцию. Проверить и увеличить ревизию при записи.",
+          "source": {
+            "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/PlanningContextRepository.kt",
+            "line": 25
+          }
+        }
+      ]
+    },
+    {
+      "id": "user-planning-context",
+      "operationIds": [
+        "user:getPlanningCalendarContext",
+        "user:getUserPlanningContext",
+        "user:getScheduledUserPlanningContext",
+        "user:getCookingRestrictions"
+      ],
+      "title": "Проверить условия планирования",
+      "description": "Чтение для подтверждённого аккаунта без создания профиля. Planner и Recipe проверяют этот контекст перед применением.",
+      "steps": [
+        {
+          "node": "user",
+          "label": "Внутренний вызов",
+          "detail": "Проверить вызывающий сервис и единственный контекст.",
+          "source": {
+            "path": "backend/services/user/src/main/kotlin/com/cookie/user/internalapi/UserPlanningController.kt",
+            "line": 48
+          }
+        },
+        {
+          "node": "user_db",
+          "label": "Граница доступа",
+          "detail": "Получить общую блокировку. Проверить отметку удаления и срок доверия.",
+          "source": {
+            "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/PlanningContextRepository.kt",
+            "line": 42
+          }
+        },
+        {
+          "node": "user_db",
+          "label": "Ограничения",
+          "detail": "Для старта готовки получить только актуальные обязательные ограничения.",
+          "source": {
+            "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/PlanningContextRepository.kt",
+            "line": 70
+          }
+        },
+        {
+          "node": "user_db",
+          "label": "Семь дат",
+          "detail": "Для расчёта недели получить принятые цели, исключения и контрольную сумму.",
+          "source": {
+            "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/PlanningContextRepository.kt",
+            "line": 76
+          }
+        }
+      ]
     }
   ],
   "operationNotes": {
@@ -377,7 +483,7 @@
       ],
       "route": "Local client → User; production ingress не активирован"
     },
-    "getDailyGoalOverride": {
+    "listCheatDays": {
       "flowId": "user-read",
       "notes": [
         "Аккаунт определяется по sub проверенного токена Identity."
@@ -418,7 +524,7 @@
       ],
       "route": "Local client → User; production ingress не активирован"
     },
-    "setDailyGoalOverride": {
+    "createCheatDay": {
       "flowId": "user-write",
       "notes": [
         "Аккаунт определяется по sub проверенного токена Identity."
@@ -431,7 +537,7 @@
       ],
       "route": "Local client → User; production ingress не активирован"
     },
-    "deleteDailyGoalOverride": {
+    "deleteCheatDay": {
       "flowId": "user-write",
       "notes": [
         "Аккаунт определяется по sub проверенного токена Identity."
@@ -497,6 +603,79 @@
         "user-versions"
       ],
       "route": "Локальный клиент → User"
+    },
+    "moveCheatDay": {
+      "flowId": "user-write",
+      "notes": [
+        "Укажите ожидаемую версию и новую дату. При конфликте целевого месяца прежняя дата сохраняется."
+      ],
+      "factIds": [
+        "user-jwks",
+        "user-database",
+        "user-idempotency",
+        "user-ingress"
+      ],
+      "route": "Local client → User; production ingress не активирован"
+    },
+    "getIngredientExclusions": {
+      "flowId": "user-planning-settings",
+      "notes": [
+        "Обязательные исключения действуют и при ручном выборе. При изменении нужна актуальная ревизия."
+      ],
+      "factIds": [
+        "user-database"
+      ],
+      "route": "Local client → User"
+    },
+    "updateIngredientExclusions": {
+      "flowId": "user-planning-settings",
+      "notes": [
+        "Обязательные исключения действуют и при ручном выборе. При изменении нужна актуальная ревизия."
+      ],
+      "factIds": [
+        "user-database"
+      ],
+      "route": "Local client → User"
+    },
+    "user:getPlanningCalendarContext": {
+      "flowId": "user-planning-context",
+      "notes": [
+        "Чтение для подтверждённого аккаунта без создания профиля. Planner и Recipe проверяют этот контекст перед применением."
+      ],
+      "factIds": [
+        "user-database"
+      ],
+      "route": "Internal HTTP → User (provider_ready)"
+    },
+    "user:getUserPlanningContext": {
+      "flowId": "user-planning-context",
+      "notes": [
+        "Чтение для подтверждённого аккаунта без создания профиля. Planner и Recipe проверяют этот контекст перед применением."
+      ],
+      "factIds": [
+        "user-database"
+      ],
+      "route": "Internal HTTP → User (provider_ready)"
+    },
+    "user:getScheduledUserPlanningContext": {
+      "flowId": "user-planning-context",
+      "notes": [
+        "Чтение для подтверждённого аккаунта без создания профиля. Planner и Recipe проверяют этот контекст перед применением."
+      ],
+      "factIds": [
+        "user-database"
+      ],
+      "route": "Internal HTTP → User (provider_ready)"
+    },
+    "user:getCookingRestrictions": {
+      "flowId": "user-planning-context",
+      "notes": [
+        "Чтение для подтверждённого аккаунта без создания профиля. Planner и Recipe проверяют этот контекст перед применением."
+      ],
+      "factIds": [
+        "user-database"
+      ],
+      "route": "Internal HTTP → User (provider_ready)"
     }
   }
 }

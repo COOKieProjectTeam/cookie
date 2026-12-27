@@ -1491,6 +1491,13 @@ components:
       - version
       - status
       properties:
+        plannedCookId:
+          type: string
+          format: uuid
+          description: Pinned single-use batch owned by Meal Planner. A linked start requires current Pro.
+        recipeRevoked:
+          type: boolean
+          description: The publication has been withdrawn. Historical nutrition is retained and cooking steps are hidden.
         sessionId:
           type: string
           format: uuid
@@ -1530,6 +1537,10 @@ components:
       - selection
       - servings
       properties:
+        plannedCookId:
+          type: string
+          format: uuid
+          description: Pinned single-use batch owned by Meal Planner. A linked start requires current Pro.
         selection:
           $ref: '#/components/schemas/RecipeSelection'
         servings:

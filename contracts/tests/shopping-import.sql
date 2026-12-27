@@ -3,15 +3,18 @@
 
 BEGIN;
 INSERT INTO cart_import_jobs
-    (id, user_id, client_generated_id, request_hash, meal_plan_id, from_date, to_date, status, created_at)
+    (id, user_id, client_generated_id, request_hash, from_date, to_date, status, created_at)
 VALUES
     ('00000000-0000-0000-0000-000000000001', gen_random_uuid(), gen_random_uuid(), 'fixture',
-     gen_random_uuid(), DATE '2026-01-01', DATE '2026-01-02', 'PENDING', now());
+     DATE '2026-01-01', DATE '2026-01-02', 'PENDING', now());
 
+INSERT INTO cart_import_job_plans VALUES
+    ('00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000099',8);
 INSERT INTO cart_import_job_cooks
-    (job_id, planned_cook_id, recipe_id, recipe_version, variant_id, selection, purchase_snapshot, servings)
+    (job_id, plan_id, purchase_family_id, planned_cook_id, recipe_id, recipe_version, variant_id, selection, purchase_snapshot, servings)
 VALUES
-    ('00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000002',
+    ('00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000099', gen_random_uuid(),
+     '00000000-0000-0000-0000-000000000002',
      '00000000-0000-0000-0000-000000000003', 2, '00000000-0000-0000-0000-000000000004',
      '{  "recipeId": "00000000-0000-0000-0000-000000000003",  "recipeVersion": 2,  "variantId": "00000000-0000-0000-0000-000000000004",  "excludedLineIds": [    "00000000-0000-0000-0000-000000000005"  ],  "choiceSelections": [],  "quantitySteps": []}', '{"lines":[{"numerator":"120","denominator":1}]}', 4);
 COMMIT;
@@ -36,8 +39,8 @@ END $$;
 -- Both the materialized cart and the queued cook must enforce the same domain.
 CREATE FUNCTION pg_temp.queue_cook(job uuid, amount numeric) RETURNS void LANGUAGE sql AS $$
     INSERT INTO cart_import_job_cooks
-        (job_id, planned_cook_id, recipe_id, recipe_version, variant_id, selection, purchase_snapshot, servings)
-    VALUES (job, gen_random_uuid(), gen_random_uuid(), 1, gen_random_uuid(), '{}', '{}', amount);
+        (job_id, plan_id, purchase_family_id, planned_cook_id, recipe_id, recipe_version, variant_id, selection, purchase_snapshot, servings)
+    VALUES (job, '00000000-0000-0000-0000-000000000099', gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 1, gen_random_uuid(), '{}', '{}', amount);
 $$;
 
 DO $$
@@ -78,16 +81,17 @@ END $$;
 BEGIN;
 CREATE TEMP TABLE allocated AS
 SELECT * FROM jsonb_to_recordset(:'planner_cooks'::jsonb) AS a(
-    id uuid, plan_id uuid, recipe_id uuid, recipe_version integer, variant_id uuid, selection jsonb, requested_servings integer
+    id uuid, plan_id uuid, family uuid, revision bigint, recipe_id uuid, recipe_version bigint, variant_id uuid, selection jsonb, requested_servings integer
 );
-INSERT INTO cart_import_jobs(id,user_id,client_generated_id,request_hash,meal_plan_id,from_date,to_date,status,created_at)
-SELECT gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),'plan-export',plan_id,'2026-01-01','2026-01-03','PENDING',now()
-FROM allocated GROUP BY plan_id;
+INSERT INTO cart_import_jobs(id,user_id,client_generated_id,request_hash,from_date,to_date,status,created_at)
+VALUES (gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),'plan-export','2026-01-01','2026-01-09','PENDING',now());
+INSERT INTO cart_import_job_plans
+SELECT DISTINCT j.id,a.plan_id,a.revision FROM allocated a CROSS JOIN cart_import_jobs j WHERE request_hash='plan-export';
 INSERT INTO cart_import_job_cooks
-SELECT j.id,a.id,a.recipe_id,a.recipe_version,a.variant_id,a.selection,
+SELECT j.job_id,a.plan_id,a.family,a.id,a.recipe_id,a.recipe_version,a.variant_id,a.selection,
        '{"lines":[{"group":"base","grams":120},{"group":"filling","grams":160},{"group":"sauce","grams":50}]}',
        a.requested_servings
-FROM allocated a JOIN cart_import_jobs j ON j.meal_plan_id=a.plan_id;
+FROM allocated a JOIN cart_import_job_plans j ON j.plan_id=a.plan_id;
 COMMIT;
 
 -- A repeated acceptance must not enqueue the same client job or change the stored input.
@@ -100,10 +104,11 @@ DECLARE
     cart uuid := gen_random_uuid();
 BEGIN
     SELECT * INTO STRICT job FROM cart_import_jobs WHERE request_hash='plan-export';
-    INSERT INTO cart_import_jobs(id,user_id,client_generated_id,request_hash,meal_plan_id,from_date,to_date,status,created_at)
-    VALUES(gen_random_uuid(),job.user_id,job.client_generated_id,job.request_hash,job.meal_plan_id,
+    INSERT INTO cart_import_jobs(id,user_id,client_generated_id,request_hash,from_date,to_date,status,created_at)
+    VALUES(gen_random_uuid(),job.user_id,job.client_generated_id,job.request_hash,
            job.from_date,job.to_date,'PENDING',now()) ON CONFLICT (user_id,client_generated_id) DO NOTHING;
     ASSERT NOT FOUND;
+    ASSERT (SELECT count(*)=2 AND sum(plan_revision)=3 FROM cart_import_job_plans WHERE job_id=job.id);
     ASSERT (SELECT count(*)=2 AND count(DISTINCT planned_cook_id)=2 AND count(DISTINCT recipe_id)=1
         AND sum(servings)=5 FROM cart_import_job_cooks WHERE job_id=job.id);
     SELECT * INTO STRICT first_cook FROM cart_import_job_cooks WHERE job_id=job.id AND servings=4;
@@ -111,8 +116,18 @@ BEGIN
         WHERE job_id='00000000-0000-0000-0000-000000000001' AND planned_cook_id=first_cook.planned_cook_id);
     INSERT INTO carts VALUES(cart,job.user_id,now(),now());
     INSERT INTO cart_recipe_items
-    SELECT gen_random_uuid(),cart,recipe_id,recipe_version,variant_id,selection,planned_cook_id,
+    SELECT gen_random_uuid(),cart,recipe_id,recipe_version,variant_id,selection,planned_cook_id,purchase_family_id,
         '[]','pinned',servings,now(),now() FROM cart_import_job_cooks WHERE job_id=job.id;
+    -- A second request with an overlapping date or a successor cannot overwrite that family.
+    INSERT INTO cart_recipe_items
+    SELECT gen_random_uuid(),cart,recipe_id,recipe_version,variant_id,selection,planned_cook_id,purchase_family_id,
+        '[]','duplicate',servings,now(),now() FROM cart_import_job_cooks WHERE job_id=job.id
+    ON CONFLICT (cart_id,planned_cook_id) DO NOTHING;
+    ASSERT NOT FOUND;
+    INSERT INTO cart_recipe_items VALUES(gen_random_uuid(),cart,first_cook.recipe_id,first_cook.recipe_version,
+        first_cook.variant_id,first_cook.selection,gen_random_uuid(),first_cook.purchase_family_id,
+        '[]','replacement',3,now(),now()) ON CONFLICT (cart_id,purchase_family_id) DO NOTHING;
+    ASSERT NOT FOUND;
     UPDATE cart_recipe_items SET available_group_ids='["filling"]'
         WHERE cart_id=cart AND planned_cook_id=first_cook.planned_cook_id;
     ASSERT (SELECT sum((line->>'grams')::int)=170 FROM cart_recipe_items i

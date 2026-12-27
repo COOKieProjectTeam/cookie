@@ -18,7 +18,8 @@
     "cookie.events.health.weight.changed.v2",
     "cookie.events.user.profile.updated.v1",
     "cookie.events.progress.day.updated.v1",
-    "cookie.events.progress.day.updated.v2"
+    "cookie.events.progress.day.updated.v2",
+    "cookie.events.meal.plan.notification.changed.v1"
   ],
   "replay_policy": "instant",
   "max_ack_pending": 128,

@@ -106,9 +106,9 @@ services:
     name: User Service
     kind: domain_service
     stateful: true
-    purpose: profile, onboarding state, persisted nutrition and hydration goals, allergies, diet and goal overrides
+    purpose: profile, onboarding state, persisted nutrition and hydration goals, allergies, diet, mandatory ingredient exclusions, versioned goals and conditional calendar overrides
     synchronous_dependencies: [identity]
-    openapi_tags: [profile]
+    openapi_tags: [profile, ingredientExclusions]
     dbml: contracts/dbml/user.dbml
     publishes:
       - user.profile.updated
@@ -173,8 +173,8 @@ services:
     dbml: contracts/dbml/recipe.dbml
     consumes: [account.deletion.requested]
     publishes: []
-    synchronous_dependencies: [identity]
-    planned_synchronous_dependencies: [media, meal_planner]
+    synchronous_dependencies: [identity, user, meal_planner]
+    planned_synchronous_dependencies: [media]
 
   - id: shopping
     name: Shopping Service
@@ -253,6 +253,7 @@ services:
       - health.weight.changed
       - user.profile.updated
       - progress.day.updated
+      - meal.plan.notification.changed
     redis:
       - keyspace: reminder_deadlines
         data: ephemeral queue/index of due reminder deadlines
@@ -274,11 +275,13 @@ services:
     name: Meal Planner Service
     kind: domain_service
     stateful: true
-    purpose: 14-day plans, planned cooks and per-meal allocations
-    openapi_tags: [meal-plan]
+    purpose: local Pro access projection, weekly scheduling, planning preferences, 7-day plans, planned cooks and per-meal allocations
+    openapi_tags: [meal-plan, plan-changes, plan-recalculation, purchases, planningPreferences]
     dbml: contracts/dbml/meal-planner.dbml
-    consumes: [account.deletion.requested]
-    synchronous_dependencies: [user, recipe, shopping]
+    consumes: [account.deletion.requested, user.profile.updated]
+    publishes: [meal.plan.notification.changed]
+    synchronous_dependencies: [identity, user, recipe]
+    planned_synchronous_dependencies: [shopping, nutrition]
 
 external_systems:
   - id: mobile_client

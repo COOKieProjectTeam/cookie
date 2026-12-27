@@ -92,7 +92,18 @@ class UserContractTest {
         val paths = contract.getValue("paths") as Map<*, *>
         assertThat((paths["/me/goals/current"] as Map<*, *>).keys).doesNotContain("put")
         assertThat((paths["/me/goals/acceptances"] as Map<*, *>).keys).contains("post")
-        assertThat(property("DailyGoalOverrideInput", "type")["enum"]).isEqualTo(listOf("CHEAT_DAY"))
+        assertThat((paths["/me/cheat-days"] as Map<*, *>).keys).contains("get", "post")
+        assertThat((paths["/me/cheat-days/{id}"] as Map<*, *>).keys).contains("patch", "delete")
+        assertThat(paths.keys).noneMatch { it.toString().startsWith("/me/goals/overrides") }
+        val schemas = (contract.getValue("components") as Map<*, *>)["schemas"] as Map<*, *>
+        val create = schemas["CreateCheatDayInput"] as Map<*, *>
+        assertThat((create["properties"] as Map<*, *>).keys).containsExactly("localDate")
+        assertThat(create["additionalProperties"]).isEqualTo(false)
+        assertThat(property("CheatDayMonth", "limit")["minimum"]).isEqualTo(3)
+        assertThat(property("CheatDayMonth", "limit")["maximum"]).isEqualTo(3)
+        assertThat(property("CheatDayMonth", "remaining")["minimum"]).isEqualTo(0)
+        assertThat(property("CheatDayMonth", "remaining")["maximum"]).isEqualTo(3)
+        assertThat(property("CheatDayMonth", "days")["maxItems"]).isEqualTo(3)
         assertThat(property("HealthAssessmentInput", "currentWeightKg")["multipleOf"].toString()).isEqualTo("0.01")
     }
 

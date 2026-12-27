@@ -9,6 +9,7 @@ plugins {
 }
 
 dependencies {
+    implementation(project(":backend:contracts:calendar-policy"))
     implementation(project(":backend:services:progress:domain"))
     implementation(project(":backend:services:progress:application"))
     implementation(project(":backend:platform:starter-web"))

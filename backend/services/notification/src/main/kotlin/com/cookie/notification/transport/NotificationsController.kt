@@ -43,6 +43,7 @@ class NotificationsController(
         if (value.water != null && value.water.enabled == null ||
             value.food != null && value.food.enabled == null && value.food.inactiveForMinutes == null ||
             value.weighIn != null && value.weighIn.enabled == null && value.weighIn.time == null ||
+            value.mealPlanner != null && value.mealPlanner.enabled == null ||
             value.goalWarning != null && value.goalWarning.enabled == null ||
             value.quietHours != null && value.quietHours.start == null && value.quietHours.end == null
         ) throw InvalidNotificationInput("Empty settings section")
@@ -52,6 +53,7 @@ class NotificationsController(
             foodInactiveMinutes = value.food?.inactiveForMinutes,
             weighEnabled = value.weighIn?.enabled,
             weighTime = value.weighIn?.time?.let(::parseTime),
+            mealPlannerEnabled = value.mealPlanner?.enabled,
             goalWarningEnabled = value.goalWarning?.enabled,
             quietStart = value.quietHours?.start?.let(::parseTime),
             quietEnd = value.quietHours?.end?.let(::parseTime),
@@ -107,6 +109,7 @@ class NotificationsController(
         water = NotificationSettingsWater(waterEnabled),
         food = NotificationSettingsFood(foodEnabled, foodInactiveMinutes),
         weighIn = NotificationSettingsWeighIn(weighEnabled, weighTime.format(TIME_FORMAT)),
+        mealPlanner = NotificationSettingsWater(mealPlannerEnabled),
         goalWarning = NotificationSettingsWater(goalWarningEnabled),
         quietHours = NotificationSettingsQuietHours(quietStart.format(TIME_FORMAT), quietEnd.format(TIME_FORMAT)),
         timezone = timezone,

@@ -905,7 +905,7 @@
           "detail": "Общий platform verifier: cache300с, scheduled refresh240с/cooldown30с. Один fetch; другие request threads не ждут monitor. Нет нужного пригодного ключа при refresh —503, неверный токен при пригодном ключе —401.",
           "source": {
             "path": "backend/platform/starter-web/src/main/kotlin/com/cookie/platform/web/security/IdentityAccessTokenVerifier.kt",
-            "line": 99
+            "line": 107
           }
         }
       ]

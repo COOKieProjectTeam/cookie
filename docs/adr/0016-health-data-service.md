@@ -56,7 +56,7 @@ acceptance does not replace an existing water goal.
   tombstone. HTTP and inbox share the same account lock. Valid previously
   issued JWTs may still work before the deletion message arrives. Recovery
   outside broker retention requires an authorized reconciliation before ingress.
-- Only CHEAT_DAY overrides a date and at most one exists per calendar month.
+- Only CHEAT_DAY overrides a date. ADR 0023 supersedes the initial limit with up to three per calendar month.
   Notification uses inclusive calorie bounds. It suppresses calorie warnings
   for unknown consumption, a missing goal or CHEAT_DAY.
 - Addressed assessment messages use recipient-specific encryption. Logs,

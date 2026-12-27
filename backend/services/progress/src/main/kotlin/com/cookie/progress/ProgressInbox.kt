@@ -145,8 +145,15 @@ internal class ProgressInbox(private val store: ProgressStore, private val mappe
                     if (goal.path("fiberG").isObject) goal.checkBand("fiberG", setOf("AT_LEAST"))
                 }
             }
-            "user.goal_override.changed" -> require(payload.has("override") &&
-                (payload.path("override").isNull || payload.string("override") == "CHEAT_DAY"))
+            "user.goal_override.changed" -> {
+                require(payload.has("override") && (payload.path("override").isNull || payload.string("override") == "CHEAT_DAY"))
+                if (event.positive("event_version") == 3L) {
+                    payload.uuid("changeId")
+                    payload.instant("validBefore")
+                    require(payload.has("previousOverride") &&
+                        (payload.path("previousOverride").isNull || payload.string("previousOverride") == "CHEAT_DAY"))
+                } else require(!payload.has("validBefore") && !payload.has("previousOverride"))
+            }
             "user.hydration_goal.changed" -> {
                 payload.date("effectiveFrom")
                 payload.uuid("id")
@@ -193,7 +200,7 @@ internal class ProgressInbox(private val store: ProgressStore, private val mappe
     companion object {
         private val factTypes = setOf(
             "nutrition.day.changed.v3", "nutrition.water.changed.v1", "user.profile.updated.v1",
-            "user.goal.changed.v2", "user.goal_override.changed.v2", "user.hydration_goal.changed.v1",
+            "user.goal.changed.v2", "user.goal_override.changed.v2", "user.goal_override.changed.v3", "user.hydration_goal.changed.v1",
             "health.activity.changed.v2", "health.weight.changed.v2", "health.connection_summary.changed.v1",
         )
         val subjects = (factTypes + "account.deletion.requested.v1" +

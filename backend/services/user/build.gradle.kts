@@ -9,6 +9,9 @@ plugins {
 }
 
 dependencies {
+    implementation(project(":backend:contracts:calendar-policy"))
+    implementation(project(":backend:contracts:planning-access"))
+    testImplementation(project(":backend:clients:user"))
     implementation(project(":backend:contracts:health-assessment"))
     implementation(project(":backend:services:user:domain"))
     implementation(project(":backend:services:user:application"))
@@ -31,6 +34,7 @@ dependencies {
     testImplementation("org.testcontainers:testcontainers-postgresql")
 }
 
+val generatedInternal = layout.buildDirectory.dir("generated/openapi/internal")
 val generatedPublic = layout.buildDirectory.dir("generated/openapi/public")
 val generatedRuntime = layout.buildDirectory.dir("generated/openapi/runtime")
 
@@ -96,6 +100,7 @@ tasks.register<GenerateTask>("generateRuntimeOpenApi") {
 
 sourceSets {
     main {
+        kotlin.srcDir(generatedInternal.map { it.dir("src/main/kotlin") })
         kotlin.srcDir(generatedPublic.map { it.dir("src/main/kotlin") })
         kotlin.srcDir(generatedRuntime.map { it.dir("src/main/kotlin") })
     }
@@ -153,3 +158,27 @@ springBoot {
 tasks.named<BootJar>("bootJar") {
     archiveFileName.set("user.jar")
 }
+
+tasks.register<GenerateTask>("generateInternalOpenApi") {
+    generatorName.set("kotlin-spring")
+    cleanupOutput.set(true)
+    inputSpec.set(rootProject.layout.projectDirectory.file("contracts/openapi/internal/user.yaml").asFile.absolutePath)
+    inputs.file(rootProject.layout.projectDirectory.file("contracts/openapi/public/user.yaml"))
+    outputDir.set(generatedInternal.get().asFile.absolutePath)
+    packageName.set("com.cookie.user.generated.internalapi")
+    apiPackage.set("com.cookie.user.generated.internalapi.api")
+    modelPackage.set("com.cookie.user.generated.internalapi.model")
+    globalProperties.set(mapOf("apis" to "", "models" to "", "supportingFiles" to "ApiUtil.kt"))
+    configOptions.set(mapOf(
+        "interfaceOnly" to "true", "skipDefaultInterface" to "true", "useTags" to "true",
+        "useSpringBoot4" to "true", "useJackson3" to "true", "useBeanValidation" to "false",
+        "requestMappingMode" to "api_interface", "dateLibrary" to "java8", "enumPropertyNaming" to "UPPERCASE",
+    ))
+}
+
+tasks.register<ValidateTask>("validateInternalOpenApi") {
+    inputSpec.set(rootProject.layout.projectDirectory.file("contracts/openapi/internal/user.yaml").asFile.absolutePath)
+    inputs.file(rootProject.layout.projectDirectory.file("contracts/openapi/public/user.yaml"))
+}
+tasks.named("compileKotlin") { dependsOn("generateInternalOpenApi") }
+tasks.named("check") { dependsOn("validateInternalOpenApi") }

@@ -1,0 +1,703 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "RecipeVariant": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "label",
+        "default",
+        "yield",
+        "serving",
+        "groups",
+        "choices",
+        "lines",
+        "rules",
+        "steps"
+      ],
+      "properties": {
+        "key": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "default": {
+          "type": "boolean"
+        },
+        "yield": {
+          "$ref": "#/$defs/Output"
+        },
+        "serving": {
+          "$ref": "#/$defs/Output"
+        },
+        "groups": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/Group"
+          }
+        },
+        "choices": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/Choice"
+          }
+        },
+        "lines": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "$ref": "#/$defs/RecipeLine"
+          }
+        },
+        "rules": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/Rule"
+          }
+        },
+        "steps": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/Step"
+          }
+        },
+        "yieldPrompt": {
+          "type": "string",
+          "enum": [
+            "NONE",
+            "COUNT"
+          ],
+          "description": "Defaults to NONE. COUNT is only valid for PIECE output."
+        }
+      }
+    },
+    "Output": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "value",
+        "unit"
+      ],
+      "properties": {
+        "value": {
+          "type": "string",
+          "pattern": "^[0-9]{1,7}(\\.[0-9]{1,20})?$"
+        },
+        "unit": {
+          "type": "string",
+          "enum": [
+            "SERVING",
+            "PIECE"
+          ]
+        }
+      }
+    },
+    "Group": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "label",
+        "position"
+      ],
+      "properties": {
+        "key": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "position": {
+          "type": "integer"
+        }
+      }
+    },
+    "Choice": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "label",
+        "min",
+        "max",
+        "defaultLineKeys"
+      ],
+      "properties": {
+        "key": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "min": {
+          "type": "integer"
+        },
+        "max": {
+          "type": "integer"
+        },
+        "defaultLineKeys": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          }
+        }
+      }
+    },
+    "RecipeLine": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "groupKey",
+        "ingredient",
+        "input",
+        "mode",
+        "position"
+      ],
+      "properties": {
+        "key": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+        },
+        "groupKey": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+        },
+        "ingredient": {
+          "$ref": "#/$defs/IngredientRequirement"
+        },
+        "input": {
+          "$ref": "#/$defs/InputAmount"
+        },
+        "prepared": {
+          "$ref": "#/$defs/InputAmount"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "FIXED",
+            "OPTIONAL",
+            "CHOICE"
+          ]
+        },
+        "choiceKey": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+        },
+        "quantityControl": {
+          "$ref": "#/$defs/QuantityControl"
+        },
+        "position": {
+          "type": "integer"
+        }
+      }
+    },
+    "IngredientRequirement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "state",
+        "baseUnit"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "state": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "baseUnit": {
+          "type": "string",
+          "enum": [
+            "G",
+            "ML"
+          ]
+        },
+        "ingredientKey": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+        },
+        "profileKey": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+        }
+      }
+    },
+    "InputAmount": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "value",
+        "unit"
+      ],
+      "properties": {
+        "value": {
+          "type": "string",
+          "pattern": "^[0-9]{1,7}(\\.[0-9]{1,20})?$"
+        },
+        "unit": {
+          "type": "string",
+          "enum": [
+            "G",
+            "ML"
+          ]
+        }
+      }
+    },
+    "QuantityControl": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "stepPerServing",
+        "minPerServing",
+        "maxPerServing"
+      ],
+      "properties": {
+        "stepPerServing": {
+          "type": "string",
+          "pattern": "^[0-9]{1,7}(\\.[0-9]{1,20})?$"
+        },
+        "minPerServing": {
+          "type": "string",
+          "pattern": "^[0-9]{1,7}(\\.[0-9]{1,20})?$"
+        },
+        "maxPerServing": {
+          "type": "string",
+          "pattern": "^[0-9]{1,7}(\\.[0-9]{1,20})?$"
+        }
+      }
+    },
+    "Rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "left",
+        "right"
+      ],
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "REQUIRES",
+            "EXCLUDES"
+          ]
+        },
+        "left": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+        },
+        "right": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+        }
+      }
+    },
+    "Step": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "position",
+        "text",
+        "requiresAll"
+      ],
+      "properties": {
+        "key": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+        },
+        "position": {
+          "type": "integer"
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "requiresAll": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          }
+        }
+      }
+    },
+    "PlanningChoice": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "choiceKey",
+        "lineKeys"
+      ],
+      "properties": {
+        "choiceKey": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+        },
+        "lineKeys": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          }
+        }
+      }
+    },
+    "PlanningCounter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "lineKey",
+        "steps"
+      ],
+      "properties": {
+        "lineKey": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+        },
+        "steps": {
+          "type": "integer"
+        }
+      }
+    },
+    "PlanningSelection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "excludedLineKeys",
+        "choices",
+        "quantitySteps"
+      ],
+      "properties": {
+        "excludedLineKeys": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          }
+        },
+        "choices": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/PlanningChoice"
+          }
+        },
+        "quantitySteps": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/PlanningCounter"
+          }
+        }
+      }
+    },
+    "DistributionPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "allowed",
+        "maxElapsedHours",
+        "storageMode",
+        "conditions",
+        "reheatingRequired",
+        "policyVersion",
+        "reviewed"
+      ],
+      "properties": {
+        "allowed": {
+          "type": "boolean"
+        },
+        "maxElapsedHours": {
+          "type": "integer"
+        },
+        "storageMode": {
+          "type": "string",
+          "enum": [
+            "NONE",
+            "REFRIGERATED",
+            "FROZEN",
+            "AMBIENT"
+          ]
+        },
+        "conditions": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "string",
+            "maxLength": 160
+          }
+        },
+        "reheatingRequired": {
+          "type": "boolean"
+        },
+        "policyVersion": {
+          "type": "integer"
+        },
+        "reviewed": {
+          "type": "boolean"
+        }
+      }
+    },
+    "PlanningProfile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "profileKey",
+        "variantKey",
+        "selection",
+        "eligibleMealTypes",
+        "difficulty",
+        "activeSeconds",
+        "totalSeconds",
+        "mealPrep",
+        "allergensReviewed",
+        "confirmedAllergens",
+        "verifiedRestrictions",
+        "dietStyles",
+        "distributionPolicy"
+      ],
+      "properties": {
+        "profileKey": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+        },
+        "variantKey": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+        },
+        "selection": {
+          "$ref": "#/$defs/PlanningSelection"
+        },
+        "eligibleMealTypes": {
+          "type": "array",
+          "maxItems": 4,
+          "items": {
+            "type": "string",
+            "enum": [
+              "BREAKFAST",
+              "LUNCH",
+              "DINNER",
+              "SNACK"
+            ]
+          }
+        },
+        "difficulty": {
+          "type": "string",
+          "enum": [
+            "EASY",
+            "MEDIUM",
+            "HARD"
+          ]
+        },
+        "activeSeconds": {
+          "type": "integer"
+        },
+        "totalSeconds": {
+          "type": "integer"
+        },
+        "mealPrep": {
+          "type": "boolean"
+        },
+        "allergensReviewed": {
+          "type": "boolean"
+        },
+        "confirmedAllergens": {
+          "type": "array",
+          "maxItems": 14,
+          "items": {
+            "type": "string",
+            "enum": [
+              "GLUTEN",
+              "CRUSTACEANS",
+              "EGGS",
+              "FISH",
+              "PEANUTS",
+              "SOY",
+              "MILK",
+              "TREE_NUTS",
+              "CELERY",
+              "MUSTARD",
+              "SESAME",
+              "SULPHITES",
+              "LUPIN",
+              "MOLLUSCS"
+            ]
+          }
+        },
+        "verifiedRestrictions": {
+          "type": "array",
+          "maxItems": 5,
+          "items": {
+            "type": "string",
+            "enum": [
+              "VEGAN",
+              "VEGETARIAN",
+              "PESCATARIAN",
+              "GLUTEN_FREE",
+              "LACTOSE_FREE"
+            ]
+          }
+        },
+        "dietStyles": {
+          "type": "array",
+          "maxItems": 1,
+          "items": {
+            "type": "string",
+            "enum": [
+              "MEDITERRANEAN"
+            ]
+          }
+        },
+        "distributionPolicy": {
+          "$ref": "#/$defs/DistributionPolicy"
+        }
+      }
+    }
+  },
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "formatVersion",
+    "editorialKey"
+  ],
+  "properties": {
+    "formatVersion": {
+      "type": "integer",
+      "enum": [
+        1,
+        2
+      ]
+    },
+    "editorialKey": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "title": {
+      "type": "string",
+      "maxLength": 160
+    },
+    "photoUrl": {
+      "type": "string",
+      "maxLength": 1024,
+      "description": "Version 2 only. Permanent HTTPS image on an approved public host. No credentials, port, query or fragment."
+    },
+    "type": {
+      "type": "string",
+      "enum": [
+        "STANDARD",
+        "BUILDER"
+      ]
+    },
+    "description": {
+      "type": "string",
+      "maxLength": 2000
+    },
+    "mealTypes": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "string",
+        "maxLength": 160
+      }
+    },
+    "cuisine": {
+      "type": "string",
+      "maxLength": 160
+    },
+    "difficulty": {
+      "type": "string",
+      "enum": [
+        "EASY",
+        "MEDIUM",
+        "HARD"
+      ]
+    },
+    "activeSeconds": {
+      "type": "integer"
+    },
+    "totalSeconds": {
+      "type": "integer"
+    },
+    "mealPrep": {
+      "type": "boolean"
+    },
+    "dietTags": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "string",
+        "maxLength": 160,
+        "enum": [
+          "BALANCED",
+          "HIGH_PROTEIN",
+          "VEGETARIAN",
+          "VEGAN",
+          "PESCATARIAN",
+          "LOW_CARB",
+          "KETO",
+          "MEDITERRANEAN",
+          "GLUTEN_FREE",
+          "LACTOSE_FREE"
+        ]
+      }
+    },
+    "equipment": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "string",
+        "maxLength": 160
+      }
+    },
+    "storage": {
+      "type": "string",
+      "maxLength": 2000
+    },
+    "reheating": {
+      "type": "string",
+      "maxLength": 2000
+    },
+    "isDemo": {
+      "type": "boolean"
+    },
+    "catalogVisible": {
+      "type": "boolean"
+    },
+    "variants": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "$ref": "#/$defs/RecipeVariant"
+      }
+    },
+    "planningProfiles": {
+      "type": "array",
+      "maxItems": 24,
+      "items": {
+        "$ref": "#/$defs/PlanningProfile"
+      }
+    }
+  }
+}

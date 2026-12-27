@@ -258,7 +258,7 @@ class RecipeProcessE2eTest {
         check(problem.text("code")=="INVALID_SERVINGS")
         check(problem.text("requestId")==invalidServings.headers().firstValue("X-Request-Id").orElseThrow())
         expect(call("recipe",path,access,"POST",mapOf("selection" to chosen.path("selection"),
-            "servings" to 3,"plannedCookId" to UUID.randomUUID()),true),400)
+            "servings" to 3,"plannedCookId" to UUID.randomUUID()),true),503)
         val start = call("recipe",path,access,"POST",mapOf("selection" to chosen.path("selection"),"servings" to 3),true)
         expect(start,201)
         val session = mapper.readTree(start.body()).text("sessionId")

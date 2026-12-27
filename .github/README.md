@@ -163,3 +163,12 @@ It provides the temporary binary through the existing COOKIE_TEST_MINIO_BINARY o
 so a registry pull cannot stall Spring context startup. Media still uses real MinIO,
 PostgreSQL and JetStream. Docker is required for the other containers and the image build.
 The binary lives in the runner's temporary directory and is excluded from the build context.
+
+Meal Planner runs its generated HTTP, domain, application, database and integration checks when selected by
+backend/services/meal_planner/service.yaml. Changes to its DBML also select the Recipe SQL harness.
+
+The Planner job includes the JVM clients, calendar and grant contracts, a generated KMP round trip,
+the three-process recovery test, a solver benchmark and the local Compose configuration check.
+Planner changes affecting linked starts also require Recipe integration tests. Run make meal-planner-test,
+make meal-planner-process-test and make meal-planner-benchmark with Docker available.
+The SQL harness creates disposable PostgreSQL databases. No Shopping runtime is required.

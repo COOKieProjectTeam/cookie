@@ -141,3 +141,13 @@ snapshot reflects both active contracts, including exact nutrient strings.
 
 [Recipe](backend/services/recipe/README.md) consumes account deletion through recipe-lifecycle-v1.
 Run make recipe-test for local checks. See [ADR 0021](docs/adr/0021-recipe-service.md).
+
+## Meal Planner
+
+[Запуск и проверка](backend/services/meal_planner/README.md) · [Инварианты](docs/architecture/meal-planner.md)
+· [Граница Nutrition](docs/architecture/nutrition-planning-integration.md).
+
+Для локального стенда выполнить `make meal-planner-up`. Публичные маршруты Planner доступны
+на `https://localhost:8091` с локальным центром сертификации. У стенда отдельные тома.
+Команда `make meal-planner-down` сохраняет их. Без явного синтетического периода доступ Pro закрыт.
+Подключение production ingress и реального поставщика подписок остаётся отдельной задачей.

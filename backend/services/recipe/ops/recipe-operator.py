@@ -18,7 +18,7 @@ def reject_nonfinite(_):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=["import", "report", "review", "publish", "request"])
+    parser.add_argument("action", choices=["import", "report", "review", "publish", "revoke", "request"])
     parser.add_argument("--password-stdin", action="store_true")
     parser.add_argument("--profile", required=True, choices=["editor-a", "editor-b"])
     parser.add_argument("--directory", type=Path, default=Path(".cache/recipe"))
@@ -26,6 +26,7 @@ def main():
     parser.add_argument("--batch-id", type=uuid.UUID)
     parser.add_argument("--key", type=uuid.UUID, default=uuid.uuid4())
     parser.add_argument("--version", type=int)
+    parser.add_argument("--recipe-version", type=int)
     parser.add_argument("--path")
     parser.add_argument("--port", type=int, default=8089)
     parser.add_argument("--method", choices=["GET", "POST", "PUT"], default="GET")
@@ -37,8 +38,11 @@ def main():
         "import": ("POST", "imports"),
         "report": ("GET", f"imports/{args.batch_id}"),
         "publish": ("POST", "publications"),
+        "revoke": ("POST", f"recipes/{args.path}/versions/{args.recipe_version}/revoke"),
         "review": ("POST", f"recipes/{args.path}/draft/review"),
     }
+    if args.action == "revoke" and not (args.recipe_version and args.version and args.path):
+        parser.error("revoke requires --path, --version and --recipe-version")
     method, path = routes.get(args.action, (args.method, args.path))
     data = json.loads(args.file.read_bytes()) if args.file else None
     if args.action == "import" and data and "items" not in data:

@@ -135,6 +135,12 @@ class JdbcDeliveryRepository(
     }
 
     override fun currentPushTarget(job: DeliveryJob): PushTarget? = jdbc.query("""SELECT d.id,d.platform,d.push_token,d.updated_at,
+        s.meal_planner_enabled,
+        EXISTS(SELECT FROM reminder_occurrences o JOIN event_projections e ON e.user_id=o.user_id
+            AND e.kind='PLANNER' AND NOT e.deleted AND e.payload->>'kind'=o.kind AND e.payload->>'cycleKey'=o.cycle_key
+            WHERE o.id=j.occurrence_id AND o.user_id=j.user_id AND o.kind=j.kind
+            AND (e.payload->>'notBefore')::timestamptz<=clock_timestamp()
+            AND (e.payload->>'expiresAt')::timestamptz>clock_timestamp()) AS valid_intent,
         s.water_enabled,s.food_enabled,s.weigh_enabled,s.goal_warning_enabled,s.quiet_start,s.quiet_end,s.timezone,s.locale,
         s.last_water_submission_at,s.last_water_submission_occurrence_id,j.expires_at,
         clock_timestamp() AS current_time FROM push_devices d JOIN settings s ON s.user_id=d.user_id
@@ -143,6 +149,8 @@ class JdbcDeliveryRepository(
         AND j.lease_until>clock_timestamp() AND j.expires_at>clock_timestamp() AND d.enabled
         AND NOT EXISTS(SELECT 1 FROM account_tombstones t WHERE t.user_id=d.user_id)""", { row, _ ->
         val enabled = when (job.kind) {
+            "FIRST_PLAN_READY", "NEXT_PLAN_READY", "PLAN_GENERATION_FAILED" ->
+                row.getBoolean("meal_planner_enabled") && row.getBoolean("valid_intent")
             "FOOD" -> row.getBoolean("food_enabled")
             "WATER" -> row.getBoolean("water_enabled")
             "WEIGH" -> row.getBoolean("weigh_enabled")

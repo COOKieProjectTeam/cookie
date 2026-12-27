@@ -28,6 +28,9 @@ class NotificationTemplates(private val verificationBase: URI) {
     fun push(kind: String, locale: String): PushContent {
         val english = locale.startsWith("en", ignoreCase = true)
         val body = when (kind) {
+            "FIRST_PLAN_READY" -> if (english) "Your first menu is ready." else "Ваш первый план готов."
+            "NEXT_PLAN_READY" -> if (english) "Your next menu is ready." else "План на следующую неделю готов."
+            "PLAN_GENERATION_FAILED" -> if (english) "Review your planning settings." else "Проверьте настройки планирования."
             "FOOD" -> if (english) "Remember to log your meal." else "Не забудьте записать приём пищи."
             "WATER" -> if (english) "Time for some water." else "Пора выпить воды."
             "WEIGH" -> if (english) "Remember to log your weight." else "Не забудьте записать вес."
