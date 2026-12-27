@@ -404,4 +404,3 @@ identity realm has the following invariants.
   nor consumer deletion can grant or revoke administrative access.
 - O5. Passwords, setup secrets, seeds, codes and session tokens are excluded from
   logs and the append-only runtime audit. Access decisions use database time.
-
