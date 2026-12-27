@@ -23,7 +23,11 @@ class WorkloadTokenVerifier(private val issuer: URI, private val audience: Strin
         require(audience.isNotBlank())
     }
 
-    fun verify(token: String): String {
+    data class Principal(val subject: String, val validUntil: java.time.Instant)
+
+    fun verify(token: String): String = authenticate(token).subject
+
+    fun authenticate(token: String): Principal {
         if (token.length !in 1..8192 || token.any { it.isWhitespace() || it.isISOControl() }) throw InvalidWorkloadToken()
         val jwt = runCatching { SignedJWT.parse(token) }.getOrElse { throw InvalidWorkloadToken() }
         val header = jwt.header
@@ -43,8 +47,12 @@ class WorkloadTokenVerifier(private val issuer: URI, private val audience: Strin
             Duration.between(issued, expires) !in Duration.ofSeconds(1)..Duration.ofMinutes(5) ||
             claims.notBeforeTime?.toInstant()?.let { it > now } == true
         ) throw InvalidWorkloadToken()
-        return subject
+        return Principal(subject, expires)
     }
+
+    fun trustedKeys(): Set<java.security.interfaces.ECPublicKey> = try {
+        readKeys().map { it.toECPublicKey() }.toSet()
+    } catch (_: Exception) { throw WorkloadKeysUnavailable() }
 
     private fun readKeys(): List<ECKey> = try {
         val body = Files.newInputStream(jwks).use { it.readNBytes(65_537) }

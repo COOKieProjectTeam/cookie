@@ -27,27 +27,31 @@ import java.util.UUID
 class RecipeInternalController(
     private val request: HttpServletRequest, private val tokens: IdentityTokens,
     private val db: RecipeDatabase, private val catalog: Catalog, private val cooking: Cooking,
-    properties: RecipeProperties, clock: Clock,
+    properties: RecipeProperties, private val clock: Clock,
 ) : RecipeInternalApi {
     init { require(properties.workloadIssuer.isBlank()==properties.workloadJwksPath.isBlank()) }
     private val verifier = properties.workloadIssuer.takeIf { it.isNotBlank() }?.let {
         WorkloadTokenVerifier(URI.create(it),"recipe",Path.of(properties.workloadJwksPath),clock)
     }
 
-    private fun authenticate(): UUID {
+    private data class Delegation(val user: UUID, val workloadUntil: java.time.Instant, val userUntil: java.time.Instant)
+    private fun authenticate(): Delegation {
         val auth = request.getHeaders("Authorization").toList().singleOrNull()
         if (auth==null || !auth.startsWith("Bearer ")) throw RecipeFailure("INVALID_WORKLOAD",401)
         val caller = try {
-            (verifier ?: throw RecipeFailure("WORKLOAD_UNAVAILABLE",503)).verify(auth.drop(7))
+            (verifier ?: throw RecipeFailure("WORKLOAD_UNAVAILABLE",503)).authenticate(auth.drop(7))
         } catch (_: InvalidWorkloadToken) {
             throw RecipeFailure("INVALID_WORKLOAD",401)
         } catch (_: WorkloadKeysUnavailable) {
             throw RecipeFailure("WORKLOAD_UNAVAILABLE",503)
         }
         val delegated = request.getHeader("X-Cookie-User-Token")
-        if (caller!="nutrition" || delegated.isNullOrBlank() ||
+        if (caller.subject!="nutrition" || request.getHeader("X-Cookie-Planning-Grant") != null || delegated.isNullOrBlank() ||
             request.getHeaders("X-Cookie-User-Token").toList().size!=1) throw RecipeFailure("RESOLVE_DENIED",403)
-        return try { tokens.verify(delegated) } catch (e: RecipeFailure) {
+        return try {
+            val identity=tokens.authenticate(delegated)
+            Delegation(identity.accountId,caller.validUntil,identity.validUntil)
+        } catch (e: RecipeFailure) {
             if (e.status==401) throw RecipeFailure("RESOLVE_DENIED",403)
             throw e
         }
@@ -61,13 +65,18 @@ class RecipeInternalController(
 
     override fun resolveRecipeForNutrition(xCookieUserToken: String, recipeResolveInput: RecipeResolveInput,
                                             traceparent: String?): ResponseEntity<RecipeSnapshot> {
-        val user = request.getAttribute("recipe.delegated-user") as UUID
+        val delegation = request.getAttribute("recipe.delegated-user") as Delegation
+        val user = delegation.user
         val mapper = catalog.mapper
         val sessionId = recipeResolveInput.cookingSessionId
         val choice = recipeResolveInput.selection
         require((sessionId==null) != (choice==null))
         val rights = if (sessionId==null) catalog.rights(user) else null
         return db.forAccount(user) {
+            if (choice!=null) db.lockCatalog()
+            val now = clock.instant()
+            if (now >= delegation.workloadUntil) throw RecipeFailure("INVALID_WORKLOAD",401)
+            if (now >= delegation.userUntil) throw RecipeFailure("RESOLVE_DENIED",403)
             val result = mutableMapOf<String,Any>("snapshotVersion" to 1)
             val composition = if (sessionId!=null) {
                 val session = cooking.get(user,sessionId)

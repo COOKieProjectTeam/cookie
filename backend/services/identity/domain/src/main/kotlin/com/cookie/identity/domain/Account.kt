@@ -19,6 +19,7 @@ data class AccountActivated(
     val accountId: UUID,
     val registeredAt: Instant,
     val activatedAt: Instant,
+    val locale: LocaleTag? = null,
 )
 
 data class AccountRegistration(

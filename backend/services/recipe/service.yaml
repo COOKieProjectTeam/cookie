@@ -12,6 +12,41 @@ operator_openapi:
   source: contracts/openapi/operator/recipe.yaml
 access:
   http:
+  - id: recipe-planning-candidates
+    contract: internal
+    operations: [listRecipePlanningCandidates]
+    permission: recipe.planning.candidates
+    exposure: internal
+    authentication: {workload_identity: required, user_context: required, planning_grant: forbidden}
+    callers: [{service: meal_planner}]
+  - id: recipe-planning-resolve
+    contract: internal
+    operations: [resolveRecipePlanningBatch]
+    permission: recipe.planning.resolve
+    exposure: internal
+    authentication: {workload_identity: required, user_context: required, planning_grant: forbidden}
+    callers: [{service: meal_planner}]
+  - id: recipe-planning-pins
+    contract: internal
+    operations: [checkRecipePlanningPins]
+    permission: recipe.planning.pins
+    exposure: internal
+    authentication: {workload_identity: required, user_context: required, planning_grant: forbidden}
+    callers: [{service: meal_planner}]
+  - id: recipe-planning-jobs-candidates
+    contract: internal
+    operations: [listScheduledRecipeCandidates]
+    permission: recipe.planning.candidates
+    exposure: internal
+    authentication: {workload_identity: required, user_context: forbidden, planning_grant: required}
+    callers: [{service: meal_planner}]
+  - id: recipe-planning-jobs-resolve
+    contract: internal
+    operations: [resolveScheduledRecipeBatch]
+    permission: recipe.planning.resolve
+    exposure: internal
+    authentication: {workload_identity: required, user_context: forbidden, planning_grant: required}
+    callers: [{service: meal_planner}]
   - id: recipe-nutrition-resolve
     contract: internal
     operations: [resolveRecipeForNutrition]
@@ -85,6 +120,12 @@ access:
     authentication:
       client_certificate: required
       password: required
+  - id: recipe-operator-revocation
+    contract: operator
+    operations: [revokeRecipeVersion]
+    permission: recipe.operator.revoke
+    exposure: operator
+    authentication: {client_certificate: required, password: required}
   - id: recipe-operator-archive
     contract: operator
     operations:
@@ -99,7 +140,7 @@ messaging:
   publishes: []
   consumes:
     - {type: account.deletion.requested, version: 1}
-synchronous_dependencies: [identity]
+synchronous_dependencies: [identity, user, meal_planner]
 infrastructure_dependencies: [postgresql, nats_jetstream, identity_jwks]
 probes:
   liveness: /healthz
@@ -108,7 +149,12 @@ ci: {
   "check": "recipe",
   "image": null,
   "runtime_inputs": [
+    "backend/clients/meal_planner/**",
+    "backend/clients/user/**",
+    "contracts/openapi/internal/user.yaml",
+    "contracts/openapi/internal/meal_planner.yaml",
     "backend/platform/starter-web/**",
+    "backend/contracts/planning-access/**",
     "backend/platform/starter-postgres/**",
     "backend/platform/starter-messaging/**",
     "contracts/openapi/operator/recipe.yaml",
@@ -120,6 +166,12 @@ ci: {
   "test_inputs": [
     "backend/platform/starter-testing/**",
     "backend/clients/recipe/**",
+    "backend/services/meal_planner/src/main/**",
+    "backend/services/meal_planner/application/src/main/**",
+    "backend/services/meal_planner/application/build.gradle.kts",
+    "backend/services/meal_planner/domain/src/main/**",
+    "backend/services/meal_planner/domain/build.gradle.kts",
+    "backend/services/meal_planner/build.gradle.kts",
     "backend/services/identity/**",
     "backend/services/notification/**",
     "contracts/openapi/public/*.yaml",

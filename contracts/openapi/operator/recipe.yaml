@@ -1198,6 +1198,74 @@ paths:
           $ref: '#/components/responses/RecipeFailure'
         '429':
           $ref: '#/components/responses/RecipeThrottled'
+  /recipes/{editorialKey}/versions/{version}/revoke:
+    post:
+      operationId: revokeRecipeVersion
+      tags:
+      - revocation
+      security:
+      - operatorPassword: []
+      x-cookie-permission: recipe.operator.revoke
+      x-cookie-client-certificate: required
+      parameters:
+      - name: editorialKey
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-z][a-z0-9_-]{0,63}$
+      - name: version
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: If-Match
+        in: header
+        required: true
+        schema:
+          type: string
+          maxLength: 160
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperatorRevocation'
+          headers:
+            ETag:
+              description: Current edit or resource version
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/RecipeFailure'
+        '401':
+          $ref: '#/components/responses/RecipeUnauthorized'
+        '405':
+          $ref: '#/components/responses/RecipeMethodNotAllowed'
+        '403':
+          $ref: '#/components/responses/RecipeFailure'
+        '404':
+          $ref: '#/components/responses/RecipeFailure'
+        '409':
+          $ref: '#/components/responses/RecipeFailure'
+        '413':
+          $ref: '#/components/responses/RecipeFailure'
+        '500':
+          $ref: '#/components/responses/RecipeFailure'
+        '503':
+          $ref: '#/components/responses/RecipeFailure'
+        '412':
+          $ref: '#/components/responses/RecipeFailure'
+        '429':
+          $ref: '#/components/responses/RecipeThrottled'
   /recipes/{editorialKey}/versions/{version}/restore:
     post:
       operationId: restoreRecipeDraft
@@ -1450,6 +1518,64 @@ components:
           type: string
           pattern: ^[0-9]{1,7}(\.[0-9]{1,20})?$
           nullable: true
+    PlanningChoice:
+      type: "object"
+      additionalProperties: false
+      required: ["choiceKey", "lineKeys"]
+      properties:
+        choiceKey: {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$"}
+        lineKeys: {"type": "array", "maxItems": 100, "items": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$"}}
+    PlanningCounter:
+      type: "object"
+      additionalProperties: false
+      required: ["lineKey", "steps"]
+      properties: {"lineKey": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$"}, "steps": {"type": "integer"}}
+    PlanningSelection:
+      type: "object"
+      additionalProperties: false
+      required: ["excludedLineKeys", "choices", "quantitySteps"]
+      properties:
+        excludedLineKeys: {"type": "array", "maxItems": 100, "items": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$"}}
+        choices: {"type": "array", "maxItems": 100, "items": {"$ref": "#/components/schemas/PlanningChoice"}}
+        quantitySteps: {"type": "array", "maxItems": 100, "items": {"$ref": "#/components/schemas/PlanningCounter"}}
+    DistributionPolicy:
+      type: "object"
+      additionalProperties: false
+      required: ["allowed", "maxElapsedHours", "storageMode", "conditions", "reheatingRequired", "policyVersion", "reviewed"]
+      properties:
+        allowed: {"type": "boolean"}
+        maxElapsedHours: {"type": "integer"}
+        storageMode: {"type": "string", "enum": ["NONE", "REFRIGERATED", "FROZEN", "AMBIENT"]}
+        conditions: {"type": "array", "maxItems": 8, "items": {"type": "string", "maxLength": 160}}
+        reheatingRequired: {"type": "boolean"}
+        policyVersion: {"type": "integer"}
+        reviewed: {"type": "boolean"}
+    PlanningProfile:
+      type: "object"
+      additionalProperties: false
+      required: ["profileKey", "variantKey", "selection", "eligibleMealTypes", "difficulty", "activeSeconds", "totalSeconds", "mealPrep", "allergensReviewed", "confirmedAllergens", "verifiedRestrictions", "dietStyles", "distributionPolicy"]
+      properties:
+        profileKey: {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$"}
+        variantKey: {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$"}
+        selection: {"$ref": "#/components/schemas/PlanningSelection"}
+        eligibleMealTypes: {"type": "array", "maxItems": 4, "items": {"type": "string", "enum": ["BREAKFAST", "LUNCH", "DINNER", "SNACK"]}}
+        difficulty: {"type": "string", "enum": ["EASY", "MEDIUM", "HARD"]}
+        activeSeconds: {"type": "integer"}
+        totalSeconds: {"type": "integer"}
+        mealPrep: {"type": "boolean"}
+        allergensReviewed: {"type": "boolean"}
+        confirmedAllergens:
+          type: "array"
+          maxItems: 14
+          items:
+            type: "string"
+            enum: ["GLUTEN", "CRUSTACEANS", "EGGS", "FISH", "PEANUTS", "SOY", "MILK", "TREE_NUTS", "CELERY", "MUSTARD", "SESAME", "SULPHITES", "LUPIN", "MOLLUSCS"]
+        verifiedRestrictions:
+          type: "array"
+          maxItems: 5
+          items: {"type": "string", "enum": ["VEGAN", "VEGETARIAN", "PESCATARIAN", "GLUTEN_FREE", "LACTOSE_FREE"]}
+        dietStyles: {"type": "array", "maxItems": 1, "items": {"type": "string", "enum": ["MEDITERRANEAN"]}}
+        distributionPolicy: {"$ref": "#/components/schemas/DistributionPolicy"}
     RecipeDocument:
       type: object
       additionalProperties: false
@@ -1461,6 +1587,12 @@ components:
           type: integer
           enum:
           - 1
+          - 2
+        planningProfiles: {"type": "array", "maxItems": 24, "items": {"$ref": "#/components/schemas/PlanningProfile"}}
+        photoUrl:
+          type: string
+          maxLength: 1024
+          description: Version 2 only. Permanent HTTPS image on an approved public host. No credentials, port, query or fragment.
         editorialKey:
           type: string
           pattern: ^[a-z][a-z0-9_-]{0,63}$
@@ -2158,6 +2290,14 @@ components:
           maxItems: 100
           items:
             $ref: '#/components/schemas/PublicationResult'
+    OperatorRevocation:
+      type: object
+      required: [recipeId, recipeVersion, editVersion, revoked]
+      properties:
+        recipeId: {type: string, format: uuid}
+        recipeVersion: {type: integer, format: int64}
+        editVersion: {type: integer, format: int64}
+        revoked: {type: boolean}
     OperatorArchive:
       type: object
       additionalProperties: true

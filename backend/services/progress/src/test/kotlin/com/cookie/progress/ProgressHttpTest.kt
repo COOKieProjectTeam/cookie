@@ -44,6 +44,8 @@ import java.util.UUID
 @Tag("integration")
 @Testcontainers
 @ActiveProfiles("test")
+// Stop scheduled work with the test context before Testcontainers releases PostgreSQL and NATS.
+@org.springframework.test.annotation.DirtiesContext(classMode = org.springframework.test.annotation.DirtiesContext.ClassMode.AFTER_CLASS)
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class ProgressHttpTest {
     @LocalServerPort private var port: Int = 0

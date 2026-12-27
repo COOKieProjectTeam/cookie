@@ -143,6 +143,22 @@ done
 classify apps/mobile/README.md
 expect_flag mobile false
 
+# The Identity erasure suite loads every owner schema and checks the event
+# model against the complete descriptor inventory. These are test-only inputs.
+for owner in food_catalog health meal_planner media notification nutrition progress recipe user; do
+  for input in service.yaml src/main/resources/db/migration/V999__change.sql; do
+    classify "backend/services/${owner}/${input}"
+    expect_flag identity true
+    expect_flag identity_image false
+  done
+done
+classify docs/architecture/model/events.yaml
+expect_flag identity true
+expect_flag identity_image false
+expect_flag service_contracts true
+classify backend/services/media/src/main/kotlin/Example.kt
+expect_flag identity false
+
 classify backend/services/identity/README.md
 expect_flag identity false
 
@@ -438,6 +454,30 @@ for path in .github/workflows/ci.yml settings.gradle.kts apps/mobile/shared/buil
   classify "$path"
   expect_flag media true
 done
+
+classify backend/tools/planning-fixture/src/main/kotlin/com/cookie/planning/fixture/Main.kt
+expect_flag meal_planner true
+for path in backend/services/meal_planner/domain/src/main/kotlin/Solver.kt \
+  backend/services/meal_planner/application/src/main/kotlin/PlanningPorts.kt; do
+  classify "$path"
+  expect_flag meal_planner true
+  expect_flag recipe true
+done
+for path in deploy/docker/meal_planner.Dockerfile deploy/docker/planning-user.init.sql \
+  contracts/tests/shopping-import.sql contracts/dbml/shopping.dbml contracts/openapi/public/notification.yaml; do
+  classify "$path"
+  expect_flag meal_planner true
+done
+classify contracts/openapi/internal/meal_planner.yaml
+expect_flag meal_planner true
+expect_flag recipe true
+classify contracts/openapi/internal/user.yaml
+expect_flag meal_planner true
+expect_flag recipe true
+expect_flag user true
+classify contracts/dbml/meal-planner.dbml
+expect_flag meal_planner true
+expect_flag recipe true
 
 classify backend/services/recipe/domain/src/main/kotlin/Ingredient.kt
 expect_flag recipe true

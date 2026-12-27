@@ -3,19 +3,25 @@ angus-mail = "2.0.5"
 bouncycastle-lts = "2.73.13"
 icu4j = "78.3"
 google-auth = "1.43.0"
-jnats = "2.26.4"
+jnats = "2.27.0"
 kotlin = "2.4.21"
 kotlinx-coroutines = "1.11.0"
 kotlinx-datetime = "0.8.0"
 kotlinx-serialization = "1.11.0"
 ktor = "3.6.0"
-nimbus-jose-jwt = "10.10"
+nimbus-jose-jwt = "10.11.1"
 openapi-generator = "7.24.0"
-spring-boot = "4.1.1"
-swagger-annotations = "2.2.55"
+pgjdbc = "42.7.15"
+spring-boot = "4.1.3"
+swagger-annotations = "2.2.56"
+tomcat = "11.0.30"
 testcontainers = "2.0.5"
 
 [libraries]
+pgjdbc = { module = "org.postgresql:postgresql", version.ref = "pgjdbc" }
+tomcat-core = { module = "org.apache.tomcat.embed:tomcat-embed-core", version.ref = "tomcat" }
+tomcat-el = { module = "org.apache.tomcat.embed:tomcat-embed-el", version.ref = "tomcat" }
+tomcat-websocket = { module = "org.apache.tomcat.embed:tomcat-embed-websocket", version.ref = "tomcat" }
 google-auth-oauth2 = { module = "com.google.auth:google-auth-library-oauth2-http", version.ref = "google-auth" }
 angus-mail = { module = "org.eclipse.angus:jakarta.mail", version.ref = "angus-mail" }
 bouncycastle-provider = { module = "org.bouncycastle:bcprov-lts8on", version.ref = "bouncycastle-lts" }

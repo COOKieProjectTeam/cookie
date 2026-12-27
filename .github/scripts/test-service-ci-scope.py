@@ -56,6 +56,14 @@ class ServiceScopeTest(unittest.TestCase):
     def selected(self, path):
         return scope.select(scope.load_services(self.root), [path])
 
+    def test_planner_inputs(self):
+        services = scope.load_services(scope.ROOT)
+        for path in ["backend/services/meal_planner/domain/src/main/kotlin/Solver.kt",
+                     "contracts/openapi/public/meal_planner.yaml", "backend/contracts/planning-access/build.gradle.kts",
+                     "backend/contracts/calendar-policy/build.gradle.kts", "contracts/dbml/meal-planner.dbml"]:
+            with self.subTest(path=path):
+                self.assertIn("meal_planner", scope.select(services, [path]))
+
     def test_recipe_contracts_and_runtime_inputs(self):
         services = scope.load_services(scope.ROOT)
         for path in ["contracts/openapi/operator/recipe.yaml", "contracts/openapi/internal/recipe.yaml",

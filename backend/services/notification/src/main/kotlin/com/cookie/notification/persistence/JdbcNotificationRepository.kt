@@ -33,11 +33,11 @@ class JdbcNotificationRepository(
         val now = now()
         val updated = old.apply(patch, now)
         jdbc.update("""UPDATE settings SET water_enabled=?,food_enabled=?,food_inactive_minutes=?,weigh_enabled=?,weigh_time=?,
-            goal_warning_enabled=?,quiet_start=?,quiet_end=?,timezone=?,locale=?,locale_overridden=(locale_overridden OR ?),scheduling_started_at=?,
+            goal_warning_enabled=?,meal_planner_enabled=?,quiet_start=?,quiet_end=?,timezone=?,locale=?,locale_overridden=(locale_overridden OR ?),scheduling_started_at=?,
             food_started_at=CASE WHEN ? THEN ? ELSE food_started_at END,
             water_started_at=CASE WHEN ? THEN ? ELSE water_started_at END,updated_at=? WHERE user_id=?""",
             updated.waterEnabled,updated.foodEnabled,updated.foodInactiveMinutes,updated.weighEnabled,java.sql.Time.valueOf(updated.weighTime),
-            updated.goalWarningEnabled,java.sql.Time.valueOf(updated.quietStart),java.sql.Time.valueOf(updated.quietEnd),updated.timezone,updated.locale,patch.locale!=null,
+            updated.goalWarningEnabled,updated.mealPlannerEnabled,java.sql.Time.valueOf(updated.quietStart),java.sql.Time.valueOf(updated.quietEnd),updated.timezone,updated.locale,patch.locale!=null,
             updated.schedulingStartedAt?.let(Timestamp::from),
             (!old.foodEnabled && updated.foodEnabled) || (old.timezone == null && updated.timezone != null), Timestamp.from(now),
             (!old.waterEnabled && updated.waterEnabled) || (old.timezone == null && updated.timezone != null), Timestamp.from(now),Timestamp.from(now),userId)
@@ -64,11 +64,20 @@ class JdbcNotificationRepository(
                 (j.status='EXPIRED' AND j.last_code='EXPIRED' AND o.last_submitted_at IS NULL))""",
             { row, _ -> row.getObject("id", UUID::class.java) to LocalDate.parse(row.getString("cycle_key")) }, userId)
         occurrences.forEach { (id, date) ->
-            val expiry = date.plusDays(1).atStartOfDay(zone).toInstant()
-            // Active work keeps its lease/backoff. Only an entirely unsent, naturally expired
-            // occurrence can reopen, and only while its date is current in the new timezone.
-            // Expiry replaces last_code, so recover the deferral reason from the last attempt.
-            jdbc.update("""UPDATE delivery_jobs SET expires_at=?,
+            reconcileExpiry(id,date.plusDays(1).atStartOfDay(zone).toInstant(),date==today)
+        }
+    }
+
+    /** Called under the same user lock and transaction as the accepted intent revision. */
+    fun reconcilePlannerExpiry(userId: UUID, kind: String, cycle: String, expiry: Instant) {
+        val id=jdbc.queryForList("""SELECT id FROM reminder_occurrences
+            WHERE user_id=? AND kind=? AND cycle_key=?""",UUID::class.java,userId,kind,cycle).singleOrNull() ?: return
+        reconcileExpiry(id,expiry,expiry>now())
+    }
+
+    // Keep active leases/backoff. Only naturally expired occurrences with no prior submission can reopen.
+    private fun reconcileExpiry(id:UUID,expiry:Instant,reopen:Boolean) {
+        jdbc.update("""UPDATE delivery_jobs SET expires_at=?,
                 next_attempt_at=CASE WHEN status='EXPIRED' AND (
                     SELECT a.safe_code FROM delivery_attempts a WHERE a.delivery_id=delivery_jobs.id
                     ORDER BY a.started_at DESC LIMIT 1
@@ -79,8 +88,7 @@ class JdbcNotificationRepository(
                 WHERE occurrence_id=? AND (status IN ('PENDING','CLAIMED') OR
                     (status='EXPIRED' AND last_code='EXPIRED' AND ? AND EXISTS (
                         SELECT 1 FROM reminder_occurrences o WHERE o.id=occurrence_id AND o.last_submitted_at IS NULL)))""",
-                Timestamp.from(expiry), id, date == today)
-        }
+            Timestamp.from(expiry), id, reopen)
     }
 
     override fun registerDevice(userId: UUID, command: RegisterDevice): DeviceRegistration = transaction(userId) {
@@ -144,5 +152,5 @@ class JdbcNotificationRepository(
     private fun mapSettings(rs: ResultSet,row: Int) = NotificationSettings(
         rs.getObject("user_id",UUID::class.java),rs.getBoolean("water_enabled"),rs.getBoolean("food_enabled"),rs.getInt("food_inactive_minutes"),
         rs.getBoolean("weigh_enabled"),rs.getObject("weigh_time",LocalTime::class.java),rs.getBoolean("goal_warning_enabled"),
-        rs.getObject("quiet_start",LocalTime::class.java),rs.getObject("quiet_end",LocalTime::class.java),rs.getString("timezone"),rs.getString("locale"),rs.getTimestamp("scheduling_started_at")?.toInstant())
+        rs.getObject("quiet_start",LocalTime::class.java),rs.getObject("quiet_end",LocalTime::class.java),rs.getString("timezone"),rs.getString("locale"),rs.getTimestamp("scheduling_started_at")?.toInstant(),rs.getBoolean("meal_planner_enabled"))
 }

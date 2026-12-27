@@ -6,6 +6,38 @@ database: user
 public_openapi:
   source: contracts/openapi/public/user.yaml
 runtime_openapi: contracts/openapi/runtime.yaml
+internal_openapi:
+  source: contracts/openapi/internal/user.yaml
+access:
+  http:
+  - id: user-planning-context
+    contract: internal
+    operations: [getUserPlanningContext]
+    permission: user.planning.context
+    exposure: internal
+    authentication: {workload_identity: required, user_context: required, planning_grant: forbidden}
+    callers: [{service: meal_planner}]
+  - id: user-planning-scheduled
+    contract: internal
+    operations: [getScheduledUserPlanningContext]
+    permission: user.planning.scheduled
+    exposure: internal
+    authentication: {workload_identity: required, user_context: forbidden, planning_grant: required}
+    callers: [{service: meal_planner}]
+  - id: user-planning-calendar
+    contract: internal
+    operations: [getPlanningCalendarContext]
+    permission: user.planning.calendar
+    exposure: internal
+    authentication: {workload_identity: required, user_context: forbidden, planning_grant: required}
+    callers: [{service: meal_planner}]
+  - id: user-cooking-restrictions
+    contract: internal
+    operations: [getCookingRestrictions]
+    permission: user.cooking.restrictions
+    exposure: internal
+    authentication: {workload_identity: required, user_context: required, planning_grant: forbidden}
+    callers: [{service: recipe}]
 messaging:
   publishes:
     - type: user.goal_assessment.requested
@@ -16,6 +48,8 @@ messaging:
       version: 2
     - type: user.goal_override.changed
       version: 2
+    - type: user.goal_override.changed
+      version: 3
     - type: user.hydration_goal.changed
       version: 1
     - type: user.progress_commit.recorded
@@ -44,6 +78,9 @@ ci: {
   "check": "user",
   "image": null,
   "runtime_inputs": [
+    "backend/contracts/calendar-policy/**",
+    "backend/contracts/planning-access/**",
+    "contracts/openapi/internal/user.yaml",
     "backend/contracts/health-assessment/**",
     "backend/platform/starter-web/**",
     "backend/platform/starter-postgres/**",
@@ -53,6 +90,8 @@ ci: {
     "contracts/openapi/generation.yaml"
   ],
   "test_inputs": [
+    "backend/clients/user/**",
+    "backend/tools/planning-fixture/**",
     "deploy/production/config/user-consumer.json",
     "deploy/production/config/user-nats-permissions.json",
     "backend/platform/starter-testing/**",

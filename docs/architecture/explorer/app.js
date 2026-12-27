@@ -21,7 +21,7 @@
   const titles = {
     browser:"Браузер", web_gateway:"Локальный Caddy", web_bff_admin:"Web BFF · панель",
     web_bff_db:"Сессии сайта", web_bff_admin_db:"Сессии панели",
-    food_catalog:"Food Catalog",catalog_gateway:"Локальный Caddy",catalog_db:"БД каталога",catalog_redis:"Redis каталога",open_food_facts:"Open Food Facts",mobile_client:"Клиент KMP",gateway:"API Gateway",identity:"Identity",notification:"Notification",user:"User",user_db:"User DB",health:"Health",health_db:"Health DB",health_gateway:"Локальный Caddy",recipe_db:"Recipe DB",recipe_operator:"Редактор Recipe",recipe_client:"Recipe JVM",identity_db:"Identity DB",nutrition:"Nutrition",nutrition_db:"Nutrition DB",nutrition_client:"HTTP клиент",nutrition_jwks:"Public JWKS файл",notification_db:"Notification DB",nats:"NATS JetStream",redis:"Redis",smtp:"SMTP",apns:"APNs",fcm:"FCM",media_client:"Клиент Media",media_db:"Media DB",media_jwks:"Ключи Media",object_storage:"Object Storage",progress_gateway:"Локальный Caddy",progress_db:"Progress DB",infrastructure:"Инфраструктура"};
+    food_catalog:"Food Catalog",catalog_gateway:"Локальный Caddy",catalog_db:"БД каталога",catalog_redis:"Redis каталога",open_food_facts:"Open Food Facts",mobile_client:"Клиент KMP",gateway:"API Gateway",identity:"Identity",notification:"Notification",user:"User",user_db:"User DB",health:"Health",health_db:"Health DB",health_gateway:"Локальный Caddy",meal_planner:"Meal Planner",meal_planner_db:"Planner DB",planner_worker:"Генерация",planner_gateway:"Локальный Caddy",planner_publisher:"Публикация",recipe_db:"Recipe DB",recipe_operator:"Редактор Recipe",recipe_client:"Recipe JVM",identity_db:"Identity DB",nutrition:"Nutrition",nutrition_db:"Nutrition DB",nutrition_client:"HTTP клиент",nutrition_jwks:"Public JWKS файл",notification_db:"Notification DB",nats:"NATS JetStream",redis:"Redis",smtp:"SMTP",apns:"APNs",fcm:"FCM",media_client:"Клиент Media",media_db:"Media DB",media_jwks:"Ключи Media",object_storage:"Object Storage",progress_gateway:"Локальный Caddy",progress_db:"Progress DB",infrastructure:"Инфраструктура"};
   function title(id) { return titles[id] || serviceById.get(id)?.name?.replace(/ Service$/, "") || asArray(D.externalSystems).find(e => e.id === id)?.name || id; }
   function serviceMark(id) { return `<span class="service-dot ${esc(id)}"></span>${esc(title(id))}`; }
   function statusPill(status) { return `<span class="pill ${esc(status)}">${status === "implemented" ? "Реализовано" : status === "provider_ready" ? "Готов поставщик" : "План"}</span>`; }
@@ -114,12 +114,12 @@
     if (state.view === "facts") renderFacts();
   }
   const baseNodes = [
-    {id:"browser",x:18,y:1620,w:176,sub:"HTTPS · свой origin",kind:"client"},
-    {id:"web_gateway",x:278,y:1620,w:206,sub:"Два хоста · :8443",kind:"gateway"},
-    {id:"web_bff",x:660,y:1560,w:214,sub:"Сайт · тестовый вход",kind:"service"},
-    {id:"web_bff_admin",x:660,y:1680,w:214,sub:"Вход закрыт",kind:"service"},
-    {id:"web_bff_db",x:980,y:1560,w:234,sub:"PostgreSQL · web_bff_site",kind:"store"},
-    {id:"web_bff_admin_db",x:980,y:1680,w:234,sub:"PostgreSQL · web_bff_admin",kind:"store"},
+    {id:"browser",x:18,y:1780,w:176,sub:"HTTPS · свой origin",kind:"client"},
+    {id:"web_gateway",x:278,y:1780,w:206,sub:"Два хоста · :8443",kind:"gateway"},
+    {id:"web_bff",x:660,y:1720,w:214,sub:"Сайт · тестовый вход",kind:"service"},
+    {id:"web_bff_admin",x:660,y:1840,w:214,sub:"Вход закрыт",kind:"service"},
+    {id:"web_bff_db",x:980,y:1720,w:234,sub:"PostgreSQL · web_bff_site",kind:"store"},
+    {id:"web_bff_admin_db",x:980,y:1840,w:234,sub:"PostgreSQL · web_bff_admin",kind:"store"},
     {id:"media_client",x:1020,y:450,w:196,sub:"KMP · Media API :8087",kind:"client"},
     {id:"media",x:766,y:740,w:188,sub:"Фотографии и квоты",kind:"service"},
     {id:"object_storage",x:1020,y:740,w:196,sub:"Закрытый бакет S3",kind:"store"},
@@ -130,6 +130,11 @@
     {id:"catalog_db",x:520,y:1300,w:212,sub:"Inbox · запрет доступа",kind:"store"},
     {id:"catalog_redis",x:758,y:1180,w:200,sub:"Кэш · квота IP",kind:"store"},
     {id:"open_food_facts",x:995,y:1300,w:212,sub:"Search · Product v3.6",kind:"external"},
+    {id:"planner_gateway",x:18,y:1560,w:176,sub:"127.0.0.1 · :8091",kind:"gateway"},
+    {id:"planner_worker",x:805,y:1560,w:194,sub:"Задания · аренда",kind:"service"},
+    {id:"planner_publisher",x:1020,y:1560,w:196,sub:"Outbox · JetStream",kind:"service"},
+    {id:"meal_planner",x:278,y:1560,w:206,sub:"HTTP · :8090",kind:"service"},
+    {id:"meal_planner_db",x:516,y:1560,w:210,sub:"PostgreSQL · недели",kind:"store"},
     {id:"recipe_client",x:805,y:1420,w:213,sub:"JVM · поставщик готов",kind:"client"},
     {id:"recipe_operator",x:18,y:1420,w:176,sub:"mTLS + Basic · :8089",kind:"service"},
     {id:"recipe",x:278,y:1420,w:206,sub:"HTTP · :8088",kind:"service"},
@@ -159,11 +164,11 @@
     {id:"apns",x:1047,y:333,w:165,sub:"iOS · через Firebase",kind:"external"}
   ];
   const baseEdges = [
-    {id:"web-https",from:"browser",to:"web_gateway",kind:"http",label:"/api/*",path:"M194 1657H278",lx:216,ly:1645},
-    {id:"web-site",from:"web_gateway",to:"web_bff",kind:"http",label:"site.localhost",path:"M484 1640H508V1597H660",lx:532,ly:1585},
-    {id:"web-admin",from:"web_gateway",to:"web_bff_admin",kind:"http",label:"admin.localhost",path:"M484 1674H508V1717H660",lx:532,ly:1705},
-    {id:"web-site-db",from:"web_bff",to:"web_bff_db",kind:"store",label:"Сайт",path:"M874 1597H980",lx:906,ly:1585},
-    {id:"web-admin-db",from:"web_bff_admin",to:"web_bff_admin_db",kind:"store",label:"Панель",path:"M874 1717H980",lx:900,ly:1705},
+    {id:"web-https",from:"browser",to:"web_gateway",kind:"http",label:"/api/*",path:"M194 1657H278",lx:216,ly:1805},
+    {id:"web-site",from:"web_gateway",to:"web_bff",kind:"http",label:"site.localhost",path:"M484 1640H508V1597H660",lx:532,ly:1745},
+    {id:"web-admin",from:"web_gateway",to:"web_bff_admin",kind:"http",label:"admin.localhost",path:"M484 1674H508V1717H660",lx:532,ly:1865},
+    {id:"web-site-db",from:"web_bff",to:"web_bff_db",kind:"store",label:"Сайт",path:"M874 1597H980",lx:906,ly:1745},
+    {id:"web-admin-db",from:"web_bff_admin",to:"web_bff_admin_db",kind:"store",label:"Панель",path:"M874 1717H980",lx:900,ly:1865},
     {id:"local-media",from:"media_client",to:"media",kind:"http",label:"/v1/media",path:"M1056 524V683H921V740",lx:1060,ly:666},
     {id:"client-s3",from:"media_client",to:"object_storage",kind:"http",label:"PUT / GET",path:"M1162 524V740",lx:1081,ly:603},
     {id:"nutrition-media",from:"nutrition",to:"media",kind:"http",label:"resolveMedia · опция",path:"M486 798H766",lx:547,ly:787},
@@ -178,6 +183,16 @@
     {id:"catalog-off",from:"food_catalog",to:"open_food_facts",kind:"http",label:"HTTPS",path:"M445 1254V1276H1095V1300",lx:1002,ly:1264},
     {id:"catalog-keys",from:"food_catalog",to:"identity",kind:"http",label:"JWKS TLS",path:"M278 1234H237V180H276",lx:241,ly:1158},
     {id:"catalog-events",from:"nats",to:"food_catalog",kind:"event",label:"Удаление",path:"M704 475H740V1155H421V1180",lx:564,ly:1146},
+    {id:"planner-local",from:"planner_gateway",to:"meal_planner",kind:"http",label:"TLS",path:"M194 1597H278",lx:223,ly:1587},
+    {id:"planner-recipes",from:"meal_planner",to:"recipe",kind:"http",label:"Подбор",path:"M332 1560V1494",lx:280,ly:1534},
+    {id:"planner-starts",from:"recipe",to:"meal_planner",kind:"http",label:"Резерв",path:"M456 1494V1560",lx:461,ly:1516},
+    {id:"planner-context",from:"meal_planner",to:"user",kind:"http",label:"Контекст",path:"M310 1560V1541H255V620H276",lx:188,ly:1392},
+    {id:"planner-work",from:"planner_worker",to:"meal_planner_db",kind:"store",label:"Задания",path:"M805 1598H726",lx:734,ly:1588},
+    {id:"planner-outbox",from:"meal_planner_db",to:"planner_publisher",kind:"store",label:"Outbox",path:"M675 1560V1540H1100V1560",lx:960,ly:1532},
+    {id:"planner-intents",from:"planner_publisher",to:"nats",kind:"event",label:"Уведомления",path:"M1160 1560V1510H742V488H704",lx:1028,ly:1502},
+    {id:"planner-store",from:"meal_planner",to:"meal_planner_db",kind:"store",label:"Транзакции",path:"M484 1597H516",lx:476,ly:1648},
+    {id:"planner-events",from:"nats",to:"meal_planner",kind:"event",label:"Удаление",path:"M704 475H760V1530H421V1560",lx:589,ly:1522},
+    {id:"planner-keys",from:"meal_planner",to:"identity",kind:"http",label:"JWKS TLS",path:"M278 1597H207V180H276",lx:209,ly:1550},
     {id:"recipe-store",from:"recipe",to:"recipe_db",kind:"store",label:"Транзакции",path:"M484 1457H516",lx:476,ly:1508},
     {id:"local-progress",from:"progress_gateway",to:"progress",kind:"http",label:"/v1/progress",path:"M194 1077H278",lx:196,ly:1060},
     {id:"progress-db",from:"progress",to:"progress_db",kind:"store",label:"Факты / календарь",path:"M484 1077H516",lx:477,ly:1129},
@@ -206,7 +221,7 @@
     {id:"nutrition-jwks-file",from:"nutrition",to:"nutrition_jwks",kind:"store",label:"JWKS",path:"M276 794H265V968H228",lx:213,ly:834},
     {id:"fcm-apns",from:"fcm",to:"apns",kind:"http",label:"Доставка iOS",path:"M1129 258V333",lx:1018,ly:300}
   ];
-  const modelTop = 1840;
+  const modelTop = 2000;
   function topology() {
     const nodes = baseNodes.map(n => ({...n, h:74}));
     const present = new Set(nodes.map(n => n.id));
@@ -268,7 +283,7 @@
       `<div class="map-layout ${!selectedFlow&&!chosenEdge&&!selected?"overview":""}"><section class="map-area" aria-label="Интерактивная схема сервисов"><div class="map-toolbar"><span class="map-caption">${selectedFlow ? esc(selectedFlow.title) : "Реализация в коде · deployment status указан отдельно"}</span><div class="map-tools">${actionButton("zoom-out","−",'aria-label="Уменьшить масштаб"',"icon-button")}${actionButton("fit","⌖",'aria-label="Вписать схему"',"icon-button")}${actionButton("zoom-in","+",'aria-label="Увеличить масштаб"',"icon-button")}</div></div><div class="map-stage"><svg class="map-svg" viewBox="0 0 1240 ${height}" role="group" aria-label="Компоненты и направления взаимодействия" style="width:${100*state.zoom}%">
       <defs>${["http","event","store","planned"].map(k=>`<marker id="arrow-${k}" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto" markerUnits="strokeWidth"><path d="M0 0L6 3L0 6" fill="none" stroke="${({http:"#386aab",event:"#a16b22",store:"#9daec2",planned:"#9daabd"})[k]}" stroke-width="1.2"/></marker>`).join("")}</defs>
       ${edges.map(e=>`<g data-action="edge" data-edge="${esc(e.id)}" tabindex="0" role="button" aria-label="${esc(title(e.from)+" → "+title(e.to)+": "+e.label)}"><path d="${e.path}" fill="none" stroke="transparent" stroke-width="16"/><path d="${e.path}" class="map-edge ${e.kind} ${edgeClass(e)}" marker-end="url(#arrow-${e.kind})"/><text x="${e.lx}" y="${e.ly}" class="edge-label ${edgeClass(e)==="dimmed"?"dimmed":""}">${esc(e.label)}</text></g>`).join("")}
-      <text x="25" y="1550" class="node-title">Web BFF</text><text x="122" y="1550" class="node-subtitle">Локально · два экземпляра одного сервиса</text>
+      <text x="25" y="1710" class="node-title">Web BFF</text><text x="122" y="1710" class="node-subtitle">Локально · два экземпляра одного сервиса</text>
       ${nodes.some(n=>n.y>=modelTop) ? `<text x="25" y="${modelTop-30}" class="node-title">Модель сервисов</text><text x="205" y="${modelTop-30}" class="node-subtitle">Плановые компоненты отмечены пунктирной рамкой</text>` : ""}
       <text x="25" y="1165" class="node-subtitle">Food Catalog · локальный контур</text>
       <text x="25" y="715" class="node-subtitle">Nutrition, Media и Recipe пока доступны локально</text>
@@ -277,7 +292,7 @@
   function nodeInspector(id) {
     if (!id) return `<div class="empty-inspector"><svg viewBox="0 0 48 48" aria-hidden="true"><rect x="3" y="5" width="16" height="13" rx="3"/><rect x="29" y="29" width="16" height="13" rx="3"/><path d="M11 18v17h18M19 11h18v18"/></svg><h2>Архитектура в деталях</h2><p class="muted">Выберите сервис или связь. Здесь появятся запросы, события и настройки из текущего кода.</p>${linkButton("flows",flows[0]?.id||"","Начать со сценария")}</div>`;
     const service = serviceById.get(id);
-    const owner = (id.startsWith("web_bff") || id === "web_gateway") ? "web_bff" : id.startsWith("catalog_") || id === "open_food_facts" ? "food_catalog" : id.endsWith("_db") ? id.replace(/_db$/,"") : id;
+    const owner = (id.startsWith("web_bff") || id === "web_gateway") ? "web_bff" : id.startsWith("planner_") ? "meal_planner" : id.startsWith("catalog_") || id === "open_food_facts" ? "food_catalog" : id.endsWith("_db") ? id.replace(/_db$/,"") : id;
     const ops = clientOps.filter(o=>o.service===(id==="web_bff_admin" ? "web_bff" : id));
     const calls = D.calls.filter(c=>c.caller===id && (state.planned || c.status!=="planned"));
     const events = D.events.filter(e=>(state.planned||e.status==="implemented")&&(e.producer===id||asArray(e.consumers).includes(id)));
@@ -288,6 +303,10 @@
       web_bff_admin:"Изолированный экземпляр Web BFF для панели. Вход закрыт, cookie сайта не даёт доступа.",
       web_bff_db:"PostgreSQL хранит одноразовые попытки входа, хеши cookie, зашифрованные токены и состояние обновления и отзыва сессий сайта. База привязана к сайту и его ключу.",
       web_bff_admin_db:"У панели отдельная база PostgreSQL с той же схемой и собственной привязкой к ключу. Экземпляр сайта не обращается к этой базе.",
+      meal_planner:"Семь календарных дат, отдельные готовки и назначения. Проверка Pro при чтении и повторах.",
+      planner_gateway:"Локальный TLS для публичных маршрутов плана, рецептов и профиля. Операции internal, operator и probes закрыты.",
+      planner_worker:"Проверяет поручение, календарь и снимки User и Recipe. Устаревший исполнитель не публикует неделю.",
+      planner_publisher:"Передаёт состояние уведомления в JetStream. Повтор безопасен по версии намерения.",
       food_catalog:"Авторизованный поиск и карточка OFF. Клиент переносит снимок в Nutrition. Сервис не вызывает Nutrition и Recipe.",
       catalog_gateway:"Локальный Caddy на 127.0.0.1:8090. Два GET-маршрута. Probes наружу не передаются.",
       catalog_db:"Только inbox, карантин и необратимые отметки удаления. Продукты и история запросов здесь не хранятся.",
@@ -366,7 +385,7 @@
       [group.filter(o=>o.visibility==="internal"),"Закрытые probes"]
     ].filter(([items])=>items.length).map(([items,label])=>`<h3 class="catalog-subheading">${label}<span>${items.length}</span></h3>${items.map(renderOperation).join("")}`).join(""));
     $("main").innerHTML=heading("HTTP-запросы","Активные OpenAPI-контракты. Полные поля, ограничения, заголовки и ответы; operational probes выделены отдельно.")+
-      catalogFilters(D.operations,o=>[o.service],"Группы по сервису-владельцу. Счётчики включают все операции сервиса и закрытые probes.")+
+      catalogFilters(D.operations,o=>[o.service],"Группы по сервису-владельцу. В счётчики входят браузерные, публичные, внутренние и операторские операции, включая закрытые probes.")+
       `<div class="catalog"><div class="catalog-list"><div class="list-note">${ops.length} операций</div>${groups||emptyMarkup("Активных ручек пока нет","Выберите другой сервис или «Все сервисы».")}</div><article class="detail-panel">${op?operationDetail(op):emptyMarkup("Выберите сервис","Контракт появится после добавления service descriptor.")}</article></div>`;
   }
   function emptyMarkup(titleText,description) { return `<div class="empty"><strong>${esc(titleText)}</strong>${esc(description)}</div>`; }
@@ -409,7 +428,7 @@
     const caller = op.visibility === "operator" ? "Редактор · mTLS + Basic" : op.visibility === "workload" ? callers.join(", ") || "Сервис" : "Оркестратор / оператор";
     return `<div class="eyeline">${serviceMark(op.service)}<span class="pill ${privateRoute?"internal":"implemented"}">${privateRoute?"Закрыт на ingress":browser?"Браузерный маршрут":"Публичный маршрут"}</span><code>${esc(op.id)}</code></div>
       <div class="operation-path">${methodPill(op.method)}<code>${esc(op.path)}</code></div><h2>${esc(op.summary)}</h2><p class="description">${esc(op.description||"")}</p>${sourceLink(op.source,op.source?.path||"OpenAPI")}
-      <div class="flow-strip">${privateRoute?`${esc(caller)} <span class="arrow">→</span> ${esc(title(op.service))} <span class="pill internal">без публичного gateway</span>`:`${route?esc(route):browser?`Браузер → Локальный Caddy → ${esc(title(op.service))}`:`Клиент <span class="arrow">→</span> ${op.service==="recipe"?"Локальный HTTP :8088 (ingress не подключён)":op.service==="nutrition"?"Локальный HTTP :8083 (ingress не подключён)":"API Gateway"} <span class="arrow">→</span> ${esc(title(op.service))}`}`} ${flow?`<span class="arrow">·</span>${mapFlowLink(flow,"Путь запроса","")}`:""}</div>
+      <div class="flow-strip">${privateRoute?`${esc(caller)} <span class="arrow">→</span> ${esc(title(op.service))} <span class="pill internal">без публичного gateway</span>`:`${route?esc(route):browser?`Браузер → Локальный Caddy → ${esc(title(op.service))}`:`Клиент <span class="arrow">→</span> ${op.service==="meal_planner"?"Локальный TLS :8091 (ingress не подключён)":op.service==="recipe"?"Локальный HTTP :8088 (ingress не подключён)":op.service==="nutrition"?"Локальный HTTP :8083 (ingress не подключён)":"API Gateway"} <span class="arrow">→</span> ${esc(title(op.service))}`}`} ${flow?`<span class="arrow">·</span>${mapFlowLink(flow,"Путь запроса","")}`:""}</div>
       ${opNotes.length?`<ul class="note-list">${opNotes.map(n=>`<li>${esc(n)}</li>`).join("")}</ul>`:""}
       <section class="detail-section"><h3>Авторизация</h3>${security.length?`<div class="callout">${security.map(requirement=>securityRequirement(op,requirement)).join(" или ")}</div>${missingSecurity.length?`<div class="callout warning">Пробел контракта: ${esc(missingSecurity.join(", "))} используется в security, но не объявлен в components.securitySchemes этого файла.${op.service==="notification"?" Реализация требует Authorization: Bearer &lt;access JWT&gt;; проверка описана в сценарии и исходниках ниже.":""}</div>`:""}${rawDetails("Security schemes",op.securitySchemes||{})}`:`<p class="response-description">${op.visibility==="internal"?"Без пользовательского токена на уровне приложения. Доступ ограничен deployment-сетью.":"Bearer JWT не требуется. Proof, refresh credentials и rate limits могут проверяться самим handler."}</p>`}</section>
       <section class="detail-section"><h3>Параметры пути, query и headers <span class="count">${asArray(op.parameters).length}</span></h3>${parametersMarkup(op.parameters)}</section>

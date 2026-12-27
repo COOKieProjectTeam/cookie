@@ -38,7 +38,7 @@ class RecipeErrorsTest {
     private inline fun <reified T : Any> mock(): T = Mockito.mock(T::class.java)
     private val mapper = ObjectMapper()
     private val mvc = MockMvcBuilders.standaloneSetup(
-        RecipesController(mock(), mock(), mock(), mock(), mock(), MockHttpServletRequest(), mock()), Faults()
+        RecipesController(mock(), mock(), mock(), mock(), mock(), mock(), MockHttpServletRequest(), mock()), Faults()
     ).setControllerAdvice(Errors())
         .addFilters<StandaloneMockMvcBuilder>(RequestIdFilter(),
             RecipeConfiguration(MockEnvironment()).bodyLimit(RecipeProperties(), mapper))

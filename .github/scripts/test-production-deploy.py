@@ -55,6 +55,10 @@ if name=="docker":
     elif args[0]=="compose" and "--file" in args:
         command=args[max(i for i,arg in enumerate(args) if arg=="--file")+2:]
         if command[0]=="ps": print(command[-1])
+        elif command[0]=="exec":
+            assert command[1:4] == ["-T", "postgres", "psql"]
+            assert "--dbname=identity" in command
+            print(env["MOCK_EMPTY_SCHEMA"])
         elif command[0]=="up" and command[-1] in ("identity","notification"):
             sys.exit(1 if stage("start",command[-1]) else 0)
         elif command[0]=="stop": sys.exit(1 if stage("stop",command[-1]) else 0)
@@ -102,7 +106,7 @@ class DeployTest(unittest.TestCase):
             path.mkdir(parents=True, mode=0o700)
         files = {
             "postgres": ["admin-password", "identity-password", "identity-migration-password", "notification-password", "notification-migration-password"],
-            "identity": ["spring.datasource.password", "spring.flyway.password", "cookie.identity.rate-limit-hmac-key", "cookie.identity.nats-truststore-password", "identity-jwt-private.jwk", "notification-public.jwk", "nats-identity.creds", "nats-truststore.jks"],
+            "identity": ["spring.datasource.password", "spring.flyway.password", "cookie.identity.rate-limit-hmac-key", "cookie.identity.two-factor-key", "cookie.identity.nats-truststore-password", "identity-jwt-private.jwk", "notification-public.jwk", "nats-identity.creds", "nats-truststore.jks"],
             "notification": ["spring.datasource.password", "spring.flyway.password", "cookie.notification.nats-truststore-password", "spring.data.redis.password", "cookie.notification.delivery.smtp.password", "notification-private.jwk", "nats-notification.creds", "nats-truststore.jks", "fcm-credentials.json"],
             "nats": ["auth.conf", "ca.crt", "server.crt", "server.key", "stream-admin.creds"],
             "redis": ["password"],
@@ -147,13 +151,21 @@ COOKIE_NOTIFICATION_BIND_IP=127.0.0.1
         self.release.chmod(0o600)
         return content
 
-    def run_deploy(self, *args, service="notification", revision="b", mode="success", stage="start", migration_stop="success"):
+    def seed_pair_journal(self, attempted):
+        self.pending.write_text(f"OLD_IDENTITY={image('identity', 'a')}\nOLD_NOTIFICATION={image('notification', 'a')}\n"
+                                f"NEW_IDENTITY={image('identity', 'b')}\nNEW_NOTIFICATION={image('notification', 'b')}\n"
+                                f"ATTEMPTED={attempted}\n")
+        self.pending.chmod(0o600)
+
+    def run_deploy(self, *args, service="notification", revision="b", mode="success", stage="start",
+                   migration_stop="success", empty_schema="t"):
         env = os.environ.copy()
         env.update(PATH=str(self.bin) + os.pathsep + env["PATH"], COOKIE_PRODUCTION_ENV_FILE=str(self.config),
             COOKIE_DEPLOY_HEALTH_TIMEOUT_SECONDS="1", MOCK_RELEASE=str(self.release), MOCK_LOG=str(self.log),
             MOCK_PID=str(self.directory / "pid"), MOCK_SIGNALLED=str(self.directory / "signalled"),
             MOCK_MIGRATION_CONTAINER=str(self.directory / "migration-container"), MOCK_MIGRATION_STOP=migration_stop,
-            MOCK_SERVICE=service, MOCK_CANDIDATE=image(service, revision), MOCK_MODE=mode, MOCK_STAGE=stage)
+            MOCK_SERVICE=service, MOCK_CANDIDATE=image(service, revision), MOCK_MODE=mode, MOCK_STAGE=stage,
+            MOCK_EMPTY_SCHEMA=empty_schema)
         return subprocess.run(["bash", "-c", 'printf "%s" "$$" > "$MOCK_PID"; exec bash "$@"', "deploy-test", str(self.script), *args],
             env=env, text=True, capture_output=True, timeout=20)
 
@@ -215,6 +227,41 @@ COOKIE_NOTIFICATION_BIND_IP=127.0.0.1
                          ["stop", "migrate", "stop", "start"])
         self.assertFalse(self.pending.exists())
 
+    def test_same_digest_migration_failure_restarts_notification(self):
+        original = self.seed()
+        result = self.run_deploy("--notification", image("notification", "a"),
+                                 mode="failure", stage="migrate", revision="a")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.release.read_text(), original)
+        self.assertEqual([e["stage"] for e in self.events() if e["service"] == "notification"],
+                         ["stop", "migrate", "stop", "start", "health", "published"])
+        self.assertEqual([e["image"] for e in self.events("start")], [image("notification", "a")])
+        self.assertFalse(self.pending.exists())
+
+    def test_same_digest_pair_kill_recovers_notification_before_identity_update(self):
+        original = self.seed()
+        killed = self.run_deploy("--identity", image("identity", "a"), "--notification", image("notification", "a"),
+                                 mode="kill", stage="migrate", revision="a")
+        self.assertNotEqual(killed.returncode, 0)
+        self.assertEqual(self.release.read_text(), original)
+        self.assertIn("ATTEMPTED=notification\n", self.pending.read_text())
+        result = self.run_deploy("--identity", image("identity", "b"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([e["stage"] for e in self.events() if e["service"] == "notification"],
+                         ["stop", "migrate", "migration-stop", "migration-rm", "stop", "start", "health", "published"])
+        self.assertEqual([e["image"] for e in self.events("start")],
+                         [image("notification", "a"), image("identity", "b")])
+        self.assertFalse(self.pending.exists())
+
+    def test_committed_changed_pair_skips_rollback_during_journal_cleanup(self):
+        self.seed(identity="b", notification="b")
+        self.seed_pair_journal("notification,identity")
+        result = self.run_deploy("--identity", image("identity", "c"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([e["image"] for e in self.events("start")], [image("identity", "c")])
+        self.assertIn(image("notification", "b"), self.release.read_text())
+        self.assertFalse(self.pending.exists())
+
     def test_first_install_migration_failure_keeps_notification_stopped(self):
         original = self.seed(notification=None)
         result = self.run_deploy("--notification", image("notification", "b"), mode="failure", stage="migrate")
@@ -264,12 +311,78 @@ COOKIE_NOTIFICATION_BIND_IP=127.0.0.1
                     self.assertEqual([e["image"][-1] for e in self.events("start")], ["a"])
                 self.assertFalse(self.pending.exists())
 
-    def test_pair_failure_rolls_back_in_reverse_order(self):
+    def test_missing_manifest_with_existing_or_unknown_schema_is_not_a_fresh_install(self):
+        for empty in ("f", ""):
+            with self.subTest(empty=empty):
+                result = self.run_deploy("--identity", image("identity", "b"), "--notification", image("notification", "b"),
+                                         empty_schema=empty)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("current.env", result.stderr)
+                self.assertEqual(self.events("start"), [])
+                self.assertFalse(self.release.exists())
+                self.assertFalse(self.pending.exists())
+
+    def test_pair_upgrade_waits_for_notification_before_replacing_identity(self):
+        for notification in ("a", None):
+            with self.subTest(notification=notification):
+                original = self.seed(notification=notification)
+                self.log.unlink(missing_ok=True)
+                result = self.run_deploy("--identity", image("identity", "b"), "--notification", image("notification", "b"))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                lifecycle = [event for event in self.events()
+                             if event["service"] in ("identity", "notification")]
+                self.assertEqual([(e["stage"], e["service"]) for e in lifecycle], [
+                    ("stop", "notification"), ("migrate", "notification"),
+                    ("start", "notification"), ("health", "notification"), ("published", "notification"),
+                    ("start", "identity"), ("health", "identity"), ("published", "identity"),
+                ])
+                self.assertTrue(all(e["release"] == original for e in lifecycle))
+                self.assertEqual(self.release.read_text(),
+                                 f"IDENTITY_IMAGE={image('identity', 'b')}\nNOTIFICATION_IMAGE={image('notification', 'b')}\n")
+                self.assertFalse(self.pending.exists())
+
+    def test_unready_notification_blocks_identity_upgrade(self):
         original = self.seed()
-        result = self.run_deploy("--identity", image("identity", "b"), "--notification", image("notification", "b"), mode="failure")
+        result = self.run_deploy("--identity", image("identity", "b"), "--notification", image("notification", "b"),
+                                 mode="failure", stage="published")
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(self.release.read_text(), original)
-        self.assertEqual([(e["service"], e["image"][-1]) for e in self.events("start")], [("identity", "b"), ("notification", "b"), ("notification", "a"), ("identity", "a")])
+        self.assertEqual([e["image"] for e in self.events("start")],
+                         [image("notification", "b"), image("notification", "a")])
+        self.assertFalse(self.pending.exists())
+
+    def test_pair_failure_rolls_back_in_reverse_order(self):
+        original = self.seed()
+        result = self.run_deploy("--identity", image("identity", "b"), "--notification", image("notification", "b"),
+                                 service="identity", mode="failure")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.release.read_text(), original)
+        self.assertEqual([(e["service"], e["image"][-1]) for e in self.events("start")],
+                         [("notification", "b"), ("identity", "b"), ("identity", "a"), ("notification", "a")])
+        self.assertFalse(self.pending.exists())
+
+    def test_restore_pair_in_reverse_order_for_current_and_legacy_journals(self):
+        for attempted in ("identity,notification", "notification,identity"):
+            with self.subTest(attempted=attempted):
+                self.seed()
+                self.log.unlink(missing_ok=True)
+                self.seed_pair_journal(attempted)
+                result = self.run_deploy("--notification", image("notification", "c"))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                expected = [image(service, "a") for service in reversed(attempted.split(","))]
+                self.assertEqual([e["image"] for e in self.events("start")], expected + [image("notification", "c")])
+                self.assertFalse(self.pending.exists())
+
+    def test_failed_identity_recovery_keeps_upgraded_consumer_and_journal(self):
+        original = self.seed()
+        self.seed_pair_journal("notification,identity")
+        result = self.run_deploy("--notification", image("notification", "c"),
+                                 service="identity", revision="a", mode="failure")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.release.read_text(), original)
+        self.assertTrue(self.pending.exists())
+        self.assertTrue(self.events("start"))
+        self.assertTrue(all(e["image"] == image("identity", "a") for e in self.events("start")))
 
     def test_first_notification_failure_stops_it_without_recording_release(self):
         original = self.seed(notification=None)

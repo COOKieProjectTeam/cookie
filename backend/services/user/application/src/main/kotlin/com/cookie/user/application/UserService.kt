@@ -1,7 +1,9 @@
 package com.cookie.user.application
 
 import com.cookie.user.domain.*
+import java.time.Instant
 import java.time.LocalDate
+import java.time.YearMonth
 import java.util.UUID
 
 /** Persistence owns the local transaction; callers can never supply a second owner. */
@@ -10,9 +12,10 @@ interface UserStore {
     fun update(userId: UUID, key: UUID, value: ProfileChange): Profile
     fun hydration(userId: UUID): HydrationGoal
     fun setHydration(userId: UUID, key: UUID, targetMl: Int): HydrationGoal
-    fun override(userId: UUID, date: LocalDate): DailyOverride
-    fun setOverride(userId: UUID, key: UUID, date: LocalDate, value: OverrideCommand): DailyOverride
-    fun deleteOverride(userId: UUID, key: UUID, date: LocalDate)
+    fun cheatDays(userId: UUID, month: YearMonth, until: Instant): CheatDayCalendar
+    fun createCheatDay(userId: UUID, key: UUID, date: LocalDate, until: Instant): CheatDayRecord
+    fun moveCheatDay(userId: UUID, key: UUID, id: UUID, target: LocalDate, expected: Long, until: Instant): CheatDayRecord
+    fun deleteCheatDay(userId: UUID, key: UUID, id: UUID, expected: Long, until: Instant)
 }
 
 class UserService(private val store: UserStore) {
@@ -22,11 +25,24 @@ class UserService(private val store: UserStore) {
     fun setHydration(userId: UUID, key: UUID, targetMl: Int): HydrationGoal {
         ensure(targetMl in 1..20000); return store.setHydration(userId, key, targetMl)
     }
-    private fun overrideDate(date: LocalDate) = date.also { ensure(it.year in 1..9999) }
-    fun override(userId: UUID, date: LocalDate) = store.override(userId, overrideDate(date))
-    fun setOverride(userId: UUID, key: UUID, date: LocalDate, value: OverrideCommand): DailyOverride {
-        value.validate()
-        return store.setOverride(userId, key, overrideDate(date), value)
+
+    fun cheatDays(userId: UUID, month: YearMonth, until: Instant): CheatDayCalendar {
+        ensure(month.year in 1..9999)
+        return store.cheatDays(userId, month, until)
     }
-    fun deleteOverride(userId: UUID, key: UUID, date: LocalDate) = store.deleteOverride(userId, key, overrideDate(date))
+
+    fun createCheatDay(userId: UUID, key: UUID, date: LocalDate, until: Instant): CheatDayRecord {
+        ensure(date.year in 1..9999)
+        return store.createCheatDay(userId, key, date, until)
+    }
+
+    fun moveCheatDay(userId: UUID, key: UUID, id: UUID, target: LocalDate, expected: Long, until: Instant): CheatDayRecord {
+        ensure(expected > 0 && target.year in 1..9999)
+        return store.moveCheatDay(userId, key, id, target, expected, until)
+    }
+
+    fun deleteCheatDay(userId: UUID, key: UUID, id: UUID, expected: Long, until: Instant) {
+        ensure(expected > 0)
+        store.deleteCheatDay(userId, key, id, expected, until)
+    }
 }

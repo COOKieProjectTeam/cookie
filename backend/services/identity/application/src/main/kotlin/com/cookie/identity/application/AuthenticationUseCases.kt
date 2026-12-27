@@ -1,5 +1,6 @@
 package com.cookie.identity.application
 
+import com.cookie.identity.application.ports.AccountNotices
 import com.cookie.identity.application.ports.AccountRepository
 import com.cookie.identity.application.ports.ConfirmEmailUseCase
 import com.cookie.identity.application.ports.CurrentTimeProvider
@@ -13,6 +14,7 @@ import com.cookie.identity.application.ports.RefreshTokenService
 import com.cookie.identity.application.ports.RefreshSessionUseCase
 import com.cookie.identity.application.ports.RegistrationAttemptRepository
 import com.cookie.identity.application.ports.RegistrationSecretService
+import com.cookie.identity.application.ports.SecondFactorGate
 import com.cookie.identity.application.ports.TransactionRunner
 import com.cookie.identity.domain.Account
 import com.cookie.identity.domain.AccountStatus
@@ -75,17 +77,19 @@ class ConfirmEmailHandler(
             accounts.lockRegistration(observed.email)
             val existingAccount = accounts.findByEmailForUpdate(observed.email)
             val attempt = attempts.findByTokenIdForUpdate(parsed.tokenId) ?: return@required false
-            if (attempt.id != parsed.registrationAttemptId || attempt.email != observed.email) return@required false
+            if (attempt.id != parsed.registrationAttemptId) return@required false
             val currentTokenHash = attempt.verificationTokenVerifierHash(parsed.tokenId) ?: return@required false
             val currentTokenMatches = registrationSecrets.verifierMatches(currentTokenHash, parsed.verifierHash)
             val currentProofMatches = registrationSecrets.verifierMatches(attempt.registrationProofHash, proofHash)
             val now = currentTime.now()
             when (attempt.tokenDecision(parsed.tokenId, currentTokenMatches, currentProofMatches, now)) {
                 RegistrationTokenDecision.INVALID -> return@required false
-                RegistrationTokenDecision.EXACT_RETRY -> {
-                    return@required attempt.activatedAccountId == existingAccount?.id
+                // Only the redeemed token and proof matter after completion. The address
+                // can already be reassigned or scrubbed by the time we acquire the lock.
+                RegistrationTokenDecision.EXACT_RETRY -> return@required true
+                RegistrationTokenDecision.COMPLETE -> {
+                    if (attempt.email != observed.email || existingAccount != null) return@required false
                 }
-                RegistrationTokenDecision.COMPLETE -> if (existingAccount != null) return@required false
             }
             val registration = Account.register(
                 ids.next(),
@@ -94,6 +98,7 @@ class ConfirmEmailHandler(
                 now,
             )
             accounts.add(registration.account)
+            val locale = attempt.locale
             attempt.complete(
                 tokenId = parsed.tokenId,
                 tokenVerifierMatches = currentTokenMatches,
@@ -103,7 +108,7 @@ class ConfirmEmailHandler(
             )
             attempts.save(attempt)
             attempts.abandonPendingByEmailExcept(attempt.email, attempt.id, now)
-            events.accountActivated(registration.event)
+            events.accountActivated(registration.event.copy(locale = locale))
             true
         }
         if (!confirmed) throw InvalidActionTokenException()
@@ -118,8 +123,16 @@ class LoginWithEmailHandler(
     private val rateLimiter: IdentityRateLimiter,
     private val sessionIssuer: SessionIssuer,
     private val currentTime: CurrentTimeProvider,
+    private val secondFactors: SecondFactorGate,
+    private val notices: AccountNotices,
 ) : LoginWithEmailUseCase {
-    override fun execute(rawEmail: String, password: String, rawDeviceId: String?, ip: String): IssuedTokens {
+    override fun execute(
+        rawEmail: String,
+        password: String,
+        rawDeviceId: String?,
+        ip: String,
+        secondFactor: String?,
+    ): IssuedTokens {
         rateLimiter.loginIp(ip)
         val deviceId = DeviceId.parseOrNull(rawDeviceId)
         val normalizedPassword = passwordPolicy.prepareForAuthentication(password)
@@ -139,7 +152,9 @@ class LoginWithEmailHandler(
                 val now = currentTime.now()
                 when (current.authenticatePassword(passwordMatches, now)) {
                     PasswordAuthenticationResult.AUTHENTICATED -> {
+                        secondFactors.requireValid(current.id, secondFactor, now)
                         accounts.save(current)
+                        notices.login(current.email, now)
                         return@required LoginOutcome.Success(
                             sessionIssuer.createFamily(current.id, deviceId, now),
                         )
@@ -158,7 +173,7 @@ class LoginWithEmailHandler(
     }
 
     private fun sameCredential(observed: com.cookie.identity.domain.Account?, current: com.cookie.identity.domain.Account?): Boolean =
-        observed?.id == current?.id && observed?.passwordHash == current?.passwordHash
+        observed?.id == current?.id && observed?.email == current?.email && observed?.passwordHash == current?.passwordHash
 
     private sealed interface LoginOutcome {
         data class Success(val tokens: IssuedTokens) : LoginOutcome
@@ -258,11 +273,12 @@ class LogoutHandler(
         }
         val observed = families.findCredentialLookup(parsed.id) ?: return
         if (!refreshTokens.verifierMatches(observed.verifierHash, parsed.verifierHash)) return
-        rateLimiter.logout(observed.familyId.toString())
         transactions.requiredUnit {
             val family = families.findByCredentialIdForUpdate(parsed.id) ?: return@requiredUnit
             val expectedVerifier = family.verifierHashFor(parsed.id) ?: return@requiredUnit
             if (!refreshTokens.verifierMatches(expectedVerifier, parsed.verifierHash)) return@requiredUnit
+            // A failed revocation must roll back its family debit. The IP ceiling remains independent.
+            rateLimiter.logout(family.id.toString())
             val now = currentTime.now()
             family.revoke(RefreshFamilyRevokeReason.LOGOUT, now)
             families.save(family)

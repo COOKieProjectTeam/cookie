@@ -21,6 +21,11 @@ class ProgressProcessE2eTest : ServiceProcesses() {
         val account = UUID.fromString(SignedJWT.parse(token).jwtClaimsSet.subject)
         val now = Instant.now().truncatedTo(ChronoUnit.MICROS)
         val day = now.atOffset(ZoneOffset.UTC).toLocalDate()
+        // The first GET can bootstrap a profile before account.activated
+        // arrives. The signed assessment must use the converged version.
+        eventually("User applies the registration language before the version-bound preview") {
+            assertThat(json(call("user", "/v1/me/profile", token)).path("locale").stringValue()).isEqualTo("en")
+        }
         val profile = json(call("user", "/v1/me/profile", token))
         val input = mapOf(
             "purpose" to "INITIAL", "profileVersion" to profile.path("version").longValue(), "goalRevision" to 0,
@@ -69,8 +74,10 @@ class ProgressProcessE2eTest : ServiceProcesses() {
             }
         }
 
-        val overridePath = "/v1/me/goals/overrides/$day"
-        expect(call("user", overridePath, token, "PUT", mapOf("type" to "CHEAT_DAY", "unlimitedCalories" to true), keyed = true), 200)
+        val created = call("user", "/v1/me/cheat-days", token, "POST", mapOf("localDate" to day), keyed = true)
+        expect(created, 201)
+        val cheat = mapper.readTree(created.body())
+        val overridePath = "/v1/me/cheat-days/${cheat.path("id").stringValue()}?expectedRevision=${cheat.path("revision").longValue()}"
         val extra = BigDecimal("301")
         postMeal(token, day, mapOf("calories" to extra, "proteinG" to BigDecimal.ZERO, "fatG" to BigDecimal.ZERO,
             "totalCarbohydrateG" to BigDecimal.ZERO, "fiberG" to BigDecimal.ZERO))

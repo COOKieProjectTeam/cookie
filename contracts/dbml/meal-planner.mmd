@@ -1,60 +1,347 @@
-%% meal-planner service schema — derived from meal-planner.dbml
-%% Cross-service references are intentionally omitted.
 erDiagram
-  Jobs {
-    uuid id PK
-    uuid user_id
-    date from_date
-    date to_date
-    varchar status
-    decimal progress
-    uuid meal_plan_id
-    timestamptz created_at
-    timestamptz started_at
-    timestamptz completed_at
-    varchar error_code
-  }
-
-  Plans {
-    uuid id PK
-    uuid user_id
-    date from_date
-    date to_date
-    timestamptz created_at
-    varchar algorithm_version
-  }
-
-  PlanDays {
-    uuid id PK
-    uuid meal_plan_id
-    date local_date
-  }
-
-  PlannedCooks {
-    uuid id PK
-    uuid plan_id
-    date cook_date
-    uuid recipe_id
-    integer recipe_version
-    uuid variant_id
-    jsonb selection
-    integer base_servings
-    integer requested_servings
-    decimal planned_yield_amount
-    varchar planned_yield_unit
-  }
-
-  PlanItems {
-    uuid id PK
-    uuid meal_plan_day_id
-    varchar meal_type
-    uuid planned_cook_id
-    decimal planned_amount
-    varchar planned_unit
-    integer position
-  }
-
-  Plans ||--o{ PlanDays : "meal_plan_id"
-  Plans ||--o{ PlannedCooks : "plan_id"
-  PlanDays ||--o{ PlanItems : "meal_plan_day_id"
-  PlannedCooks ||--o{ PlanItems : "planned_cook_id"
+    planner_accounts {
+        uuid account_id
+        bigint state_version
+        timestamptz created_at
+    }
+    planner_preferences {
+        uuid account_id
+        bigint revision
+        text[] meal_template
+        uuid[] avoided_ingredients
+        integer weekday_active_minutes
+        integer weekend_active_minutes
+        text preferred_difficulty
+        text batch_cooking_preference
+    }
+    subscription_periods {
+        uuid account_id
+        uuid period_id
+        timestamptz valid_from
+        timestamptz valid_until
+        smallint valid_from_submicro_ns
+        smallint valid_until_submicro_ns
+        timestamptz check_after
+        bigint calendar_signal
+        bigint revision
+        text status
+    }
+    planning_cycles {
+        uuid account_id
+        uuid cycle_id
+        uuid period_id
+        date anchor_date
+        text zone_id
+        text status
+        bigint version
+        timestamptz next_due_at
+    }
+    account_tombstones {
+        uuid account_id
+        uuid deletion_request_id
+        timestamptz deleted_at
+    }
+    inbox_events {
+        text consumer_name
+        uuid event_id
+        text event_type
+        timestamptz processed_at
+    }
+    message_quarantine {
+        text stream
+        bigint stream_sequence
+        text subject
+        text message_hash
+        text reason
+        timestamptz created_at
+    }
+    meal_planner_delivery_guard {
+        boolean singleton
+        text generation
+        timestamptz checked_at
+        bigint verified_through
+        boolean blocked
+    }
+    plans {
+        uuid account_id
+        uuid plan_id
+        uuid cycle_id
+        integer week_index
+        date start_date
+        date end_date
+        text status
+        bigint revision
+        timestamptz created_at
+        text context_digest
+        text recipe_revision
+    }
+    plan_revisions {
+        uuid account_id
+        uuid plan_id
+        bigint revision
+        text reason
+        text algorithm
+        timestamptz created_at
+    }
+    plan_days {
+        uuid account_id
+        uuid plan_id
+        uuid day_id
+        date start_date
+        date local_date
+        integer day_index
+        text kind
+        jsonb targets
+    }
+    active_plan_dates {
+        uuid account_id
+        date local_date
+        uuid plan_id
+        uuid day_id
+    }
+    planned_cooks {
+        uuid account_id
+        uuid plan_id
+        uuid planned_cook_id
+        uuid purchase_family_id
+        uuid recipe_id
+        bigint recipe_version
+        jsonb selection
+        text selection_digest
+        text review_digest
+        jsonb snapshot
+        numeric base_servings
+        numeric requested_servings
+        numeric serving_size
+        text planned_unit
+        numeric expected_yield
+        text status
+        bigint version
+    }
+    plan_items {
+        uuid account_id
+        uuid plan_id
+        uuid plan_item_id
+        uuid day_id
+        uuid planned_cook_id
+        text meal_type
+        integer position
+        numeric serving_size
+        text planned_unit
+        numeric serving_count
+        numeric planned_amount
+        jsonb nutrition
+        boolean active
+        bigint version
+    }
+    generation_jobs {
+        uuid account_id
+        uuid job_id
+        uuid cycle_id
+        integer week_index
+        date week_start
+        text kind
+        text state
+        text phase
+        uuid grant_id
+        bigint grant_revision
+        text algorithm_version
+        bigint seed
+        uuid source_plan_id
+        bigint source_revision
+        integer attempt_number
+        bigint fencing_token
+        timestamptz lease_until
+        timestamptz heartbeat_at
+        timestamptz next_attempt_at
+        timestamptz created_at
+        timestamptz completed_at
+        text error_code
+        boolean retryable
+        uuid result_plan_id
+        bigint result_revision
+        boolean notify_ready
+    }
+    generation_inputs {
+        uuid account_id
+        uuid job_id
+        bigint fencing_token
+        text context_digest
+        text recipe_revision
+        integer schema_version
+        jsonb context
+        jsonb candidates
+    }
+    planner_commands {
+        uuid account_id
+        uuid idempotency_key
+        text operation
+        text request_hash
+        jsonb result
+        bigint account_version
+        timestamptz created_at
+    }
+    planner_privileges {
+        name relation
+        text rights
+        text_array mutable
+    }
+    notification_intents {
+        uuid account_id
+        uuid intent_id
+        uuid job_id
+        text kind
+        text cycle_key
+        bigint revision
+        boolean active
+        timestamptz not_before
+        timestamptz expires_at
+    }
+    outbox_events {
+        uuid account_id
+        uuid event_id
+        uuid intent_id
+        bigint revision
+        jsonb envelope
+        timestamptz created_at
+        timestamptz next_attempt_at
+        timestamptz lease_until
+        uuid lease_token
+        timestamptz published_at
+        integer attempts
+    }
+    plan_changes {
+        uuid account_id
+        uuid plan_id
+        uuid change_id
+        bigint revision
+        text operation
+        timestamptz created_at
+    }
+    plan_item_history {
+        uuid account_id
+        uuid plan_id
+        uuid change_id
+        integer ordinal
+        uuid before_id
+        uuid after_id
+    }
+    planned_cook_lineage {
+        uuid account_id
+        uuid plan_id
+        uuid predecessor
+        uuid successor
+        text reason
+    }
+    alternative_history {
+        uuid account_id
+        uuid plan_id
+        uuid day_id
+        integer position
+        uuid_array recipes
+    }
+    cook_start_reservations {
+        uuid account_id
+        uuid attempt_id
+        uuid planned_cook_id
+        uuid plan_id
+        uuid session_id
+        text state
+        timestamptz created_at
+        timestamptz decided_at
+    }
+    cook_session_facts {
+        uuid account_id
+        uuid session_id
+        bigint version
+        text status
+        numeric actual_yield
+        timestamptz completed_at
+    }
+    diary_reservations {
+        uuid account_id
+        uuid attempt_id
+        uuid plan_id
+        uuid plan_item_id
+        text state
+        timestamptz created_at
+        jsonb decision
+        uuid reserved_session_id
+    }
+    diary_fact_links {
+        uuid account_id
+        uuid plan_id
+        uuid plan_item_id
+        uuid dish_id
+        uuid meal_id
+        bigint fact_version
+        date eaten_date
+        boolean active
+        jsonb snapshot
+    }
+    diary_day_versions {
+        uuid account_id
+        date local_date
+        bigint version
+    }
+    recalculation_previews {
+        uuid account_id
+        uuid plan_id
+        bigint revision
+        uuid preview_id
+        date local_date
+        bigint facts_revision
+        text digest
+        timestamptz expires_at
+        jsonb proposal
+    }
+    planner_accounts ||--o{ subscription_periods : "account_id"
+    planner_accounts ||--o{ planning_cycles : "account_id"
+    subscription_periods ||--o{ planning_cycles : "account_id,period_id"
+    planner_accounts ||--o{ plans : "account_id"
+    planning_cycles ||--o{ plans : "account_id,cycle_id"
+    planner_accounts ||--o{ plan_revisions : "account_id"
+    plans ||--o{ plan_revisions : "account_id,plan_id"
+    planner_accounts ||--o{ plan_days : "account_id"
+    plans ||--o{ plan_days : "account_id,plan_id,start_date"
+    planner_accounts ||--o{ active_plan_dates : "account_id"
+    plan_days ||--o{ active_plan_dates : "account_id,plan_id,day_id,local_date"
+    planner_accounts ||--o{ planned_cooks : "account_id"
+    plans ||--o{ planned_cooks : "account_id,plan_id"
+    planner_accounts ||--o{ plan_items : "account_id"
+    plan_days ||--o{ plan_items : "account_id,plan_id,day_id"
+    planned_cooks ||--o{ plan_items : "account_id,plan_id,planned_cook_id,serving_size,planned_unit"
+    planner_accounts ||--o{ generation_jobs : "account_id"
+    planning_cycles ||--o{ generation_jobs : "account_id,cycle_id"
+    plan_revisions ||--o{ generation_jobs : "account_id,source_plan_id,source_revision"
+    plan_revisions ||--o{ generation_jobs : "account_id,result_plan_id,result_revision"
+    planner_accounts ||--o{ generation_inputs : "account_id"
+    generation_jobs ||--o{ generation_inputs : "account_id,job_id"
+    planner_accounts ||--o{ planner_commands : "account_id"
+    planner_accounts ||--o{ notification_intents : "account_id"
+    generation_jobs ||--o{ notification_intents : "account_id,job_id"
+    planner_accounts ||--o{ outbox_events : "account_id"
+    notification_intents ||--o{ outbox_events : "account_id,intent_id"
+    planner_accounts ||--o{ plan_changes : "account_id"
+    plan_revisions ||--o{ plan_changes : "account_id,plan_id,revision"
+    planner_accounts ||--o{ plan_item_history : "account_id"
+    plan_changes ||--o{ plan_item_history : "account_id,plan_id,change_id"
+    plan_items ||--o{ plan_item_history : "account_id,plan_id,before_id"
+    plan_items ||--o{ plan_item_history : "account_id,plan_id,after_id"
+    planner_accounts ||--o{ planned_cook_lineage : "account_id"
+    planned_cooks ||--o{ planned_cook_lineage : "account_id,plan_id,predecessor"
+    planned_cooks ||--o{ planned_cook_lineage : "account_id,plan_id,successor"
+    planner_accounts ||--o{ alternative_history : "account_id"
+    plan_days ||--o{ alternative_history : "account_id,plan_id,day_id"
+    planner_accounts ||--o{ cook_start_reservations : "account_id"
+    planned_cooks ||--o{ cook_start_reservations : "account_id,plan_id,planned_cook_id"
+    planner_accounts ||--o{ cook_session_facts : "account_id"
+    cook_start_reservations ||--o{ cook_session_facts : "account_id,session_id"
+    planner_accounts ||--o{ diary_reservations : "account_id"
+    plan_items ||--o{ diary_reservations : "account_id,plan_id,plan_item_id"
+    planner_accounts ||--o{ diary_fact_links : "account_id"
+    plan_items ||--o{ diary_fact_links : "account_id,plan_id,plan_item_id"
+    planner_accounts ||--o{ diary_day_versions : "account_id"
+    planner_accounts ||--o{ recalculation_previews : "account_id"
+    plan_revisions ||--o{ recalculation_previews : "account_id,plan_id,revision"
+    planner_accounts ||--o| planner_preferences : "account_id"

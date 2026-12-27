@@ -1,0 +1,3 @@
+\getenv runtime HEALTH_RUNTIME
+CREATE ROLE health_app LOGIN PASSWORD :'runtime';
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;

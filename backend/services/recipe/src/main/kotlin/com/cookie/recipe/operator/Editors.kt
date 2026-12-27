@@ -44,23 +44,36 @@ class Editors(
     }
 
     fun run(key: UUID? = null, body: Any = "", expected: Long = 0, created: Boolean = false,
+            planningReview: String? = null, revoke: Boolean = false,
             action: (UUID) -> Document): Reply {
         val operator = auth.authenticate(request)
         val operation = request.method + " " + request.requestURI
         val digest = mapper.digest(listOf(operation, expected, body))
         return db.transact {
-            auth.recheck(operator)
             jdbc.execute(if (key == null) "SELECT pg_advisory_xact_lock_shared(91,4)" else "SELECT pg_advisory_xact_lock(91,4)")
-            val receipt = key?.let { jdbc.queryForList("""SELECT request_hash,result_ref::text FROM operator_commands
+            auth.recheck(operator)
+            val receipt = key?.let { jdbc.queryForList("""SELECT request_hash,result_ref::text,required_privilege FROM operator_commands
                 WHERE operator_id=? AND idempotency_key=?""", operator.id, key).singleOrNull() }
+            val permission = when {
+                receipt != null -> receipt["required_privilege"] as? String
+                revoke -> "revoke_versions"
+                planningReview != null && jdbc.queryForObject("""SELECT EXISTS(SELECT FROM recipe_drafts d
+                    JOIN recipes r ON r.id=d.recipe_id WHERE r.editorial_key=?
+                    AND jsonb_array_length(d.document->'planningProfiles')>0)""", Boolean::class.java, planningReview) == true ->
+                    "confirm_planning"
+                else -> null
+            }
+            if (permission != null && jdbc.queryForObject("""SELECT CASE WHEN ?='revoke_versions'
+                THEN revoke_versions ELSE confirm_planning END FROM operator_principals WHERE id=?""",
+                Boolean::class.java, permission, operator.id) != true) throw RecipeFailure("EDITOR_DENIED",403)
             val result = if (receipt != null) {
                 if (receipt["request_hash"] != digest) throw RecipeFailure("IDEMPOTENCY_CONFLICT", 409)
                 db.metrics.counter("cookie.recipe.commands.replay").increment()
                 mapper.document(mapper.readTree(receipt["result_ref"] as String))
             } else action(operator.id).also { result ->
                 if (key != null) {
-                    jdbc.update("""INSERT INTO operator_commands(operator_id,idempotency_key,operation,request_hash,result_ref)
-                        VALUES(?,?,?,?,?::jsonb)""", operator.id, key, operation, digest, mapper.writeValueAsString(result))
+                    jdbc.update("""INSERT INTO operator_commands(operator_id,idempotency_key,operation,request_hash,result_ref,required_privilege)
+                        VALUES(?,?,?,?,?::jsonb,?)""", operator.id, key, operation, digest, mapper.writeValueAsString(result),permission)
                     val field = listOf("recipeId", "ingredientId", "requirementId", "batchId").firstOrNull { it in result }
                     if (field != null) {
                         val after = ((result["editVersion"] ?: result["version"]) as? Number)?.toLong()

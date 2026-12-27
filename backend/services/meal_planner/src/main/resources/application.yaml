@@ -1,0 +1,48 @@
+spring:
+  application:
+    name: meal_planner
+  datasource:
+    url: ${COOKIE_MEAL_PLANNER_DATABASE_URL}
+    username: ${COOKIE_MEAL_PLANNER_DATABASE_USER}
+    password: ${COOKIE_MEAL_PLANNER_DATABASE_PASSWORD:}
+    hikari:
+      maximum-pool-size: 12
+      connection-timeout: 2000
+      validation-timeout: 1000
+      data-source-properties:
+        options: "-c statement_timeout=5000 -c lock_timeout=2000"
+        socketTimeout: 10
+  jackson:
+    default-property-inclusion: non_null
+    deserialization:
+      fail-on-unknown-properties: true
+      accept-float-as-int: false
+  flyway:
+    enabled: false
+  task:
+    scheduling:
+      pool:
+        size: 3
+server:
+  port: ${PORT:8090}
+  forward-headers-strategy: none
+management:
+  endpoints:
+    web:
+      exposure:
+        exclude: "*"
+cookie:
+  meal-planner:
+    jwks-url: ${COOKIE_IDENTITY_JWKS_URL:https://api.cookie.app/v1/auth/jwks}
+    issuer: ${COOKIE_IDENTITY_ISSUER:https://api.cookie.app}
+    audience: ${COOKIE_IDENTITY_AUDIENCE:cookie-api}
+    provision-local-broker: ${COOKIE_NATS_PROVISION_LOCAL:true}
+    nats-url: ${COOKIE_NATS_URL:nats://localhost:4222}
+    nats-credentials-path: ${COOKIE_NATS_CREDENTIALS_PATH:}
+    nats-truststore-path: ${COOKIE_NATS_TRUSTSTORE_PATH:}
+    nats-truststore-password: ${COOKIE_NATS_TRUSTSTORE_PASSWORD:}
+    retention-report: ${COOKIE_MEAL_PLANNER_RETENTION_REPORT:}
+    messaging-enabled: ${COOKIE_MEAL_PLANNER_MESSAGING_ENABLED:true}
+    mode: ${COOKIE_MEAL_PLANNER_MODE:api}
+    fixture-origin: ${COOKIE_PLANNER_FIXTURE_ORIGIN:}
+    fixture-credential: ${COOKIE_PLANNER_FIXTURE_CREDENTIAL:}

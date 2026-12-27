@@ -31,7 +31,7 @@ class RecipeRemoteException internal constructor(
     } else null
 }
 
-private fun remoteFailure(response: ClientHttpResponse, bytes: ByteArray): RecipeRemoteException {
+internal fun remoteFailure(response: ClientHttpResponse, bytes: ByteArray): RecipeRemoteException {
     val ids = response.headers["X-Request-Id"]
     val header = ids?.singleOrNull()?.let { value ->
         runCatching { UUID.fromString(value) }.getOrNull()?.takeIf { it.toString().equals(value, ignoreCase = true) }

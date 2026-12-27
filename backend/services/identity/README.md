@@ -6,6 +6,57 @@ requests and ES256 JWKS. The public transport is generated from the service-owne
 `contracts/openapi/public/identity.yaml`; generated sources live under
 `build/generated` and are never committed.
 
+The generated request models accept JSON strings for text fields and the standard
+hyphenated UUID representation for registration attempts. Numbers and booleans
+are never converted to passwords or other text. Locale tags must fit 255
+characters both before and after canonicalization. Identity preserves stored
+private-use tags on reload so retry fingerprints remain valid.
+
+## New account flows
+
+Use the [email actions](EMAIL_ACTIONS.md) for signup, password reset and
+address changes. The owner chooses a password **after** receiving the email.
+Enter the six-digit code in the waiting window. For signup or password reset,
+you can also follow the link and finish in another browser. Both routes
+require explicit submission. An address change always requires manual entry
+of the code from the proposed address, even when the owner has chosen to
+leave [two-factor authentication](TWO_FACTOR.md) off.
+
+`GET /v1/auth/account` returns the signed-in owner's canonical email and factor
+state. `GET /v1/auth/sessions` lists active families, newest activity first with
+the current one pinned. Device names are untrusted display hints. To revoke,
+send either a session ID or `all: true` to `POST /v1/auth/sessions/revoke`.
+This and `POST /v1/auth/password/change` require a live session, the current
+password and any enrolled second factor. Supply a JSON boolean for `all` or
+omit it when targeting a single session. Nulls, numbers and strings are invalid.
+Decoded requests spend the IP budget before validation. Identity checks
+session liveness before debiting the owner and hashing, then checks again
+under lock before changing settings. An already revoked session returns
+`INVALID_ACCESS_TOKEN` regardless of the password. A changed password revokes every
+family. Other services verifying a JWT offline may accept it until expiry.
+
+## Live domain policy
+
+V009 creates one policy row. All valid public domains are admitted by default.
+The HTTP role can only read this row. Use a preconfigured libpq connection to
+the Identity database as the deployment owner. The operator command accepts
+exactly one boolean. Never pass a password on the command line.
+
+```sh
+backend/services/identity/ops/set-domain-policy.sh true
+backend/services/identity/ops/set-domain-policy.sh false
+```
+
+The first command restricts new registrations and proposed addresses to
+`.ru` and `.рф` including their IDNA representation. The second restores
+worldwide admission. Every replica reads the committed value from PostgreSQL.
+`GET /v1/auth/config` returns `russianDomainsOnly` without caching. A missing row
+is a configuration error. Existing logins, reset, pending confirmation and
+exact retries remain available. No operator endpoint or client-provided switch
+can change the value.
+
+## Legacy registration and session compatibility
+
 Email confirmation is an idempotent state transition and does not issue a
 session. After a successful `204`, the client uses the regular email/password
 login endpoint. Repeating the same successfully redeemed confirmation token is
@@ -54,9 +105,20 @@ state-bounded recovery survives
 the successor rotates, the exact retry is stale and is rejected without
 revoking the session. Reuse of a redeemed credential with a different key
 atomically revokes the whole logical device session even when its business
-rate-limit bucket is saturated; only a new rotation spends that family bucket.
+rate-limit bucket is saturated. Only a new rotation spends that family bucket.
+An exact retry records the time of the new access-token issue in the same
+transaction. The clock cannot move behind this activity on the next issue.
+Neither the absolute expiry nor the successor changes on retry.
 
-Within the supported `.ru`/`.рф` provider set, email local parts are a
+Refresh and logout reject request tokens outside the OpenAPI 32–512 character
+bounds with `400`. Refresh and account deletion each require a single UUIDv4
+header in standard hyphenated form. Logout verifies the credential again under
+the family lock. Its family counter commits with revocation, so a failed save
+does not consume the last retry. The IP limit still applies independently.
+If database time goes backwards, Identity blocks issuance but still records
+verified reuse or logout at the latest known family activity.
+
+For every supported domain, email local parts are a
 case-insensitive product identifier and are stored in lower case. Providers
 that distinguish local-part case are outside this contract.
 
@@ -94,13 +156,29 @@ for upgrade and retention limits.
 
 V006 indexes published replays by original event time. Cleanup can find old
 replays even after a fresh publication and use the V003 publication-time index
-for regular events. Both paths retain the same batched, skip-locked deletion.
+for regular events. V014 restricts the runtime to `prune_identity_outbox`.
+Cleanup skips locked and pending rows. It removes up to 10,000 published
+events per batch, enforcing at least 168 hours of retention by the database
+clock even if a shorter window is configured. Only published deletion replays
+can age from the original occurrence. A runtime acknowledgement requires a
+claim and uses database time. The publisher remains responsible for confirming
+the broker acknowledgement.
 
-Consumer acknowledgements are not implemented yet, so the
-service does not publish `account.deleted` and cannot leave
-`DELETION_PENDING`. Canonical email and the Argon2id password hash remain stored,
-which also prevents registration with the same email, until a later confirmed
-finalization stage. Identity remains producer-only and does not add an inbox.
+For first acceptance Identity also verifies the active family and enrolled
+factor. A retry of an accepted request does not consume another factor.
+Before sending, persist an independent random 32-byte `statusSecret` as canonical
+unpadded base64url. Supply it with the request and reuse it on every retry.
+Only the first secret is bound to the receipt. If `statusAvailable` is false
+another client accepted the request first. Use that device for status checks.
+Legacy requests without a capability cannot be tracked after logout.
+
+POST the secret to `/v1/auth/account-deletion-status` without a bearer token.
+If the response was lost, retry the status check before resubmitting the command.
+A 404 is inconclusive. The [operator workflow](ops/README.md) requires fresh
+signed erasure evidence from all implemented owners and independent Media
+storage verification. Until then the email remains reserved. After finalization
+the address becomes available to a new account and the DELETED receipt remains
+readable for 30 days. Identity still has no event subscriptions.
 
 Revoking refresh families does not invalidate an access JWT already issued to a
 client. It remains cryptographically valid until `exp`, for up to the effective
@@ -144,13 +222,16 @@ until Caddy/Kubernetes deployment manifests exist.
 
 Identity never sends email directly. It writes an encrypted
 `notification.email.requested` event to its transactional outbox; the local
-Notification sink decrypts the compact JWE and delivers it to Mailpit.
-The development message displays the raw verification token for manual testing;
-only the future production Notification template will render it as a verified
-HTTPS universal/app link.
+Notification service decrypts the compact JWE and delivers it to Mailpit.
+The default Notification service renders an HTTPS link with the verification
+token in its fragment. Mailpit receives the same link locally. Verified app
+association and native secure storage remain separate rollout steps. The optional
+legacy development sink still exposes the raw token for manual testing.
 
 Retention runs every minute, drains all owned tables fairly in configurable
-batches, and has both batch-count and wall-time budgets. Outbox publication,
+batches, and has both batch-count and wall-time budgets. A timed-out table is
+retried next poll. Polls resume from the next cleaner on the same instance.
+Outbox publication,
 metrics, retention and deletion reconciliation share the scheduler pool.
 
 The code has explicit hexagonal boundaries: `domain` contains aggregates,
@@ -174,7 +255,8 @@ key material and never generates or writes it:
   JWK files with `use=sig` and `alg=ES256`, retained during verification-key
   rotation;
 - `COOKIE_NOTIFICATION_PUBLIC_KEY_PATH`: public-only Notification Service RSA
-  JWK (at least 2048 bits) with `use=enc` and `alg=RSA-OAEP-256`;
+  JWK (at least 2048 bits) with `use=enc`, `alg=RSA-OAEP-256` and a nonblank
+  `kid` of at most 128 characters, matching the Notification receiver;
 - `COOKIE_IDENTITY_RATE_LIMIT_HMAC_KEY`: canonical base64url encoding of a
   dedicated 32-byte secret used to pseudonymise IP, email, token and session
   rate-limit dimensions, including the account scope used by deletion;
@@ -220,7 +302,8 @@ subjects in `service.yaml`, including
 subscriptions or `$JS.API` stream-management permissions.
 
 Production Compose may mount scalar secret properties as files named
-`spring.datasource.password`, `cookie.identity.rate-limit-hmac-key` and
+`spring.datasource.password`, `cookie.identity.rate-limit-hmac-key`,
+`cookie.identity.two-factor-key` and
 `cookie.identity.nats-truststore-password` under `/run/secrets`; Spring imports
 that optional config tree without placing the values in container environment
 metadata. Local development continues to use the explicit non-secret defaults.
@@ -251,6 +334,31 @@ conservative. Remove the compatibility column only in a later contract migration
 after every old binary is gone and every family created under the old policy has
 expired.
 
+## Upgrade and rollback
+
+For V009–V014 use the [production sequencing and key requirements](../../../deploy/production/README.md#identity-credential-rollout).
+Keep the forward migrations, Notification decoder and TOTP key across rollback.
+Old binaries cannot safely serve enrolled accounts. The V010 database guard
+rejects unmarked family creation and deletion of enrolled accounts.
+
+V007 indexes pending registration attempts by email and unpublished outbox
+records in claim order. Allow a write maintenance window for the index builds.
+New and changed revoked families require a reason. The check is `NOT VALID`
+to avoid scanning old families under an exclusive lock. Inspect historical
+exceptions before validating it separately. The migration never infers a reason.
+
+V008 limits `identity_app` in the production `identity.public` schema. The
+migrator owns schema changes. The app can insert deletion receipts and maintain
+their replay fields, but cannot delete receipts, rewrite outbox payloads or
+modify Flyway history. New tables require explicit grants. The service process
+still loads both sets of credentials at startup. Existing volumes are upgraded
+by Flyway. V013 records the owner of abandoned attempts before an address
+can be reused. See [preview upgrade holds](ops/README.md#upgrading-an-identity-preview-that-ran-v011-or-v012)
+before applying it. V014 removes direct outbox deletion. Use a rollback
+image that calls the pruning function or old cleanup statements will fail.
+Keep all forward migrations and compatible keys. Rehearse
+Flyway validation with the rollback image before rollout.
+
 ## Key rotation
 
 Publish the next ES256 public key to every replica before switching the active
@@ -267,6 +375,13 @@ more than 16 signing keys (one active plus at most 15 retiring public keys). The
 bounds are shared with Notification in `IdentityAccessKeyPolicy`; active and
 retiring keys are checked alike. Correct incompatible configuration before an
 upgrade: this is an intentional fail-fast configuration restriction.
+
+Deletion verification uses the same 24-hour maximum JWT lifetime, full UUIDv7
+claims and locally selected key policy as the platform verifier. A shorter
+configured issuance TTL does not invalidate older tokens early.
+HTTP error logs and backlog diagnostics report failure types only. Publisher
+failures store the exception type in `last_error` going forward. Pre-upgrade
+diagnostics expire through normal processing and retention.
 
 Outbox release/completion failures never discard durable work or abort unrelated
 records in the batch. A failed release leaves its fenced 30-second lease eligible

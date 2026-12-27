@@ -173,7 +173,8 @@ internal class ProgressReads(
     }
 
     private fun latestDayFacts(user: UUID, from: LocalDate, to: LocalDate): List<SourceFact> = db.query(
-        """SELECT DISTINCT ON (f.kind,f.entity_key) f.* FROM source_facts f LEFT JOIN source_cursors c USING(user_id,owner)
+        """SELECT DISTINCT ON (f.kind,f.entity_key) f.*,g.committed_at FROM source_facts f LEFT JOIN source_cursors c USING(user_id,owner)
+           LEFT JOIN source_groups g ON g.user_id=f.user_id AND g.owner=f.owner AND f.source_seq BETWEEN g.first_seq AND g.last_seq
            WHERE f.user_id=? AND f.kind IN ('nutrition.day.changed','nutrition.water.changed','health.activity.changed','user.goal_override.changed')
               AND f.entity_key BETWEEN ? AND ? AND (f.source_seq IS NULL OR f.source_seq <= c.applied_through)
            ORDER BY f.kind,f.entity_key,f.version DESC""", store.factRow, user, from.toString(), to.toString(),

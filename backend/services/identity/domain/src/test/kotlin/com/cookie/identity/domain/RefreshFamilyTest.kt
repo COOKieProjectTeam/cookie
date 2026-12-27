@@ -11,6 +11,30 @@ class RefreshFamilyTest {
     private val retryKey = UUID.randomUUID()
 
     @Test
+    fun `clock rollback blocks issuance but cannot suppress verified reuse`() {
+        val family = activeFamily()
+        val previous = family.currentCredentialId
+        val lastActivity = now.plusSeconds(1)
+        family.rotateCurrentTo(previous, UUID.randomUUID(), verifier("b"), retryKey, family.expiresAt, lastActivity)
+
+        assertThat(family.refreshDecision(family.currentCredentialId, true, retryKey, now)).isEqualTo(RefreshDecision.INVALID)
+        assertThat(family.refreshDecision(previous, true, retryKey, now)).isEqualTo(RefreshDecision.INVALID)
+        assertThat(family.refreshDecision(previous, false, UUID.randomUUID(), now)).isEqualTo(RefreshDecision.INVALID)
+        assertThat(family.refreshDecision(previous, true, UUID.randomUUID(), now)).isEqualTo(RefreshDecision.TOKEN_REUSE)
+        family.revoke(RefreshFamilyRevokeReason.TOKEN_REUSE_DETECTED, now)
+        assertThat(family.reuseDetectedAt).isEqualTo(lastActivity)
+        assertThat(family.revokedAt).isEqualTo(lastActivity)
+    }
+
+    @Test
+    fun `logout stays effective when the database clock moves backwards`() {
+        val family = activeFamily()
+        family.revoke(RefreshFamilyRevokeReason.LOGOUT, family.lastActivityAt.minusSeconds(1))
+        assertThat(family.revokedAt).isEqualTo(family.lastActivityAt)
+        assertThat(family.status).isEqualTo(RefreshFamilyStatus.REVOKED)
+    }
+
+    @Test
     fun `rotation redeems the current credential and installs its replacement`() {
         val family = activeFamily()
         val originalId = family.currentCredentialId

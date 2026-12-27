@@ -52,6 +52,13 @@ Defaults enable each type, with food inactivity 240 minutes, water inactivity
 disables the quiet interval. First timezone configuration records a scheduling
 baseline; existing historical records never trigger an immediate catch-up burst.
 
+- Meal Planner uses one occurrence per user, kind and cycle key. The
+  `mealPlanner.enabled` setting gates `FIRST_PLAN_READY`, `NEXT_PLAN_READY` and
+  `PLAN_GENERATION_FAILED`. The first week also needs a separate opt-in in
+  Meal Planner. Notification sends no prompt to approve a menu.
+  Meal Planner supplies the UTC delivery window. Quiet hours may defer a push
+  within that window. Before submission, Notification verifies the current
+  setting and active intent. A newer cancellation supersedes older snapshots.
 - Food: one occurrence per latest-meal cycle; changing the same meal time moves
   a pending deadline, and a newer latest meal starts another cycle. With no meals,
   one initial cycle starts from scheduling activation. A fully unsent cancelled
@@ -101,6 +108,7 @@ positive monotonic `aggregate_version` and the following full snapshots:
 
 | Event | Required Notification data |
 |---|---|
+| `meal.plan.notification.changed` | `userId,intentId,kind,cycleKey,notBefore,expiresAt,active` from `meal_planner`. Aggregate ID and version identify the intent and its revision. |
 | `user.profile.updated` | `userId`; locale updates affect defaults, not an explicitly chosen locale; settings timezone stays authoritative |
 | `nutrition.meal.created/updated` | `mealId,userId,eatenAt`; version belongs to the meal |
 | `nutrition.meal.deleted` | `mealId,userId`; higher-version tombstone |
@@ -188,6 +196,27 @@ advance exponential backoff. Queue claims, unavailable channels, authentication 
 key outages, quiet hours and water-interval deferrals do not consume that budget.
 Provider acceptance does not prove display or reading. Templates never put diary
 details into push payloads, logs or broker headers.
+
+### Identity mailbox actions
+
+The subject remains `cookie.events.notification.email.requested.v1`. Its payload
+contains the existing `EMAIL_VERIFICATION` template family, `encryptedPayload`
+and `expiresAt`. Keep the recipient and action inside the encrypted body. The
+historical field `registrationAttemptId` must match the envelope aggregate ID.
+A legacy `registration_attempt` contains a token with no action. The existing
+`#token` link still requires the original client proof.
+
+New `email_action` events use their event ID as the aggregate ID. An encrypted
+`signup`, `reset` or `change` action requires a string of six ASCII digits.
+All three messages show the code for manual entry. Only signup and reset
+include a link with `action`, `challengeId` and `code` in the fragment. A change
+message goes to the proposed address without a link or challenge ID.
+These jobs expire after 15 minutes. A `login`,
+`password_changed`, `email_changed` or `factor_changed` action is a link-free
+notice with no code and a 24-hour delivery deadline. Reject mixed legacy and
+action proofs, malformed codes and unknown actions. Upgrade all workers before
+Identity begins producing these events and retain the compatible decoder
+through rollback. See [Identity email actions](../../backend/services/identity/EMAIL_ACTIONS.md).
 
 JWE decrypts only in memory, requires the Identity RSA-OAEP-256/A256GCM profile,
 matching attempt/expiry metadata, and accepts active/retiring keys by `kid`.

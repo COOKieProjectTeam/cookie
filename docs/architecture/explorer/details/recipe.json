@@ -16,7 +16,7 @@
           "detail": "Проверка Identity JWT и подписанного курсора.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/transport/RecipesController.kt",
-            "line": 132
+            "line": 147
           }
         },
         {
@@ -117,7 +117,7 @@
           "detail": "Фиксированный origin. Соединение до 2 с, полный обмен до 3 с, без переходов.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/config/RecipeConfiguration.kt",
-            "line": 73
+            "line": 82
           }
         },
         {
@@ -152,7 +152,7 @@
           "detail": "Сертификат и персональный пароль проверяются на каждом запросе. При отказе 401 возвращается Basic challenge. Для временной блокировки 429 содержит Retry-After с округлением вверх. При занятых обработчиках паролей срок неизвестен.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/operator/Authentication.kt",
-            "line": 87
+            "line": 89
           }
         },
         {
@@ -161,7 +161,7 @@
           "detail": "После блокировки повторно проверяются полномочия, команда и аудит фиксируются вместе.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/operator/Editors.kt",
-            "line": 52
+            "line": 54
           }
         }
       ],
@@ -189,7 +189,7 @@
           "detail": "Проверка структуры и версии каждого документа.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/operator/EditorialSchema.kt",
-            "line": 13
+            "line": 16
           }
         },
         {
@@ -198,7 +198,7 @@
           "detail": "Точка сохранения на элемент. Ошибка БД откатывает пакет.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/operator/Drafts.kt",
-            "line": 347
+            "line": 350
           }
         },
         {
@@ -207,7 +207,7 @@
           "detail": "Для прямого PUT сверяем название или синоним, состояние, единицу и профиль. Ошибка в одной строке откатывает замену черновика.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/operator/Drafts.kt",
-            "line": 142
+            "line": 145
           }
         }
       ],
@@ -230,7 +230,7 @@
           "detail": "Поиск по нормализованному имени и состоянию.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/operator/Drafts.kt",
-            "line": 73
+            "line": 76
           }
         },
         {
@@ -239,7 +239,7 @@
           "detail": "ETag относится к требованию. Индивидуальная привязка меняет версии требования и партии.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/operator/Drafts.kt",
-            "line": 419
+            "line": 422
           }
         },
         {
@@ -248,7 +248,7 @@
           "detail": "Если профиль устарел, все связанные строки пакета теряют подтверждение. Прежний ETag даёт 412. Индивидуальные замены проверяются отдельно.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/operator/Drafts.kt",
-            "line": 241
+            "line": 244
           }
         }
       ],
@@ -289,7 +289,7 @@
           "detail": "Подтверждённый SHA-256 связывает расчёт с черновиком.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/operator/Review.kt",
-            "line": 19
+            "line": 23
           }
         }
       ],
@@ -313,7 +313,7 @@
           "detail": "Повторная проверка версий профилей и SHA-256.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/operator/Publications.kt",
-            "line": 23
+            "line": 24
           }
         },
         {
@@ -328,7 +328,8 @@
       ],
       "nextFlows": [
         "recipe-catalog",
-        "recipe-archive-restore"
+        "recipe-archive-restore",
+        "recipe-revoke"
       ]
     },
     {
@@ -346,7 +347,7 @@
           "detail": "Архивация отключает новые готовки.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/operator/Publications.kt",
-            "line": 57
+            "line": 59
           }
         },
         {
@@ -355,7 +356,7 @@
           "detail": "Восстановление переносит строки исторической версии в отдельный черновик.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/operator/Publications.kt",
-            "line": 69
+            "line": 71
           }
         },
         {
@@ -364,7 +365,7 @@
           "detail": "Пока редактор не выбрал действующие ключи, восстановленный состав сохраняет исходные значения. Перепривязка сбрасывает проверку.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/operator/Drafts.kt",
-            "line": 182
+            "line": 185
           }
         }
       ],
@@ -387,7 +388,7 @@
           "detail": "Free видит КБЖУ, аллергены и количество ингредиентов для покупки. Доступ к шагам проверяется отдельно.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Catalog.kt",
-            "line": 82
+            "line": 114
           }
         },
         {
@@ -396,7 +397,7 @@
           "detail": "Один вариант на карточку. Явная сортировка по времени или нутриенту имеет приоритет над числом совпадений. Достаточно совпадения с одним продуктом. Две подходящие добавки могут занимать одно и то же свободное место.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Catalog.kt",
-            "line": 167
+            "line": 201
           }
         }
       ],
@@ -419,7 +420,7 @@
           "detail": "Проверка прав после канонизации выбора. Записей в БД нет.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Catalog.kt",
-            "line": 64
+            "line": 96
           }
         }
       ],
@@ -442,7 +443,7 @@
           "detail": "Одна запись на аккаунт и карточку. Повтор возвращает квитанцию после проверки удаления.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Commands.kt",
-            "line": 48
+            "line": 58
           }
         }
       ],
@@ -474,14 +475,15 @@
           "detail": "Начало или быстрая готовка. Проверка принадлежности и версии внутри транзакции. При 409 ACTIVE_SESSION_EXISTS клиент получает идентификатор своей готовки и список разрешённых действий.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Cooking.kt",
-            "line": 26
+            "line": 46
           }
         }
       ],
       "nextFlows": [
         "recipe-cooking-step",
         "recipe-cooking-complete",
-        "recipe-cooking-cancel"
+        "recipe-cooking-cancel",
+        "recipe-linked-start"
       ]
     },
     {
@@ -507,7 +509,7 @@
           "detail": "Завершение закреплённой сессии проверяет владельца и версию. Без замера применяется ожидаемый выход.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Cooking.kt",
-            "line": 101
+            "line": 152
           }
         }
       ],
@@ -539,7 +541,7 @@
           "detail": "Отмена активной сессии. Проверка принадлежности и версии внутри транзакции.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Cooking.kt",
-            "line": 96
+            "line": 147
           }
         }
       ],
@@ -571,7 +573,7 @@
           "detail": "Один запрос страницы по аккаунту, времени и ID возвращает закреплённые шаги и сохранённую позицию.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Cooking.kt",
-            "line": 108
+            "line": 163
           }
         }
       ],
@@ -603,7 +605,7 @@
           "detail": "Исправление выхода без изменения состава. Проверка принадлежности и версии внутри транзакции.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Cooking.kt",
-            "line": 87
+            "line": 137
           }
         }
       ],
@@ -634,7 +636,7 @@
           "detail": "Workload Nutrition и отдельный токен пользователя. Ошибка проверки запрещает доступ.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/internalapi/RecipeInternalController.kt",
-            "line": 40
+            "line": 41
           }
         },
         {
@@ -643,7 +645,7 @@
           "detail": "Закреплённая завершённая сессия владельца или доступный состав текущей редакции. Превышение лимита тела запроса даёт 413. Превышение лимита сформированного снимка даёт 500 SNAPSHOT_TOO_LARGE.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/internalapi/RecipeInternalController.kt",
-            "line": 79
+            "line": 88
           }
         }
       ],
@@ -674,7 +676,7 @@
           "detail": "Только владелец активной сессии. Индекс с нуля проверяется по закреплённым шагам. При конфликте версии перечитать сессию.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Cooking.kt",
-            "line": 90
+            "line": 141
           }
         },
         {
@@ -683,12 +685,212 @@
           "detail": "При повторе сервер сверяет аккаунт и хеш команды, восстанавливает состав из снимка сессии. После отмены состав недоступен.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Commands.kt",
-            "line": 26
+            "line": 31
           }
         }
       ],
       "nextFlows": [
         "recipe-cooking-history",
+        "recipe-cooking-complete",
+        "recipe-cooking-cancel"
+      ]
+    },
+    {
+      "id": "recipe-revoke",
+      "title": "Отозвать опубликованную версию",
+      "description": "После проверки редакторского права отзыв закрывает новые применения и скрывает инструкции.",
+      "operationIds": [
+        "recipe:revokeRecipeVersion"
+      ],
+      "steps": [
+        {
+          "node": "recipe_operator",
+          "label": "Проверить редактора",
+          "detail": "Проверить право после блокировки и до повтора.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/operator/Editors.kt",
+            "line": 57
+          }
+        },
+        {
+          "node": "recipe_operator",
+          "label": "Зафиксировать отзыв",
+          "detail": "Добавить версию в журнал отзывов и увеличить ревизию каталога.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/operator/RecipeRevocations.kt",
+            "line": 17
+          }
+        },
+        {
+          "node": "recipe",
+          "label": "Скрыть инструкции",
+          "detail": "Результат готовки сохраняет расчётную базу.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Cooking.kt",
+            "line": 18
+          }
+        }
+      ],
+      "nextFlows": [
+        "recipe-catalog",
+        "recipe-cooking-step"
+      ]
+    },
+    {
+      "id": "recipe-planning-candidates",
+      "title": "Выбрать проверенные конфигурации",
+      "description": "Сверить ревизию, курсор, ограничения и актуальность ингредиентов.",
+      "operationIds": [
+        "recipe:listRecipePlanningCandidates",
+        "recipe:listScheduledRecipeCandidates"
+      ],
+      "nextFlows": [
+        "recipe-publication"
+      ],
+      "steps": [
+        {
+          "node": "recipe",
+          "label": "Проверить полномочия",
+          "detail": "Выбрать только один контекст после проверки вызывающего сервиса.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/internalapi/RecipePlanningController.kt",
+            "line": 53
+          }
+        },
+        {
+          "node": "recipe",
+          "label": "Проверить сроки",
+          "detail": "После блокировки повторно проверить право и срок действия.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/internalapi/RecipePlanningController.kt",
+            "line": 122
+          }
+        },
+        {
+          "node": "recipe",
+          "label": "Выбрать проверенные конфигурации",
+          "detail": "Сверить ревизию, курсор, ограничения и актуальность ингредиентов.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/RecipePlanningQueries.kt",
+            "line": 36
+          }
+        }
+      ]
+    },
+    {
+      "id": "recipe-planning-resolve",
+      "title": "Рассчитать партии и назначения",
+      "description": "Разрешить точный состав до десяти готовок в одной согласованной выборке.",
+      "operationIds": [
+        "recipe:resolveRecipePlanningBatch",
+        "recipe:resolveScheduledRecipeBatch",
+        "recipe:checkRecipePlanningPins"
+      ],
+      "nextFlows": [
+        "recipe-publication"
+      ],
+      "steps": [
+        {
+          "node": "recipe",
+          "label": "Проверить полномочия",
+          "detail": "Выбрать только один контекст после проверки вызывающего сервиса.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/internalapi/RecipePlanningController.kt",
+            "line": 53
+          }
+        },
+        {
+          "node": "recipe",
+          "label": "Проверить сроки",
+          "detail": "После блокировки повторно проверить право и срок действия.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/internalapi/RecipePlanningController.kt",
+            "line": 122
+          }
+        },
+        {
+          "node": "recipe",
+          "label": "Рассчитать партии и назначения",
+          "detail": "Разрешить точный состав до десяти готовок в одной согласованной выборке.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/RecipePlanningQueries.kt",
+            "line": 127
+          }
+        },
+        {
+          "node": "recipe",
+          "label": "Проверить ранее закреплённый состав",
+          "detail": "Для предпросмотра вернуть только допуск конкретного выбора. Проверить отзыв, digest и версии ингредиентов.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/RecipePlanningQueries.kt",
+            "line": 111
+          }
+        }
+      ]
+    },
+    {
+      "id": "recipe-linked-start",
+      "title": "Запустить закреплённый рецепт",
+      "description": "Результат старта определяется локальной квитанцией Recipe.",
+      "operationIds": [],
+      "steps": [
+        {
+          "node": "recipe_db",
+          "label": "Найти квитанцию",
+          "detail": "Проверить состояние аккаунта перед повтором.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/PlannedStarts.kt",
+            "line": 77
+          }
+        },
+        {
+          "node": "meal_planner",
+          "label": "Зарезервировать",
+          "detail": "Получить проверенный выбор и объём.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/PlannedStarts.kt",
+            "line": 106
+          }
+        },
+        {
+          "node": "user",
+          "label": "Проверить ограничения",
+          "detail": "Загрузить действующие обязательные ограничения до транзакции.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/PlannedStarts.kt",
+            "line": 112
+          }
+        },
+        {
+          "node": "recipe",
+          "label": "Уточнить состав",
+          "detail": "Разрешить закреплённую версию без проверки видимости, блокировать отзыв.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Catalog.kt",
+            "line": 59
+          }
+        },
+        {
+          "node": "recipe_db",
+          "label": "Принять решение",
+          "detail": "При потере ответа транзакции сверить решение под блокировкой. Для отказа повторить сохранённые статус, код и разрешённые детали.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/PlannedStarts.kt",
+            "line": 125
+          }
+        },
+        {
+          "node": "meal_planner",
+          "label": "Доставить решение",
+          "detail": "Перезапуск повторяет то же решение и актуальный факт сессии.",
+          "source": {
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/PlannedStarts.kt",
+            "line": 141
+          }
+        }
+      ],
+      "nextFlows": [
+        "recipe-cooking-step",
         "recipe-cooking-complete",
         "recipe-cooking-cancel"
       ]
@@ -837,6 +1039,30 @@
     },
     "updateCookingSessionStep": {
       "flowId": "recipe-cooking-step",
+      "factIds": []
+    },
+    "recipe:revokeRecipeVersion": {
+      "flowId": "recipe-revoke",
+      "factIds": []
+    },
+    "recipe:listRecipePlanningCandidates": {
+      "flowId": "recipe-planning-candidates",
+      "factIds": []
+    },
+    "recipe:listScheduledRecipeCandidates": {
+      "flowId": "recipe-planning-candidates",
+      "factIds": []
+    },
+    "recipe:resolveRecipePlanningBatch": {
+      "flowId": "recipe-planning-resolve",
+      "factIds": []
+    },
+    "recipe:resolveScheduledRecipeBatch": {
+      "flowId": "recipe-planning-resolve",
+      "factIds": []
+    },
+    "recipe:checkRecipePlanningPins": {
+      "flowId": "recipe-planning-resolve",
       "factIds": []
     }
   }

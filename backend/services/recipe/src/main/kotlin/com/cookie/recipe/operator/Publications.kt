@@ -6,6 +6,7 @@ import com.cookie.recipe.generated.operatorapi.api.ArchiveApi
 import com.cookie.recipe.generated.operatorapi.model.PublishGroup
 import org.springframework.web.bind.annotation.RestController
 import com.cookie.recipe.persistence.Publication
+import com.cookie.recipe.persistence.projectPlanning
 import java.util.UUID
 
 @RestController
@@ -29,6 +30,7 @@ class Publications(private val editors: Editors, private val drafts: DraftStore,
                     snapshot.recipeId,snapshot.version,mapper.writeValueAsString(snapshot),hash,default,operator)
                 jdbc.update("""UPDATE recipes SET current_version=?,status='PUBLISHED',archived_at=NULL,
                     edit_version=edit_version+1,updated_at=now() WHERE id=?""",snapshot.version,snapshot.recipeId)
+                snapshot.projectPlanning(mapper, jdbc)
                 drafts.removeDraft(snapshot.recipeId,operator)
                 editors.audit(operator,"publication",snapshot.recipeId,snapshot.version-1,snapshot.version,hash)
                 mapOf("recipeId" to snapshot.recipeId,"recipeVersion" to snapshot.version,"editVersion" to it.editVersion+1)

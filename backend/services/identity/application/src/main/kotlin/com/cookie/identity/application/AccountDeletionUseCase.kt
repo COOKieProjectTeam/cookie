@@ -9,9 +9,11 @@ import com.cookie.identity.application.ports.IdGenerator
 import com.cookie.identity.application.ports.PasswordHashing
 import com.cookie.identity.application.ports.RefreshFamilyRepository
 import com.cookie.identity.application.ports.RequestAccountDeletionUseCase
+import com.cookie.identity.application.ports.SecondFactorGate
 import com.cookie.identity.application.ports.TransactionRunner
 import com.cookie.identity.domain.Account
 import com.cookie.identity.domain.AccountDeletionRequest
+import com.cookie.identity.domain.AccountStatus
 import com.cookie.identity.domain.InvalidInputException
 import com.cookie.identity.domain.PasswordAuthenticationResult
 import com.cookie.identity.domain.PasswordPolicy
@@ -29,12 +31,24 @@ class RequestAccountDeletionHandler(
     private val ids: IdGenerator,
     private val events: IdentityEventRecorder,
     private val currentTime: CurrentTimeProvider,
+    private val secondFactors: SecondFactorGate,
 ) : RequestAccountDeletionUseCase {
     override fun execute(command: AccountDeletionCommand): AccountDeletionResult {
         rateLimiter.accountDeletionIp(command.ip)
         requireRandomUuidV4(command.idempotencyKey)
 
+        val statusHash = command.statusSecret?.let(::deletionStatusHash)
         val authenticated = accessTokens.verify(command.accessToken, currentTime.now())
+        // A pending deletion revokes its own session. Permit receipt recovery and
+        // legacy tokens without a sid, but protect the active owner's quota.
+        if (authenticated.sid != null) {
+            transactions.requiredUnit {
+                val account = accounts.findByIdForUpdate(authenticated.accountId)
+                if (account?.status == AccountStatus.ACTIVE && !families.isActiveSession(account.id, authenticated.sid)) {
+                    throw InvalidAccessTokenException()
+                }
+            }
+        }
         rateLimiter.accountDeletionAccount(authenticated.accountId.toString())
 
         val password = passwordPolicy.prepareForAuthentication(command.currentPassword)
@@ -52,13 +66,17 @@ class RequestAccountDeletionHandler(
                 val now = currentTime.now()
                 deletionRequests.findByAccountId(authenticated.accountId)?.let {
                     return@required if (current.authenticateDeletionReceipt(passwordMatches, now)) {
-                        DeletionOutcome.Success(it)
+                        DeletionOutcome.Success(it, statusHash?.let { hash -> deletionRequests.hasStatusHash(it.id, hash) })
                     } else {
                         DeletionOutcome.Invalid
                     }
                 }
+                if (authenticated.sid != null && !families.isActiveSession(current.id, authenticated.sid)) {
+                    throw InvalidAccessTokenException()
+                }
                 when (current.authenticatePassword(passwordMatches, now)) {
                     PasswordAuthenticationResult.AUTHENTICATED -> {
+                        secondFactors.requireValid(current.id, command.secondFactor, now)
                         val started = AccountDeletionRequest.start(
                             id = ids.next(),
                             accountId = current.id,
@@ -67,10 +85,10 @@ class RequestAccountDeletionHandler(
                         )
                         current.requestDeletion(now)
                         accounts.save(current)
-                        deletionRequests.add(started.request)
+                        deletionRequests.addWithStatus(started.request, statusHash)
                         families.revokeAllForAccount(current.id, now)
                         events.accountDeletionRequested(started.event)
-                        DeletionOutcome.Success(started.request)
+                        DeletionOutcome.Success(started.request, statusHash?.let { true })
                     }
                     PasswordAuthenticationResult.REJECTED_WITH_RECORDED_FAILURE -> {
                         accounts.save(current)
@@ -79,7 +97,7 @@ class RequestAccountDeletionHandler(
                     PasswordAuthenticationResult.REJECTED -> DeletionOutcome.Invalid
                 }
             }) {
-                is DeletionOutcome.Success -> return outcome.request.toResult()
+                is DeletionOutcome.Success -> return outcome.request.toResult(outcome.available)
                 DeletionOutcome.Invalid -> throw InvalidCredentialsException()
                 DeletionOutcome.Retry -> observed = accounts.findById(authenticated.accountId)
             }
@@ -88,12 +106,13 @@ class RequestAccountDeletionHandler(
     }
 
     private fun sameCredential(observed: Account?, current: Account?): Boolean =
-        observed?.id == current?.id && observed?.passwordHash == current?.passwordHash
+        observed?.id == current?.id && observed?.email == current?.email && observed?.passwordHash == current?.passwordHash
 
-    private fun AccountDeletionRequest.toResult(): AccountDeletionResult = AccountDeletionResult(
+    private fun AccountDeletionRequest.toResult(available: Boolean?): AccountDeletionResult = AccountDeletionResult(
         deletionRequestId = id,
         status = status,
         requestedAt = requestedAt,
+        statusAvailable = available,
     )
 
     private fun requireRandomUuidV4(value: UUID) {
@@ -103,7 +122,7 @@ class RequestAccountDeletionHandler(
     }
 
     private sealed interface DeletionOutcome {
-        data class Success(val request: AccountDeletionRequest) : DeletionOutcome
+        data class Success(val request: AccountDeletionRequest, val available: Boolean?) : DeletionOutcome
         data object Invalid : DeletionOutcome
         data object Retry : DeletionOutcome
     }

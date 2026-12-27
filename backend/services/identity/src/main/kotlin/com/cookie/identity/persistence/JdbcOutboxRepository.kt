@@ -48,6 +48,17 @@ class JdbcOutboxRepository(
         )
     }
 
+    fun rememberEmailOwner(eventId: UUID, accountId: UUID) {
+        requireActiveTransaction("Associate email with owner for erasure")
+        requireSingleRow(
+            "Associate email with owner for erasure",
+            jdbc.update(
+                "INSERT INTO identity_email_dispatches(event_id, account_id) VALUES (?, ?)",
+                eventId, accountId,
+            ),
+        )
+    }
+
     fun claim(batchSize: Int, lease: Duration, claimId: UUID): List<OutboxRecord> {
         require(batchSize > 0) { "Outbox batch size must be positive" }
         require(!lease.isZero && !lease.isNegative) { "Outbox lease must be positive" }
@@ -130,26 +141,10 @@ class JdbcOutboxRepository(
 
     fun deletePublishedBefore(olderThan: Instant, batchSize: Int): Int {
         require(batchSize > 0) { "Outbox cleanup batch size must be positive" }
-        return jdbc.update(
-            """
-            WITH expired AS (
-                SELECT event_id
-                FROM outbox_events
-                WHERE published_at IS NOT NULL AND (
-                    published_at < ? OR (replay_queued_at IS NOT NULL AND occurred_at < ?)
-                )
-                ORDER BY published_at, event_id
-                FOR UPDATE SKIP LOCKED
-                LIMIT ?
-            )
-            DELETE FROM outbox_events o
-            USING expired e
-            WHERE o.event_id = e.event_id
-            """.trimIndent(),
-            olderThan.asJdbcTimestamp(),
-            olderThan.asJdbcTimestamp(),
-            batchSize,
-        )
+        return requireNotNull(jdbc.queryForObject(
+            "SELECT prune_identity_outbox(?, ?)",
+            Int::class.java, olderThan.asJdbcTimestamp(), batchSize,
+        ))
     }
 
     fun backlogSnapshot(): OutboxBacklogSnapshot = requireNotNull(

@@ -23,6 +23,14 @@ class RecipeProperties {
     var issuer = "https://api.cookie.app"
     var audience = "cookie-api"
     var localPro: List<java.util.UUID> = emptyList()
+    var fixtureOrigin = ""
+    var fixtureCredentialPath = ""
+    var plannerOrigin = ""
+    var plannerWorkloadPath = ""
+    var userOrigin = ""
+    var userWorkloadPath = ""
+    var planningIssuer = ""
+    var planningJwksPath = ""
     var workloadIssuer = ""
     var workloadJwksPath = ""
     var mode = "api"
@@ -34,6 +42,7 @@ class RecipeProperties {
     var natsTruststorePassword = ""
     var messagingEnabled = true
     var retentionReport = ""
+    var photoHosts: Set<String> = emptySet()
 }
 
 @Configuration

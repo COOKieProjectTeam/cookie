@@ -1,0 +1,276 @@
+# Local only. Run after compose.yaml, recipe.compose.yaml and progress.compose.yaml.
+x-postgres: &pg
+  image: postgres:18.6-alpine3.24@sha256:d3e1620b530c944afa6e887d22eb899824da68e19c52024bf98f5220c88a65b2
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+    interval: 2s
+    timeout: 2s
+    retries: 45
+
+x-local: &local
+  SPRING_PROFILES_ACTIVE: dev
+  COOKIE_IDENTITY_JWKS_URL: https://planning-tls:8443/v1/auth/jwks
+  JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/public/trust.p12 -Djavax.net.ssl.trustStorePassword=changeit
+  COOKIE_NATS_URL: nats://nats:4222
+
+x-planner: &planner
+  user: "${PLANNER_DEV_UID:-10001}:10001"
+  build: {context: ../.., dockerfile: deploy/docker/meal_planner.Dockerfile}
+  env_file: [{path: ../../.cache/meal-planner/planner.env, required: false}]
+  volumes:
+    - ../../.cache/meal-planner/public:/public:ro
+    - ../../.cache/meal-planner/planner-tokens:/tokens:ro
+  restart: on-failure:5
+  depends_on:
+    meal-planner-provision: {condition: service_completed_successfully}
+    planning-issuer: {condition: service_started}
+    planning-workloads: {condition: service_started}
+    planning-user: {condition: service_started}
+    recipe-api: {condition: service_started}
+    nats: {condition: service_started}
+
+x-planner-app: &app
+  <<: *local
+  COOKIE_MEAL_PLANNER_DATABASE_URL: jdbc:postgresql://meal-planner-postgres:5432/meal_planner
+  COOKIE_MEAL_PLANNER_DATABASE_USER: meal_planner_app
+  COOKIE_PLANNER_FIXTURE_ORIGIN: https://planning-tls:8447
+  COOKIE_MEALPLANNER_WORKLOADISSUER: https://workloads.fixture.test
+  COOKIE_MEALPLANNER_WORKLOADJWKSPATH: /public/workers.json
+  COOKIE_MEALPLANNER_PLANNINGISSUER: https://planning.fixture.test
+  COOKIE_MEALPLANNER_PLANNINGJWKSPATH: /public/grants.json
+  COOKIE_MEALPLANNER_USERORIGIN: https://planning-tls:8444
+  COOKIE_MEALPLANNER_RECIPEORIGIN: https://planning-tls:8445
+  COOKIE_MEALPLANNER_USERWORKLOADPATH: /tokens/user
+  COOKIE_MEALPLANNER_RECIPEWORKLOADPATH: /tokens/recipe
+
+services:
+  meal-planner-postgres:
+    <<: *pg
+    environment: {POSTGRES_DB: meal_planner, POSTGRES_USER: planner_admin}
+    env_file: [{path: ../../.cache/meal-planner/postgres.env, required: false}]
+    volumes:
+      - planner-data:/var/lib/postgresql
+      - ./meal-planner.init.sql:/docker-entrypoint-initdb.d/010-planner.sql:ro
+
+  meal-planner-migrate:
+    build: {context: ../.., dockerfile: deploy/docker/meal_planner.Dockerfile}
+    env_file: [{path: ../../.cache/meal-planner/migrate.env, required: false}]
+    command: ["--cookie.meal-planner.mode=migrate"]
+    environment:
+      SPRING_FLYWAY_URL: jdbc:postgresql://meal-planner-postgres:5432/meal_planner
+      SPRING_FLYWAY_USER: meal_planner_migrator
+    depends_on:
+      meal-planner-postgres: {condition: service_healthy}
+
+  meal-planner-provision:
+    image: postgres:18.6-alpine3.24@sha256:d3e1620b530c944afa6e887d22eb899824da68e19c52024bf98f5220c88a65b2
+    env_file: [{path: ../../.cache/meal-planner/postgres.env, required: false}]
+    command: ["sh", "-ec", 'PGPASSWORD="$$POSTGRES_PASSWORD" exec psql -v ON_ERROR_STOP=1 -h meal-planner-postgres -U planner_admin -d meal_planner -f /config/runtime.sql']
+    volumes:
+      - ../../backend/services/meal_planner/ops/runtime-grants.sql:/config/runtime.sql:ro
+    depends_on:
+      meal-planner-migrate: {condition: service_completed_successfully}
+
+  meal-planner-api:
+    <<: *planner
+    environment:
+      <<: *app
+      COOKIE_MEAL_PLANNER_MODE: api
+
+  meal-planner-worker:
+    <<: *planner
+    environment:
+      <<: *app
+      COOKIE_MEAL_PLANNER_MODE: worker
+
+  meal-planner-publisher:
+    build: {context: ../.., dockerfile: deploy/docker/meal_planner.Dockerfile}
+    env_file: [{path: ../../.cache/meal-planner/publisher.env, required: false}]
+    environment:
+      SPRING_PROFILES_ACTIVE: dev
+      COOKIE_MEAL_PLANNER_DATABASE_URL: jdbc:postgresql://meal-planner-postgres:5432/meal_planner
+      COOKIE_MEAL_PLANNER_DATABASE_USER: meal_planner_app
+      COOKIE_MEAL_PLANNER_MODE: publisher
+      COOKIE_NATS_URL: nats://nats:4222
+    depends_on:
+      meal-planner-api: {condition: service_started}
+
+  planning-health-db:
+    <<: *pg
+    environment: {POSTGRES_DB: health_data, POSTGRES_USER: health_owner}
+    env_file: [{path: ../../.cache/meal-planner/health-db.env, required: false}]
+    volumes:
+      - planning-health-data:/var/lib/postgresql
+      - ./planning-health.init.sql:/docker-entrypoint-initdb.d/010-health.sql:ro
+
+  planning-health-migrate:
+    build: {context: ../.., dockerfile: deploy/docker/planning-health.Dockerfile}
+    env_file: [{path: ../../.cache/meal-planner/health-migrate.env, required: false}]
+    command: ["--cookie.health.mode=migrate"]
+    environment:
+      SPRING_FLYWAY_URL: jdbc:postgresql://planning-health-db:5432/health_data
+      SPRING_FLYWAY_USER: health_owner
+    depends_on:
+      planning-health-db: {condition: service_healthy}
+
+  planning-health:
+    build: {context: ../.., dockerfile: deploy/docker/planning-health.Dockerfile}
+    user: "${PLANNER_DEV_UID:-10001}:10001"
+    env_file: [{path: ../../.cache/meal-planner/health.env, required: false}]
+    volumes:
+      - ../../.cache/meal-planner/public:/public:ro
+      - ../../.cache/meal-planner/receipts.jwk:/receipts.jwk:ro
+      - ../../.cache/meal-planner/health-assessment.jwks:/health-assessment.jwks:ro
+    environment:
+      <<: *local
+      COOKIE_HEALTH_DATABASE_URL: jdbc:postgresql://planning-health-db:5432/health_data
+      COOKIE_HEALTH_DATABASE_USER: health_app
+      COOKIE_HEALTH_RECEIPT_KEY_PATH: /receipts.jwk
+      COOKIE_HEALTH_RECEIPT_VERIFICATION_KEYS: /public/receipts.json
+      COOKIE_HEALTH_ASSESSMENT_DECRYPTION_KEYS: /health-assessment.jwks
+      COOKIE_USER_ASSESSMENT_ENCRYPTION_KEYS: /public/user-assessment.json
+    depends_on:
+      planning-health-migrate: {condition: service_completed_successfully}
+      planning-tls: {condition: service_started}
+      nats: {condition: service_started}
+
+  planning-user-db:
+    <<: *pg
+    environment: {POSTGRES_DB: user_data, POSTGRES_USER: user_owner}
+    command: ["postgres", "-c", "wal_level=logical"]
+    env_file: [{path: ../../.cache/meal-planner/user-db.env, required: false}]
+    volumes:
+      - planning-user-data:/var/lib/postgresql
+      - ./planning-user.init.sql:/docker-entrypoint-initdb.d/010-user.sql:ro
+
+  planning-user-migrate:
+    build: {context: ../.., dockerfile: deploy/docker/planning-user.Dockerfile}
+    env_file: [{path: ../../.cache/meal-planner/user-migrate.env, required: false}]
+    command: ["--cookie.user.mode=migrate"]
+    environment:
+      SPRING_FLYWAY_URL: jdbc:postgresql://planning-user-db:5432/user_data
+      SPRING_FLYWAY_USER: user_owner
+    depends_on:
+      planning-user-db: {condition: service_healthy}
+
+  planning-user-provision:
+    image: postgres:18.6-alpine3.24@sha256:d3e1620b530c944afa6e887d22eb899824da68e19c52024bf98f5220c88a65b2
+    env_file: [{path: ../../.cache/meal-planner/user-migrate.env, required: false}]
+    command: ["psql", "-h", "planning-user-db", "-U", "user_owner", "-d", "user_data", "-f", "/config/setup.sql"]
+    volumes:
+      - ./planning-capture.sql:/config/setup.sql:ro
+      - ../../backend/services/user/ops/progress-capture.sql:/config/progress-capture.sql:ro
+    depends_on:
+      planning-user-migrate: {condition: service_completed_successfully}
+
+  planning-user-capture:
+    build: {context: ../.., dockerfile: deploy/docker/planning-user.Dockerfile}
+    env_file: [{path: ../../.cache/meal-planner/capture.env, required: false}]
+    command: ["--cookie.user.mode=progress-capture"]
+    environment:
+      COOKIE_USER_DATABASE_URL: jdbc:postgresql://planning-user-db:5432/user_data
+      COOKIE_USER_CAPTURE_USER: user_progress_capture
+      COOKIE_USER_REPLICATION_USER: user_progress_replication
+    depends_on:
+      planning-user-provision: {condition: service_completed_successfully}
+
+  planning-user:
+    user: "${PLANNER_DEV_UID:-10001}:10001"
+    build: {context: ../.., dockerfile: deploy/docker/planning-user.Dockerfile}
+    env_file: [{path: ../../.cache/meal-planner/user.env, required: false}]
+    volumes:
+      - ../../.cache/meal-planner/public:/public:ro
+      - ../../.cache/meal-planner/user-assessment.jwks:/user-assessment.jwks:ro
+    restart: on-failure:5
+    environment:
+      <<: *local
+      COOKIE_USER_DATABASE_URL: jdbc:postgresql://planning-user-db:5432/user_data
+      COOKIE_USER_DATABASE_USER: user_app
+      COOKIE_HEALTH_RECEIPT_VERIFICATION_KEYS: /public/receipts.json
+      COOKIE_HEALTH_ASSESSMENT_ENCRYPTION_KEYS: /public/health-assessment.json
+      COOKIE_USER_ASSESSMENT_DECRYPTION_KEYS: /user-assessment.jwks
+      COOKIE_WORKLOAD_ISSUER: https://workloads.fixture.test
+      COOKIE_WORKLOAD_JWKS_PATH: /public/workers.json
+      COOKIE_PLANNING_ISSUER: https://planning.fixture.test
+      COOKIE_PLANNING_JWKS_PATH: /public/grants.json
+    depends_on:
+      planning-user-capture: {condition: service_started}
+      planning-health: {condition: service_started}
+      planning-tls: {condition: service_started}
+
+  progress:
+    volumes: ["../../.cache/meal-planner/public:/public:ro"]
+    environment:
+      <<: *local
+    depends_on:
+      planning-tls: {condition: service_started}
+
+  recipe-api:
+    user: "${PLANNER_DEV_UID:-10001}:10001"
+    ports: !reset []
+    restart: on-failure:5
+    volumes:
+      - ../../.cache/meal-planner/public:/public:ro
+      - ../../.cache/meal-planner/recipe.secret:/recipe.secret:ro
+      - ../../.cache/meal-planner/recipe-tokens:/tokens:ro
+    environment:
+      <<: *local
+      COOKIE_RECIPE_LOCALPRO: "${COOKIE_RECIPE_LOCAL_PRO:-}"
+      COOKIE_RECIPE_WORKLOADISSUER: https://workloads.fixture.test
+      COOKIE_RECIPE_WORKLOADJWKSPATH: /public/workers.json
+      COOKIE_RECIPE_PLANNINGISSUER: https://planning.fixture.test
+      COOKIE_RECIPE_PLANNINGJWKSPATH: /public/grants.json
+      COOKIE_RECIPE_FIXTUREORIGIN: https://planning-tls:8447
+      COOKIE_RECIPE_FIXTURECREDENTIALPATH: /recipe.secret
+      COOKIE_RECIPE_USERORIGIN: https://planning-tls:8444
+      COOKIE_RECIPE_USERWORKLOADPATH: /tokens/user
+      COOKIE_RECIPE_PLANNERORIGIN: https://planning-tls:8446
+      COOKIE_RECIPE_PLANNERWORKLOADPATH: /tokens/meal_planner
+    depends_on:
+      planning-tls: {condition: service_started}
+      planning-workloads: {condition: service_started}
+
+  planning-tls:
+    image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    ports: ["127.0.0.1:8091:8091"]
+    volumes:
+      - ./meal-planner.Caddyfile:/etc/caddy/Caddyfile:ro
+      - ../../.cache/meal-planner/server.key:/tls/server.key:ro
+      - ../../.cache/meal-planner/server.pem:/tls/server.pem:ro
+    depends_on:
+      identity: {condition: service_started}
+
+  planning-issuer:
+    build: {context: ../.., dockerfile: deploy/docker/planning-fixture.Dockerfile}
+    network_mode: service:planning-tls
+    user: "${PLANNER_DEV_UID:-10001}:10001"
+    volumes:
+      - ../../.cache/meal-planner/grants.jwk:/grants.jwk:ro
+      - ../../.cache/meal-planner/recipe.secret:/recipe.secret:ro
+      - ../../.cache/meal-planner/planner.secret:/planner.secret:ro
+      - ../../.cache/meal-planner/manifest:/manifest:ro
+    environment:
+      SPRING_PROFILES_ACTIVE: dev
+      FIXTURE_SIGNING_JWK: /grants.jwk
+      FIXTURE_RECIPE_CREDENTIAL: /recipe.secret
+      FIXTURE_CREDENTIAL: /planner.secret
+      FIXTURE_MANIFEST: /manifest/periods.json
+
+  planning-workloads:
+    build: {context: ../.., dockerfile: deploy/docker/planning-fixture.Dockerfile}
+    user: "${PLANNER_DEV_UID:-10001}:10001"
+    network_mode: none
+    volumes:
+      - ../../.cache/meal-planner/workers.jwk:/workers.jwk:ro
+      - ../../.cache/meal-planner/planner-tokens:/tokens/meal_planner
+      - ../../.cache/meal-planner/recipe-tokens:/tokens/recipe
+    environment:
+      SPRING_PROFILES_ACTIVE: dev
+      FIXTURE_MODE: workloads
+      FIXTURE_SIGNING_JWK: /workers.jwk
+      FIXTURE_OUTPUT: /tokens
+
+volumes:
+  planner-data:
+  planning-health-data:
+  planning-user-data:

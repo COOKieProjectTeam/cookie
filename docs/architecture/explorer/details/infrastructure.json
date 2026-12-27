@@ -497,7 +497,7 @@
           "detail": "Active + retiring keys, Cache-Control:public,max-age300. RSA encryption key и private signing material не выдаются этим endpoint.",
           "source": {
             "path": "backend/services/identity/src/main/kotlin/com/cookie/identity/transport/AuthController.kt",
-            "line": 130
+            "line": 134
           }
         },
         {

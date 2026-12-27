@@ -37,6 +37,9 @@ events:
     producer: identity
     consumers: [user, notification, health]
     payload: [userId, accountMetadata]
+    implementation_note: >-
+      The optional accountMetadata.locale supplies an initial language to User.
+      Existing profiles keep their chosen settings.
 
   - type: account.deletion.requested
     version: 1
@@ -50,8 +53,9 @@ events:
       Progress still requires operator reconciliation after loss of stream history.
       Recipe erases its account data and retains a minimal tombstone before ACK.
       Food Catalog blocks deleted accounts while retaining the shared OFF cache.
-      No acknowledgement/finalization protocol exists. The account
-      therefore remains DELETION_PENDING. event_id and
+      Requests remain DELETION_PENDING until the offline operator verifies
+      signed erasure evidence from all implemented owners. The Identity
+      finalization transaction retains a limited status receipt. event_id and
       occurred_at are mandatory envelope fields and are intentionally not
       duplicated in this PII-free business payload.
 
@@ -62,14 +66,15 @@ events:
     payload: [template, encryptedPayload, expiresAt]
     security_note: >-
       encryptedPayload is compact JWE using RSA-OAEP-256 and A256GCM. Only the
-      Notification Service decrypts registrationAttemptId, recipientEmail, locale
-      and the one-time token;
-      raw delivery secrets never enter outbox rows, JetStream or logs.
+      Notification Service decrypts the recipient and locale, and either the
+      legacy registration identifier and token or a purpose-bound challenge ID
+      and code. Security notices contain no action secret. Plaintext delivery
+      secrets never enter outbox rows, JetStream or logs.
 
   - type: user.profile.updated
     version: 1
     producer: user
-    consumers: [progress, notification]
+    consumers: [progress, notification, meal_planner]
     payload: [userId, changedFields, timezone, locale, onboardingCompleted, baseline, goalRevision, hasAcceptedGoal, sourceSeq]
 
     aggregate_version_required: true
@@ -102,6 +107,14 @@ events:
     consumers: [progress]
     payload: [userId, localDate, override, sourceSeq]
     local_date_range: 0001-01-01 through 9999-12-31 inclusive
+
+  - type: user.goal_override.changed
+    aggregate_version_required: true
+    version: 3
+    producer: user
+    consumers: [progress]
+    payload: [userId, localDate, previousOverride, override, changeId, validBefore, sourceSeq]
+    implementation_note: Apply a whole source group only for committedAt strictly before validBefore.
 
   - type: user.hydration_goal.changed
     aggregate_version_required: true
@@ -278,6 +291,13 @@ events:
     producer: health
     consumers: [progress]
     payload: [userId, localDate, timezone, connectionId, steps, activeKcal, deleted]
+    aggregate_version_required: true
+
+  - type: meal.plan.notification.changed
+    version: 1
+    producer: meal_planner
+    consumers: [notification]
+    payload: [userId, intentId, kind, cycleKey, notBefore, expiresAt, active]
     aggregate_version_required: true
 
   - type: progress.day.updated
