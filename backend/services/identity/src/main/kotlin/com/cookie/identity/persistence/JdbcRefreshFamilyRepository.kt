@@ -79,6 +79,16 @@ class JdbcRefreshFamilyRepository(
         )
     }
 
+    override fun isActiveSession(accountId: UUID, sid: UUID): Boolean {
+        requireActiveTransaction("Check live session")
+        return jdbc.query(
+            """SELECT id FROM refresh_families
+                WHERE id = ? AND account_id = ? AND status = 'ACTIVE'
+                  AND expires_at > clock_timestamp() FOR UPDATE""",
+            { _, _ -> true }, sid, accountId,
+        ).singleOrNull() == true
+    }
+
     override fun revokeAllForAccount(accountId: UUID, now: Instant) {
         requireActiveTransaction("Revoke refresh families for account")
         jdbc.update(
@@ -123,6 +133,24 @@ class JdbcRefreshFamilyRepository(
             ),
         )
         insertCredential(credentials.single())
+    }
+
+    override fun saveActivity(family: RefreshFamily) {
+        requireActiveTransaction("Record exact refresh retry")
+        requireSingleRow(
+            "Update refresh family activity",
+            jdbc.update(
+                """
+                UPDATE refresh_families
+                SET last_activity_at = ?
+                WHERE id = ? AND account_id = ? AND status = 'ACTIVE' AND last_activity_at <= ?
+                """.trimIndent(),
+                family.lastActivityAt.asJdbcTimestamp(),
+                family.id,
+                family.accountId,
+                family.lastActivityAt.asJdbcTimestamp(),
+            ),
+        )
     }
 
     override fun save(family: RefreshFamily) {

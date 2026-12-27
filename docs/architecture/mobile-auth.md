@@ -22,7 +22,21 @@ The secure registration store is a map keyed by `registrationAttemptId`, not a
 single global slot. More than one attempt can legitimately be pending while
 messages are delayed or a user restarts registration.
 
-## Registration lifecycle
+## Current registration
+
+`EmailFlow` stores only the purpose, challenge ID and expiry in the injected
+secure store. Accept exactly six ASCII digits as text. For signup and reset,
+enter them on the original device or use a link from the email on another device.
+Validate the exact HTTPS origin and path before parsing the fragment.
+Require explicit submission before setting a password. Do not retain codes,
+TOTP input or passwords. Reset requires the enrolled factor when enabled.
+For an address change, restore the pending receipt in an authorized client and
+call `PendingEmail.verification` with the code entered from the new mailbox.
+This applies with or without an authenticator. Ignore change links.
+Notify `AuthCoordinator`
+after a credential change and purge the affected account's private state.
+
+## Legacy registration lifecycle
 
 ```text
 IDLE
@@ -60,8 +74,8 @@ that owns the attempt, or offers an explicit restart which sends a new email.
 
 Notification renders a configured HTTPS link with only the verification token
 in its fragment. Local Mailpit exposes the same message for development. A verified
-domain, OS association and the mobile coordinator are still required to route the
-token through the steps above; registration proof is never placed in the link.
+domain and OS association are still required for native routing.
+Registration proof is never placed in the link.
 
 ## Session and refresh lifecycle
 
@@ -70,10 +84,16 @@ rotation is unresolved, its in-flight operation:
 
 ```text
 SessionRecord(
+  owner,
+  generation,
   refreshToken,
-  inFlightRefresh = null | (predecessorToken, idempotencyKey),
+  inFlightRefresh = null | (predecessorToken, idempotencyKey, retryPause),
 )
 ```
+
+Each successful login creates a fresh local UUID for that login. Keep it through
+refresh and restart. Delayed credential changes and rejected requests must
+match both the owner and the login generation.
 
 Only one coroutine may refresh a session at a time. The coordinator enforces
 this with a process-wide mutex and performs the following sequence:
@@ -82,10 +102,14 @@ this with a process-wide mutex and performs the following sequence:
 2. if there is no in-flight operation, generate a cryptographically random
    UUIDv4 `Idempotency-Key` and atomically persist it with the predecessor
    refresh token before HTTP I/O;
-3. call refresh with exactly that token and key;
-4. for `429` or retryable `503`, keep the in-flight pair, respect `Retry-After`
-   and repeat that pair; an intermediary response may arrive after an upstream
-   commit, so the status alone never authorizes a new token or key;
+3. if a `RetryPause` is active, report the original status and the remaining
+   seconds rounded up, without network I/O. Otherwise call refresh with exactly
+   that token and key;
+4. for `429` or retryable `503`, keep the in-flight pair. For a positive
+   `Retry-After` in seconds, persist the status and absolute deadline with
+   that pair before releasing the mutex. Queued and restarted callers check
+   the same deadline. A proxy may have received a success upstream, so the
+   next attempt always uses the same predecessor and key;
 5. for an uncertain network result, repeat exactly the same pair after bounded
    backoff, including after process restart;
 6. on success, atomically replace the record with the successor refresh token
@@ -109,11 +133,13 @@ to possession of that successor and can mint fresh access JWTs. The random UUIDv
 contributes 122 bits of recovery-secret entropy, but neither it nor the pair may
 enter logs, telemetry, crash reports, clipboard or backup.
 
-Logout uses the current cryptographically valid refresh token. After a definite
-or safely repeated logout response, the coordinator deletes the whole local
-session record. Clearing local credentials without reaching the server is a
-local sign-out and must be described as such because an already issued access
-token remains valid until expiry.
+Logout clears the device record and user-specific state before waiting for
+the network. A registration ID enables push unregistration before the remote
+family is revoked. After process death the coordinator refreshes if necessary
+for that operation. During a refresh pause, skip push cleanup if it needs a
+new token. Still attempt server logout immediately. Local logout remains
+effective when offline. Report the two outcomes separately and suppress stale
+notifications locally on shared devices.
 
 ## Account deletion lifecycle
 
@@ -136,26 +162,31 @@ response is `202` with the original `deletionRequestId`, `DELETION_PENDING` and
 same key and respects `Retry-After`. A lost response is retried; it must not be
 replaced by an optimistic local success screen.
 
-There is an explicit v1 recovery limit: if a successful response is lost, the
-process then dies, the in-memory access JWT disappears and the committed command
-has already revoked refresh, the client has no authenticated status operation
-with which to resolve the result. It retains an unresolved local marker and must
-not claim either completion or failure. A later status/recovery contract is part
-of the distributed-completion stage.
+Before sending, `AuthCoordinator` also persists a random 32-byte status
+capability in the secure record. Keep `SessionState.deletions` as a map
+keyed by authenticated account ID, independent of the current login. Persist
+each `PendingDeletion` with its local UUID, owner, idempotency key, secret
+and optional retry pause. A retryable response stores its own deadline
+using the refresh rules above. Retry the same key and secret after the pause.
+A failed attempt, a new login and logout all preserve other owners' records.
+When upgrading a store containing a single pending deletion, retain its owner,
+key and secret, assign one persistent local UUID and migrate it into that map.
 
-Only after a definite `202` does the coordinator delete the whole secure session
-and any in-memory access token, then present deletion as pending rather than
-completed. There is no cancellation or grace period in v1. Server-side refresh
-families are revoked, but an access JWT issued before acceptance remains
-cryptographically valid until `exp`. This residual window is up to the effective
-configured access-token TTL (15 minutes by default; configuration currently permits
-up to 24 hours) because no denylist or introspection exists. Clearing local
-state reduces accidental reuse but cannot shorten that window for a copied token.
+Use `deletionReceipts()` to list opaque local UUIDs. While signed in only the
+current owner's handle is visible. After logout all retained handles may be
+selected. Pass the selected handle to `deletionStatus(localId)` or
+`forgetReceipt(localId)`. A stale or foreign selection has no effect. If
+multiple receipts are visible, omitting the lookup ID returns no result.
+These local handles never travel to Identity.
 
-Notification now consumes account deletion, removes its user data and blocks old
-JWTs locally. Distributed completion acknowledgements remain unimplemented, so
-the client must not display a completed-deletion state. A later product flow may
-add status reporting together with the distributed completion protocol.
+The original secret can query the status
+even after the JWT and refresh family are gone. A 404 is inconclusive.
+A different device may receive `statusAvailable=false` for the same accepted
+request. In that case discard only the current owner's unusable record. The
+server never replaces the initial secret. On definite acceptance clear the
+session and present the request as pending. The separate operator
+workflow can produce a DELETED receipt, retained for 30 days. A JWT can still
+be accepted by offline verifiers until expiry or a local deletion tombstone.
 
 ## Required tests before UI integration
 
@@ -164,21 +195,22 @@ add status reporting together with the distributed completion protocol.
 - malformed link, unknown attempt id and missing proof;
 - process death immediately before and after refresh HTTP I/O;
 - two API calls observing an expired access token concurrently;
-- `429`, retryable `503`, lost success response and stale exact retry;
+- concurrent `429` and retryable `503` callers, restart before the retry deadline,
+  lost success response and stale exact retry;
 - secure-store write failure without partial token replacement;
 - logout racing with an in-flight refresh;
 - account deletion racing with refresh/login and process death around its `202`;
-- exact deletion retry, competing keys and secure removal only after definite acceptance;
+- exact deletion retry, competing keys and independent receipt selection and
+  removal after a second account's rejected or accepted deletion;
 - assertions that logs and analytics never contain proof, verification token,
   access token, refresh token, current password or `Idempotency-Key`.
 
-## Notification verification link
+## Native integration boundary
 
-Notification renders a trusted configured HTTPS base URL with
-`#token=<percent-encoded-verification-token>` for email confirmation. Only the
-token is included; registration proof remains in client secure storage. The
-fragment is not sent to the HTTP origin. The mobile coordinator must parse this
-fragment, locate the attempt proof, and call Identity confirmation. This change
-does not implement domain association or that mobile coordinator, and registration
-remains closed until they are deployed. Local Mailpit can be used to inspect the
-link and exercise the existing confirmation API with a synthetic client.
+`AuthCoordinatorTest` and `EmailFlowTest` exercise the common code on the JVM
+with synthetic HTTP servers. Inject one process-wide coordinator, a shared
+time-bounded Ktor client, a device-only atomic store, a cryptographically
+secure random capability generator and a private-state purge callback.
+The host app must own push registration, association files, trusted link
+routing, and Android Keystore or iOS Keychain persistence. These native
+boundaries require device verification before release.

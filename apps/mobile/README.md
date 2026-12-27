@@ -18,11 +18,10 @@ Apple bundle ID и signing team. После их определения прое
 официальным Kotlin Multiplatform wizard и сохранить эти границы каталогов.
 
 Public HTTP transport client генерируется из активных OpenAPI-контрактов задачей
-`compileKmpPublicClient`. Это низкоуровневый client, не готовый auth workflow.
-Перед подключением auth UI нужен coordinator и platform adapter защищённого
-хранилища. Их точный lifecycle, правила retry/crash recovery и граница между
-текущим raw token в Mailpit и будущим universal/app link описаны в
-[mobile-auth architecture](../../docs/architecture/mobile-auth.md).
+`compileKmpPublicClient`. Общие сценарии реализованы в `AuthCoordinator` и
+`EmailFlow`, тесты запускаются через `./gradlew :apps:mobile:shared:jvmTest`.
+Порядок обновления сессии, обработки ссылок и восстановления после сбоя описан в
+[архитектуре мобильного входа](../../docs/architecture/mobile-auth.md).
 
 Реализация через Android Keystore и iOS Keychain остаётся заблокирована тем же
 незавершённым platform bootstrap. Хранить registration proof или refresh token

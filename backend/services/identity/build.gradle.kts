@@ -121,6 +121,7 @@ tasks.named<Test>("test") {
 }
 
 val integrationTest = tasks.register<Test>("integrationTest") {
+    inputs.file(rootProject.file("deploy/production/scripts/postgres-init-identity.sh"))
     description = "Runs Identity HTTP and JDBC integration tests against required containers."
     group = "verification"
     testClassesDirs = sourceSets["test"].output.classesDirs

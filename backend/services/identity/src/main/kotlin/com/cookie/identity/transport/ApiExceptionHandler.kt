@@ -8,6 +8,7 @@ import com.cookie.identity.application.InvalidRequestException
 import com.cookie.identity.application.InvalidTokenException
 import com.cookie.identity.application.RateLimitExceededException
 import com.cookie.identity.application.RegistrationAttemptConflictException
+import com.cookie.identity.application.ports.SecondFactorRequiredException
 import com.cookie.identity.domain.EmailDomainNotAllowedException
 import com.cookie.identity.domain.InvalidDeviceIdException
 import com.cookie.identity.domain.InvalidEmailException
@@ -140,6 +141,10 @@ class ApiExceptionHandler {
     fun invalidActionToken(exception: InvalidActionTokenException, request: HttpServletRequest): ResponseEntity<Error> =
         response(HttpStatus.BAD_REQUEST, "INVALID_VERIFICATION_TOKEN", exception.message.orEmpty(), request)
 
+    @ExceptionHandler(SecondFactorRequiredException::class)
+    fun secondFactorRequired(request: HttpServletRequest): ResponseEntity<Error> =
+        response(HttpStatus.UNAUTHORIZED, "SECOND_FACTOR_REQUIRED", "Second factor required", request)
+
     @ExceptionHandler(InvalidCredentialsException::class)
     fun invalidCredentials(request: HttpServletRequest): ResponseEntity<Error> =
         response(HttpStatus.UNAUTHORIZED, "INVALID_CREDENTIALS", "Invalid credentials", request)
@@ -173,7 +178,7 @@ class ApiExceptionHandler {
 
     @ExceptionHandler(IdentityUnavailableException::class)
     fun unavailable(exception: Exception, request: HttpServletRequest): ResponseEntity<Error> {
-        logger.warn("Identity dependency unavailable", exception)
+        logger.warn("Identity dependency unavailable cause={}", exception.javaClass.simpleName)
         return unavailableResponse(request)
     }
 
@@ -185,7 +190,7 @@ class ApiExceptionHandler {
         TransactionTimedOutException::class,
     )
     fun databaseUnavailable(exception: Exception, request: HttpServletRequest): ResponseEntity<Error> {
-        logger.warn("Identity database temporarily unavailable", exception)
+        logger.warn("Identity database temporarily unavailable cause={}", exception.javaClass.simpleName)
         return unavailableResponse(request)
     }
 
@@ -201,7 +206,7 @@ class ApiExceptionHandler {
 
     @ExceptionHandler(Exception::class)
     fun unexpected(exception: Exception, request: HttpServletRequest): ResponseEntity<Error> {
-        logger.error("Unexpected Identity request failure", exception)
+        logger.error("Unexpected Identity request failure cause={}", exception.javaClass.simpleName)
         return response(HttpStatus.INTERNAL_SERVER_ERROR, "INTERNAL_ERROR", "Internal server error", request)
     }
 

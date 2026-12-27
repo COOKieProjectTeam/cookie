@@ -15,6 +15,7 @@ import com.cookie.identity.application.SessionIssuer
 import com.cookie.identity.application.ports.AccessTokenProvider
 import com.cookie.identity.application.ports.AccessTokenVerifier
 import com.cookie.identity.application.ports.AccountDeletionRequestRepository
+import com.cookie.identity.application.ports.AccountNotices
 import com.cookie.identity.application.ports.AccountRepository
 import com.cookie.identity.application.ports.CurrentTimeProvider
 import com.cookie.identity.application.ports.IdGenerator
@@ -26,6 +27,7 @@ import com.cookie.identity.application.ports.RefreshFamilyRepository
 import com.cookie.identity.application.ports.RefreshTokenService
 import com.cookie.identity.application.ports.RegistrationAttemptRepository
 import com.cookie.identity.application.ports.RegistrationSecretService
+import com.cookie.identity.application.ports.SecondFactorGate
 import com.cookie.identity.application.ports.TransactionRunner
 import com.cookie.identity.domain.PasswordPolicy
 import com.cookie.identity.domain.RussianEmailAdmissionPolicy
@@ -49,9 +51,6 @@ class IdentityConfiguration {
 
     @Bean
     fun passwordPolicy() = PasswordPolicy()
-
-    @Bean
-    fun emailAdmissionPolicy() = RussianEmailAdmissionPolicy()
 
     @Bean
     fun identityPolicy(properties: IdentityProperties) = IdentityPolicy(
@@ -161,6 +160,8 @@ class IdentityConfiguration {
         rateLimiter: IdentityRateLimiter,
         sessionIssuer: SessionIssuer,
         currentTime: CurrentTimeProvider,
+        secondFactors: SecondFactorGate,
+        notices: AccountNotices,
     ) = LoginWithEmailHandler(
         accounts,
         transactions,
@@ -169,6 +170,8 @@ class IdentityConfiguration {
         rateLimiter,
         sessionIssuer,
         currentTime,
+        secondFactors,
+        notices,
     )
 
     @Bean
@@ -195,6 +198,7 @@ class IdentityConfiguration {
         ids: IdGenerator,
         events: IdentityEventRecorder,
         currentTime: CurrentTimeProvider,
+        secondFactors: SecondFactorGate,
     ) = RequestAccountDeletionHandler(
         accounts,
         deletionRequests,
@@ -207,6 +211,7 @@ class IdentityConfiguration {
         ids,
         events,
         currentTime,
+        secondFactors,
     )
 
     @Bean

@@ -70,4 +70,29 @@ class OutboxRecoveryTest {
             verify(repository,never()).markPublished(good.eventId,good.claimId)
         } finally { Thread.interrupted() }
     }
+
+    @Test
+    fun `release persists a diagnostic type without broker details`() {
+        val event = record()
+        var lastError: String? = null
+        val repository = mock(JdbcOutboxRepository::class.java) { invocation ->
+            when (invocation.method.name) {
+                "claim" -> listOf(event)
+                "release" -> {
+                    lastError = invocation.getArgument<String>(3)
+                    Instant.EPOCH
+                }
+                else -> RETURNS_DEFAULTS.answer(invocation)
+            }
+        }
+        val nats = mock(NatsJetStreamConnection::class.java)
+        `when`(nats.jetStream()).thenThrow(IllegalStateException("synthetic-broker-detail"))
+        val publisher = OutboxPublisher(
+            repository, nats, JsonMapper.builder().build(), SecureRandom(), OutboxMetrics(repository, SimpleMeterRegistry()),
+        )
+
+        publisher.publishAvailable()
+
+        assertThat(lastError).isEqualTo("IllegalStateException")
+    }
 }

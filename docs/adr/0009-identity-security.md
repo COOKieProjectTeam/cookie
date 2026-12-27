@@ -6,6 +6,9 @@
 - Account deletion amendment: ADR 0011 supersedes the earlier decision to defer
   the delete flow; the remaining Identity security profile stays in force.
 
+Изменения сценариев Identity и границы совместимости этой версии описаны
+в [ADR 0027](0027-identity-account-flows.md).
+
 ## Context
 
 Identity v1 реализует только email/password. Контракт должен исключать
@@ -199,6 +202,11 @@ Identity атомарно пишет state и transactional outbox. `account.act
   expiry и compact JWE. Attempt id, email, locale и verification token находятся внутри JWE
 `RSA-OAEP-256` + `A256GCM` для публичного encryption key Notification Service.
 Raw secrets не хранятся в outbox, JetStream и logs.
+
+С V014 роль приложения подтверждает публикацию по времени БД после
+захвата события. Прямое удаление из outbox ей запрещено. Штатная очистка
+удаляет опубликованные события не раньше чем через 168 часов. Для повторной
+публикации заявки на удаление срок отсчитывается от исходного события.
 
 ## Consequences
 

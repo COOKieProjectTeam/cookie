@@ -135,6 +135,12 @@ jobs:
           ./gradlew
           :backend:services:identity:check
           :backend:services:identity:integrationTest
+      - name: Verify erasure in a disposable PostgreSQL cluster
+        run: |
+          python3 -m venv .cache/erasure
+          .cache/erasure/bin/python -m pip install -r backend/services/identity/ops/requirements.txt
+          export PATH="$(pg_config --bindir):$PATH"
+          .cache/erasure/bin/python backend/services/identity/ops/test_erasure.py -v
 
   notification:
     name: Notification service

@@ -40,7 +40,8 @@ class JdbcAccountRepository(
             { result, _ -> result.getObject("account_id", UUID::class.java) },
             email.value,
         ).singleOrNull() ?: return null
-        return findByIdForUpdate(accountId)
+        // The owner can change email while this lookup is waiting for its lock.
+        return findByIdForUpdate(accountId)?.takeIf { it.email == email }
     }
 
     override fun findByIdForUpdate(accountId: UUID): Account? {

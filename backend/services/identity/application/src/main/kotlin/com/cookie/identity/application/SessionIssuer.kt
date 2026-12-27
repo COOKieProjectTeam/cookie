@@ -84,7 +84,9 @@ class SessionIssuer(
             refreshToken = replacement.value,
             familyExpiresAt = family.expiresAt,
             now = now,
-        )
+        ).also {
+            if (family.recordRetry(now)) families.saveActivity(family)
+        }
     }
 
     private fun issued(

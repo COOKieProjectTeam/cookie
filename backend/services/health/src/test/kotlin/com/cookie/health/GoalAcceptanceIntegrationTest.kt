@@ -243,7 +243,13 @@ class GoalAcceptanceIntegrationTest {
         assertThat(post(identityPort,"/v1/auth/email/verification/confirm",mapOf("token" to token,"registrationProof" to proof)).statusCode()).isEqualTo(204)
         val login = post(identityPort,"/v1/auth/email/login",mapOf("email" to email,"password" to PASSWORD,"deviceId" to "health-e2e"))
         assertThat(login.statusCode()).isEqualTo(200)
-        return mapper.readTree(login.body()).path("accessToken").asString()
+        val access = mapper.readTree(login.body()).path("accessToken").asString()
+        // The authorized bootstrap GET can precede delivery of account.activated.
+        // Confirm that locale has converged before signing a version-bound assessment.
+        await().atMost(Duration.ofSeconds(30)).until {
+            mapper.readTree(get(userPort, "/v1/me/profile", access).body()).path("locale").asString() == "en"
+        }
+        return access
     }
 
     private fun input(token: String, purpose: String, revision: Long, standard: Boolean): Map<String,Any> {

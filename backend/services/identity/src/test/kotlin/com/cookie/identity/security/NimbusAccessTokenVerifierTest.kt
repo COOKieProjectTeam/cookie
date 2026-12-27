@@ -52,11 +52,18 @@ class NimbusAccessTokenVerifierTest {
         assertThat(verified.accountId).isEqualTo(ACCOUNT_ID)
     }
 
+    @Test
+    fun `accepts a retiring signer at the maximum supported lifetime`() {
+        val jwt = accessToken(signingKey = retiringKey, issuedAt = NOW, expiresAt = NOW.plusSeconds(86_400))
+        assertThat(verifier.verify(jwt, NOW).accountId).isEqualTo(ACCOUNT_ID)
+    }
+
     @TestFactory
     fun `rejects invalid JOSE protections with a generic error`(): List<DynamicTest> = listOf(
         RejectionCase("signature from a different key") {
             accessToken(signingKey = untrustedKey, keyId = activeKey.keyID)
         },
+        RejectionCase("unexpected embedded key") { accessToken(embeddedKey = activeKey.toPublicJWK()) },
         RejectionCase("unknown kid") {
             accessToken(signingKey = activeKey, keyId = "unknown")
         },
@@ -86,6 +93,9 @@ class NimbusAccessTokenVerifierTest {
         RejectionCase("additional audience") {
             accessToken(audience = listOf(properties.audience, "different-api"))
         },
+        RejectionCase("lifetime above the platform maximum") {
+            accessToken(issuedAt = NOW, expiresAt = NOW.plusSeconds(86_401))
+        },
         RejectionCase("expired token") {
             accessToken(expiresAt = NOW.minusSeconds(1))
         },
@@ -114,6 +124,7 @@ class NimbusAccessTokenVerifierTest {
 
     @TestFactory
     fun `rejects malformed and non-v7 identity claims with a generic error`(): List<DynamicTest> = listOf(
+        RejectionCase("abbreviated UUID") { accessToken(subject = "1-1-7000-8000-1") },
         RejectionCase("malformed subject") { accessToken(subject = "not-a-uuid") },
         RejectionCase("non-v7 subject") { accessToken(subject = UUID.randomUUID().toString()) },
         RejectionCase("malformed session id") { accessToken(sessionId = "not-a-uuid") },
@@ -144,6 +155,7 @@ class NimbusAccessTokenVerifierTest {
         notBefore: Instant? = null,
         subject: String? = ACCOUNT_ID.toString(),
         sessionId: String? = SESSION_ID.toString(),
+        embeddedKey: ECKey? = null,
         tokenId: String? = TOKEN_ID.toString(),
     ): String {
         val claims = JWTClaimsSet.Builder().apply {
@@ -159,6 +171,7 @@ class NimbusAccessTokenVerifierTest {
         return SignedJWT(
             JWSHeader.Builder(algorithm)
                 .type(type)
+                .apply { embeddedKey?.let { jwk(it) } }
                 .keyID(keyId)
                 .build(),
             claims,

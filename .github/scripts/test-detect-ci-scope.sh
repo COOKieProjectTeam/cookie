@@ -142,6 +142,22 @@ done
 classify apps/mobile/README.md
 expect_flag mobile false
 
+# The Identity erasure suite loads every owner schema and checks the event
+# model against the complete descriptor inventory. These are test-only inputs.
+for owner in food_catalog health meal_planner media notification nutrition progress recipe user; do
+  for input in service.yaml src/main/resources/db/migration/V999__change.sql; do
+    classify "backend/services/${owner}/${input}"
+    expect_flag identity true
+    expect_flag identity_image false
+  done
+done
+classify docs/architecture/model/events.yaml
+expect_flag identity true
+expect_flag identity_image false
+expect_flag service_contracts true
+classify backend/services/media/src/main/kotlin/Example.kt
+expect_flag identity false
+
 classify backend/services/identity/README.md
 expect_flag identity false
 

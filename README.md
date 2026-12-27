@@ -62,6 +62,13 @@ vertical slice является Identity Service из ADR 0008 и ADR 0009. Lega
 репозитории `cookie-product`. Одноразовые проверки внешних API — в
 `cookie-labs`.
 
+## Аккаунт Ritoma
+
+[Сценарии Identity](docs/adr/0027-identity-account-flows.md) включают
+подтверждение почты с другого устройства, управление паролем, почтой,
+сессиями и 2FA. По умолчанию доступны все корректные публичные домены.
+[Настройка ограничения и проверка статуса удаления](backend/services/identity/README.md).
+
 ## Локальный стек
 
 ```bash
@@ -75,6 +82,10 @@ Compose запускает PostgreSQL с изолированными БД, NATS
 Identity, Notification и Mailpit. Identity публикует compact JWE; Notification
 атомарно сохраняет inbox/delivery intent, расшифровывает payload в памяти и
 доставляет письмо в Mailpit. Порты привязаны к `127.0.0.1`.
+
+Для локальной проверки регистрации и восстановления пароля введите шесть
+цифр из Mailpit. Для перехода по ссылке на другом устройстве нужен доверенный
+HTTPS-обработчик. При смене адреса код вводится вручную в действующей сессии.
 
 Notification предоставляет `/v1/notifications/devices` и
 `/v1/notifications/settings`. JWT подписывает Identity; первым PATCH настроек
