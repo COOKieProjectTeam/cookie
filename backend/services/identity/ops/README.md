@@ -8,7 +8,7 @@ never counts as proof. Owners check their own primary databases. Identity never
 opens a connection to another service. Missing evidence leaves the request
 pending and eligible for replay.
 
-A dedicated offline verifier checks eight database owners' Ed25519 signatures
+A dedicated offline verifier checks nine database owners' Ed25519 signatures
 and an independent signature from the Media storage owner before it can call
 an operator-only Identity function. One transaction
 removes the login, sessions, factors, pending credentials and matching outbox
@@ -36,25 +36,38 @@ PY=.cache/erasure/bin/python
 OPS=backend/services/identity/ops
 ```
 
-1. Upgrade every database and retire old writers, publishers, consumers and
-   Media workers. Confirm tombstone enforcement on late activation, imports,
+1. Pause finalization and retire old verifiers before upgrading any database.
+   Revoke their access and terminate existing operator sessions. Apply the
+   service migrations, including Identity V013, and retire old writers,
+   publishers, consumers and Media workers. Confirm tombstone enforcement on late activation, imports,
    retries and restores. Pause all finalization on partial rollout, restore,
    schema drift, unresolved Media object deletion or loss of event history.
-   Reconcile the affected owners first, including Progress source repair.
-2. Use isolated database signing contexts for `food_catalog`, `health`, `media`,
+   Reconcile the affected owners first, including Progress source repair and
+   Meal Planner deletion replay for requests accepted before its deployment.
+2. Use isolated database signing contexts for `food_catalog`, `health`, `meal_planner`, `media`,
    `notification`, `nutrition`, `progress`, `recipe` and `user`. Provision
    `media_storage` separately under the bucket owner's control. Keep its signer
    and private key unavailable to the Media database operator and verifier.
-   Missing any of the nine signers blocks erasure. Shopping and Meal Planner are planned
-   only. Adding either descriptor or changing event ownership stops this
+   Missing any of the ten signers blocks erasure. Shopping is still planned.
+   Adding its descriptor or changing event ownership stops this
    protocol pending review of the predicates and the SQL owner list.
 3. At each database owner create a login named `<owner>_erasure_reader` with CONNECT
-   only to its own primary. Run `"$PY" "$OPS/erasure.py" owner-sql --owner "$OWNER"`
-   to print the provisioning SQL. Review and apply it once in that database as
-   its table owner. The separate `erasure_evidence` schema grants the reader
+   only to its own primary. Have the database administrator create an empty
+   schema owned by the table owner. For example, on Meal Planner run
+   `CREATE SCHEMA erasure_evidence_v2 AUTHORIZATION meal_planner_owner`.
+   Substitute the local table owner in each database. This keeps database
+   CREATE privileges out of the migrator and the reader.
+   Run `"$PY" "$OPS/erasure.py" owner-sql --owner "$OWNER"` to print the
+   function and grants. Review and apply them once as the table owner.
+   The separate `erasure_evidence_v2` schema grants the reader
    only EXECUTE on its local check and schema USAGE. Row security that would
    hide remaining data fails the check. Install no cross-service credentials.
-   Revoke these grants during rollback or protocol upgrades.
+   On upgrade revoke the old reader's access to `erasure_evidence` and its v1
+   function. Provision v2 on every owner, including existing databases.
+   The v2 checks include Recipe planned starts and User planning constraints.
+   Meal Planner requires the matching tombstone and absence of the planner
+   account, whose foreign keys cascade to plans, preferences, inputs and outbox.
+   Notification preferences remain covered by its settings check.
 4. Provision a distinct raw 32-byte Ed25519 private key per owner and
    environment, owner-readable only. Keep the corresponding raw public keys
    on the verifier as `<owner>.pub` under a separately provisioned read-only
@@ -67,8 +80,10 @@ OPS=backend/services/identity/ops
    Do not grant the role to people or application processes. Keep the
    credential unavailable during mixed-version operation. Retire every
    previous verifier, terminate its sessions and rotate its credentials
-   before enabling this release. The SQL function checks the eight database
-   names. Only the upgraded verifier enforces independent storage evidence.
+   before enabling this release. Discard v1 proofs and collect fresh v2 proofs
+   including a new storage scan. V013 checks the nine database names, and the
+   verifier checks the protocol version and independent storage evidence.
+   Pause finalization again before any rollback and revoke verifier access.
    Limit the verifier's grants to the following.
 
 ```sql
@@ -144,7 +159,7 @@ A delayed upload can recreate an object after Media has retired a generation
 and swept the database row. A successful SQL check, worker tick or deletion
 marker alone cannot prove physical erasure. Send the exact `media.receipt`
 to the storage owner. Keep its public key `media_storage.pub` in the
-verifier's trusted directory alongside the eight database keys.
+verifier's trusted directory alongside the nine database keys.
 
 1. Stop and fence old writers, drain in-flight writes, let outstanding
    upload authorizations expire and prevent retries from restoring erased
@@ -187,7 +202,7 @@ requires a fresh scan.
 
 ### Verification and commit
 
-The verifier requires exactly nine distinct, independently signed receipts.
+The verifier requires exactly ten distinct, independently signed receipts.
 Each binds the owner, environment, account, request and observation time.
 They expire after 15 minutes. Keep the verifier trust store separate from
 incoming files. The first call runs the transaction and rolls it back.

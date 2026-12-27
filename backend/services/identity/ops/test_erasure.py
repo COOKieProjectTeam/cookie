@@ -41,6 +41,7 @@ class ErasureTest(unittest.TestCase):
             CREATE ROLE recipe_app;
             CREATE ROLE recipe_provisioner;
             CREATE ROLE recipe_operator;
+            CREATE ROLE meal_planner_app;
             CREATE DATABASE identity OWNER identity_migrator;
         """)
 
@@ -57,8 +58,21 @@ class ErasureTest(unittest.TestCase):
         services = "[identity]\ndbname=identity\nuser=identity_erasure_operator\n"
         for owner in erasure.ROOTS:
             self.sql("postgres", f'CREATE DATABASE "{owner}"; CREATE ROLE {owner}_erasure_reader LOGIN;')
-            self.migrate(owner, "test_owner")
-            self.sql(owner, erasure.owner_sql(owner))
+            migrator = table_owner = "test_owner"
+            if owner == "meal_planner":
+                table_owner, migrator = "meal_planner_owner", "meal_planner_migrator"
+                self.sql(owner, """
+                    CREATE ROLE meal_planner_owner NOLOGIN;
+                    CREATE ROLE meal_planner_migrator LOGIN IN ROLE meal_planner_owner;
+                    ALTER SCHEMA public OWNER TO meal_planner_owner;
+                    ALTER ROLE meal_planner_migrator IN DATABASE meal_planner SET role = 'meal_planner_owner';
+                """)
+                self.assertEqual(self.sql(owner, """
+                    SELECT has_database_privilege(current_database(), 'CREATE')
+                """, migrator), "f")
+            self.migrate(owner, migrator)
+            self.sql(owner, f"CREATE SCHEMA erasure_evidence_v2 AUTHORIZATION {table_owner}")
+            self.sql(owner, erasure.owner_sql(owner), migrator)
             services += f"[{owner}]\ndbname={owner}\nuser={owner}_erasure_reader\n"
         for owner in erasure.ROOTS.keys() | {"media_storage"}:
             key = Ed25519PrivateKey.generate()
@@ -156,8 +170,8 @@ class ErasureTest(unittest.TestCase):
         request = request or self.request_deletion(account)
         now = int(time.time())
         self.assertEqual(self.sql("identity", f"""
-            SELECT finalize_identity_erasure('{account}','{request}',ARRAY['food_catalog','health','media',
-                'notification','nutrition','progress','recipe','user'],{now},{now});
+            SELECT finalize_identity_erasure('{account}','{request}',ARRAY['food_catalog','health','meal_planner',
+                'media','notification','nutrition','progress','recipe','user'],{now},{now});
         """, "identity_erasure_operator", fails=fails), "" if fails else "t")
 
     def test_erasure_after_address_reuse(self):
@@ -313,13 +327,46 @@ class ErasureTest(unittest.TestCase):
         self.erase(self.account, request)
         self.assertEqual(self.sql("identity", "SELECT count(*) FROM outbox_events"), "0")
 
+    def test_previous_owner_set_cannot_finalize(self):
+        self.setup_identity()
+        self.claim_with_legacy_attempt(self.account, "pending@example.org")
+        request = self.request_deletion(self.account)
+        now = int(time.time())
+        self.sql("identity", f"""
+            SELECT finalize_identity_erasure('{self.account}','{request}',ARRAY['food_catalog','health','media',
+                'notification','nutrition','progress','recipe','user'],{now},{now});
+        """, "identity_erasure_operator", fails=True)
+        self.assertEqual(self.sql("identity", "SELECT id FROM account_deletion_requests"), str(request))
+        self.assertEqual(self.sql("identity", "SELECT count(*) FROM account_deletion_receipts"), "0")
+
     def test_erasure(self):
         self.setup_identity()
         self.setup_attestations()
+        # Every account-bearing planner table except the root and permanent
+        # tombstone must disappear with the root, including the outbox.
+        self.assertEqual(self.sql("meal_planner", """
+            SELECT c.relname FROM pg_class c JOIN pg_attribute a ON a.attrelid=c.oid
+            WHERE c.relnamespace='public'::regnamespace AND c.relkind IN ('r','p')
+              AND c.relname NOT IN ('planner_accounts','account_tombstones')
+              AND a.attname='account_id' AND NOT EXISTS (
+                  SELECT FROM pg_constraint k WHERE k.conrelid=c.oid AND k.contype='f'
+                    AND k.confrelid='planner_accounts'::regclass AND k.conkey=ARRAY[a.attnum]
+                    AND k.confdeltype='c' AND k.convalidated)
+        """), "")
+        self.sql("meal_planner", f"""
+            SET ROLE meal_planner_app;
+            INSERT INTO planner_accounts(account_id) VALUES ('{self.account}');
+            INSERT INTO planner_preferences(account_id,revision,meal_template,avoided_ingredients,batch_cooking_preference)
+                VALUES ('{self.account}',2,ARRAY['BREAKFAST','DINNER'],ARRAY[gen_random_uuid()],'FRESH');
+        """)
         for owner in erasure.ROOTS:
             self.attest(owner, fails=True)
             self.sql(owner, f"""INSERT INTO account_tombstones
                 VALUES ('{self.account}', '{self.request}', now() - interval '2 days')""")
+            if owner == "meal_planner":
+                self.attest(owner, fails=True)
+                self.sql(owner, f"SET ROLE meal_planner_app; DELETE FROM planner_accounts WHERE account_id='{self.account}'")
+                self.assertEqual(self.sql(owner, "SELECT count(*) FROM planner_preferences"), "0")
             if owner == "media":
                 self.sql(owner, f"""
                     INSERT INTO media_objects(id,owner_id,request_key,purpose,input_type,input_size,
@@ -437,7 +484,7 @@ class ErasureTest(unittest.TestCase):
             # to partial reconciliation or a different Media snapshot.
             raw = json.dumps(bad, sort_keys=True, separators=(",", ":")).encode()
             key = Ed25519PrivateKey.from_private_bytes((self.tmp / "media_storage").read_bytes())
-            signature = key.sign(b"cookie.erasure.media-storage.v1|" + raw)
+            signature = key.sign(b"cookie.erasure.media-storage.v2|" + raw)
             storage.write_text(json.dumps(bad | {"signature": signature.hex()}))
             self.finalize("--apply", fails=True)
         self.assertEqual(self.sql("identity", "SELECT count(*) FROM account_deletion_requests"), "1")
@@ -448,7 +495,7 @@ class ErasureTest(unittest.TestCase):
         proof.write_text((self.evidence / "user.receipt").read_text())
         self.finalize("--apply", fails=True)
         key = Ed25519PrivateKey.from_private_bytes((self.tmp / "media").read_bytes())
-        payload = f"cookie.erasure.v1|test|media|{self.account}|{self.request}|1000000000"
+        payload = f"cookie.erasure.v2|test|media|{self.account}|{self.request}|1000000000"
         proof.write_text("1000000000:" + key.sign(payload.encode()).hex())
         self.finalize("--apply", fails=True)
         proof.write_text(original)
@@ -469,6 +516,27 @@ class ErasureTest(unittest.TestCase):
         self.sql("identity", f"""INSERT INTO account_deletion_receipts VALUES
             (gen_random_uuid(),repeat('a',64),now(),now())""", fails=True)
         self.assertIn("rolled back", self.finalize())
+        # The old eight-owner bundle fails, as do fresh v1 signatures mixed
+        # with v2 evidence, even when the signer keys are unchanged.
+        planner = self.evidence / "meal_planner.receipt"
+        signed = planner.read_text()
+        planner.unlink()
+        self.finalize("--apply", fails=True)
+        planner.write_text(signed)
+        user = self.evidence / "user.receipt"
+        signed = user.read_text()
+        issued = signed.split(":")[0]
+        key = Ed25519PrivateKey.from_private_bytes((self.tmp / "user").read_bytes())
+        payload = f"cookie.erasure.v1|test|user|{self.account}|{self.request}|{issued}"
+        user.write_text(issued + ":" + key.sign(payload.encode()).hex())
+        self.finalize("--apply", fails=True)
+        user.write_text(signed)
+        key = Ed25519PrivateKey.from_private_bytes((self.tmp / "media_storage").read_bytes())
+        raw = json.dumps(report, sort_keys=True, separators=(",", ":")).encode()
+        signature = key.sign(b"cookie.erasure.media-storage.v1|" + raw)
+        storage.write_text(json.dumps(report | {"signature": signature.hex()}))
+        self.finalize("--apply", fails=True)
+        storage.write_text(clean)
         self.assertEqual(self.sql("identity", "SELECT count(*) FROM account_deletion_requests"), "1")
         self.assertEqual(self.sql("identity", "SELECT count(*) FROM account_deletion_receipts"), "0")
         self.assertIn("committed", self.finalize("--apply"))

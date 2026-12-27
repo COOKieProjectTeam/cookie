@@ -17,7 +17,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey,
 
 ROOT = Path(__file__).resolve().parents[4]
 EVENT = "account.deletion.requested"
-PLANNED = {"shopping", "meal_planner"}
+PLANNED = {"shopping"}
 # Owner-local roots only. Their children have cascading or restrictive FKs.
 # Food Catalog has a shared product cache and no account-specific rows.
 ROOTS = {
@@ -25,14 +25,17 @@ ROOTS = {
     "health": ("outbox_events", "assessment_executions", "command_receipts", "import_batches",
                "purge_jobs", "weight_measurements", "activity_source_days", "activity_day_versions",
                "primary_connection_periods", "connections", "connection_summaries"),
+    # All planner data including preferences, inputs and unpublished notifications
+    # has an account_id FK to this root. The integration test checks the cascades.
+    "meal_planner": ("planner_accounts",),
     "media": ("media_objects",),
     "notification": ("push_devices", "settings", "event_projections", "reminder_deadlines",
                      "reminder_occurrences", "delivery_jobs"),
     "nutrition": ("meal_dish_confirmations", "meals", "water_entries", "saved_dishes",
                   "day_versions", "outbox_events", "progress_source_accounts"),
     "progress": ("progress_accounts",),
-    "recipe": ("recipe_account_state",),
-    "user": ("profiles", "progress_source_accounts", "outbox_events"),
+    "recipe": ("recipe_account_state", "planned_start_attempts"),
+    "user": ("profiles", "planning_constraints", "progress_source_accounts", "outbox_events"),
 }
 SIGNERS = ROOTS.keys() | {"media_storage"}
 
@@ -73,11 +76,11 @@ def execute(sql):
 
 
 def payload(args, owner, issued):
-    return f"cookie.erasure.v1|{args.environment}|{owner}|{args.account}|{args.request}|{issued}".encode("ascii")
+    return f"cookie.erasure.v2|{args.environment}|{owner}|{args.account}|{args.request}|{issued}".encode("ascii")
 
 
 def owner_sql(owner):
-    subject = "account_id" if owner in ("media", "recipe") else "user_id"
+    subject = "account_id" if owner in ("meal_planner", "media", "recipe") else "user_id"
     column = "owner_id" if owner == "media" else subject
     checks = [
         f"NOT EXISTS (SELECT FROM public.{table} WHERE {column} = t.{subject})"
@@ -92,9 +95,8 @@ def owner_sql(owner):
     # reader must never mistake RLS filtering for a completed deletion.
     return f"""
         BEGIN;
-        CREATE SCHEMA erasure_evidence;
-        REVOKE ALL ON SCHEMA erasure_evidence FROM PUBLIC;
-        CREATE FUNCTION erasure_evidence.{owner}_v1(subject_id uuid, request_id uuid)
+        REVOKE ALL ON SCHEMA erasure_evidence_v2 FROM PUBLIC;
+        CREATE FUNCTION erasure_evidence_v2.{owner}_check(subject_id uuid, request_id uuid)
         RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER
         SET search_path = pg_catalog, pg_temp SET row_security = off AS $$
             SELECT EXISTS (
@@ -103,9 +105,9 @@ def owner_sql(owner):
                   AND {" AND ".join(checks) or "true"}
             )
         $$;
-        REVOKE ALL ON FUNCTION erasure_evidence.{owner}_v1(uuid, uuid) FROM PUBLIC;
-        GRANT USAGE ON SCHEMA erasure_evidence TO {owner}_erasure_reader;
-        GRANT EXECUTE ON FUNCTION erasure_evidence.{owner}_v1(uuid, uuid) TO {owner}_erasure_reader;
+        REVOKE ALL ON FUNCTION erasure_evidence_v2.{owner}_check(uuid, uuid) FROM PUBLIC;
+        GRANT USAGE ON SCHEMA erasure_evidence_v2 TO {owner}_erasure_reader;
+        GRANT EXECUTE ON FUNCTION erasure_evidence_v2.{owner}_check(uuid, uuid) TO {owner}_erasure_reader;
         COMMIT;
     """
 
@@ -127,7 +129,7 @@ def attest(args):
         SELECT floor(extract(epoch FROM statement_timestamp()))::bigint
         WHERE current_database() = '{owner}' AND NOT pg_is_in_recovery()
           AND session_user = '{owner}_erasure_reader'
-          AND erasure_evidence.{owner}_v1('{args.account}', '{args.request}');
+          AND erasure_evidence_v2.{owner}_check('{args.account}', '{args.request}');
         COMMIT;
     """)
     require(issued.isdecimal(), "owner erasure incomplete")
@@ -176,7 +178,7 @@ def storage_message(args, report, media):
     # Canonical serialization distinguishes 0 from false and 1 from true.
     canonical = json.dumps(expected, sort_keys=True, separators=(",", ":"))
     require(json.dumps(report, sort_keys=True, separators=(",", ":")) == canonical, "storage not reconciled")
-    return b"cookie.erasure.media-storage.v1|" + canonical.encode("ascii")
+    return b"cookie.erasure.media-storage.v2|" + canonical.encode("ascii")
 
 
 def attest_storage(args):

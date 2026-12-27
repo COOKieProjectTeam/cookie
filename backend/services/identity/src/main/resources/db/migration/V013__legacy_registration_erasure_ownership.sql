@@ -123,8 +123,8 @@ DECLARE
 BEGIN
     IF session_user <> 'identity_erasure_operator' OR current_database() <> 'identity'
         OR current_setting('transaction_isolation') <> 'read committed'
-        OR p_owners IS DISTINCT FROM ARRAY['food_catalog','health','media','notification',
-                                          'nutrition','progress','recipe','user']
+        OR p_owners IS DISTINCT FROM ARRAY['food_catalog','health','meal_planner','media',
+                                          'notification','nutrition','progress','recipe','user']
         OR p_oldest IS NULL OR p_newest IS NULL OR p_oldest > p_newest
         OR to_timestamp(p_newest) > statement_timestamp() THEN
         RAISE EXCEPTION 'invalid erasure authorization';

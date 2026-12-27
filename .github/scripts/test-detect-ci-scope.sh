@@ -44,7 +44,7 @@ done
 for path in contracts/openapi/public/identity.yaml contracts/openapi/generation.yaml build.gradle.kts; do
   classify "$path"
   expect_flag typescript_client true
-  expect_flag frontend true
+  expect_flag frontend false
 done
 for path in contracts/openapi/planned.yaml apps/admin/AGENTS.md docs/frontend/README.md; do
   classify "$path"
@@ -144,7 +144,7 @@ expect_flag mobile false
 
 # The Identity erasure suite loads every owner schema and checks the event
 # model against the complete descriptor inventory. These are test-only inputs.
-for owner in food_catalog health media notification nutrition progress recipe user; do
+for owner in food_catalog health meal_planner media notification nutrition progress recipe user; do
   for input in service.yaml src/main/resources/db/migration/V999__change.sql; do
     classify "backend/services/${owner}/${input}"
     expect_flag identity true
