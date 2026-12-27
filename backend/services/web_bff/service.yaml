@@ -24,6 +24,8 @@ ci: {
     "backend/platform/starter-postgres/**",
     "backend/platform/starter-messaging/**",
     "contracts/openapi/public/identity.yaml",
+    "contracts/openapi/internal/identity.yaml",
+    "backend/clients/identity/**",
     "contracts/openapi/public/user.yaml",
     "contracts/openapi/browser/web_bff.yaml",
     "contracts/openapi/runtime.yaml",
@@ -32,6 +34,8 @@ ci: {
   "test_inputs": [
     "backend/platform/starter-testing/**",
     "deploy/docker/web_bff.Dockerfile",
+    "deploy/docker/compose.yaml",
+    "deploy/docker/planning-user.init.sql",
     "deploy/docker/web-bff.*",
     "tools/frontend/browser/**",
     "tools/frontend/tsconfig.browser-client.json",

@@ -535,6 +535,89 @@ test("deletion after 429 waits for explicit retry and leaves idempotency and rec
   }
 });
 
+test("a throttled account cannot suppress another account's deletion or expose the first error", async () => {
+  const { first, fetchApi } = tabs();
+  const other = { ...active, csrfToken: "c".repeat(43) };
+  fetchApi
+    .mockResolvedValueOnce(Response.json(active))
+    .mockResolvedValueOnce(empty())
+    .mockResolvedValueOnce(failure(429, "RATE_LIMITED"))
+    .mockResolvedValueOnce(Response.json(other))
+    .mockResolvedValueOnce(empty())
+    .mockResolvedValueOnce(
+      Response.json({ ...receipt, statusAvailable: true }, { status: 202 }),
+    );
+  await expect(
+    first.requestDeletion(active, { currentPassword }),
+  ).rejects.toMatchObject({ status: 429, retryAfterSeconds: 5 });
+  // Another tab signed out and established a different account in this browser.
+  await expect(
+    first.requestDeletion(other, { currentPassword: "another password" }),
+  ).resolves.toMatchObject({ statusAvailable: true });
+  expect(fetchApi.mock.calls.at(-1)?.[1]?.headers).toMatchObject({
+    "X-CSRF-Token": other.csrfToken,
+  });
+});
+
+test("the marker response and deletion command hold one lock across tabs", async () => {
+  const { first, second, fetchApi } = tabs();
+  let release!: (response: Response) => void;
+  const delayedMarker = new Promise<Response>((resolve) => {
+    release = resolve;
+  });
+  fetchApi
+    .mockResolvedValueOnce(Response.json(active))
+    .mockReturnValueOnce(delayedMarker)
+    .mockResolvedValueOnce(
+      Response.json({ ...receipt, statusAvailable: true }, { status: 202 }),
+    )
+    .mockResolvedValueOnce(Response.json(anonymous));
+
+  const sent = first.requestDeletion(active, { currentPassword });
+  const stale = second.requestDeletion(active, { currentPassword });
+  await vi.waitFor(() => expect(fetchApi).toHaveBeenCalledTimes(2));
+  release(empty());
+  await expect(sent).resolves.toMatchObject({ statusAvailable: true });
+  await expect(stale).rejects.toBeInstanceOf(SessionChangedError);
+  expect(fetchApi.mock.calls.map(([url]) => url)).toEqual([
+    "/api/session",
+    "/api/account/deletion/prepare",
+    "/api/account/deletion/request",
+    "/api/session",
+  ]);
+});
+
+test("a delayed status renewal finishes before sign-in and a later stale lookup is blocked", async () => {
+  const { first, second, fetchApi } = tabs();
+  let release!: (response: Response) => void;
+  const delayedRenewal = new Promise<Response>((resolve) => {
+    release = resolve;
+  });
+  fetchApi
+    .mockResolvedValueOnce(Response.json(anonymous))
+    .mockReturnValueOnce(delayedRenewal)
+    .mockResolvedValueOnce(Response.json(anonymous))
+    .mockResolvedValueOnce(Response.json(active))
+    .mockResolvedValueOnce(Response.json(active))
+    .mockResolvedValueOnce(Response.json(active));
+  const reading = first.deletionStatus(anonymous);
+  const signingIn = second.login(anonymous, browserLogin);
+  const retry = first.deletionStatus(anonymous);
+  await vi.waitFor(() => expect(fetchApi).toHaveBeenCalledTimes(2));
+  release(Response.json({ receipts: [receipt], uncertain: false }));
+  await expect(reading).resolves.toMatchObject({ uncertain: false });
+  await expect(signingIn).resolves.toEqual(active);
+  await expect(retry).rejects.toBeInstanceOf(SessionChangedError);
+  expect(fetchApi.mock.calls.map(([url]) => url)).toEqual([
+    "/api/session",
+    "/api/deletion/status",
+    "/api/session",
+    "/api/login",
+    "/api/session",
+    "/api/session",
+  ]);
+});
+
 test("account B's 503 never suppresses a receipt check for A after logout", async () => {
   const { first, second, fetchApi } = tabs();
   fetchApi

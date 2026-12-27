@@ -12,6 +12,7 @@ dependencies {
     implementation(project(":backend:platform:starter-web"))
     implementation(project(":backend:platform:starter-postgres"))
     implementation(project(":backend:platform:starter-messaging"))
+    implementation(project(":backend:clients:identity"))
     implementation(libs.nimbus.jose.jwt)
 
     implementation("org.springframework.boot:spring-boot-starter-jdbc")

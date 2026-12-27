@@ -36,7 +36,7 @@ class SessionStore(
     // Discard only the rejected snapshot. A newer access token may already have won.
     internal fun invalidate(session: AuthorizedSession) = tx.execute {
         val row = active(session.hash) ?: return@execute false
-        if (row.pending != null || secrets.open(session.hash, "access", checkNotNull(row.access)) != session.token) {
+        if (!row.validAccess || row.pending != null || secrets.open(session.hash, "access", checkNotNull(row.access)) != session.token) {
             return@execute false
         }
         db.update("DELETE FROM web_bff.sessions WHERE session_hash=?", session.hash) == 1
@@ -50,6 +50,7 @@ class SessionStore(
         val refresh: ByteArray,
         val pending: ByteArray?,
         val validAccess: Boolean,
+        val bound: Boolean,
         val retryAt: Instant?,
         val leased: Boolean,
         val now: Instant,
@@ -60,6 +61,7 @@ class SessionStore(
         Row(
             rs.getString("session_hash"), rs.getBytes("access_cipher"), rs.getBytes("refresh_cipher"),
             rs.getBytes("pending_cipher"), rs.getTimestamp("access_until").toInstant() > now,
+            rs.getObject("account_id") != null,
             rs.getTimestamp("retry_at")?.toInstant(), rs.getTimestamp("lease_until")?.toInstant()?.isAfter(now) == true,
             now,
         )
@@ -105,13 +107,14 @@ class SessionStore(
            SELECT * FROM observed WHERE expires_at > observed_at""", mapper, id,
     ).singleOrNull()
 
-    internal fun access(cookie: String): Access {
+    internal fun access(cookie: String, live: Boolean? = null): Access {
         val id = secrets.hash(cookie) ?: return Access.Missing
         // Lock order is always intent before session, including cancellation and cleanup.
         // A confirmed login can no longer be cancelled by its old anonymous snapshot.
         intents.acknowledge(id)
         return checkNotNull(tx.execute {
             val row = active(id) ?: return@execute Access.Missing
+            if (live != null && live != row.bound) return@execute Access.Missing
             if (row.pending == null && row.validAccess) {
                 secrets.open(id, "access", checkNotNull(row.access))
                 return@execute Access.Valid

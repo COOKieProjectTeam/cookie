@@ -30,6 +30,10 @@ class SessionSecrets(master: ByteArray, realm: String, origin: String) {
     val csrfKey: SecretKey = SecretKeySpec(masterKey.mac("$context/csrf"), "HmacSHA256")
     internal val demoKey: SecretKey = SecretKeySpec(masterKey.mac("$context/demo"), "HmacSHA256")
 
+    // Simultaneous first prepares on one session must issue the same opaque marker.
+    internal fun deletionMarker(sessionHash: String): String =
+        base64.encodeToString(masterKey.mac("$context/deletion-marker/$sessionHash"))
+
     internal fun hash(cookie: String): String? {
         if (!cookieFormat.matches(cookie)) return null
         return base64.encodeToString(MessageDigest.getInstance("SHA-256").digest("$context/$cookie".toByteArray()))

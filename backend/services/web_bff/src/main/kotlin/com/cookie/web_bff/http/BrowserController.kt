@@ -150,11 +150,10 @@ class BrowserController(
     }
 
     override fun prepareBrowserDeletion(xCSRFToken: String): ResponseEntity<Unit> = account(true) {
-        val response = ResponseEntity.noContent()
-        if (request.cookieValue(DELETION_COOKIE)?.matches(NONCE) != true) {
-            response.header(HttpHeaders.SET_COOKIE, hostCookie(DELETION_COOKIE, randomId()) + "; Max-Age=31536000")
-        }
-        response.build()
+        val marker = request.cookieValue(DELETION_COOKIE)?.takeIf { value -> value.matches(NONCE) }
+            ?: sessions.store.secrets.deletionMarker(it.hash)
+        operations.deletions.renew(marker)
+        ResponseEntity.noContent().header(HttpHeaders.SET_COOKIE, deletionCookie(marker)).build()
     }
 
     override fun requestBrowserDeletion(xCSRFToken: String, browserAccountDeletionRequest: BrowserAccountDeletionRequest) = account {
@@ -163,8 +162,13 @@ class BrowserController(
 
     override fun getBrowserDeletionStatus(xCSRFToken: String): ResponseEntity<BrowserDeletionStatus> {
         if (cookie()?.let(sessions::current) == true) throw ApiFailure(403, "ACCESS_DENIED")
-        return ResponseEntity.ok(operations.deletions.status(request.cookieValue(DELETION_COOKIE)))
+        val marker = request.cookieValue(DELETION_COOKIE)?.takeIf { it.matches(NONCE) }
+            ?: throw ApiFailure(403, "MISSING_BROWSER_RECEIPT")
+        return ResponseEntity.ok().header(HttpHeaders.SET_COOKIE, deletionCookie(marker))
+            .body(operations.deletions.status(marker))
     }
+
+    private fun deletionCookie(marker: String) = hostCookie(DELETION_COOKIE, marker) + "; Max-Age=31536000"
 
     private fun activation(): ActivationOperations {
         if (cookie()?.let(sessions::current) == true) throw LoginConflict()

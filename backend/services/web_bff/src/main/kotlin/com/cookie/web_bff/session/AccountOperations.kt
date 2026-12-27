@@ -22,12 +22,38 @@ internal class AccountOperations(
     fun locale(session: AuthorizedSession, patch: BrowserLocale? = null): BrowserLocale {
         if (patch != null && (patch.version < 1 || patch.locale !in setOf("ru", "en"))) throw invalid()
         // User authenticates JWTs offline. The caller checked the live Identity family first.
-        val profile = site.call("profile", patch, session, key = patch?.let { UUID.randomUUID() })
+        val profile = if (patch == null) site.call("profile", session = session) else saveLocale(session, patch)
         return try {
             require(profile.required("userId").asString() == session.account.toString())
             BrowserLocale(profile.required("version").asLong(), profile.required("locale").asString())
                 .also { require(it.locale in setOf("ru", "en") && it.version > 0) }
         } catch (_: Exception) { throw SessionUnavailable() }
+    }
+
+    // A definite reply ends this command. A lost reply or 503 must reuse the original UUIDv4
+    // even on another replica. A later explicit save with a stale version gets a fresh key.
+    private fun saveLocale(session: AuthorizedSession, patch: BrowserLocale): tools.jackson.databind.JsonNode {
+        val key = db.query(
+            """INSERT INTO web_bff.locale_commands AS prior(session_hash, locale, profile_version, command_key)
+               SELECT session_hash, ?, ?, ? FROM web_bff.sessions
+               WHERE session_hash=? AND revoked_at IS NULL AND expires_at>clock_timestamp() FOR UPDATE
+               ON CONFLICT(session_hash, locale) DO UPDATE
+               SET profile_version=excluded.profile_version,
+                   command_key=CASE WHEN prior.profile_version=excluded.profile_version
+                                    THEN prior.command_key ELSE excluded.command_key END
+               WHERE prior.profile_version<=excluded.profile_version RETURNING command_key""",
+            { rs, _ -> rs.getObject(1, UUID::class.java) }, patch.locale, patch.version, UUID.randomUUID(), session.hash,
+        ).singleOrNull() ?: throw LoginConflict()
+        fun finish() {
+            db.update("DELETE FROM web_bff.locale_commands WHERE session_hash=? AND locale=? AND command_key=?",
+                session.hash, patch.locale, key)
+        }
+        val result = try { site.call("profile", patch, session, key = key) } catch (failure: ApiFailure) {
+            if (failure.status != 429) finish()
+            throw failure
+        }
+        finish()
+        return result
     }
 
     fun startChange(session: AuthorizedSession, input: BrowserEmailChangeStart): BrowserEmailChallengeReceipt {

@@ -38,7 +38,7 @@ OPS=backend/services/identity/ops
 
 1. Pause finalization and retire old verifiers before upgrading any database.
    Revoke their access and terminate existing operator sessions. Apply the
-   service migrations, including Identity V016 and Web BFF V007, and retire old writers,
+   service migrations, including Identity V016 and Web BFF V008, and retire old writers,
    publishers, consumers and Media workers. Confirm tombstone enforcement on late activation, imports,
    retries and restores. Pause all finalization on partial rollout, restore,
    schema drift, unresolved Media object deletion or loss of event history.
@@ -74,6 +74,14 @@ OPS=backend/services/identity/ops
    and pending address changes with the session. A receipt detached from the
    account remains usable in its original browser after logout. Neither the
    admin database nor the browser status receipt can attest site erasure.
+   The site keeps the encrypted capability while a request is pending. Each
+   marker renewal preserves unresolved receipts for 395 days, covering the
+   browser cookie's 365 days and Identity's 30 days after completion. A
+   confirmed DELETED response fixes expiry at completion plus 30 days.
+   A single 404 or a 503 cannot retire a receipt. Two empty, non-cacheable
+   Identity 404s at least 30 days apart, with no successful lookup or fresh
+   submission between them, allow removal of an otherwise stale capability.
+   Active submissions and retries still in their backoff window are exempt.
    The site consumes `cookie.events.account.deletion.requested.v1` from
    `COOKIE_EVENTS` as `web-bff-site-deletion-v1`. Limit broker rights to
    that durable and its replies. If delivery fails, resolve any quarantined

@@ -9,6 +9,7 @@ import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.springframework.beans.factory.support.DefaultListableBeanFactory
 import org.springframework.dao.DataAccessException
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.datasource.DriverManagerDataSource
@@ -16,7 +17,9 @@ import org.springframework.mock.env.MockEnvironment
 import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
 import org.testcontainers.postgresql.PostgreSQLContainer
+import tools.jackson.databind.json.JsonMapper
 import java.util.Base64
+import javax.sql.DataSource
 
 @Tag("integration")
 @Testcontainers
@@ -37,6 +40,10 @@ class StoreBindingIntegrationTest {
     }
 
     private val key = Base64.getEncoder().encodeToString(ByteArray(32) { it.toByte() })
+
+    private fun SessionConfiguration.service(runtime: DataSource) = sessionService(
+        runtime, JsonMapper.builder().build(), DefaultListableBeanFactory().getBeanProvider(OwnerSessions::class.java),
+    )
 
     private fun config(realm: String, master: String = key, origin: String = "https://$realm.localhost", demo: String = "") =
         SessionConfiguration(
@@ -68,6 +75,10 @@ class StoreBindingIntegrationTest {
         )
         val site = config("site", demo = randomId())
         val binding = site.storeBinding()
+        Flyway.configure().dataSource(owner).target(MigrationVersion.fromVersion("7"))
+            .placeholders(mapOf("storeRealm" to "site", "storeVerifier" to binding.bootstrap.substringAfter(':')))
+            .load().migrate()
+        assertThrows<IllegalStateException> { site.service(runtime) }
         assertTrue(binding.migrate(owner).migrationsExecuted > 0)
         val probes = SystemController(sql, binding)
         assertEquals(200, probes.getReadiness().statusCode.value())
@@ -78,20 +89,25 @@ class StoreBindingIntegrationTest {
         for (invalid in listOf(config("admin"), config("site", wrongKey), config("site", origin = "https://other.invalid"))) {
             assertThrows<IllegalStateException> { invalid.storeBinding().migrate(owner) }
             assertThrows<IllegalStateException> { SystemController(sql, invalid.storeBinding()) }
-            assertThrows<IllegalStateException> { invalid.sessionService(runtime, tools.jackson.databind.json.JsonMapper.builder().build(),
-                org.springframework.beans.factory.support.DefaultListableBeanFactory().getBeanProvider(OwnerSessions::class.java)).maintain() }
+            assertThrows<IllegalStateException> { invalid.service(runtime).maintain() }
             assertEquals(2, sql.queryForObject("SELECT count(*) FROM web_bff.sessions", Int::class.java))
         }
         assertEquals(0, binding.migrate(owner).migrationsExecuted)
-        val service = site.sessionService(runtime, tools.jackson.databind.json.JsonMapper.builder().build(),
-                org.springframework.beans.factory.support.DefaultListableBeanFactory().getBeanProvider(OwnerSessions::class.java))
+        val service = site.service(runtime)
         service.maintain()
         assertTrue(service.current(cookie))
         assertEquals(1, sql.queryForObject("SELECT count(*) FROM web_bff.sessions", Int::class.java))
-        JdbcTemplate(owner).execute("GRANT UPDATE ON web_bff.store_binding TO web_bff_app")
+        val ddl = JdbcTemplate(owner)
+        ddl.execute("REVOKE INSERT ON web_bff.inbox_events FROM web_bff_app")
         assertEquals(503, probes.getReadiness().statusCode.value())
-        assertThrows<IllegalStateException> { site.sessionService(runtime, tools.jackson.databind.json.JsonMapper.builder().build(),
-                org.springframework.beans.factory.support.DefaultListableBeanFactory().getBeanProvider(OwnerSessions::class.java)) }
+        ddl.execute("GRANT INSERT ON web_bff.inbox_events TO web_bff_app")
+        ddl.execute("ALTER TABLE web_bff.sessions DISABLE TRIGGER guard_session_account")
+        assertEquals(503, probes.getReadiness().statusCode.value())
+        ddl.execute("ALTER TABLE web_bff.sessions ENABLE TRIGGER guard_session_account")
+        assertEquals(200, probes.getReadiness().statusCode.value())
+        ddl.execute("GRANT UPDATE ON web_bff.store_binding TO web_bff_app")
+        assertEquals(503, probes.getReadiness().statusCode.value())
+        assertThrows<IllegalStateException> { site.service(runtime) }
     }
 
     @Test
@@ -109,9 +125,13 @@ class StoreBindingIntegrationTest {
         assertTrue(sql.queryForObject("SELECT to_regclass('web_bff.sessions') IS NULL", Boolean::class.java) == true)
         StoreBinding.provisioned("admin", binding.bootstrap).migrate(owner)
         val runtime = DriverManagerDataSource(url, "web_bff_app", password)
-        assertThrows<IllegalStateException> { config("site").sessionService(runtime, tools.jackson.databind.json.JsonMapper.builder().build(),
-                org.springframework.beans.factory.support.DefaultListableBeanFactory().getBeanProvider(OwnerSessions::class.java)) }
-        admin.sessionService(runtime, tools.jackson.databind.json.JsonMapper.builder().build(),
-                org.springframework.beans.factory.support.DefaultListableBeanFactory().getBeanProvider(OwnerSessions::class.java))
+        assertThrows<IllegalStateException> { config("site").service(runtime) }
+        admin.service(runtime)
+        sql.execute("GRANT SELECT ON web_bff.account_tombstones TO web_bff_app")
+        assertThrows<IllegalStateException> { admin.service(runtime) }
+        sql.execute("REVOKE SELECT ON web_bff.account_tombstones FROM web_bff_app")
+        admin.service(runtime)
+        sql.execute("ALTER TABLE web_bff.activations DROP COLUMN confirm_uncertain")
+        assertThrows<IllegalStateException> { admin.service(runtime) }
     }
 }

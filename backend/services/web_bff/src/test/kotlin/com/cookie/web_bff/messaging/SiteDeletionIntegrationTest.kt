@@ -12,6 +12,7 @@ import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import org.springframework.dao.DataAccessException
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.datasource.DriverManagerDataSource
@@ -29,6 +30,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 @Tag("integration")
 @Testcontainers
@@ -64,7 +66,7 @@ class SiteDeletionIntegrationTest {
     private val request = UUID.randomUUID()
     private val marker = randomId()
     private val password = BrowserAccountDeletionRequest("password")
-    private val instant = Instant.now().toString()
+    private val instant = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS).toString()
 
     private fun login(id: UUID = account): AuthorizedSession {
         val attempt = store.intents.claim(store.intents.prepare(null))
@@ -89,7 +91,21 @@ class SiteDeletionIntegrationTest {
     @AfterEach
     fun clean() {
         server?.stop(0)
-        owner.execute("TRUNCATE web_bff.login_intents, web_bff.sessions, web_bff.email_changes, web_bff.deletion_receipts")
+        owner.execute("TRUNCATE web_bff.login_intents, web_bff.sessions, web_bff.email_changes, web_bff.locale_commands, web_bff.deletion_receipts")
+    }
+
+    @Test
+    fun onlyLiveSiteRegistersTheDeletionConsumer() {
+        fun registered(realm: String, origin: String): Boolean = AnnotationConfigApplicationContext().use { context ->
+            context.environment = MockEnvironment()
+                .withProperty("web-bff.realm", realm)
+                .withProperty("web-bff.identity-origin", origin)
+            context.register(SiteDeletionConsumer::class.java)
+            context.containsBeanDefinition("siteDeletionConsumer")
+        }
+        assertTrue(registered("site", "http://identity:8080"))
+        assertFalse(registered("site", ""))
+        assertFalse(registered("admin", "http://identity:8080"))
     }
 
     @Test
@@ -169,7 +185,10 @@ class SiteDeletionIntegrationTest {
     private val calls = CopyOnWriteArrayList<Call>()
     private var server: HttpServer? = null
 
-    private fun operations(reply: (Call) -> Pair<Int, String>): DeletionOperations {
+    private fun operations(
+        nanoTime: () -> Long = System::nanoTime,
+        reply: (Call) -> Pair<Int, String>,
+    ): DeletionOperations {
         val http = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server = http
         http.createContext("/v1/auth/") { exchange ->
@@ -181,6 +200,8 @@ class SiteDeletionIntegrationTest {
                 calls.add(call)
                 val (code, json) = reply(call)
                 if (code == 429) it.responseHeaders.add("Retry-After", "90")
+                if (code == 503) it.responseHeaders.add("Retry-After", "17")
+                if (code == 404 && json.isEmpty()) it.responseHeaders.add("Cache-Control", "no-store")
                 it.responseHeaders.add("Content-Type", "application/json")
                 val body = json.encodeToByteArray()
                 it.sendResponseHeaders(code, body.size.toLong())
@@ -195,7 +216,7 @@ class SiteDeletionIntegrationTest {
             setProperty("web-bff.issuer", "https://api.cookie.app")
             setProperty("web-bff.audience", "cookie-api")
         }
-        return DeletionOperations(store, SiteIdentity(env, mapper))
+        return DeletionOperations(store, SiteIdentity(env, mapper), nanoTime)
     }
 
     private fun accepted(id: UUID = request, available: Boolean = true) = 202 to """
@@ -231,7 +252,7 @@ class SiteDeletionIntegrationTest {
         val ops = operations {
             when (calls.size) {
                 1 -> 202 to "{"
-                2 -> 404 to "{}"
+                2 -> 404 to ""
                 3 -> accepted()
                 else -> receipt(request)
             }
@@ -267,6 +288,97 @@ class SiteDeletionIntegrationTest {
         assertFalse(resolved.uncertain)
         assertEquals(listOf(request, second), resolved.receipts.map { it.deletionRequestId })
         assertEquals(2, count("deletion_receipts"))
+        db.update("""UPDATE web_bff.deletion_receipts SET secret_cipher=?
+                     WHERE receipt_id=(SELECT receipt_id FROM web_bff.deletion_receipts ORDER BY created_at LIMIT 1)""",
+            byteArrayOf(1))
+        val damaged = ops.status(marker)
+        assertTrue(damaged.uncertain)
+        assertEquals(second, damaged.receipts.single().deletionRequestId)
+    }
+
+    @Test
+    fun slowFailuresCannotStarveANewReceiptAndFullOutagesCarryRetryAfter() {
+        val now = AtomicLong()
+        val ids = List(3) { UUID.randomUUID() }
+        val ops = operations(now::get) { call ->
+            if (call.path == "account-deletion-requests") {
+                accepted(ids[calls.size - 1])
+            } else {
+                now.addAndGet(TimeUnit.SECONDS.toNanos(3))
+                when {
+                    calls.size > 7 -> 429 to "{}"
+                    call.secret == calls[2].secret -> receipt(ids[2])
+                    else -> 503 to "{}"
+                }
+            }
+        }
+        repeat(3) { ops.request(marker, login(UUID.randomUUID()), password) }
+        assertEquals(17L, assertThrows<SessionUnavailable> { ops.status(marker) }.retryAfterSeconds)
+        assertEquals(5, calls.size)
+        val partial = ops.status(marker)
+        assertTrue(partial.uncertain)
+        assertEquals(ids[2], partial.receipts.single().deletionRequestId)
+        assertEquals(calls[2].secret, calls[5].secret)
+        val limited = assertThrows<ApiFailure> { ops.status(marker) }
+        assertEquals(429, limited.status)
+        assertEquals(90L, limited.delay)
+        assertEquals(3, count("deletion_receipts"))
+    }
+
+    @Test
+    fun pendingCanOutliveThirtyDaysAndOnlyCompletionStartsAnAbsoluteThirtyDayWindow() {
+        val ops = operations {
+            when (calls.size) {
+                1 -> accepted()
+                2 -> 200 to """{"deletionRequestId":"$request","status":"DELETION_PENDING","requestedAt":"$instant"}"""
+                else -> receipt(request)
+            }
+        }
+        ops.request(marker, login(), password)
+        db.update("""UPDATE web_bff.deletion_receipts SET created_at=now()-interval '364 days',
+                     expires_at=now()+interval '31 days',missing_since=now()-interval '60 days'""")
+        assertEquals("DELETION_PENDING", ops.status(marker).receipts.single().status)
+        assertTrue(db.queryForObject(
+            """SELECT expires_at>now()+interval '394 days' AND missing_since IS NULL
+               FROM web_bff.deletion_receipts""", Boolean::class.java,
+        ) == true)
+        assertEquals("DELETED", ops.status(marker).receipts.single().status)
+        ops.renew(marker)
+        assertTrue(db.queryForObject(
+            "SELECT completed AND expires_at=?::timestamptz+interval '30 days' FROM web_bff.deletion_receipts",
+            Boolean::class.java, instant,
+        ) == true)
+        db.update("UPDATE web_bff.deletion_receipts SET expires_at=now()-interval '1 second'")
+        assertTrue(ops.status(marker).receipts.isEmpty())
+        store.purgeExpired()
+        assertEquals(0, count("deletion_receipts"))
+    }
+
+    @Test
+    fun expiredUnknownReceiptNeedsTwoAuthoritativeMissesAndSurvivesIntermediateOutages() {
+        val ops = operations {
+            when (calls.size) {
+                1, 3 -> 503 to "{}"
+                4 -> 404 to "route unavailable"
+                else -> 404 to ""
+            }
+        }
+        assertThrows<SessionUnavailable> { ops.request(marker, login(), password) }
+        db.update("UPDATE web_bff.deletion_receipts SET retry_at=now(), created_at=now()-interval '100 days'")
+        assertTrue(ops.status(marker).uncertain)
+        assertEquals(1, db.update(
+            """UPDATE web_bff.deletion_receipts SET missing_since=now()-interval '31 days'
+               WHERE missing_since IS NOT NULL AND expires_at>now()+interval '394 days'""",
+        ))
+        repeat(2) {
+            assertThrows<SessionUnavailable> { ops.status(marker) }
+            store.purgeExpired()
+            assertEquals(1, count("deletion_receipts"))
+        }
+        assertTrue(ops.status(marker).uncertain)
+        store.purgeExpired()
+        assertEquals(0, count("deletion_receipts"))
+        assertEquals(1, calls.map { it.secret }.distinct().size)
     }
 
     @Test

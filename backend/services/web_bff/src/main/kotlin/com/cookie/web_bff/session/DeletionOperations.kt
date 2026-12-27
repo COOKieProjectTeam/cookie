@@ -6,7 +6,11 @@ import java.time.Duration
 import java.util.UUID
 
 /** Browser custody outlives account access. No cookie contains a service capability. */
-internal class DeletionOperations(private val store: SessionStore, private val site: SiteIdentity) {
+internal class DeletionOperations(
+    private val store: SessionStore,
+    private val site: SiteIdentity,
+    private val nanoTime: () -> Long = System::nanoTime,
+) {
     private val db = store.db
     private val secrets = store.secrets
 
@@ -110,7 +114,12 @@ internal class DeletionOperations(private val store: SessionStore, private val s
             }
             val body = mutableMapOf("currentPassword" to input.currentPassword, "statusSecret" to ticket.secret)
             input.secondFactor?.let { body["secondFactor"] = it }
-            site.read<BrowserDeletionAccepted>(site.call("account-deletion-requests", body, session, 202, ticket.key))
+            val response = site.call("account-deletion-requests", body, session, 202, ticket.key)
+            // A malformed acceptance cannot establish that the capability is unusable.
+            if (!response.path("statusAvailable").isBoolean) throw SessionUnavailable()
+            site.read<BrowserDeletionAccepted>(response).also {
+                if (it.status != "DELETION_PENDING") throw SessionUnavailable()
+            }
         } catch (failure: ApiFailure) {
             if (failure.status == 429 || ticket.checkFirst) {
                 postpone(ticket, claim, failure.delay ?: 1, ticket.checkFirst)
@@ -155,21 +164,38 @@ internal class DeletionOperations(private val store: SessionStore, private val s
         val tickets = db.query(
             """SELECT receipt_id,secret_cipher FROM web_bff.deletion_receipts
                WHERE browser_hash=? AND (accepted OR uncertain) AND expires_at>now()
-               ORDER BY created_at ASC LIMIT 12""",
-            { rs, _ ->
-                val id = rs.getObject(1, UUID::class.java)
-                Ticket(id, secrets.open(id.toString(), "status", rs.getBytes(2)), null, false)
-            }, browserHash(cookie),
+               ORDER BY last_checked_at NULLS FIRST, created_at, receipt_id LIMIT 12""",
+            { rs, _ -> rs.getObject(1, UUID::class.java) to rs.getBytes(2) }, browserHash(cookie),
         )
-        var uncertain = false
-        val deadline = System.nanoTime() + Duration.ofSeconds(6).toNanos()
-        val receipts = tickets.mapNotNull { ticket ->
-            val receipt = if (System.nanoTime() >= deadline) null else try {
-                lookup(ticket)
-            } catch (_: SessionUnavailable) { null } catch (_: ApiFailure) { null }
-            if (receipt == null) uncertain = true
-            receipt
+        val receipts = mutableListOf<BrowserDeletionReceipt>()
+        var observed = false
+        var limited = false
+        var retryAfter = 0L
+        val start = nanoTime()
+        for ((id, encrypted) in tickets) {
+            if (nanoTime() - start >= Duration.ofSeconds(6).toNanos()) break
+            // Advance before the network call so a slow or failing receipt cannot
+            // monopolize the next status request, even on a different replica.
+            if (db.update(
+                    """UPDATE web_bff.deletion_receipts SET last_checked_at=clock_timestamp()
+                       WHERE receipt_id=? AND expires_at>now()""", id,
+                ) != 1
+            ) continue
+            try {
+                val receipt = lookup(Ticket(id, secrets.open(id.toString(), "status", encrypted), null, false))
+                observed = true // Includes an authoritative but inconclusive Identity 404.
+                if (receipt != null) receipts.add(receipt)
+            } catch (failure: SessionUnavailable) {
+                retryAfter = maxOf(retryAfter, failure.retryAfterSeconds)
+            } catch (failure: ApiFailure) {
+                limited = limited || failure.status == 429
+                retryAfter = maxOf(retryAfter, failure.delay ?: 1L)
+            }
         }
-        return BrowserDeletionStatus(receipts, uncertain)
+        if (!observed && retryAfter > 0) {
+            if (limited) throw ApiFailure(429, "RATE_LIMITED", retryAfter)
+            throw SessionUnavailable(retryAfter)
+        }
+        return BrowserDeletionStatus(receipts, receipts.size != tickets.size)
     }
 }

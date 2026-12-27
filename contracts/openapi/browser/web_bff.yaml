@@ -617,9 +617,7 @@ paths:
         '204':
           description: The original browser is ready for a deletion request.
           headers:
-            Set-Cookie:
-              description: Host-only, Secure, HttpOnly, SameSite=Strict, Path=/ receipt marker if needed
-              schema: {type: string}
+            Set-Cookie: {$ref: '#/components/headers/ReceiptMarker'}
         '400': {$ref: '#/components/responses/Invalid'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
@@ -672,7 +670,9 @@ paths:
         - $ref: '#/components/parameters/CsrfToken'
       responses:
         '200':
-          description: Successful response
+          description: Available receipts and the outcome of checking the remaining requests
+          headers:
+            Set-Cookie: {$ref: '#/components/headers/ReceiptMarker'}
           content:
             application/json:
               schema: {$ref: '#/components/schemas/BrowserDeletionStatus'}
@@ -699,6 +699,9 @@ components:
         type: string
         pattern: '^[A-Za-z0-9_-]{43}$'
   headers:
+    ReceiptMarker:
+      description: Sets or renews the host-only __Host-web-deletion marker. Secure, HttpOnly, SameSite=Strict, Path=/, Max-Age=31536000.
+      schema: {type: string}
     RetryAfter:
       description: Minimum delay in seconds before retrying the affected operation
       schema: {type: integer, minimum: 1}
@@ -780,8 +783,8 @@ components:
       additionalProperties: false
       required: [secret, password]
       properties:
-        secret: {type: string, writeOnly: true}
-        password: {type: string, minLength: 1, maxLength: 1024, writeOnly: true}
+        secret: {type: string, minLength: 43, maxLength: 43, writeOnly: true}
+        password: {type: string, description: 15 to 128 Unicode code points after NFC normalization, writeOnly: true}
     BrowserActivationSetup:
       type: object
       additionalProperties: false

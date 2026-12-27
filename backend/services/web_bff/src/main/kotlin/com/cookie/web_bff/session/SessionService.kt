@@ -27,7 +27,13 @@ class SessionService(
             store.intents.release(attempt)
             throw rejected
         }
-        val result = store.intents.finish(attempt, pair, store)
+        val result = try {
+            store.intents.finish(attempt, pair, store)
+        } catch (failure: Exception) {
+            // The upstream may already have issued a session before local persistence failed.
+            if (identity is LiveSessions) runCatching { identity.logout(pair.refresh) }
+            throw failure
+        }
         result.revocation?.let(::deliverLogout)
         return result.cookie ?: throw LoginConflict()
     }
@@ -42,7 +48,7 @@ class SessionService(
         repeat(3) {
             if (!local(cookie)) return null
             val snapshot = store.snapshot(cookie) ?: return@repeat
-            if (!checkLive || identity.active(snapshot)) {
+            if ((!checkLive && identity !is OwnerSessions) || identity.active(snapshot)) {
                 if (store.snapshot(cookie)?.token == snapshot.token) return snapshot
             } else if (store.invalidate(snapshot)) return null
         }
@@ -53,7 +59,7 @@ class SessionService(
         if (!enabled) return false
         // Let normal parallel requests share the rotation, but don't pin request threads on a lost lease.
         repeat(5) { attempt ->
-            when (val state = store.access(cookie)) {
+            when (val state = store.access(cookie, identity is LiveSessions)) {
                 SessionStore.Access.Missing -> return false
                 SessionStore.Access.Valid -> return true
                 SessionStore.Access.Busy -> if (attempt < 4) Thread.sleep(25L shl attempt)

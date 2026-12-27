@@ -28,6 +28,18 @@ internal fun serviceOrigin(env: Environment, name: String): URI {
     return uri
 }
 
+// Only the configured ingress may replace the peer IP. No forwarded chain is copied.
+internal fun clientAddress(proxy: String): String? {
+    val request = (RequestContextHolder.getRequestAttributes() as? ServletRequestAttributes)?.request ?: return null
+    val peer = request.remoteAddr
+    if (proxy.isEmpty()) return peer
+    val forwarded = request.getHeaders("X-Forwarded-For").toList().singleOrNull() ?: return peer
+    if (!forwarded.matches(Regex("[0-9a-fA-F:.]{3,45}"))) return peer
+    val trusted = runCatching { InetAddress.getAllByName(proxy).any { it.hostAddress == peer } }.getOrDefault(false)
+    if (!trusted) return peer
+    return runCatching { InetAddress.getByName(forwarded).hostAddress }.getOrDefault(peer)
+}
+
 internal class SiteIdentity(env: Environment, val mapper: ObjectMapper) : LiveSessions {
     private val source = serviceOrigin(env, "identity")
     private val user = serviceOrigin(env, "user")
@@ -42,18 +54,6 @@ internal class SiteIdentity(env: Environment, val mapper: ObjectMapper) : LiveSe
     )
     private val proxy = env.getProperty("web-bff.trusted-proxy", "").trim()
 
-    // Only the configured ingress may replace the peer IP. No forwarded chain is copied.
-    private fun clientAddress(): String? {
-        val request = (RequestContextHolder.getRequestAttributes() as? ServletRequestAttributes)?.request ?: return null
-        val peer = request.remoteAddr
-        if (proxy.isEmpty()) return peer
-        val forwarded = request.getHeaders("X-Forwarded-For").toList().singleOrNull() ?: return peer
-        if (!forwarded.matches(Regex("[0-9a-fA-F:.]{3,45}"))) return peer
-        val trusted = runCatching { InetAddress.getAllByName(proxy).any { it.hostAddress == peer } }.getOrDefault(false)
-        if (!trusted) return peer
-        return runCatching { InetAddress.getByName(forwarded).hostAddress }.getOrDefault(peer)
-    }
-
     fun call(
         action: String,
         body: Any? = null,
@@ -66,7 +66,7 @@ internal class SiteIdentity(env: Environment, val mapper: ObjectMapper) : LiveSe
         val request = HttpRequest.newBuilder(target).timeout(timeout).header("Accept", "application/json")
         if (session != null) request.header("Authorization", "Bearer " + session.token)
         if (key != null) request.header("Idempotency-Key", key.toString())
-        clientAddress()?.let { request.header("X-Forwarded-For", it) }
+        clientAddress(proxy)?.let { request.header("X-Forwarded-For", it) }
         if (body != null) {
             request.header("Content-Type", "application/json")
             request.method(if (profile) "PATCH" else "POST", HttpRequest.BodyPublishers.ofByteArray(mapper.writeValueAsBytes(body)))
@@ -106,11 +106,20 @@ internal class SiteIdentity(env: Environment, val mapper: ObjectMapper) : LiveSe
         val access = data.required("accessToken").asString()
         val principal = verifier.authenticate(access)
         if (login) require(principal.accountId.toString() == data.required("user").required("id").asString())
-        Credentials(access, data.required("refreshToken").asString(), data.required("accessTokenExpiresIn").asLong(),
+        // The signed expiry is second-granular. Refresh early enough for one bounded call.
+        val remaining = Duration.between(java.time.Instant.now(), principal.tokenExpiresAt).seconds - timeout.seconds
+        Credentials(access, data.required("refreshToken").asString(),
+            minOf(remaining, data.required("accessTokenExpiresIn").asLong()),
             data.required("refreshTokenExpiresIn").asLong(), principal.accountId, requireNotNull(principal.sessionId))
-    } catch (_: Exception) { throw SessionUnavailable() }
+    } catch (_: Exception) {
+        // A refresh is retried using its existing key. A failed new login has no durable session yet.
+        if (login) runCatching { logout(data.required("refreshToken").asString()) }
+        throw SessionUnavailable()
+    }
 
     override fun signIn(name: String, password: String, factor: String?): Credentials {
+        if (!verifier.ready()) verifier.refresh()
+        if (!verifier.ready()) throw SessionUnavailable()
         val form = mutableMapOf("email" to name, "password" to password)
         if (factor != null) form["secondFactor"] = factor
         return credentials(call("email/login", form), true)

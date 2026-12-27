@@ -49,7 +49,7 @@ internal class LoginIntents(
 
     // The claim is committed before the provider call. Neither a duplicate nor
     // an ambiguous retry can submit the same intent twice.
-    fun claim(nonce: String): Attempt {
+    fun claim(nonce: String): Attempt = checkNotNull(tx.execute {
         val hash = secrets.hash(nonce) ?: throw LoginConflict()
         val at = db.query(
             """UPDATE web_bff.login_intents SET claimed_at = clock_timestamp()
@@ -57,8 +57,14 @@ internal class LoginIntents(
                RETURNING claimed_at""",
             { rs, _ -> rs.getTimestamp(1).toInstant() }, hash,
         ).singleOrNull() ?: throw LoginConflict()
-        return Attempt(hash, at)
-    }
+        // A start operation can hold this intent while publishing its reservation.
+        // Read it in a second statement after taking the lock (READ COMMITTED).
+        if (db.queryForObject(
+            """SELECT EXISTS(SELECT 1 FROM web_bff.activations WHERE nonce_hash=?
+               AND expires_at>clock_timestamp() AND NOT confirm_uncertain)""", Boolean::class.java, hash,
+        ) == true) throw LoginConflict()
+        Attempt(hash, at)
+    })
 
     // Only a definitive rejection can release this intent for corrected credentials.
     fun release(attempt: Attempt) {

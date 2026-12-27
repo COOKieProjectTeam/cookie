@@ -88,7 +88,10 @@ class IdentityAccessTokenVerifier(
         }
     }
 
-    data class Principal(val accountId: UUID, val validUntil: Instant, val sessionId: UUID? = null)
+    data class Principal(
+        val accountId: UUID, val validUntil: Instant, val sessionId: UUID? = null,
+        val tokenExpiresAt: Instant = validUntil,
+    )
 
     fun verify(rawToken: String): UUID = authenticate(rawToken).accountId
 
@@ -125,7 +128,7 @@ class IdentityAccessTokenVerifier(
             claims.notBeforeTime?.toInstant()?.let { require(!it.isAfter(checkedAt)) }
             val sessionId = uuidV7(requireNotNull(claims.getStringClaim("sid")))
             uuidV7(requireNotNull(claims.getJWTID()))
-            Principal(uuidV7(requireNotNull(claims.subject)), minOf(expires, snapshot.expiresAt), sessionId)
+            Principal(uuidV7(requireNotNull(claims.subject)), minOf(expires, snapshot.expiresAt), sessionId, expires)
         } catch (unavailable: IdentityAuthenticationUnavailable) {
             throw unavailable
         } catch (_: Exception) { throw InvalidIdentityAccessToken() }

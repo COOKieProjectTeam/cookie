@@ -94,7 +94,7 @@ export function createBrowserSessionClient(onInvalidate?: () => void) {
   // request must never prevent session reconciliation or explicit logout.
   const cooldowns = new Map<
     string,
-    { until: number; status: number; code: string }
+    { until: number; status: number; code: string; proof: string | undefined }
   >();
 
   function publishInvalidation() {
@@ -104,9 +104,9 @@ export function createBrowserSessionClient(onInvalidate?: () => void) {
     else onInvalidate?.();
   }
 
-  function checkCooldown(operation: string) {
+  function checkCooldown(operation: string, proof?: string) {
     const entry = cooldowns.get(operation);
-    if (!entry) return;
+    if (!entry || entry.proof !== proof) return;
     const remaining = entry.until - performance.now();
     if (remaining > 0)
       throw new BrowserOperationError(
@@ -132,7 +132,11 @@ export function createBrowserSessionClient(onInvalidate?: () => void) {
     });
   }
 
-  async function fail(error: unknown, operation?: string): Promise<never> {
+  async function fail(
+    error: unknown,
+    operation?: string,
+    proof?: string,
+  ): Promise<never> {
     if (!(error instanceof ResponseError)) throw error;
     const response = error.response;
     const { status } = response;
@@ -148,11 +152,12 @@ export function createBrowserSessionClient(onInvalidate?: () => void) {
     if (status === 429 || status === 503) {
       const delay = delaySeconds(response);
       const reason = code ?? (status === 429 ? "RATE_LIMITED" : "UNAVAILABLE");
-      if (operation)
+      if (operation && !closed)
         cooldowns.set(operation, {
           until: performance.now() + delay * 1000,
           status,
           code: reason,
+          proof,
         });
       throw new BrowserOperationError(status, reason, delay);
     }
@@ -258,8 +263,10 @@ export function createBrowserSessionClient(onInvalidate?: () => void) {
     send: (proof: string) => Promise<T>,
   ) {
     const { authenticated, csrfToken } = previous;
+    // Account-specific errors and delays do not carry over to a new login.
+    const proof = access === "active" ? csrfToken : undefined;
     return locked(async () => {
-      checkCooldown(key);
+      checkCooldown(key, proof);
       const current = await snapshot();
       ensureOpen();
       if (
@@ -295,7 +302,7 @@ export function createBrowserSessionClient(onInvalidate?: () => void) {
           (error.response.status === 401 || error.response.status === 403)
         )
           onInvalidate?.();
-        return fail(error, key);
+        return fail(error, key, proof);
       } finally {
         if (mutating) publishInvalidation();
       }
@@ -571,6 +578,7 @@ export function createBrowserSessionClient(onInvalidate?: () => void) {
     },
     close() {
       closed = true;
+      cooldowns.clear();
       channel.onmessage = null;
       if (!writing) channel.close();
     },

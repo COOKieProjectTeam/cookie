@@ -1,6 +1,13 @@
 package com.cookie.web_bff.session
 
 import com.cookie.web_bff.generated.runtime.model.ProbeStatus
+import com.cookie.web_bff.generated.browser.model.*
+import com.cookie.web_bff.http.BrowserJson
+import com.sun.net.httpserver.HttpExchange
+import com.sun.net.httpserver.HttpServer
+import java.net.InetSocketAddress
+import org.springframework.mock.env.MockEnvironment
+import tools.jackson.databind.json.JsonMapper
 import com.cookie.web_bff.runtime.SystemController
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.BeforeAll
@@ -61,6 +68,128 @@ class SessionIntegrationTest {
     fun clean() {
         sql.update("DELETE FROM web_bff.login_intents")
         sql.update("DELETE FROM web_bff.sessions")
+    }
+
+    private fun withSite(handler: (HttpExchange) -> Pair<Int, String>, test: (AccountOperations) -> Unit) {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        Executors.newVirtualThreadPerTaskExecutor().use { threads ->
+            server.executor = threads
+            server.createContext("/") { exchange ->
+                exchange.use {
+                    val (status, json) = handler(it)
+                    val data = json.toByteArray()
+                    it.sendResponseHeaders(status, data.size.toLong())
+                    it.responseBody.write(data)
+                }
+            }
+            server.start()
+            try {
+                val env = MockEnvironment().apply {
+                    setActiveProfiles("test")
+                    setProperty("web-bff.identity-origin", "http://127.0.0.1:${server.address.port}")
+                    setProperty("web-bff.user-origin", "http://127.0.0.1:${server.address.port}")
+                    setProperty("web-bff.issuer", "https://api.cookie.app")
+                    setProperty("web-bff.audience", "cookie-api")
+                }
+                val mapper = JsonMapper.builder().findAndAddModules().also(BrowserJson()::customize).build()
+                test(AccountOperations(store(), SiteIdentity(env, mapper)))
+            } finally { server.stop(0) }
+        }
+    }
+
+    private fun liveCookie() = store().create(
+        Credentials(randomId(), randomId(), 300, 3600, UUID.randomUUID(), UUID.randomUUID()), java.time.Instant.now(),
+    )
+
+    @Test
+    fun rejectedParallelChangePreservesOtherTabAndFactorConfirmationFencesLateReceipts() {
+        val auth = requireNotNull(store().snapshot(liveCookie()))
+        val blocked = CountDownLatch(1)
+        val released = CountDownLatch(1)
+        val accepted = UUID.randomUUID()
+        val requests = AtomicInteger()
+        withSite({ exchange ->
+            when {
+                exchange.requestURI.path.endsWith("confirm") -> 200 to """{"recoveryCodes":["code"]}"""
+                requests.incrementAndGet() == 1 -> {
+                    blocked.countDown()
+                    check(released.await(8, TimeUnit.SECONDS))
+                    401 to """{"code":"INVALID_CREDENTIALS"}"""
+                }
+                else -> 202 to """{"challengeId":"$accepted","expiresAt":"2099-01-01T00:00:00Z"}"""
+            }
+        }) { account ->
+            val input = BrowserEmailChangeStart("owner@example.ru", randomId())
+            Executors.newVirtualThreadPerTaskExecutor().use { pool ->
+                val failed = pool.submit<Int> {
+                    assertThrows<ApiFailure> { account.startChange(auth, input) }.status
+                }
+                try {
+                    assertTrue(blocked.await(5, TimeUnit.SECONDS))
+                    assertEquals(accepted, account.startChange(auth, input).challengeId)
+                } finally { released.countDown() }
+                assertEquals(401, failed.get())
+                assertEquals(accepted, account.pending(auth).challenges.single().challengeId)
+                account.confirmFactor(auth, BrowserTwoFactorProof(randomId(), "001234"))
+                assertThrows<LoginConflict> { account.startChange(auth, input) }
+                assertTrue(account.pending(auth).challenges.isEmpty())
+            }
+        }
+    }
+
+    @Test
+    fun explicitDefaultLocaleIsSentWithVersionAndNoProfileFieldsEscape() {
+        val cookie = liveCookie()
+        val session = requireNotNull(store().snapshot(cookie))
+        withSite({ exchange ->
+            val request = exchange.requestBody.readAllBytes().decodeToString()
+            if (exchange.requestMethod == "PATCH" && exchange.requestURI.path == "/v1/me/profile" &&
+                UUID.fromString(exchange.requestHeaders.getFirst("Idempotency-Key")).version() == 4 &&
+                request.contains("\"locale\":\"ru\"") && request.contains("\"version\":1")
+            ) 200 to """{"userId":"${session.account}","version":2,"locale":"ru","heightCm":177}"""
+            else 400 to "{}"
+        }) { account ->
+            assertEquals(BrowserLocale(2, "ru"), account.locale(session, BrowserLocale(1, "ru")))
+        }
+    }
+
+    @Test
+    fun lostLocaleReplyRetriesAcrossReplicasAndDefiniteReplyRetiresTheKey() {
+        val session = requireNotNull(store().snapshot(liveCookie()))
+        val keys = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val patch = BrowserLocale(1, "ru")
+        withSite({ exchange ->
+            keys.add(exchange.requestHeaders.getFirst("Idempotency-Key"))
+            when (keys.size) {
+                1 -> 503 to "{}"
+                2 -> 200 to """{"userId":"${session.account}","version":2,"locale":"ru"}"""
+                else -> 409 to """{"code":"VERSION_CONFLICT"}"""
+            }
+        }) { account ->
+            assertThrows<SessionUnavailable> { account.locale(session, patch) }
+            val other = AccountOperations(store(), account.site)
+            assertEquals(2L, other.locale(session, patch).version)
+            assertEquals(409, assertThrows<ApiFailure> { account.locale(session, patch) }.status)
+            assertEquals(keys[0], keys[1])
+            assertNotEquals(keys[1], keys[2])
+        }
+    }
+
+    @Test
+    fun liveProviderFailurePreservesSessionButRevokedFamilyEndsItOnEveryReplica() {
+        val cookie = liveCookie()
+        val calls = AtomicInteger()
+        withSite({
+            if (calls.incrementAndGet() == 1) 503 to "{}" else 401 to """{"code":"INVALID_ACCESS_TOKEN"}"""
+        }) { account ->
+            val first = SessionService(store(), account.site, true)
+            val second = SessionService(store(), account.site, true)
+            assertThrows<SessionUnavailable> { first.current(cookie) }
+            assertNotNull(store().snapshot(cookie))
+            assertFalse(second.current(cookie))
+            assertFalse(first.current(cookie))
+            assertEquals(2, calls.get())
+        }
     }
 
     private fun expiredAccess(user: String = "alice"): String {

@@ -70,15 +70,40 @@ class StoreBinding private constructor(private val realm: String, private val ve
                AND has_schema_privilege('web_bff', 'USAGE')
                AND NOT has_table_privilege('web_bff.store_binding', 'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')
                AND NOT EXISTS (
-                   SELECT 1 FROM (VALUES ('web_bff.sessions'), ('web_bff.login_intents')) AS stores(name)
+                   SELECT 1 FROM (VALUES ('web_bff.sessions'), ('web_bff.login_intents'),
+                       ('web_bff.email_changes'), ('web_bff.locale_commands'),
+                       ('web_bff.deletion_receipts'), ('web_bff.activations')) AS stores(name)
                    WHERE NOT has_table_privilege(name, 'SELECT')
                       OR NOT has_table_privilege(name, 'INSERT')
                       OR NOT has_table_privilege(name, 'UPDATE')
                       OR NOT has_table_privilege(name, 'DELETE')
                       OR has_table_privilege(name, 'TRUNCATE, REFERENCES, TRIGGER')
                )
+               AND NOT EXISTS (
+                   SELECT 1 FROM (VALUES ('web_bff.account_tombstones'), ('web_bff.inbox_events'),
+                       ('web_bff.message_quarantine')) AS evidence(name)
+                   WHERE has_table_privilege(name, 'SELECT') IS DISTINCT FROM ?
+                      OR has_table_privilege(name, 'INSERT') IS DISTINCT FROM ?
+                      OR has_table_privilege(name, 'UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')
+               )
+               -- Probe the runtime contract without access to the owner's migration history.
+               AND NOT EXISTS (
+                   SELECT 1 FROM (VALUES
+                       ('web_bff.sessions', 'account_id'), ('web_bff.sessions', 'sid'),
+                       ('web_bff.sessions', 'created_at'), ('web_bff.sessions', 'email_generation'),
+                       ('web_bff.deletion_receipts', 'missing_since'), ('web_bff.deletion_receipts', 'completed'),
+                       ('web_bff.deletion_receipts', 'last_checked_at'), ('web_bff.activations', 'confirm_uncertain')
+                   ) AS required(name, col)
+                   WHERE has_column_privilege(name, col, 'SELECT') IS NOT TRUE
+               )
+               AND NOT EXISTS (
+                   SELECT 1 FROM (VALUES ('web_bff.sessions'::regclass, 'guard_session_account'),
+                       ('web_bff.deletion_receipts'::regclass, 'guard_receipt_account')) AS guards(rel, name)
+                   WHERE NOT EXISTS (SELECT FROM pg_catalog.pg_trigger
+                       WHERE tgrelid = guards.rel AND tgname = guards.name AND tgenabled IN ('O', 'A'))
+               )
             """.trimIndent(),
-            Boolean::class.java,
+            Boolean::class.java, realm == "site", realm == "site",
         ) == true
     } catch (_: DataAccessException) {
         false
