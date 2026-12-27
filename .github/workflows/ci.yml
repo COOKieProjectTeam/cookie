@@ -135,6 +135,7 @@ jobs:
           ./gradlew
           :backend:services:identity:check
           :backend:services:identity:integrationTest
+          :backend:clients:identity:check
       - name: Verify erasure in a disposable PostgreSQL cluster
         run: |
           python3 -m venv .cache/erasure

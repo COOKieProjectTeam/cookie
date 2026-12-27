@@ -283,6 +283,15 @@ services:
     synchronous_dependencies: [identity, user, recipe]
     planned_synchronous_dependencies: [shopping, nutrition]
 
+  - id: web_bff
+    name: Web BFF
+    kind: backend_for_frontend
+    runtime: kotlin_jvm
+    stateful: true
+    purpose: isolated browser sessions for the site and admin hosts
+    openapi_tags: []
+    planned_synchronous_dependencies: [identity, user]
+
 external_systems:
   - id: mobile_client
     name: Kotlin Multiplatform mobile client

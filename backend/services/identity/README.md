@@ -388,3 +388,20 @@ records in the batch. A failed release leaves its fenced 30-second lease eligibl
 for later recovery; `cookie.identity.outbox.publish{outcome="recovery_failure"}`
 records the fault. Interruption restores the thread flag and stops traversal;
 stable event IDs and consumer inboxes handle ambiguous publication.
+
+## Administrative owners
+
+The [owner protocol](OWNERS.md) is private to the admin Web BFF. This separate
+identity realm has the following invariants.
+
+- O1. Only a signed, short-lived admin workload credential can invoke the five
+  named internal operations. Public Identity clients and the site cannot.
+- O2. Only the server utility provisions either of the two fixed owner slots.
+  Recovery and disable invalidate old setup attempts and sessions atomically.
+- O3. A one-use activation secret starts at most one setup. Confirming TOTP
+  completes setup without granting a session. A fresh factor is mandatory at login.
+- O4. Session checks consult live owner and session state. Neither consumer email
+  nor consumer deletion can grant or revoke administrative access.
+- O5. Passwords, setup secrets, seeds, codes and session tokens are excluded from
+  logs and the append-only runtime audit. Access decisions use database time.
+

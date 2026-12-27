@@ -37,7 +37,8 @@ check is available in GitHub's selector.
 | `contracts/openapi/internal/media.yaml` | Service contracts, Media, Nutrition and Food Catalog process tests |
 | `backend/clients/media/**` | Media and Nutrition. Client production sources and build also select Food Catalog |
 | `contracts/openapi/internal/progress.yaml` | Service contracts, Progress and Food Catalog process tests |
-| `backend/clients/identity/**` | Notification (JWKS consumer) |
+| `contracts/openapi/internal/identity.yaml` | Service contracts and Identity (private owner authentication) |
+| `backend/clients/identity/**` | Identity (generated owner client), Notification (JWKS consumer) |
 | `backend/tools/service-template/**` | All Gradle convention consumers and template Python syntax |
 | `backend/services/identity/service.yaml` | Service contracts |
 | Notification sink source, tests, or Gradle files | Notification sink only |

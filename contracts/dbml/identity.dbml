@@ -220,6 +220,42 @@ Table rate_limit_buckets as RateLimitBuckets {
   Note: 'Service: Identity. PostgreSQL-backed counters shared by all replicas'
 }
 
+Table admin_owners as AdminOwners {
+  id uuid [pk, default: `gen_random_uuid()`]
+  slot integer [not null, unique, note: 'One of 1, 2']
+  login text [not null, unique]
+  enabled boolean [not null]
+  invitation_hash bytea [unique, note: 'SHA-256 of a one-use activation secret']
+  activation_id uuid [unique]
+  deadline timestamptz [note: 'Applies to invitation or unconfirmed setup']
+  password_hash text
+  encrypted_seed bytea
+  last_step bigint
+
+  Note: 'Independent of accounts. Disabled, invited, pending setup or active. Checked by V015.'
+}
+
+Table admin_owner_sessions as AdminOwnerSessions {
+  token_hash bytea [pk]
+  owner_id uuid [not null, ref: > AdminOwners.id]
+  expires_at timestamptz [not null]
+
+  indexes {
+    (owner_id, expires_at) [name: 'admin_owner_sessions_by_owner']
+  }
+}
+
+Table admin_owner_audit as AdminOwnerAudit {
+  event_id uuid [pk, default: `gen_random_uuid()`]
+  occurred_at timestamptz [not null, default: `clock_timestamp()`]
+  owner_id uuid [not null, ref: > AdminOwners.id]
+  action text [not null]
+
+  indexes {
+    (owner_id, occurred_at) [name: 'admin_owner_audit_history']
+  }
+}
+
 Table outbox_events as OutboxEvents {
   event_id uuid [pk, note: 'UUIDv7 used as JetStream Nats-Msg-Id']
   event_type varchar [not null]
