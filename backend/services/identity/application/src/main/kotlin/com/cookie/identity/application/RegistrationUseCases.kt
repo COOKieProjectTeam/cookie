@@ -54,9 +54,10 @@ class RegisterWithEmailHandler(
             localeTag,
         )
 
+        // The fingerprint covers the canonical email even after erasure
+        // replaces the stored address. Require both the proof and the full request.
         val observed = attempts.findById(registrationAttemptId)
         val observedDecision = observed
-            ?.takeIf { it.email == email }
             ?.takeIf { registrationSecrets.verifierMatches(it.registrationProofHash, proofHash) }
             ?.requestDecision(requestFingerprint, currentTime.now())
         if (observedDecision.isIdempotentNoOp()) {
@@ -74,8 +75,7 @@ class RegisterWithEmailHandler(
             val byId = attempts.findByIdForUpdate(registrationAttemptId)
             if (byId != null) {
                 val decision = byId
-                    .takeIf { it.email == email }
-                    ?.takeIf { registrationSecrets.verifierMatches(it.registrationProofHash, proofHash) }
+                    .takeIf { registrationSecrets.verifierMatches(it.registrationProofHash, proofHash) }
                     ?.requestDecision(requestFingerprint, now)
                 if (decision.isIdempotentNoOp()) {
                     return@requiredUnit

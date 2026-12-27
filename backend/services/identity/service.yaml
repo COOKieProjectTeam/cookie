@@ -39,6 +39,9 @@ ci: {
   ],
   "test_inputs": [
     "backend/platform/starter-testing/**",
+    "backend/services/*/service.yaml",
+    "backend/services/*/src/main/resources/db/migration/**",
+    "docs/architecture/model/events.yaml",
     "deploy/production/scripts/postgres-init-identity.sh"
   ],
   "descriptor_outputs": ["service_contracts"]

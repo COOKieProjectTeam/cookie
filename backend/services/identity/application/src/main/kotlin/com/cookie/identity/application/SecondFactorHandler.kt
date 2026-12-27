@@ -1,6 +1,5 @@
 package com.cookie.identity.application
 
-import com.cookie.identity.application.ports.AccessTokenVerifier
 import com.cookie.identity.application.ports.AccountNotices
 import com.cookie.identity.application.ports.AccountRepository
 import com.cookie.identity.application.ports.AuthenticatorSecrets
@@ -22,7 +21,6 @@ class SecondFactorHandler(
     private val store: SecondFactorStore,
     private val secrets: AuthenticatorSecrets,
     private val accounts: AccountRepository,
-    private val tokens: AccessTokenVerifier,
     private val requireSession: (String) -> VerifiedAccessToken,
     private val passwordPolicy: PasswordPolicy,
     private val passwordHashing: PasswordHashing,
@@ -88,18 +86,18 @@ class SecondFactorHandler(
     ): T {
         // Charge before opening the transaction so a rejected proof cannot roll back its budget.
         rateLimiter.factorManagementIp(auth.ip)
-        val owner = tokens.verify(auth.accessToken, clock.now()).accountId
+        val owner = transactions.required { requireSession(auth.accessToken).accountId }
         rateLimiter.factorManagementAccount(owner.toString())
         val observed = accounts.findById(owner) ?: throw InvalidAccessTokenException()
         val password = passwordPolicy.prepareForAuthentication(auth.currentPassword)
-        if (!passwordHashing.matches(password.value, observed.passwordHash)) throw InvalidCredentialsException()
+        val matches = passwordHashing.matches(password.value, observed.passwordHash)
         return transactions.required {
             // Validate the session again after password hashing and take the account lock before any factor lock.
             val session = requireSession(auth.accessToken)
             val sid = session.sid ?: throw InvalidAccessTokenException()
             val current = accounts.findById(owner) ?: throw InvalidAccessTokenException()
             val now = clock.now()
-            if (session.accountId != owner || observed.email != current.email ||
+            if (!matches || session.accountId != owner || observed.email != current.email ||
                 observed.passwordHash != current.passwordHash || current.lockedUntil?.isAfter(now) == true
             ) throw InvalidCredentialsException()
             val result = action(owner, sid, now)

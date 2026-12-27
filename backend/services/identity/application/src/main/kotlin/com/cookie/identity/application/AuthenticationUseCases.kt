@@ -77,17 +77,19 @@ class ConfirmEmailHandler(
             accounts.lockRegistration(observed.email)
             val existingAccount = accounts.findByEmailForUpdate(observed.email)
             val attempt = attempts.findByTokenIdForUpdate(parsed.tokenId) ?: return@required false
-            if (attempt.id != parsed.registrationAttemptId || attempt.email != observed.email) return@required false
+            if (attempt.id != parsed.registrationAttemptId) return@required false
             val currentTokenHash = attempt.verificationTokenVerifierHash(parsed.tokenId) ?: return@required false
             val currentTokenMatches = registrationSecrets.verifierMatches(currentTokenHash, parsed.verifierHash)
             val currentProofMatches = registrationSecrets.verifierMatches(attempt.registrationProofHash, proofHash)
             val now = currentTime.now()
             when (attempt.tokenDecision(parsed.tokenId, currentTokenMatches, currentProofMatches, now)) {
                 RegistrationTokenDecision.INVALID -> return@required false
-                RegistrationTokenDecision.EXACT_RETRY -> {
-                    return@required attempt.activatedAccountId == existingAccount?.id
+                // Only the redeemed token and proof matter after completion. The address
+                // can already be reassigned or scrubbed by the time we acquire the lock.
+                RegistrationTokenDecision.EXACT_RETRY -> return@required true
+                RegistrationTokenDecision.COMPLETE -> {
+                    if (attempt.email != observed.email || existingAccount != null) return@required false
                 }
-                RegistrationTokenDecision.COMPLETE -> if (existingAccount != null) return@required false
             }
             val registration = Account.register(
                 ids.next(),

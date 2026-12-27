@@ -103,11 +103,49 @@ class IdentityRuntimePrivilegesIntegrationTest {
                 JdbcRateLimitRepository(runtime).consume("synthetic:role", Duration.ofMinutes(1))
                 assertThat(ledger.findByAccountId(request.accountId)?.id).isEqualTo(request.id)
                 transactions.executeWithoutResult { assertThat(outbox.reconcilePendingDeletions()).isEqualTo(1) }
+                // Even a direct statement under the runtime role must leave pending work intact.
+                app.connection.use { connection ->
+                    connection.createStatement().use { statement ->
+                        val denied = assertThrows<SQLException> {
+                            statement.execute("DELETE FROM outbox_events WHERE published_at IS NULL")
+                        }
+                        assertThat(denied.sqlState).isEqualTo("42501")
+                    }
+                }
+                val future = Instant.now().plus(Duration.ofDays(30))
+                assertThat(outbox.deletePublishedBefore(future, 1)).isZero()
                 val record = outbox.claim(1, Duration.ofSeconds(30), UUID.randomUUID()).single()
                 assertThat(record.aggregateId).isEqualTo(request.accountId.toString())
                 assertThat(outbox.markPublished(record.eventId, record.claimId)).isTrue()
                 assertThat(outbox.deletePublishedBefore(request.requestedAt.plusSeconds(1), 1)).isEqualTo(1)
 
+                // Ordinary published rows age from publication. A future cutoff cannot bypass retention.
+                val event = UUID.randomUUID()
+                transactions.executeWithoutResult {
+                    outbox.insert(event, "account.activated", 1, "account", request.accountId.toString(),
+                        "{}", request.requestedAt, null, null, null)
+                }
+                val ordinary = outbox.claim(1, Duration.ofSeconds(30), UUID.randomUUID()).single()
+                assertThat(ordinary.eventId).isEqualTo(event)
+                // A claimant cannot backdate publication or turn an ordinary event into a replay.
+                app.connection.use { connection ->
+                    connection.createStatement().use { statement ->
+                        for (change in listOf(
+                            "published_at = occurred_at, claim_id = NULL, claimed_until = NULL",
+                            "replay_queued_at = statement_timestamp()",
+                        )) {
+                            val denied = assertThrows<SQLException> {
+                                statement.execute("UPDATE outbox_events SET $change WHERE event_id = '$event'")
+                            }
+                            assertThat(denied.sqlState).isEqualTo("42501")
+                        }
+                    }
+                }
+                assertThat(outbox.markPublished(event, ordinary.claimId)).isTrue()
+                assertThat(outbox.deletePublishedBefore(future, 1)).isZero()
+                migrator.update("UPDATE outbox_events SET published_at = now() - interval '8 days' WHERE event_id = ?", event)
+                assertThat(outbox.deletePublishedBefore(Instant.now().minus(Duration.ofDays(9)), 1)).isZero()
+                assertThat(outbox.deletePublishedBefore(Instant.now().minus(Duration.ofDays(7)), 1)).isOne()
                 assertEmailActionPrivileges(runtime, transactions, request.accountId)
                 migrator.execute("CREATE TABLE future_metadata(id integer)")
                 migrator.execute("CREATE SEQUENCE future_sequence")

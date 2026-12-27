@@ -1,8 +1,0 @@
-{
-  "extends": "../../tools/frontend/tsconfig.client.json",
-  "compilerOptions": {
-    "noEmit": false,
-    "declaration": true,
-    "outDir": "../../build/web-client"
-  }
-}

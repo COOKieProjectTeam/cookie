@@ -27,7 +27,12 @@ state. `GET /v1/auth/sessions` lists active families, newest activity first with
 the current one pinned. Device names are untrusted display hints. To revoke,
 send either a session ID or `all: true` to `POST /v1/auth/sessions/revoke`.
 This and `POST /v1/auth/password/change` require a live session, the current
-password and any enrolled second factor. A changed password revokes every
+password and any enrolled second factor. Supply a JSON boolean for `all` or
+omit it when targeting a single session. Nulls, numbers and strings are invalid.
+Decoded requests spend the IP budget before validation. Identity checks
+session liveness before debiting the owner and hashing, then checks again
+under lock before changing settings. An already revoked session returns
+`INVALID_ACCESS_TOKEN` regardless of the password. A changed password revokes every
 family. Other services verifying a JWT offline may accept it until expiry.
 
 ## Live domain policy
@@ -100,7 +105,10 @@ state-bounded recovery survives
 the successor rotates, the exact retry is stale and is rejected without
 revoking the session. Reuse of a redeemed credential with a different key
 atomically revokes the whole logical device session even when its business
-rate-limit bucket is saturated; only a new rotation spends that family bucket.
+rate-limit bucket is saturated. Only a new rotation spends that family bucket.
+An exact retry records the time of the new access-token issue in the same
+transaction. The clock cannot move behind this activity on the next issue.
+Neither the absolute expiry nor the successor changes on retry.
 
 Refresh and logout reject request tokens outside the OpenAPI 32–512 character
 bounds with `400`. Refresh and account deletion each require a single UUIDv4
@@ -148,7 +156,13 @@ for upgrade and retention limits.
 
 V006 indexes published replays by original event time. Cleanup can find old
 replays even after a fresh publication and use the V003 publication-time index
-for regular events. Both paths retain the same batched, skip-locked deletion.
+for regular events. V014 restricts the runtime to `prune_identity_outbox`.
+Cleanup skips locked and pending rows. It removes up to 10,000 published
+events per batch, enforcing at least 168 hours of retention by the database
+clock even if a shorter window is configured. Only published deletion replays
+can age from the original occurrence. A runtime acknowledgement requires a
+claim and uses database time. The publisher remains responsible for confirming
+the broker acknowledgement.
 
 For first acceptance Identity also verifies the active family and enrolled
 factor. A retry of an accepted request does not consume another factor.
@@ -322,7 +336,7 @@ expired.
 
 ## Upgrade and rollback
 
-For V009–V012 use the [production sequencing and key requirements](../../../deploy/production/README.md#identity-credential-rollout).
+For V009–V014 use the [production sequencing and key requirements](../../../deploy/production/README.md#identity-credential-rollout).
 Keep the forward migrations, Notification decoder and TOTP key across rollback.
 Old binaries cannot safely serve enrolled accounts. The V010 database guard
 rejects unmarked family creation and deletion of enrolled accounts.
@@ -338,8 +352,11 @@ migrator owns schema changes. The app can insert deletion receipts and maintain
 their replay fields, but cannot delete receipts, rewrite outbox payloads or
 modify Flyway history. New tables require explicit grants. The service process
 still loads both sets of credentials at startup. Existing volumes are upgraded
-by Flyway. Pair a fresh bootstrap with an image containing V008. Keep both
-migrations on application rollback and retain the compatible keys. Rehearse
+by Flyway. V013 records the owner of abandoned attempts before an address
+can be reused. See [preview upgrade holds](ops/README.md#upgrading-an-identity-preview-that-ran-v011-or-v012)
+before applying it. V014 removes direct outbox deletion. Use a rollback
+image that calls the pruning function or old cleanup statements will fail.
+Keep all forward migrations and compatible keys. Rehearse
 Flyway validation with the rollback image before rollout.
 
 ## Key rotation

@@ -89,7 +89,8 @@ class JdbcConcurrencyIntegrationTest {
     fun cleanState() {
         jdbc.update(
             "TRUNCATE TABLE outbox_events, rate_limit_buckets, registration_verification_tokens, " +
-                "registration_attempts, identity_email_challenges, identity_email_dispatches, " +
+                "identity_unattributed_registrations, registration_attempts, " +
+                "identity_email_challenges, identity_email_dispatches, " +
                 "account_recovery_codes, account_second_factors, account_deletion_receipts, " +
                 "refresh_credentials, refresh_families, account_deletion_requests, " +
                 "email_credentials, accounts",
@@ -811,10 +812,12 @@ class JdbcConcurrencyIntegrationTest {
         assertThat(repository.release(eventId, firstClaim.claimId, Duration.ZERO, "stale claimant")).isNull()
         assertThat(repository.markPublished(eventId, secondClaim.claimId)).isTrue()
 
-        repeat(PUBLISHED_EVENTS) { offset ->
-            insertOutbox(now.minusSeconds(120L + offset), publishedAt = now.minusSeconds(60))
+        // The freshly published row must survive the database retention floor.
+        val expired = now.minus(Duration.ofDays(8))
+        repeat(PUBLISHED_EVENTS + 1) { offset ->
+            insertOutbox(expired.minusSeconds(120L + offset), publishedAt = expired)
         }
-        val cleanupCutoff = now.plusSeconds(60)
+        val cleanupCutoff = now.minus(Duration.ofDays(7))
         dataSource.connection.use { blocker ->
             blocker.autoCommit = false
             try {
@@ -847,7 +850,7 @@ class JdbcConcurrencyIntegrationTest {
         }
 
         assertThat(repository.deletePublishedBefore(cleanupCutoff, PUBLISHED_EVENTS)).isEqualTo(PUBLISHED_EVENTS)
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM outbox_events", Int::class.java)).isZero()
+        assertThat(jdbc.queryForObject("SELECT event_id FROM outbox_events", UUID::class.java)).isEqualTo(eventId)
     }
 
     @Test

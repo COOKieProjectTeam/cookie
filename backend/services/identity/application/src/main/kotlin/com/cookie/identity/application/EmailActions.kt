@@ -1,6 +1,5 @@
 package com.cookie.identity.application
 
-import com.cookie.identity.application.ports.AccessTokenVerifier
 import com.cookie.identity.application.ports.AccountNotices
 import com.cookie.identity.application.ports.AccountRepository
 import com.cookie.identity.application.ports.CurrentTimeProvider
@@ -76,7 +75,6 @@ class EmailActions(
     private val admission: RussianEmailAdmissionPolicy,
     private val passwords: PasswordPolicy,
     private val hashes: PasswordHashing,
-    private val tokens: AccessTokenVerifier,
     private val requireActive: (String) -> UUID,
     private val secondFactors: SecondFactorGate,
 ) {
@@ -107,7 +105,9 @@ class EmailActions(
         val email = CanonicalEmail.parse(rawEmail)
         val locale = LocaleTag.parseOrNull(rawLocale)
         admission.validate(email)
-        val ownerId = tokens.verify(token, clock.now()).accountId
+        // Release the session locks before spending owner quota or hashing. The final
+        // transaction still takes the address lock first, then rechecks the live session.
+        val ownerId = transactions.required { requireActive(token) }
         limits.emailActionOwner(ownerId.toString())
         val observed = accounts.findById(ownerId) ?: throw InvalidAccessTokenException()
         val password = passwords.prepareForAuthentication(currentPassword)

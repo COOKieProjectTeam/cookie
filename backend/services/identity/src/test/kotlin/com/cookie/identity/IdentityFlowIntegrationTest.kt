@@ -814,6 +814,7 @@ class IdentityFlowIntegrationTest {
             ),
         ).isEqualTo(2)
 
+        val beforeRetry = jdbc.queryForObject("SELECT clock_timestamp()", java.sql.Timestamp::class.java)
         val recovered = post(
             "/v1/auth/refresh",
             RefreshTokenRequest(predecessor),
@@ -822,6 +823,12 @@ class IdentityFlowIntegrationTest {
         assertThat(recovered.statusCode()).isEqualTo(HttpStatus.OK.value())
         assertThat(objectMapper.readTree(recovered.body()).path("refreshToken").stringValue())
             .isEqualTo(successor)
+        assertThat(jdbc.queryForObject(
+            "SELECT last_activity_at >= ? FROM refresh_families WHERE id = ?", Boolean::class.java, beforeRetry, familyId,
+        )).isTrue()
+        assertThat(jdbc.queryForObject(
+            "SELECT count(*) FROM refresh_credentials WHERE family_id = ?", Int::class.java, familyId,
+        )).isEqualTo(2)
         assertThat(
             jdbc.queryForObject(
                 "SELECT attempt_count FROM rate_limit_buckets WHERE scope_key LIKE 'refresh:family:%'",
@@ -1949,6 +1956,123 @@ class IdentityFlowIntegrationTest {
     }
 
     @Test
+    fun `revoked sessions cannot distinguish right and wrong passwords in settings or factor management`() {
+        val email = "revoked-${UUID.randomUUID()}@example.com"
+        val password = "synthetic-password"
+        registerAndConfirm(email, password)
+        val login = post("/v1/auth/email/login", EmailLoginRequest(email, password))
+        val token = objectMapper.readTree(login.body()).required("accessToken").stringValue()
+        val headers = mapOf("Authorization" to "Bearer $token")
+        val revoke = "/v1/auth/sessions/revoke"
+        assertThat(post(revoke, mapOf("all" to true, "currentPassword" to password), headers).statusCode()).isEqualTo(204)
+        val responses = listOf("incorrect-password", password).flatMap { current ->
+            val proof = mapOf("currentPassword" to current)
+            listOf(
+                post(revoke, proof + ("all" to true), headers),
+                post("/v1/auth/password/change", proof + ("newPassword" to "replacement-password"), headers),
+                post("/v1/auth/two-factor/setup", proof, headers),
+            )
+        }
+        assertThat(responses.map { it.statusCode() }).containsOnly(401)
+        assertThat(responses.map { objectMapper.readTree(it.body()).required("code").stringValue() })
+            .containsOnly("INVALID_ACCESS_TOKEN")
+        assertThat(attempts("settings:account:")).isEqualTo(1) // Only the original successful revocation.
+        assertThat(attempts("factor:account:")).isZero()
+    }
+
+    @Test
+    fun `revoked sessions cannot spend the live owner's email change or deletion quota`() {
+        val email = "quota-${UUID.randomUUID()}@example.com"
+        val password = "synthetic-password"
+        registerAndConfirm(email, password)
+        fun login(): Map<String, String> {
+            val result = post("/v1/auth/email/login", EmailLoginRequest(email, password))
+            return mapOf("Authorization" to "Bearer " + objectMapper.readTree(result.body()).required("accessToken").stringValue())
+        }
+        val revoked = login()
+        val proof = mapOf("currentPassword" to password)
+        assertThat(post("/v1/auth/sessions/revoke", proof + ("all" to true), revoked).statusCode()).isEqualTo(204)
+        val active = login()
+        val change = "/v1/auth/email/change/start"
+        val request = proof + ("email" to "new-$email")
+        repeat(10) {
+            val result = post(change, request, revoked)
+            assertThat(result.statusCode()).isEqualTo(401)
+            assertThat(objectMapper.readTree(result.body()).required("code").stringValue()).isEqualTo("INVALID_ACCESS_TOKEN")
+        }
+        assertThat(post(change, request, active).statusCode()).isEqualTo(202)
+        assertThat(attempts("email-action:ip:")).isEqualTo(11)
+        assertThat(attempts("email-action:owner:")).isEqualTo(1)
+
+        fun delete(headers: Map<String, String>) = post(
+            "/v1/auth/account-deletion-requests", proof, headers + ("Idempotency-Key" to UUID.randomUUID().toString()),
+        )
+        repeat(10) {
+            val result = delete(revoked)
+            assertThat(result.statusCode()).isEqualTo(401)
+            assertThat(objectMapper.readTree(result.body()).required("code").stringValue()).isEqualTo("INVALID_ACCESS_TOKEN")
+        }
+        val accepted = delete(active)
+        assertThat(accepted.statusCode()).isEqualTo(202)
+        assertThat(attempts("account-deletion:ip:")).isEqualTo(11)
+        assertThat(attempts("account-deletion:account:")).isEqualTo(1)
+        assertThat(delete(active).body()).isEqualTo(accepted.body())
+        assertThat(attempts("account-deletion:account:")).isEqualTo(2)
+    }
+
+    @Test
+    fun `session revocation rejects non boolean all without retiring either device`() {
+        val email = "strict-${UUID.randomUUID()}@example.com"
+        val password = "synthetic-password"
+        registerAndConfirm(email, password)
+        fun login(device: String): String {
+            val response = post("/v1/auth/email/login", EmailLoginRequest(email, password, device))
+            return objectMapper.readTree(response.body()).required("accessToken").stringValue()
+        }
+        val desktop = login("desktop")
+        val phone = login("phone")
+        val headers = mapOf("Authorization" to "Bearer $desktop")
+        val target = objectMapper.readTree(get("/v1/auth/sessions", desktop).body()).required("sessions")[1]
+            .required("id").stringValue()
+        val revoke = "/v1/auth/sessions/revoke"
+        val proof = mapOf("currentPassword" to password)
+        for (invalid in listOf(1, -1, 0, "true", "false", "", "  ", 1.0, listOf(true), mapOf("value" to true))) {
+            val input = proof + ("all" to invalid)
+            for (body in listOf(input, input + ("sessionId" to target))) {
+                assertThat(post(revoke, body, headers).statusCode()).describedAs("all=%s", invalid).isEqualTo(400)
+            }
+        }
+        val explicitNull = """{"currentPassword":"$password","sessionId":"$target","all":null}"""
+        assertThat(postRaw(revoke, explicitNull, headers).statusCode()).isEqualTo(400)
+        assertThat(get("/v1/auth/account", desktop).statusCode()).isEqualTo(200)
+        assertThat(get("/v1/auth/account", phone).statusCode()).isEqualTo(200)
+        assertThat(post(revoke, proof + ("sessionId" to target) + ("all" to false), headers).statusCode()).isEqualTo(204)
+        assertThat(get("/v1/auth/account", desktop).statusCode()).isEqualTo(200)
+        assertThat(get("/v1/auth/account", phone).statusCode()).isEqualTo(401)
+    }
+
+    @Test
+    fun `settings charge each decoded IP request once even when the target or new password is invalid`() {
+        val email = "budget-${UUID.randomUUID()}@example.com"
+        val password = "synthetic-password"
+        registerAndConfirm(email, password)
+        val login = post("/v1/auth/email/login", EmailLoginRequest(email, password))
+        val token = objectMapper.readTree(login.body()).required("accessToken").stringValue()
+        val headers = mapOf("Authorization" to "Bearer $token")
+        val proof = mapOf("currentPassword" to password)
+        val revoke = "/v1/auth/sessions/revoke"
+        val change = "/v1/auth/password/change"
+        assertThat(post(change, proof + ("newPassword" to password), headers).statusCode()).isEqualTo(400)
+        assertThat(post(revoke, proof, headers).statusCode()).isEqualTo(400)
+        assertThat(post(revoke, proof + ("all" to true) + ("sessionId" to UUID.randomUUID()), headers)
+            .statusCode()).isEqualTo(400)
+        assertThat(attempts("settings:ip:")).isEqualTo(3)
+        assertThat(post(revoke, proof + ("sessionId" to UUID.randomUUID()), headers).statusCode()).isEqualTo(204)
+        assertThat(post(change, proof + ("newPassword" to "replacement-password"), headers).statusCode()).isEqualTo(204)
+        assertThat(attempts("settings:ip:")).isEqualTo(5)
+    }
+
+    @Test
     fun `session management is owner scoped and a changed password retires every old session`() {
         val email = "session-${UUID.randomUUID()}@example.com"
         val other = "other-$email"
@@ -2377,19 +2501,18 @@ class IdentityFlowIntegrationTest {
         ),
     )
 
-    private fun post(path: String, body: Any, headers: Map<String, String> = emptyMap()): HttpResponse<String> {
-        val requestBuilder = HttpRequest.newBuilder(URI("http://127.0.0.1:$port$path"))
-            .header("Content-Type", "application/json")
-        headers.forEach(requestBuilder::header)
-        val request = requestBuilder
-            .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(body)))
-            .build()
-        return HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString())
-    }
+    private fun attempts(prefix: String) = jdbc.queryForObject(
+        "SELECT COALESCE(SUM(attempt_count), 0) FROM rate_limit_buckets WHERE scope_key LIKE ?",
+        Int::class.java, "$prefix%",
+    )
 
-    private fun postRaw(path: String, body: String): HttpResponse<String> {
+    private fun post(path: String, body: Any, headers: Map<String, String> = emptyMap()): HttpResponse<String> =
+        postRaw(path, objectMapper.writeValueAsString(body), headers)
+
+    private fun postRaw(path: String, body: String, headers: Map<String, String> = emptyMap()): HttpResponse<String> {
         val request = HttpRequest.newBuilder(URI("http://127.0.0.1:$port$path"))
             .header("Content-Type", "application/json")
+            .apply { headers.forEach(::header) }
             .POST(HttpRequest.BodyPublishers.ofString(body))
             .build()
         return HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString())

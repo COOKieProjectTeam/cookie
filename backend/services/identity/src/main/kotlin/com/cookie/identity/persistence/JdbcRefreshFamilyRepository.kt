@@ -135,6 +135,24 @@ class JdbcRefreshFamilyRepository(
         insertCredential(credentials.single())
     }
 
+    override fun saveActivity(family: RefreshFamily) {
+        requireActiveTransaction("Record exact refresh retry")
+        requireSingleRow(
+            "Update refresh family activity",
+            jdbc.update(
+                """
+                UPDATE refresh_families
+                SET last_activity_at = ?
+                WHERE id = ? AND account_id = ? AND status = 'ACTIVE' AND last_activity_at <= ?
+                """.trimIndent(),
+                family.lastActivityAt.asJdbcTimestamp(),
+                family.id,
+                family.accountId,
+                family.lastActivityAt.asJdbcTimestamp(),
+            ),
+        )
+    }
+
     override fun save(family: RefreshFamily) {
         requireActiveTransaction("Save refresh family")
         requireSingleRow(

@@ -225,7 +225,7 @@ read_pending() {
       NEW_IDENTITY) validate_image identity "$value"; PENDING_NEW_IDENTITY="$value" ;;
       NEW_NOTIFICATION) validate_image notification "$value"; PENDING_NEW_NOTIFICATION="$value" ;;
       ATTEMPTED)
-        case "$value" in ''|identity|notification|identity,notification) ;; *) die "invalid pending service order" ;; esac
+        case "$value" in ''|identity|notification|identity,notification|notification,identity) ;; *) die "invalid pending service order" ;; esac
         PENDING_ATTEMPTED="$value" ;;
       *) die "unexpected pending manifest field: $key" ;;
     esac
@@ -297,19 +297,26 @@ wait_for_published() {
 }
 recover_pending() {
   local service previous failed=false
+  local -a rollback=(notification identity)
   [[ -e "$PENDING_ENV" ]] || return 0
   read_pending
   stop_notification_migration || return 1
   read_release
-  if [[ "$CURRENT_IDENTITY" == "$PENDING_NEW_IDENTITY" && "$CURRENT_NOTIFICATION" == "$PENDING_NEW_NOTIFICATION" ]]; then
-    rm -- "$PENDING_ENV" # Commit succeeded before interruption during journal cleanup.
+  # Only a changed manifest proves a commit. A same-digest restart can
+  # leave workers stopped even though current.env already matches the target.
+  if [[ "$CURRENT_IDENTITY" != "$PENDING_OLD_IDENTITY" || "$CURRENT_NOTIFICATION" != "$PENDING_OLD_NOTIFICATION" ]]; then
+    [[ "$CURRENT_IDENTITY" == "$PENDING_NEW_IDENTITY" && "$CURRENT_NOTIFICATION" == "$PENDING_NEW_NOTIFICATION" ]] \
+      || die "pending and committed releases disagree; manual recovery is required"
+    rm -- "$PENDING_ENV"
     return 0
   fi
-  [[ "$CURRENT_IDENTITY" == "$PENDING_OLD_IDENTITY" && "$CURRENT_NOTIFICATION" == "$PENDING_OLD_NOTIFICATION" ]] \
-    || die "pending and committed releases disagree; manual recovery is required"
   export IDENTITY_IMAGE="${PENDING_OLD_IDENTITY:-$PENDING_NEW_IDENTITY}" NOTIFICATION_IMAGE="${PENDING_OLD_NOTIFICATION:-$PENDING_NEW_NOTIFICATION}"
-  for service in notification identity; do
+  # Bootstrap and journals from previous bundles used Identity first.
+  if [[ "$PENDING_ATTEMPTED" == notification,identity ]]; then rollback=(identity notification); fi
+  for service in "${rollback[@]}"; do
     [[ ",${PENDING_ATTEMPTED}," == *",${service},"* ]] || continue
+    # Keep the new decoder available if the new producer might still be running.
+    if [[ "$service" == notification && "$failed" == true ]]; then return 1; fi
     if [[ "$service" == identity ]]; then previous="$PENDING_OLD_IDENTITY"; else previous="$PENDING_OLD_NOTIFICATION"; fi
     if [[ -z "$previous" ]]; then
       printf 'deploy: stopping failed first installation of %s\n' "$service" >&2
@@ -339,7 +346,8 @@ cleanup() {
 }
 main() {
   local requested_identity='' requested_notification='' candidate_identity candidate_notification
-  local identity_changed=false notification_changed=false service iam_token
+  local identity_changed=false notification_changed=false service iam_token empty_schema
+  local -a rollout=(notification identity)
   [[ "$EUID" -eq 0 ]] || die "run this script as root on the production VM"
   # Retain the original invocation for existing operator scripts.
   if [[ $# -eq 1 && "$1" == cr.yandex/* ]]; then set -- --identity "$1"; fi
@@ -415,6 +423,16 @@ main() {
   compose up --detach --pull never postgres nats
   wait_for_healthy postgres "$HEALTH_TIMEOUT_SECONDS" || die "PostgreSQL did not become healthy"
   wait_for_healthy nats "$HEALTH_TIMEOUT_SECONDS" || die "NATS did not become healthy"
+  if [[ -z "$CURRENT_IDENTITY" ]]; then
+    # Only an empty installation may start Identity first to serve JWKS.
+    # A restored database without its release manifest is not a bootstrap.
+    empty_schema="$(compose exec -T postgres psql --no-psqlrc --username=postgres --dbname=identity \
+      --set=ON_ERROR_STOP=1 --tuples-only --no-align \
+      --command="SELECT NOT EXISTS (SELECT FROM pg_catalog.pg_tables WHERE schemaname = 'public')")" \
+      || die "cannot verify an empty Identity schema without current.env"
+    [[ "$empty_schema" == t ]] || die "restore releases/current.env and the previous Identity before upgrading an existing schema"
+    rollout=(identity notification)
+  fi
   compose run --rm --no-deps notification-db-provision
   compose run --rm --no-deps nats-init
   # Redis loss is an explicitly supported degraded mode with PostgreSQL fallback.
@@ -423,7 +441,7 @@ main() {
   fi
   PENDING_ATTEMPTED=''
   write_pending
-  for service in identity notification; do
+  for service in "${rollout[@]}"; do
     if [[ "$service" == identity && "$identity_changed" == false ]]; then continue; fi
     if [[ "$service" == notification && "$notification_changed" == false ]]; then continue; fi
     PENDING_ATTEMPTED="${PENDING_ATTEMPTED:+${PENDING_ATTEMPTED},}${service}"
@@ -432,7 +450,10 @@ main() {
     wait_for_healthy "$service" "$HEALTH_TIMEOUT_SECONDS" || die "$service failed readiness"
     wait_for_published "$service" || die "$service published port failed readiness"
   done
-  write_release
+  if [[ "$IDENTITY_IMAGE" != "$CURRENT_IDENTITY" || "$NOTIFICATION_IMAGE" != "$CURRENT_NOTIFICATION" ]]; then
+    write_release
+  fi
+  # Removing the journal commits a successful same-digest restart.
   rm -- "$PENDING_ENV"
   printf 'deploy: healthy release recorded in %s\n' "$RELEASE_ENV"
 }

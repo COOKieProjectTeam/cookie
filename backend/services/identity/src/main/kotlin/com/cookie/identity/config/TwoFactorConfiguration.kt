@@ -2,7 +2,6 @@ package com.cookie.identity.config
 
 import com.cookie.identity.application.IdentityRateLimiter
 import com.cookie.identity.application.SecondFactorHandler
-import com.cookie.identity.application.ports.AccessTokenVerifier
 import com.cookie.identity.application.ports.AccountNotices
 import com.cookie.identity.application.ports.AccountRepository
 import com.cookie.identity.application.ports.AuthenticatorSecrets
@@ -35,7 +34,6 @@ class TwoFactorConfiguration {
         store: SecondFactorStore,
         secrets: AuthenticatorSecrets,
         accounts: AccountRepository,
-        tokens: AccessTokenVerifier,
         security: AccountSecurity,
         policy: PasswordPolicy,
         hashing: PasswordHashing,
@@ -44,6 +42,6 @@ class TwoFactorConfiguration {
         transactions: TransactionRunner,
         notices: AccountNotices,
     ) = SecondFactorHandler(
-        store, secrets, accounts, tokens, security::requireSession, policy, hashing, limiter, clock, transactions, notices,
+        store, secrets, accounts, security::requireSession, policy, hashing, limiter, clock, transactions, notices,
     )
 }

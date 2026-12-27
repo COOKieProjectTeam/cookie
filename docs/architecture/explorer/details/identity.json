@@ -378,7 +378,7 @@
       "description": "Требуются подписанные подтверждения восьми владельцев БД и отдельная проверка хранилища Media.",
       "source": {
         "path": "backend/services/identity/ops/README.md",
-        "line": 77
+        "line": 120
       }
     }
   ],
@@ -424,7 +424,7 @@
           "detail": "Lock email + attemptId/proof. Exact retry — no-op; повторное использование id/proof с другими данными —409. Для существующего account сохраняется abandoned attempt с id/proof/fingerprint, чтобы retry и конфликты не раскрывали существование account.",
           "source": {
             "path": "backend/services/identity/application/src/main/kotlin/com/cookie/identity/application/RegistrationUseCases.kt",
-            "line": 70
+            "line": 71
           }
         },
         {
@@ -567,7 +567,7 @@
           "detail": "Событие содержит userId и accountMetadata, без credentials. Записывается до commit вместе с account и завершением attempt.",
           "source": {
             "path": "backend/services/identity/application/src/main/kotlin/com/cookie/identity/application/AuthenticationUseCases.kt",
-            "line": 106
+            "line": 108
           }
         },
         {
@@ -616,7 +616,7 @@
           "detail": "Для неизвестного email используется dummy hash. Password hashing выполняется до row lock; ограничение hash permits может дать503.",
           "source": {
             "path": "backend/services/identity/application/src/main/kotlin/com/cookie/identity/application/AuthenticationUseCases.kt",
-            "line": 134
+            "line": 136
           }
         },
         {
@@ -625,7 +625,7 @@
           "detail": "Под account FOR UPDATE сверяется snapshot password hash. При смене credential — до2 попыток, затем503. Ошибка пароля записывает failure/lockout; неизвестный/неактивный/заблокированный account —401.",
           "source": {
             "path": "backend/services/identity/application/src/main/kotlin/com/cookie/identity/application/AuthenticationUseCases.kt",
-            "line": 146
+            "line": 148
           }
         },
         {
@@ -689,7 +689,7 @@
           "detail": "Сервис определяет аккаунт по подтверждённому refresh-токену. Неверный токен даёт 401.",
           "source": {
             "path": "backend/services/identity/application/src/main/kotlin/com/cookie/identity/application/AuthenticationUseCases.kt",
-            "line": 197
+            "line": 199
           }
         },
         {
@@ -698,16 +698,16 @@
           "detail": "Сначала блокируется аккаунт, затем семейство. Повтор погашенного токена с другим ключом отзывает семейство даже при исчерпанном лимите ротаций или переводе часов назад.",
           "source": {
             "path": "backend/services/identity/application/src/main/kotlin/com/cookie/identity/application/AuthenticationUseCases.kt",
-            "line": 212
+            "line": 214
           }
         },
         {
           "node": "identity_db",
           "label": "ROTATE / RETRY / STALE_RETRY",
-          "detail": "ROTATE тратит family bucket и пишет successor verifier. RETRY восстанавливает тот же successor без новой rotation. После следующей rotation прежний exact retry stale:401 без отзыва family.",
+          "detail": "Новая ротация расходует лимит семейства. Точный повтор возвращает тот же refresh-токен и сохраняет время последней выдачи. Откат часов блокирует выдачу. После следующей ротации запоздалый повтор получает 401 без отзыва сессии.",
           "source": {
             "path": "backend/services/identity/application/src/main/kotlin/com/cookie/identity/application/AuthenticationUseCases.kt",
-            "line": 223
+            "line": 225
           }
         },
         {
@@ -762,7 +762,7 @@
           "detail": "Если токен неизвестен или не подтверждён, выход завершается с кодом 204 без изменения сессии.",
           "source": {
             "path": "backend/services/identity/application/src/main/kotlin/com/cookie/identity/application/AuthenticationUseCases.kt",
-            "line": 266
+            "line": 268
           }
         },
         {
@@ -771,7 +771,7 @@
           "detail": "Identity блокирует семейство и заново проверяет токен. Списание лимита семейства и отзыв фиксируются в одной транзакции. При откате лимит IP остаётся списанным.",
           "source": {
             "path": "backend/services/identity/application/src/main/kotlin/com/cookie/identity/application/AuthenticationUseCases.kt",
-            "line": 274
+            "line": 276
           }
         },
         {
@@ -823,10 +823,10 @@
         {
           "node": "identity",
           "label": "Проверка currentPassword при каждом запросе",
-          "detail": "После JWT+limits выполняется Argon2 вне транзакции, включая повтор existing request. Под account lock сверяется credential snapshot; при его изменении проверка повторяется, максимум2 попытки. Existing receipt возвращается только при совпавшем пароле и статусе DELETION_PENDING.",
+          "detail": "При первой заявке Identity проверяет сессию с sid до списания лимита владельца и проверки пароля. Пароль проверяется вне транзакции. При смене реквизитов возможна ещё одна попытка. Для принятой заявки проверка пароля обязательна и после отзыва сессии.",
           "source": {
             "path": "backend/services/identity/application/src/main/kotlin/com/cookie/identity/application/AccountDeletionUseCase.kt",
-            "line": 43
+            "line": 42
           }
         },
         {
@@ -835,7 +835,7 @@
           "detail": "Первый успех одной транзакцией меняет account на DELETION_PENDING, сохраняет request, отзывает все refresh families и записывает account.deletion.requested.v1. Неверный пароль активного account учитывается lockout. Неверный пароль при receipt retry даёт401 без изменения lockout; верный retry не создаёт request/event повторно и не открывает sessions.",
           "source": {
             "path": "backend/services/identity/application/src/main/kotlin/com/cookie/identity/application/AccountDeletionUseCase.kt",
-            "line": 75
+            "line": 86
           }
         },
         {
@@ -880,7 +880,7 @@
           "detail": "Одновременно только одна реплика получает транзакционную блокировку PostgreSQL и выделяет места в очереди. Остальные пропускают этот проход. В очереди допускается до 100 неопубликованных повторов.",
           "source": {
             "path": "backend/services/identity/src/main/kotlin/com/cookie/identity/persistence/JdbcOutboxRepository.kt",
-            "line": 207
+            "line": 191
           }
         },
         {
@@ -889,7 +889,7 @@
           "detail": "Приоритет получают заявки DELETION_PENDING с самой давней проверкой или датой создания. Для повторной обработки должно пройти не менее суток. SKIP LOCKED пропускает заблокированные строки. В выборке до 20 заявок в пределах оставшихся мест очереди.",
           "source": {
             "path": "backend/services/identity/src/main/kotlin/com/cookie/identity/persistence/JdbcOutboxRepository.kt",
-            "line": 224
+            "line": 208
           }
         },
         {
@@ -898,7 +898,7 @@
           "detail": "Для новых заявок Identity сохраняет отдельный event_id в момент создания. Для старой заявки при первой проверке берётся исходный event_id из outbox. Если история уже очищена, сервис один раз создаёт UUIDv7 для дальнейших повторов.",
           "source": {
             "path": "backend/services/identity/src/main/kotlin/com/cookie/identity/persistence/JdbcOutboxRepository.kt",
-            "line": 217
+            "line": 201
           }
         },
         {
@@ -907,7 +907,7 @@
           "detail": "Сервис фиксирует дату проверки и создаёт или повторно ставит в очередь опубликованное событие. Повтор сохраняет исходное время заявки и исключает trace_id, correlation_id и causation_id. У неопубликованных записей сохраняются аренда и задержка повтора.",
           "source": {
             "path": "backend/services/identity/src/main/kotlin/com/cookie/identity/persistence/JdbcOutboxRepository.kt",
-            "line": 236
+            "line": 220
           }
         },
         {
@@ -931,10 +931,10 @@
         {
           "node": "identity_db",
           "label": "Очистить опубликованные повторы",
-          "detail": "Очистка outbox учитывает срок хранения от published_at, а для опубликованных повторов также от исходного occurred_at. Заявка DELETION_PENDING остаётся в Identity для следующих проверок.",
+          "detail": "Роль приложения вызывает функцию очистки. В очереди остаются неопубликованные и заблокированные события. Срок хранения составляет минимум 168 часов с публикации, а для опубликованных повторов удаления применяется также время исходного события.",
           "source": {
-            "path": "backend/services/identity/src/main/kotlin/com/cookie/identity/persistence/JdbcOutboxRepository.kt",
-            "line": 149
+            "path": "backend/services/identity/src/main/resources/db/migration/V014__outbox_retention_privileges.sql",
+            "line": 3
           }
         }
       ],
@@ -1078,7 +1078,7 @@
           "detail": "Запрос привязан к одному из трёх действий.",
           "source": {
             "path": "backend/services/identity/application/src/main/kotlin/com/cookie/identity/application/EmailActions.kt",
-            "line": 83
+            "line": 81
           }
         },
         {
@@ -1146,10 +1146,10 @@
         {
           "node": "identity",
           "label": "Применить изменения",
-          "detail": "Повторная аутентификация для смены пароля и отзыва сессий.",
+          "detail": "Сначала списывается лимит IP. Проверка сессии предшествует списанию лимита владельца и проверке пароля. Под блокировкой сервер повторно проверяет сессию перед изменением данных.",
           "source": {
             "path": "backend/services/identity/src/main/kotlin/com/cookie/identity/security/AccountManagement.kt",
-            "line": 93
+            "line": 81
           }
         }
       ],
@@ -1169,10 +1169,10 @@
         {
           "node": "identity",
           "label": "Запустить настройку",
-          "detail": "Проверить пароль и активную сессию.",
+          "detail": "Проверить активную сессию перед проверкой пароля и повторно перед изменением настроек второго фактора.",
           "source": {
             "path": "backend/services/identity/application/src/main/kotlin/com/cookie/identity/application/SecondFactorHandler.kt",
-            "line": 21
+            "line": 89
           }
         },
         {
@@ -1216,10 +1216,10 @@
         {
           "node": "identity_db",
           "label": "Завершить после сверки",
-          "detail": "Отдельный оператор проверяет доказательства очистки. Приложение не имеет права завершать удаление.",
+          "detail": "Оператор сверяет подтверждения очистки. При смене адреса прежние заявки остаются связаны с владельцем. Финализация обезличивает его заявки и удаляет их письма, сохраняя данные следующего владельца адреса.",
           "source": {
-            "path": "backend/services/identity/ops/README.md",
-            "line": 145
+            "path": "backend/services/identity/src/main/resources/db/migration/V013__legacy_registration_erasure_ownership.sql",
+            "line": 159
           }
         }
       ],
@@ -1351,13 +1351,13 @@
     "revokeAccountSessions": {
       "flowId": "identity-access",
       "notes": [
-        "Для отзыва одной или всех сессий требуется повторное подтверждение личности."
+        "Для отзыва одной сессии передают её идентификатор. Для отзыва всех нужен логический флаг all со значением true. Обе операции требуют повторного подтверждения личности."
       ]
     },
     "changeAccountPassword": {
       "flowId": "identity-access",
       "notes": [
-        "Пароль проверяется до блокировки. Внутри транзакции сверяется версия, меняется пароль и закрываются сессии."
+        "Сессию проверяют до вычисления хеша и под блокировкой после него. В транзакции сервис сверяет версию, меняет пароль и закрывает сессии."
       ]
     },
     "beginTwoFactorSetup": {

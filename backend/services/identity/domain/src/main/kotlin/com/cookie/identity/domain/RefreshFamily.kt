@@ -128,6 +128,16 @@ class RefreshFamily private constructor(
         lastActivityAt = now
     }
 
+    /** A recovered response issues a fresh access token without changing the refresh credentials. */
+    fun recordRetry(now: Instant): Boolean {
+        check(status == RefreshFamilyStatus.ACTIVE) { "Only an active refresh family can retry" }
+        check(expiresAt.isAfter(now)) { "Refresh family cannot retry at or after expiry" }
+        check(!now.isBefore(lastActivityAt)) { "Refresh retry cannot precede the last family activity" }
+        if (lastActivityAt == now) return false
+        lastActivityAt = now
+        return true
+    }
+
     fun revoke(reason: RefreshFamilyRevokeReason, now: Instant) {
         if (status == RefreshFamilyStatus.REVOKED) return
         status = RefreshFamilyStatus.REVOKED

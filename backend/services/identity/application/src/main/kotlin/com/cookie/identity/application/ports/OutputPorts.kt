@@ -53,6 +53,7 @@ interface RefreshFamilyRepository {
     fun revokeAllForAccount(accountId: UUID, now: Instant)
     fun add(family: RefreshFamily)
     fun save(family: RefreshFamily)
+    fun saveActivity(family: RefreshFamily) = save(family)
 }
 
 interface AccountDeletionRequestRepository {

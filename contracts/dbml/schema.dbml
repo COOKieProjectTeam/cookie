@@ -134,6 +134,7 @@ Table identity_registration_attempts as IDRA {
   expires_at timestamptz [not null, note: 'absolute attempt lifetime; resend never extends it']
   completed_at timestamptz [null, note: 'first successful completion time']
   abandoned_at timestamptz [null, note: 'terminal time for natural expiry or superseding confirmation; mutually exclusive with completed_at']
+  erasure_account_id uuid [ref: > IDA.id, note: 'Abandoned attempt bound to the releasing owner until cleanup or finalization']
   activated_account_id uuid [null, note: 'logical winning account id retained as bounded idempotency evidence; deliberately no FK so account privacy deletion neither blocks nor removes the tombstone']
   created_at timestamptz [not null]
 
@@ -144,10 +145,18 @@ Table identity_registration_attempts as IDRA {
     (expires_at, id) [name: 'idx_identity_registration_attempts_pending_expiry', note: 'Partial: WHERE completed_at IS NULL AND abandoned_at IS NULL']
     (completed_at, id) [name: 'idx_identity_registration_attempts_completed_at', note: 'Partial: WHERE completed_at IS NOT NULL']
     (abandoned_at, id) [name: 'idx_identity_registration_attempts_abandoned_at', note: 'Partial: WHERE abandoned_at IS NOT NULL']
+    (erasure_account_id) [name: 'idx_identity_registration_attempts_erasure_owner', note: 'Only assigned attempts']
+    (email) [name: 'idx_identity_registration_attempts_unclaimed_email', note: 'Only unassigned attempts without completion']
     (activated_account_id) [unique, name: 'uq_identity_registration_attempts_activated_account', note: 'Partial: WHERE activated_account_id IS NOT NULL']
   }
 
   Note: 'Service: Identity aggregate root. Registration proof reuse is rejected while evidence is retained; resends add child tokens; terminal rows scrub password/locale and completed or abandoned rows retain bounded idempotency evidence'
+}
+
+Table identity_unattributed_registrations as IDUR {
+  attempt_id uuid [pk, ref: - IDRA.id, note: 'ON DELETE CASCADE. Only ambiguous legacy tombstones from pre-release address changes or erasure']
+
+  Note: 'Service: Identity. Finalization waits until ordinary retention removes these attempts.'
 }
 
 Table identity_registration_verification_tokens as IDRVT {
@@ -239,6 +248,7 @@ Table identity_outbox_events as IDOE {
     (available_at, occurred_at) [name: 'idx_identity_outbox_events_pending']
     (claimed_until) [name: 'idx_identity_outbox_events_expired_claims']
     (published_at, event_id) [name: 'idx_identity_outbox_events_published_cleanup']
+    (aggregate_id) [name: 'idx_identity_outbox_registration_attempt', note: 'Partial for registration_attempt']
     (aggregate_id) [name: 'idx_identity_outbox_deletion_account', note: 'Only account.deletion.requested v1']
     (replay_queued_at) [name: 'idx_identity_outbox_pending_deletion_replay', note: 'Only unpublished replays']
     (occurred_at, event_id) [name: 'idx_identity_outbox_published_replay_cleanup', note: 'Only published replays']

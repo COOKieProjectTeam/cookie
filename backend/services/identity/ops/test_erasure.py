@@ -43,13 +43,17 @@ class ErasureTest(unittest.TestCase):
             CREATE ROLE recipe_operator;
             CREATE DATABASE identity OWNER identity_migrator;
         """)
-        self.migrate("identity", "identity_migrator")
+
+    def setup_identity(self, before_v013=None):
+        self.migrate("identity", "identity_migrator", before_v013)
         self.sql("identity", """
             GRANT CONNECT ON DATABASE identity TO identity_erasure_operator;
             GRANT USAGE ON SCHEMA public TO identity_erasure_operator;
             GRANT EXECUTE ON FUNCTION finalize_identity_erasure(uuid, uuid, text[], bigint, bigint)
                 TO identity_erasure_operator;
         """, "identity_migrator")
+
+    def setup_attestations(self):
         services = "[identity]\ndbname=identity\nuser=identity_erasure_operator\n"
         for owner in erasure.ROOTS:
             self.sql("postgres", f'CREATE DATABASE "{owner}"; CREATE ROLE {owner}_erasure_reader LOGIN;')
@@ -65,6 +69,7 @@ class ErasureTest(unittest.TestCase):
         (self.tmp / "services").write_text(services)
 
     def test_domain_policy_is_shared_and_operator_only(self):
+        self.setup_identity()
         script = str(Path(erasure.__file__).with_name("set-domain-policy.sh"))
         owner = dict(self.env, PGDATABASE="identity", PGUSER="identity_migrator")
         query = "SELECT russian_domains_only FROM identity_runtime_config WHERE singleton"
@@ -85,11 +90,13 @@ class ErasureTest(unittest.TestCase):
         return self.run_pg("psql", "-XAtqw", "-v", "ON_ERROR_STOP=1", "-U", role, "-d", db,
                            sql=sql, fails=fails)
 
-    def migrate(self, db, role):
+    def migrate(self, db, role, before_v013=None):
         path = erasure.ROOT / f"backend/services/{db}/src/main/resources/db/migration"
         migrations = sorted(path.glob("V*.sql"))
         self.assertTrue(migrations)
         for migration in migrations:
+            if before_v013 and migration.name.startswith("V013__"):
+                before_v013()
             self.sql(db, "BEGIN;\n" + migration.read_text().replace("${flyway:defaultSchema}", "public") + "\nCOMMIT;", role)
 
     def cli(self, service, *args, fails=False):
@@ -112,7 +119,203 @@ class ErasureTest(unittest.TestCase):
         return self.cli("no_database", "attest-storage", "--key", str(self.tmp / signer),
                         "--scan", str(scan), "--media-receipt", str(self.evidence / "media.receipt"), fails=fails)
 
+    def claim_with_legacy_attempt(self, account, address, legacy=None):
+        # A legacy registration (including a resend) loses to email/signup.
+        legacy, signup = legacy or uuid4(), uuid4()
+        self.sql("identity", f"""
+            BEGIN;
+            INSERT INTO registration_attempts(id,email,registration_proof_hash,request_fingerprint,
+                pending_password_hash,created_at,expires_at) VALUES
+                ('{legacy}','{address}',repeat(md5('{legacy}'),2),repeat(md5('{signup}'),2),
+                 'prior',now(),now()+interval '1 hour');
+            INSERT INTO identity_email_challenges(id,purpose,email,code_verifier,issued_at,expires_at)
+                VALUES ('{signup}','SIGNUP','{address}',repeat('a',32),now(),now()+interval '15 minutes');
+            INSERT INTO outbox_events(event_id,event_type,event_version,aggregate_type,aggregate_id,
+                                      payload,occurred_at,available_at) VALUES
+                ('{signup}','notification.email.requested',1,'email_action','{signup}','{{}}',now(),now()),
+                (gen_random_uuid(),'notification.email.requested',1,'registration_attempt','{legacy}','{{}}',now(),now()),
+                (gen_random_uuid(),'notification.email.requested',1,'registration_attempt','{legacy}','{{}}',now(),now());
+            INSERT INTO accounts VALUES ('{account}',now(),'ACTIVE');
+            INSERT INTO email_credentials(account_id,email,password_hash,created_at,updated_at)
+                VALUES ('{account}','{address}','credential',now(),now());
+            UPDATE registration_attempts SET abandoned_at=now(),pending_password_hash=NULL WHERE id='{legacy}';
+            COMMIT;
+        """, "identity_app")
+        return legacy, signup
+
+    def request_deletion(self, account):
+        request = uuid4()
+        self.sql("identity", f"""
+            UPDATE accounts SET status='DELETION_PENDING' WHERE id='{account}';
+            INSERT INTO account_deletion_requests(id,account_id,idempotency_key,status,requested_at)
+                VALUES ('{request}','{account}',gen_random_uuid(),'DELETION_PENDING',now()-interval '2 days');
+        """, "identity_app")
+        return request
+
+    def erase(self, account, request=None, fails=False):
+        request = request or self.request_deletion(account)
+        now = int(time.time())
+        self.assertEqual(self.sql("identity", f"""
+            SELECT finalize_identity_erasure('{account}','{request}',ARRAY['food_catalog','health','media',
+                'notification','nutrition','progress','recipe','user'],{now},{now});
+        """, "identity_erasure_operator", fails=fails), "" if fails else "t")
+
+    def test_erasure_after_address_reuse(self):
+        self.setup_identity()
+
+        def bound_mail(account, address, purpose, version):
+            event = uuid4()
+            self.sql("identity", f"""
+                BEGIN;
+                INSERT INTO identity_email_challenges(id,purpose,email,account_id,credential_version,code_verifier,
+                                                      issued_at,expires_at)
+                    VALUES ('{event}','{purpose}','{address}','{account}',{version},repeat('c',32),
+                            now()-interval '3 days',now()-interval '3 days'+interval '15 minutes');
+                INSERT INTO outbox_events(event_id,event_type,event_version,aggregate_type,aggregate_id,
+                                          payload,occurred_at,available_at)
+                    VALUES ('{event}','notification.email.requested',1,'email_action','{event}',
+                            '{{}}',now()-interval '3 days',now());
+                INSERT INTO identity_email_dispatches VALUES ('{event}','{account}');
+                COMMIT;
+            """, "identity_app")
+            return event
+
+        def check(attempt, address, erased):
+            legacy, signup = attempt
+            self.assertEqual(self.sql("identity", f"""
+                SELECT email FROM registration_attempts WHERE id='{legacy}' AND abandoned_at IS NOT NULL
+                    AND registration_proof_hash=repeat(md5('{legacy}'),2) AND request_fingerprint=repeat(md5('{signup}'),2)
+            """), f"{legacy}@deleted.invalid" if erased else address)
+            self.assertEqual(self.sql("identity", f"""
+                SELECT count(*) FROM outbox_events WHERE aggregate_id IN ('{legacy}','{signup}')
+            """), "0" if erased else "3")
+
+        for scenario in ("reuse-after", "reuse-before", "erase-successor-first"):
+            with self.subTest(scenario=scenario):
+                first, second = uuid4(), uuid4()
+                address = f"{scenario}@example.org"
+                original = self.claim_with_legacy_attempt(first, address)
+                reset = bound_mail(first, address, "RESET", 1)
+                self.assertEqual(self.sql("identity", f"""
+                    SELECT identity_replace_credential('{first}',1,NULL,'{first}@example.org')
+                """, "identity_app"), "t")
+                change = bound_mail(first, address, "CHANGE", 2)
+                if scenario == "reuse-after":
+                    self.erase(first)
+                    check(original, address, True)
+                successor = self.claim_with_legacy_attempt(second, address)
+                if scenario == "erase-successor-first":
+                    self.erase(second)
+                    check(successor, address, True)
+                    check(original, address, False)
+                    # The prior RESET remains linked to its owner. Claiming
+                    # the address invalidates CHANGE but does not transfer mail.
+                    self.assertEqual(self.sql("identity", f"""
+                        SELECT id FROM identity_email_challenges WHERE id IN ('{reset}','{change}')
+                    """), str(reset))
+                    self.assertEqual(self.sql("identity", f"""
+                        SELECT count(*) FROM identity_email_dispatches WHERE event_id IN ('{reset}','{change}')
+                            AND account_id='{first}'
+                    """), "2")
+                if scenario != "reuse-after":
+                    self.erase(first)
+                    check(original, address, True)
+                self.assertEqual(self.sql("identity", f"""
+                    SELECT count(*) FROM outbox_events WHERE event_id IN ('{reset}','{change}')
+                """), "0")
+                if scenario != "erase-successor-first":
+                    check(successor, address, False)
+                    self.erase(second)
+                    check(successor, address, True)
+
+    def test_v012_upgrade_waits_for_unattributed_legacy_data(self):
+        def seed_preview():
+            legacy, _ = self.claim_with_legacy_attempt(self.account, "former@example.org")
+            self.assertEqual(self.sql("identity", f"""
+                SELECT identity_replace_credential('{self.account}',1,NULL,'new@example.org');
+            """, "identity_app"), "t")
+            self.legacy = legacy
+
+        self.setup_identity(before_v013=seed_preview)
+        query = "SELECT attempt_id FROM identity_unattributed_registrations"
+        self.assertEqual(self.sql("identity", query), str(self.legacy))
+        self.sql("identity", query, "identity_app", fails=True)
+        discard = f"DELETE FROM registration_attempts WHERE id='{self.legacy}'"
+        self.sql("identity", discard, "identity_app", fails=True)
+        self.assertEqual(self.sql("identity", query), str(self.legacy))
+        request = self.request_deletion(self.account)
+        self.erase(self.account, request, fails=True)
+        self.assertEqual(self.sql("identity", "SELECT count(*) FROM account_deletion_receipts"), "0")
+        # Ordinary retention removes the root. Unattributed earlier ciphertext
+        # must independently leave the outbox before the request can complete.
+        self.sql("identity", f"""
+            UPDATE outbox_events SET occurred_at=now()-interval '32 days' WHERE aggregate_id='{self.legacy}';
+            UPDATE registration_attempts SET created_at=now()-interval '33 days', expires_at=now()-interval '32 days',
+                abandoned_at=now()-interval '31 days' WHERE id='{self.legacy}';
+        """)
+        self.sql("identity", discard, "identity_app")
+        self.assertEqual(self.sql("identity", query), "")
+        self.erase(self.account, request, fails=True)
+        self.sql("identity", f"DELETE FROM outbox_events WHERE aggregate_id='{self.legacy}'")
+        self.erase(self.account, request)
+
+    def test_dispatch_links_cannot_delete_unrelated_events(self):
+        old, new = uuid4(), uuid4()
+
+        def seed_preview():
+            self.claim_with_legacy_attempt(self.account, "bound@example.org")
+            self.sql("identity", f"""
+                INSERT INTO outbox_events(event_id,event_type,event_version,aggregate_type,aggregate_id,
+                                          payload,occurred_at,available_at)
+                    SELECT id,'account.activated',1,'account',gen_random_uuid()::text,'{{}}',now(),now()
+                    FROM unnest(ARRAY['{old}'::uuid,'{new}'::uuid]) AS events(id);
+                INSERT INTO identity_email_dispatches VALUES ('{old}','{self.account}');
+            """, "identity_app")
+
+        self.setup_identity(before_v013=seed_preview)
+        with self.subTest("new association"):
+            self.sql("identity", f"INSERT INTO identity_email_dispatches VALUES ('{new}','{self.account}')",
+                     "identity_app", fails=True)
+        with self.subTest("existing association"):
+            self.erase(self.account)
+            self.assertEqual(self.sql("identity", "SELECT count(*) FROM outbox_events"), "2")
+
+    def test_release_survives_attempt_retention_and_active_publication(self):
+        self.setup_identity()
+        legacy, _ = self.claim_with_legacy_attempt(self.account, "prior@example.org")
+        self.sql("identity", f"""
+            INSERT INTO identity_email_dispatches(event_id, account_id)
+            SELECT event_id, '{self.account}' FROM outbox_events WHERE aggregate_id='{legacy}';
+        """, "identity_app", fails=True)
+        self.sql("identity", f"""
+            UPDATE registration_attempts SET erasure_account_id='{self.account}' WHERE id='{legacy}';
+        """, "identity_app", fails=True)
+        self.assertEqual(self.sql("identity", """
+            SELECT has_column_privilege('registration_attempts','erasure_account_id','INSERT')
+        """, "identity_app"), "f")
+        self.assertEqual(self.sql("identity", f"""
+            SELECT identity_replace_credential('{self.account}',1,NULL,'next@example.org')
+        """, "identity_app"), "t")
+        # A successor may reuse the address and the client-supplied attempt
+        # UUID after retention. It cannot inherit earlier encrypted resends.
+        self.sql("identity", f"""
+            DELETE FROM registration_attempts WHERE id='{legacy}';
+            UPDATE outbox_events SET claim_id=gen_random_uuid(), claimed_until=now()+interval '1 hour'
+                WHERE aggregate_id='{legacy}';
+        """)
+        successor = uuid4()
+        self.claim_with_legacy_attempt(successor, "prior@example.org", legacy)
+        self.erase(successor)
+        request = self.request_deletion(self.account)
+        self.erase(self.account, request, fails=True)
+        self.assertEqual(self.sql("identity", "SELECT count(*) FROM outbox_events"), "3")
+        self.sql("identity", "UPDATE outbox_events SET claim_id=NULL, claimed_until=NULL")
+        self.erase(self.account, request)
+        self.assertEqual(self.sql("identity", "SELECT count(*) FROM outbox_events"), "0")
+
     def test_erasure(self):
+        self.setup_identity()
+        self.setup_attestations()
         for owner in erasure.ROOTS:
             self.attest(owner, fails=True)
             self.sql(owner, f"""INSERT INTO account_tombstones

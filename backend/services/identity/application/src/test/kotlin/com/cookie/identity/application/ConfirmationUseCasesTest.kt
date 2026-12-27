@@ -157,6 +157,22 @@ class ConfirmationUseCasesTest {
     }
 
     @Test
+    fun `exact confirmation retry remains successful when the winner moved to another address before locking`() {
+        val observed = attempt(ATTEMPT_1, TOKEN_1, PROOF_HASH_1)
+        val locked = attempt(ATTEMPT_1, TOKEN_1, PROOF_HASH_1)
+        locked.complete(TOKEN_1, true, true, ACCOUNT_ID, now)
+        val repository = SnapshotRaceAttempts(observed, locked)
+        val accounts = InMemoryAccounts() // No account at the original address.
+        val events = RecordingEvents()
+
+        handler(repository, accounts, RecordingRates(), events).execute(RAW_TOKEN_1, PROOF_1, IP)
+
+        assertThat(accounts.addCount).isZero()
+        assertThat(repository.saveCount).isZero()
+        assertThat(events.activations).isEmpty()
+    }
+
+    @Test
     fun `confirmation racing with completed sibling is invalid`() {
         val observed = attemptWithSibling()
         val locked = attemptWithSibling().also { it.complete(TOKEN_1, true, true, ACCOUNT_ID, now) }

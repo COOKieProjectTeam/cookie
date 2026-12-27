@@ -222,6 +222,31 @@ class RegistrationUseCasesTest {
         assertThat(fixture.attempts.findById(ATTEMPT_ID)?.isAbandoned).isTrue()
     }
 
+    @Test
+    fun `erasure preserves exact replay but changing the original address still conflicts`() {
+        listOf(false, true).forEach { completed ->
+            val fixture = Fixture()
+            fixture.register()
+            if (completed) fixture.completeRegistration() else fixture.abandonAttempt()
+            val prior = requireNotNull(fixture.attempts.findById(ATTEMPT_ID))
+            fixture.attempts.add(
+                RegistrationAttempt.reconstitute(
+                    prior.id, CanonicalEmail.parse("${prior.id}@deleted.invalid"), prior.registrationProofHash,
+                    prior.requestFingerprint, null, null, prior.expiresAt, prior.createdAt, prior.completedAt,
+                    prior.activatedAccountId, prior.abandonedAt, prior.verificationTokenSnapshots(),
+                ),
+            )
+            fixture.clock = now.plus(Duration.ofDays(2))
+
+            fixture.register()
+
+            assertThat(fixture.hashing.encodeCount).isEqualTo(1)
+            assertThat(fixture.events.requests).hasSize(1)
+            assertThatThrownBy { fixture.register(email = "other@example.ru") }
+                .isInstanceOf(RegistrationAttemptConflictException::class.java)
+        }
+    }
+
     private inner class Fixture(private val policy: IdentityPolicy = policy()) {
         var clock: Instant = now
         val attempts = InMemoryAttempts()

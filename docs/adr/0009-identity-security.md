@@ -203,6 +203,11 @@ Identity атомарно пишет state и transactional outbox. `account.act
 `RSA-OAEP-256` + `A256GCM` для публичного encryption key Notification Service.
 Raw secrets не хранятся в outbox, JetStream и logs.
 
+С V014 роль приложения подтверждает публикацию по времени БД после
+захвата события. Прямое удаление из outbox ей запрещено. Штатная очистка
+удаляет опубликованные события не раньше чем через 168 часов. Для повторной
+публикации заявки на удаление срок отсчитывается от исходного события.
+
 ## Consequences
 
 - Public auth contract v0.6 содержал register, confirm, resend, login, refresh,

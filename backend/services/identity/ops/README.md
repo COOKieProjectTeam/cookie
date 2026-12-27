@@ -16,6 +16,13 @@ records. It preserves anti-replay evidence and replaces the pending request
 with a minimal 30-day status receipt. A new signup receives a new account UUID.
 Downstream tombstones stay in place to reject late events for the old UUID.
 
+When an account changes address, V013 binds its losing legacy registrations
+and their verification emails to the departing owner in the same transaction.
+The links stay local to Identity. The address can be claimed again immediately.
+Erasing either owner leaves the other's attempts and mail intact. A retry of
+the original registration still verifies the proof and request fingerprint
+after the stored address is scrubbed.
+
 ## Provisioning and rollout
 
 Run from the root of the reviewed release checkout on a managed host with
@@ -70,6 +77,42 @@ GRANT USAGE ON SCHEMA public TO identity_erasure_operator;
 GRANT EXECUTE ON FUNCTION finalize_identity_erasure(uuid, uuid, text[], bigint, bigint)
     TO identity_erasure_operator;
 ```
+
+### Upgrading an Identity preview that ran V011 or V012
+
+Pause finalization until the migrations have finished. Before upgrading a
+V012 preview, check the operator history for finalizations whose receipts
+have expired. If any occurred or the history is unknown, stop new writes
+and let the ordinary retention jobs drain all prior abandoned registrations
+and their mail before applying V013. An expired receipt leaves no reliable
+signal for detecting address reuse during migration.
+
+A pre-existing association for a legacy registration email also stops the
+migration. Investigate it with the database owner before retrying. No
+earlier release created these associations.
+
+When a credential version advanced or a deletion receipt already exists, the old
+address history cannot be reconstructed reliably. Even a password-only
+change can advance this version. V013 records the IDs of then-incomplete
+legacy attempts with an address still present. It never infers their owner
+from the current address. A direct upgrade from the pre-V011 release
+creates no such holds.
+
+The Identity database owner can check the outstanding count without reading
+addresses or granting the verifier access to application tables.
+
+```sql
+SELECT count(*) FROM identity_unattributed_registrations;
+```
+
+While this count is nonzero, every finalization fails with
+`legacy registration retention incomplete`. Registration and ordinary
+cleanup continue. The hold clears automatically as the original attempts
+age out, normally 30 days after completion or the later of abandonment and
+expiry. Keep the cleanup worker and outbox publisher running. Never delete
+the hold rows manually. Once the count reaches zero, check for unidentified
+mail as described below, then collect fresh proofs. Reconcile any earlier
+preview completions separately because V013 cannot amend issued receipts.
 
 ## One request
 

@@ -3,7 +3,6 @@ package com.cookie.identity.config
 import com.cookie.identity.application.EmailActions
 import com.cookie.identity.application.EmailCodes
 import com.cookie.identity.application.IdentityRateLimiter
-import com.cookie.identity.application.ports.AccessTokenVerifier
 import com.cookie.identity.application.ports.AccountNotices
 import com.cookie.identity.application.ports.AccountRepository
 import com.cookie.identity.application.ports.CurrentTimeProvider
@@ -42,11 +41,10 @@ class EmailActionConfiguration {
         admission: RussianEmailAdmissionPolicy,
         passwords: PasswordPolicy,
         hashes: PasswordHashing,
-        tokens: AccessTokenVerifier,
         security: AccountSecurity,
         secondFactors: SecondFactorGate,
     ) = EmailActions(
         accounts, challenges, families, transactions, events, mail, notices, EmailCodes(random, hasher),
-        ids, clock, limits, admission, passwords, hashes, tokens, security::requireActive, secondFactors,
+        ids, clock, limits, admission, passwords, hashes, security::requireActive, secondFactors,
     )
 }

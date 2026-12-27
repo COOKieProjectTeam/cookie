@@ -270,7 +270,10 @@ UNKNOWN delivery outcomes or synthesize a replacement event to force sending.
 
 ## Deploy, recovery and rollback
 
-Initial deployment on an empty host requires both image digests:
+An initial deployment requires both image digests. Keep application traffic
+closed until the pair passes readiness, allowing the configured JWKS route.
+Only an empty Identity schema allows Identity to start first and serve JWKS
+for Notification's readiness probe.
 
 ```bash
 sudo /opt/cookie/production/deploy.sh \
@@ -278,25 +281,40 @@ sudo /opt/cookie/production/deploy.sh \
   --notification 'cr.yandex/<registry-id>/notification@sha256:<64-hex-digest>'
 ```
 
-For an existing Identity release, install the new bundle/config/secrets and run
-only `--notification <digest>`. The old Identity-only manifest is read safely,
-its digest is preserved and Identity is not recreated. Subsequent deployments
-can specify either service independently. Supplying a service explicitly also
-allows reapplying configuration at the same digest. The original single
-positional Identity-digest invocation remains supported after both images are
-recorded.
+On a replacement VM, restore the root-owned `releases/current.env` (mode
+`0600`) with the data and recover the previous Identity service and JWKS endpoint
+before upgrading. A missing manifest and any existing Identity tables block
+automatic bootstrap. If an initial install failed after creating tables, keep
+traffic closed, verify the attempted digests and schema, and recover the
+matching Identity service and its Identity-only manifest before retrying
+Notification. Never erase a restored database to bypass this check.
+
+To add Notification to an Identity-only release, install the new bundle,
+configuration and secrets, then run only `--notification <digest>`. The script
+preserves the recorded Identity digest and leaves Identity running. Once both
+images are recorded, either service can be deployed independently, including
+an explicit restart at the same digest to apply configuration. The original
+positional Identity-digest invocation remains supported.
+
+On an existing release a combined upgrade updates Notification first, regardless
+of argument order. The current Identity must continue serving JWKS. The script
+waits for the new Notification container and its published `/readyz` endpoint
+before replacing Identity. For a change to the mail format, follow the
+[two-step credential rollout](#identity-credential-rollout) below so the new
+consumer also survives an Identity rollback.
 
 Deployment serializes with `/run/lock/cookie-production-deploy.lock`, gets a
 short-lived registry token, validates/pulls immutable artifacts, starts shared
 infrastructure, provisions Notification's DB and durable consumer, then starts
-only requested services. For Notification the order is: stop the old runtime,
-run `notification-migrate` from the candidate image to completion, then start the
-new runtime with Flyway disabled and no migrator secret. A migration failure
-prevents the new runtime from starting. The migration process has only its
-database credential, no HTTP server, broker connection, workers or providers.
-Recovery terminates any interrupted migration container before restoring the old
-runtime; rollback never runs migrations from the old image. Do not run extra
-Notification replicas or independent migrators alongside this single-VM rollout.
+only requested services. The script stops the old Notification runtime and
+its workers, runs `notification-migrate` from the candidate image to completion,
+then starts the new runtime with Flyway disabled and no migrator secret.
+A migration failure prevents the new runtime from starting. The migration
+process has only its database credential, no HTTP server, broker connection,
+workers or providers. Recovery terminates any interrupted migration container
+before restoring the old runtime. Rollback never runs migrations from the old
+image. Do not run extra Notification replicas or independent migrators
+alongside this single-VM rollout.
 Container and published-port readiness must pass.
 Redis failure permits PostgreSQL scheduling fallback. No deploy step sends a
 real email or push as a health check.
@@ -304,11 +322,18 @@ real email or push as a health check.
 The root-owned `releases/current.env` atomically records both digests only after
 success. `releases/pending.env` records the old/new pair and services attempted
 before each restart. Failures and TERM/INT roll back attempted services in reverse
-order; first-install failures stop the new service. A KILL/power interruption
-leaves the journal for recovery at the next invocation. A journal left after a
-successful manifest commit is cleared without rolling back that commit. If
-recovery fails, the script retains the journal and stops for operator recovery.
-It never sources release/journal text as shell code.
+order. For combined upgrades this restores Identity before Notification. If
+Identity recovery fails, the new Notification stays in place and the journal
+is retained. Recovery also accepts the earlier Identity-first journal order.
+First-install failures stop new services. A KILL or power interruption leaves
+the journal for recovery at the next invocation. A changed manifest matching
+the target pair confirms a successful commit, so recovery clears the journal
+without restarting services. When both digests stay the same, the script leaves
+`current.env` unchanged and commits by removing the journal after readiness.
+If that restart is interrupted, recovery recreates the attempted services at
+the recorded digests and checks readiness. Restore any faulty mounted secrets
+separately. If recovery fails, the script retains the journal and stops for
+operator recovery. It never sources release or journal text as shell code.
 
 An image rollback does **not** roll back Flyway, provider requests, Redis state,
 NATS stream configuration, secrets, or deployment-bundle changes. Keep migrations
@@ -385,12 +410,23 @@ keys. Never put the key in an image, the release journal or a command argument.
 Back it up in the secret store. Replacing it without re-encrypting the seeds
 would prevent enrolled users from using their authenticator.
 
-Upgrade Notification first so it understands both generations of encrypted
-mail. Drain old Identity writers before accepting enrollments. Apply Identity
-V009–V012 through the migration job, then roll out the API and finally the web
-client on the configured verification origin. Test login, an email code and
-recovery using synthetic accounts in staging. Keep the new schema and keys
-when rolling back. After the first enrollment, restore only a factor-aware
-release. If automated recovery restores an older binary, fence authentication
-traffic and roll forward before admitting users. Keep Notification compatible
-until queued messages have drained. See [Identity operations](../../backend/services/identity/README.md).
+When the previous Notification cannot read the new encrypted mail format,
+use two separate deployments. A combined deployment can roll both services
+back after the new Identity has already queued mail.
+
+1. Run `deploy.sh --notification <compatible-digest>` with a release that
+   understands both generations of mail. Wait for readiness and verify the
+   digest in `releases/current.env`. Confirm that all old workers have stopped.
+2. Run `deploy.sh --identity <new-digest>`. Identity applies Flyway migrations
+   V009–V014 at startup, including V013 for erasure of legacy registration data
+   and V014 for outbox retention privileges. Drain old Identity writers before
+   accepting enrollments. Confirm readiness and the committed pair before
+   opening traffic.
+
+Test login, an email code and recovery using synthetic accounts in staging.
+Check links against the configured verification origin. Keep the new schema
+and keys when rolling back. After the first enrollment, restore only a
+factor-aware release. If automated recovery restores an older binary, fence
+authentication traffic and roll forward before admitting users. Keep the
+compatible Notification release until queued messages have drained. See
+[Identity operations](../../backend/services/identity/README.md).

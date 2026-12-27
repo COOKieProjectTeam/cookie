@@ -13,6 +13,7 @@ import com.cookie.identity.application.ports.SecondFactorGate
 import com.cookie.identity.application.ports.TransactionRunner
 import com.cookie.identity.domain.Account
 import com.cookie.identity.domain.AccountDeletionRequest
+import com.cookie.identity.domain.AccountStatus
 import com.cookie.identity.domain.InvalidInputException
 import com.cookie.identity.domain.PasswordAuthenticationResult
 import com.cookie.identity.domain.PasswordPolicy
@@ -38,6 +39,16 @@ class RequestAccountDeletionHandler(
 
         val statusHash = command.statusSecret?.let(::deletionStatusHash)
         val authenticated = accessTokens.verify(command.accessToken, currentTime.now())
+        // A pending deletion revokes its own session. Permit receipt recovery and
+        // legacy tokens without a sid, but protect the active owner's quota.
+        if (authenticated.sid != null) {
+            transactions.requiredUnit {
+                val account = accounts.findByIdForUpdate(authenticated.accountId)
+                if (account?.status == AccountStatus.ACTIVE && !families.isActiveSession(account.id, authenticated.sid)) {
+                    throw InvalidAccessTokenException()
+                }
+            }
+        }
         rateLimiter.accountDeletionAccount(authenticated.accountId.toString())
 
         val password = passwordPolicy.prepareForAuthentication(command.currentPassword)

@@ -173,6 +173,41 @@ class AuthenticationUseCasesTest {
     }
 
     @Test
+    fun `exact refresh retry advances the clock rollback guard without another rotation or family debit`() {
+        val predecessorId = UUID.randomUUID()
+        val replacementId = UUID.randomUUID()
+        val key = UUID.randomUUID()
+        val family = activeFamily(UUID.randomUUID(), predecessorId)
+        val families = InMemoryRefreshFamilies(family)
+        val tokens = DeterministicSecretTokens(predecessorId, verifierHash("a"))
+        val rates = RecordingRateLimits(now)
+        val limiter = IdentityRateLimiter(rates, TEST_RATE_LIMIT_SCOPE_HASHER)
+        var time = now.plusSeconds(1)
+        val clock = CurrentTimeProvider { time }
+        val refresh = RefreshSessionHandler(
+            accountRepositoryFor(family), families, ImmediateTransactions(), tokens, limiter,
+            sessionIssuer(families, tokens, replacementId), clock,
+        )
+        val first = refresh.execute("old-refresh-token", key, "127.0.0.1")
+        time = now.plusSeconds(3)
+        val retry = refresh.execute("old-refresh-token", key, "127.0.0.1")
+        assertThat(retry.refreshToken).isEqualTo(first.refreshToken)
+        assertThat(family.lastActivityAt).isEqualTo(time)
+        assertThat(families.activityWrites).containsExactly(time)
+        assertThat(family.credentialSnapshots()).hasSize(2)
+        assertThat(family.currentCredentialId).isEqualTo(replacementId)
+        time = now.plusSeconds(2)
+        assertThatThrownBy { refresh.execute("old-refresh-token", key, "127.0.0.1") }
+            .isInstanceOf(InvalidTokenException::class.java)
+        assertThat(rates.scopes.count { it.startsWith("refresh:family:") }).isEqualTo(1)
+        assertThat(rates.scopes.count { it.startsWith("refresh:ip:") }).isEqualTo(3)
+        LogoutHandler(families, ImmediateTransactions(), tokens, limiter, clock)
+            .execute("old-refresh-token", "127.0.0.1")
+        assertThat(family.status).isEqualTo(RefreshFamilyStatus.REVOKED)
+        assertThat(family.revokedAt).isEqualTo(now.plusSeconds(3))
+    }
+
+    @Test
     fun `exact refresh retry bypasses a saturated family bucket`() {
         val predecessorId = UUID.randomUUID()
         val replacementId = UUID.randomUUID()
@@ -627,6 +662,13 @@ class AuthenticationUseCasesTest {
         override fun add(family: RefreshFamily) {
             check(this.family == null)
             this.family = family
+        }
+
+        val activityWrites = mutableListOf<Instant>()
+
+        override fun saveActivity(family: RefreshFamily) {
+            check(this.family === family)
+            activityWrites += family.lastActivityAt
         }
 
         override fun save(family: RefreshFamily) {

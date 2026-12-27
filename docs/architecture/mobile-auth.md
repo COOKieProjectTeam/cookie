@@ -87,7 +87,7 @@ SessionRecord(
   owner,
   generation,
   refreshToken,
-  inFlightRefresh = null | (predecessorToken, idempotencyKey),
+  inFlightRefresh = null | (predecessorToken, idempotencyKey, retryPause),
 )
 ```
 
@@ -102,10 +102,14 @@ this with a process-wide mutex and performs the following sequence:
 2. if there is no in-flight operation, generate a cryptographically random
    UUIDv4 `Idempotency-Key` and atomically persist it with the predecessor
    refresh token before HTTP I/O;
-3. call refresh with exactly that token and key;
-4. for `429` or retryable `503`, keep the in-flight pair, respect `Retry-After`
-   and repeat that pair; an intermediary response may arrive after an upstream
-   commit, so the status alone never authorizes a new token or key;
+3. if a `RetryPause` is active, report the original status and the remaining
+   seconds rounded up, without network I/O. Otherwise call refresh with exactly
+   that token and key;
+4. for `429` or retryable `503`, keep the in-flight pair. For a positive
+   `Retry-After` in seconds, persist the status and absolute deadline with
+   that pair before releasing the mutex. Queued and restarted callers check
+   the same deadline. A proxy may have received a success upstream, so the
+   next attempt always uses the same predecessor and key;
 5. for an uncertain network result, repeat exactly the same pair after bounded
    backoff, including after process restart;
 6. on success, atomically replace the record with the successor refresh token
@@ -132,8 +136,10 @@ enter logs, telemetry, crash reports, clipboard or backup.
 Logout clears the device record and user-specific state before waiting for
 the network. A registration ID enables push unregistration before the remote
 family is revoked. After process death the coordinator refreshes if necessary
-for that operation. Local logout remains effective when offline. Report the two
-outcomes separately and suppress stale notifications locally on shared devices.
+for that operation. During a refresh pause, skip push cleanup if it needs a
+new token. Still attempt server logout immediately. Local logout remains
+effective when offline. Report the two outcomes separately and suppress stale
+notifications locally on shared devices.
 
 ## Account deletion lifecycle
 
@@ -157,11 +163,28 @@ same key and respects `Retry-After`. A lost response is retried; it must not be
 replaced by an optimistic local success screen.
 
 Before sending, `AuthCoordinator` also persists a random 32-byte status
-capability in the secure record. The original secret can query the status
+capability in the secure record. Keep `SessionState.deletions` as a map
+keyed by authenticated account ID, independent of the current login. Persist
+each `PendingDeletion` with its local UUID, owner, idempotency key, secret
+and optional retry pause. A retryable response stores its own deadline
+using the refresh rules above. Retry the same key and secret after the pause.
+A failed attempt, a new login and logout all preserve other owners' records.
+When upgrading a store containing a single pending deletion, retain its owner,
+key and secret, assign one persistent local UUID and migrate it into that map.
+
+Use `deletionReceipts()` to list opaque local UUIDs. While signed in only the
+current owner's handle is visible. After logout all retained handles may be
+selected. Pass the selected handle to `deletionStatus(localId)` or
+`forgetReceipt(localId)`. A stale or foreign selection has no effect. If
+multiple receipts are visible, omitting the lookup ID returns no result.
+These local handles never travel to Identity.
+
+The original secret can query the status
 even after the JWT and refresh family are gone. A 404 is inconclusive.
 A different device may receive `statusAvailable=false` for the same accepted
-request. The server never replaces the initial secret. On definite acceptance
-clear the session and present the request as pending. The separate operator
+request. In that case discard only the current owner's unusable record. The
+server never replaces the initial secret. On definite acceptance clear the
+session and present the request as pending. The separate operator
 workflow can produce a DELETED receipt, retained for 30 days. A JWT can still
 be accepted by offline verifiers until expiry or a local deletion tombstone.
 
@@ -172,11 +195,13 @@ be accepted by offline verifiers until expiry or a local deletion tombstone.
 - malformed link, unknown attempt id and missing proof;
 - process death immediately before and after refresh HTTP I/O;
 - two API calls observing an expired access token concurrently;
-- `429`, retryable `503`, lost success response and stale exact retry;
+- concurrent `429` and retryable `503` callers, restart before the retry deadline,
+  lost success response and stale exact retry;
 - secure-store write failure without partial token replacement;
 - logout racing with an in-flight refresh;
 - account deletion racing with refresh/login and process death around its `202`;
-- exact deletion retry, competing keys and secure removal only after definite acceptance;
+- exact deletion retry, competing keys and independent receipt selection and
+  removal after a second account's rejected or accepted deletion;
 - assertions that logs and analytics never contain proof, verification token,
   access token, refresh token, current password or `Idempotency-Key`.
 
