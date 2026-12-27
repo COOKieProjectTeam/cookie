@@ -112,7 +112,7 @@ services:
       COOKIE_SMTP_FROM: noreply@cookie.local
       COOKIE_SMTP_MESSAGE_ID_DOMAIN: cookie.local
       COOKIE_SMTP_STARTTLS_REQUIRED: "false"
-      COOKIE_NOTIFICATION_VERIFICATION_LINK_BASE_URL: https://cookie.invalid/verify-email
+      COOKIE_NOTIFICATION_VERIFICATION_LINK_BASE_URL: ${COOKIE_NOTIFICATION_VERIFICATION_LINK_BASE_URL:-https://localhost:8443/verify}
       COOKIE_FCM_ENABLED: "false"
     depends_on:
       notification-db-provision:
@@ -125,6 +125,18 @@ services:
       - "127.0.0.1:8082:8080"
     volumes:
       - dev-keys:/keys:ro
+
+  identity-web:
+    profiles: [web]
+    image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    depends_on: [identity, notification]
+    volumes:
+      - ./identity-web.Caddyfile:/etc/caddy/Caddyfile:ro
+      - ../../apps/web/build/client:/srv:ro
+    ports:
+      - "127.0.0.1:8443:8443"
+    extra_hosts:
+      - host.docker.internal:host-gateway
 
   notification-sink:
     profiles: [legacy-sink]

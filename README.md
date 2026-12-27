@@ -83,9 +83,25 @@ Identity, Notification и Mailpit. Identity публикует compact JWE; Noti
 атомарно сохраняет inbox/delivery intent, расшифровывает payload в памяти и
 доставляет письмо в Mailpit. Порты привязаны к `127.0.0.1`.
 
-Для локальной проверки регистрации и восстановления пароля введите шесть
-цифр из Mailpit. Для перехода по ссылке на другом устройстве нужен доверенный
-HTTPS-обработчик. При смене адреса код вводится вручную в действующей сессии.
+Для проверки ссылок из Mailpit в веб-клиенте соберите сайт и включите
+дополнительный локальный профиль после установки зависимостей по
+[инструкции фронтенда](docs/frontend/README.md).
+
+```bash
+./gradlew generateTypeScriptPublicClient
+pnpm build
+docker-compose -f deploy/docker/compose.yaml --profile web up -d
+```
+
+Сайт доступен по `https://localhost:8443/`. Для доверия к HTTPS используется
+локальный центр сертификации Caddy. При регистрации и восстановлении
+пароля ссылка из письма открывает `/verify`.
+Через `COOKIE_NOTIFICATION_VERIFICATION_LINK_BASE_URL` можно задать HTTPS-ссылку
+с доверенным доменом для отдельного устройства. Для проверки кода на ноутбуке
+достаточно открыть Mailpit и переписать шесть цифр. При смене адреса
+введите код с новой почты в настройках аккаунта. User и Health для анкеты
+запускаются отдельно на портах 8083 и 8084. В профиле web шлюз
+обращается к ним через host.docker.internal. Сборка не меняет production-вход.
 
 Notification предоставляет `/v1/notifications/devices` и
 `/v1/notifications/settings`. JWT подписывает Identity; первым PATCH настроек
