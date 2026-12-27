@@ -1,0 +1,79 @@
+package com.cookie.web_bff.session
+
+import com.cookie.web_bff.generated.browser.model.*
+import java.sql.Timestamp
+import java.time.ZoneOffset
+import java.util.UUID
+
+/** Browser-visible state is scoped to an authenticated session, never to an email address. */
+internal class AccountOperations(
+    private val store: SessionStore,
+    val site: SiteIdentity,
+) {
+    private val db = store.db
+    val deletions = DeletionOperations(store, site)
+
+    fun account(session: AuthorizedSession): BrowserCurrentAccount {
+        val result = site.read<BrowserCurrentAccount>(site.call("account", session = session))
+        if (result.id != session.account) throw SessionUnavailable()
+        return result
+    }
+
+    fun locale(session: AuthorizedSession, patch: BrowserLocale? = null): BrowserLocale {
+        if (patch != null && (patch.version < 1 || patch.locale !in setOf("ru", "en"))) throw invalid()
+        // User authenticates JWTs offline. The caller checked the live Identity family first.
+        val profile = site.call("profile", patch, session, key = patch?.let { UUID.randomUUID() })
+        return try {
+            require(profile.required("userId").asString() == session.account.toString())
+            BrowserLocale(profile.required("version").asLong(), profile.required("locale").asString())
+                .also { require(it.locale in setOf("ru", "en") && it.version > 0) }
+        } catch (_: Exception) { throw SessionUnavailable() }
+    }
+
+    fun startChange(session: AuthorizedSession, input: BrowserEmailChangeStart): BrowserEmailChallengeReceipt {
+        val receipt = site.read<BrowserEmailChallengeReceipt>(site.call("email/change/start", input, session, 202))
+        val saved = db.update(
+            """INSERT INTO web_bff.email_changes(session_hash,challenge_id,expires_at)
+               SELECT session_hash, ?, ? FROM web_bff.sessions WHERE session_hash = ? AND revoked_at IS NULL
+               AND expires_at > clock_timestamp() AND email_generation = ? FOR UPDATE""",
+            receipt.challengeId, Timestamp.from(receipt.expiresAt.toInstant()), session.hash, session.generation,
+        )
+        if (saved != 1) throw LoginConflict()
+        return receipt
+    }
+
+    fun pending(session: AuthorizedSession) = BrowserEmailChanges(db.query(
+        """SELECT challenge_id, expires_at FROM web_bff.email_changes
+           WHERE session_hash=? AND expires_at > clock_timestamp() ORDER BY expires_at DESC, challenge_id DESC""",
+        { rs, _ -> BrowserEmailChallengeReceipt(rs.getObject(1, UUID::class.java),
+            rs.getTimestamp(2).toInstant().atOffset(ZoneOffset.UTC)) }, session.hash,
+    ))
+
+    fun confirmFactor(session: AuthorizedSession, input: BrowserTwoFactorProof): BrowserTwoFactorRecoveryCodes {
+        val codes = site.read<BrowserTwoFactorRecoveryCodes>(site.call("two-factor/confirm", input, session))
+        store.tx.executeWithoutResult {
+            db.update("UPDATE web_bff.sessions SET email_generation=email_generation+1 WHERE session_hash=?", session.hash)
+            db.update("DELETE FROM web_bff.email_changes WHERE session_hash=?", session.hash)
+            db.update("DELETE FROM web_bff.sessions WHERE account_id=? AND sid<>? AND created_at<=?",
+                session.account, session.sid, Timestamp.from(session.startedAt))
+        }
+        return codes
+    }
+
+    fun revoke(session: AuthorizedSession, input: BrowserSessionRevocation) {
+        if ((input.sessionId != null) == (input.all == true) || input.all == false) throw invalid()
+        site.call("sessions/revoke", input, session, 204)
+        if (input.sessionId != null) {
+            db.update("DELETE FROM web_bff.sessions WHERE account_id=? AND sid=?", session.account, input.sessionId)
+        } else closeAll(session)
+    }
+
+    // Only invalidate rows that predate the operation. Later logins may be legitimate.
+    // Identity remains authoritative for concurrent in-flight logins and remote devices.
+    fun closeAll(session: AuthorizedSession) {
+        db.update("DELETE FROM web_bff.sessions WHERE account_id=? AND created_at<=?",
+            session.account, Timestamp.from(session.startedAt))
+    }
+}
+
+internal fun invalid() = ApiFailure(400, "INVALID_REQUEST")

@@ -18,12 +18,13 @@ rules:
 calls:
   - caller: web_bff
     callee: identity
-    implementation: planned
-    purpose: site authentication, refresh and revocation after the Identity session contract lands
+    implementation: implemented
+    owner_operations: planned
+    purpose: site authentication, JWKS, account lifecycle, refresh and revocation via public Identity operations
   - caller: web_bff
     callee: user
-    implementation: planned
-    purpose: read and update only the authenticated user's locale after Identity integration
+    implementation: implemented
+    purpose: read and update only the authenticated user's locale with profile version
 
   - caller: mobile_bff
     callee: user

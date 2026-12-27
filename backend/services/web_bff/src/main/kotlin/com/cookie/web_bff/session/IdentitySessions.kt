@@ -4,7 +4,19 @@ import java.security.MessageDigest
 import java.util.Base64
 import java.util.UUID
 
-class LoginDenied : RuntimeException()
+class LoginDenied(val code: String = "INVALID_CREDENTIALS") : RuntimeException()
+class ApiFailure(val status: Int, val code: String, val delay: Long? = null) : RuntimeException()
+
+class AuthorizedSession(
+    val hash: String, val token: String, val account: UUID, val sid: UUID, val generation: Long,
+    val startedAt: java.time.Instant,
+)
+
+interface LiveSessions : IdentitySessions {
+    fun signIn(name: String, password: String, factor: String?): Credentials
+    fun active(session: AuthorizedSession): Boolean
+    override fun login(email: String, password: String) = signIn(email, password, null)
+}
 class SessionUnavailable(val retryAfterSeconds: Long = 2L) : RuntimeException()
 
 // No data class: generated toString must never print bearer material.
@@ -13,6 +25,8 @@ class Credentials(
     val refresh: String,
     accessSeconds: Long,
     val refreshSeconds: Long,
+    val account: UUID? = null,
+    val sid: UUID? = null,
 ) {
     init {
         require(access.isNotEmpty() && refresh.isNotEmpty())

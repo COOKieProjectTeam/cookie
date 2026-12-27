@@ -34,3 +34,12 @@ web-bff:
   realm: ${COOKIE_WEB_BFF_REALM}
   key: ${COOKIE_WEB_BFF_KEY}
   demo-password: ${COOKIE_WEB_BFF_DEMO_PASSWORD:}
+  identity-origin: ${COOKIE_WEB_BFF_IDENTITY_ORIGIN:}
+  user-origin: ${COOKIE_WEB_BFF_USER_ORIGIN:}
+  issuer: ${COOKIE_WEB_BFF_ISSUER:}
+  audience: ${COOKIE_WEB_BFF_AUDIENCE:}
+  trusted-proxy: ${COOKIE_WEB_BFF_TRUSTED_PROXY:}
+  workload-key: ${COOKIE_WEB_BFF_WORKLOAD_KEY:}
+  workload-issuer: ${COOKIE_WEB_BFF_WORKLOAD_ISSUER:}
+  nats-url: ${COOKIE_WEB_BFF_NATS_URL:}
+  nats-provision-local: ${COOKIE_WEB_BFF_NATS_PROVISION_LOCAL:false}

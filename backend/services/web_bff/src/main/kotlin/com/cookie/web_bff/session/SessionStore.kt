@@ -12,13 +12,35 @@ import java.util.UUID
 
 /** Short transactions only. A worker sends credentials only after its claim has committed. */
 class SessionStore(
-    private val db: JdbcTemplate,
+    internal val db: JdbcTemplate,
     transactions: PlatformTransactionManager,
-    private val secrets: SessionSecrets,
+    internal val secrets: SessionSecrets,
 ) {
-    private val tx = TransactionTemplate(transactions).apply {
+    internal val tx = TransactionTemplate(transactions).apply {
         propagationBehavior = TransactionDefinition.PROPAGATION_REQUIRES_NEW
     }
+
+    internal fun snapshot(cookie: String): AuthorizedSession? {
+        val hash = secrets.hash(cookie) ?: return null
+        return db.query(
+            """SELECT access_cipher, account_id, sid, email_generation, clock_timestamp() FROM web_bff.sessions
+               WHERE session_hash=? AND revoked_at IS NULL AND pending_cipher IS NULL
+               AND account_id IS NOT NULL AND access_until > clock_timestamp() AND expires_at > clock_timestamp()""",
+            { rs, _ ->
+                AuthorizedSession(hash, secrets.open(hash, "access", rs.getBytes(1)),
+                    rs.getObject(2, UUID::class.java), rs.getObject(3, UUID::class.java), rs.getLong(4), rs.getTimestamp(5).toInstant())
+            }, hash,
+        ).singleOrNull()
+    }
+
+    // Discard only the rejected snapshot. A newer access token may already have won.
+    internal fun invalidate(session: AuthorizedSession) = tx.execute {
+        val row = active(session.hash) ?: return@execute false
+        if (row.pending != null || secrets.open(session.hash, "access", checkNotNull(row.access)) != session.token) {
+            return@execute false
+        }
+        db.update("DELETE FROM web_bff.sessions WHERE session_hash=?", session.hash) == 1
+    } == true
 
     internal val intents = LoginIntents(db, tx, secrets)
 
@@ -64,10 +86,10 @@ class SessionStore(
         val refreshUntil = Timestamp.from(startedAt.plusSeconds(pair.refreshSeconds))
         val created = db.update(
             """INSERT INTO web_bff.sessions
-               (session_hash, access_cipher, refresh_cipher, access_until, expires_at)
-               SELECT ?, ?, ?, ?, ? WHERE ?::timestamptz > clock_timestamp()""",
+               (session_hash, access_cipher, refresh_cipher, access_until, expires_at, account_id, sid)
+               SELECT ?, ?, ?, ?, ?, ?, ? WHERE ?::timestamptz > clock_timestamp()""",
             id, secrets.seal(id, "access", pair.access), secrets.seal(id, "refresh", pair.refresh),
-            accessUntil, refreshUntil, refreshUntil,
+            accessUntil, refreshUntil, pair.account, pair.sid, refreshUntil,
         )
         if (created != 1) throw LoginDenied()
         return cookie
@@ -123,6 +145,15 @@ class SessionStore(
     // A logout, expiry or later lease invalidates the old fence, even if its response arrives last.
     internal fun complete(claim: Claim, pair: Credentials): Boolean = tx.execute {
         val row = active(claim.id) ?: return@execute false
+        if (db.query(
+                """SELECT NOT (account_id IS NOT DISTINCT FROM ? AND sid IS NOT DISTINCT FROM ?)
+                   FROM web_bff.sessions WHERE session_hash=? AND claim_id=?""", { rs, _ -> rs.getBoolean(1) },
+                pair.account, pair.sid, claim.id, claim.fence,
+            ).singleOrNull() == true
+        ) {
+            discard(claim)
+            return@execute false
+        }
         val expiresAt = claim.startedAt.plusSeconds(pair.refreshSeconds)
         if (expiresAt <= row.now) {
             discard(claim)
@@ -186,6 +217,10 @@ class SessionStore(
 
     internal fun purgeExpired() {
         intents.purgeExpired()
+        for (table in listOf("activations", "email_changes", "deletion_receipts")) {
+            db.update("""DELETE FROM web_bff.$table WHERE ctid IN
+               (SELECT ctid FROM web_bff.$table WHERE expires_at <= now() ORDER BY expires_at LIMIT 100 FOR UPDATE SKIP LOCKED)""")
+        }
         db.update(
             """DELETE FROM web_bff.sessions WHERE session_hash IN
                (SELECT session_hash FROM web_bff.sessions WHERE expires_at <= now()

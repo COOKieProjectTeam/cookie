@@ -2,7 +2,20 @@ import {
   BrowserApi,
   Configuration,
   ResponseError,
+  type BrowserAccountDeletionRequest,
+  type BrowserActivationConfirmation,
+  type BrowserActivationStart,
+  type BrowserEmailChallengeStart,
+  type BrowserEmailChangeCompletion,
+  type BrowserEmailChangeStart,
+  type BrowserEmailSignupCompletion,
+  type BrowserLocale,
   type BrowserLogin,
+  type BrowserPasswordChange,
+  type BrowserPasswordResetCompletion,
+  type BrowserSessionRevocation,
+  type BrowserTwoFactorProof,
+  type BrowserTwoFactorSetupRequest,
   type BrowserSession,
 } from "../../../build/generated/openapi/browser";
 
@@ -23,6 +36,37 @@ export class SessionUnavailableError extends Error {
   constructor(readonly retryAfterSeconds: number) {
     super("Session temporarily unavailable");
   }
+}
+
+export class BrowserOperationError extends Error {
+  override name = "BrowserOperationError";
+
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    readonly retryAfterSeconds?: number,
+  ) {
+    super("Browser operation failed (" + status + ")");
+  }
+}
+
+function delaySeconds(response: Response) {
+  const value = Number(response.headers.get("Retry-After"));
+  return Number.isSafeInteger(value) && value > 0 ? value : 1;
+}
+
+// Do not pass an upstream diagnostic body or request credentials to the caller.
+async function errorCode(response: Response) {
+  const body: unknown = await response.json().catch(() => undefined);
+  if (
+    body &&
+    typeof body === "object" &&
+    "code" in body &&
+    typeof body.code === "string" &&
+    /^[A-Z][A-Z_0-9]{0,63}$/.test(body.code)
+  )
+    return body.code;
+  return undefined;
 }
 
 // One client per tab. The callback clears private state, including in the writing tab.
@@ -46,6 +90,32 @@ export function createBrowserSessionClient(onInvalidate?: () => void) {
   let closed = false;
   let writing = false;
   let retryAt = 0;
+  // Site actions have distinct rate limits. A throttled email or deletion
+  // request must never prevent session reconciliation or explicit logout.
+  const cooldowns = new Map<
+    string,
+    { until: number; status: number; code: string }
+  >();
+
+  function publishInvalidation() {
+    writing = false;
+    channel.postMessage("invalidate");
+    if (closed) channel.close();
+    else onInvalidate?.();
+  }
+
+  function checkCooldown(operation: string) {
+    const entry = cooldowns.get(operation);
+    if (!entry) return;
+    const remaining = entry.until - performance.now();
+    if (remaining > 0)
+      throw new BrowserOperationError(
+        entry.status,
+        entry.code,
+        Math.ceil(remaining / 1000),
+      );
+    cooldowns.delete(operation);
+  }
 
   function ensureOpen() {
     if (closed) throw new Error("Session client closed");
@@ -53,7 +123,7 @@ export function createBrowserSessionClient(onInvalidate?: () => void) {
 
   // Reads may install the initial HttpOnly nonce. Hold the same origin-wide lock
   // through Set-Cookie and reconciliation, even when a mutation's outcome is unknown.
-  async function locked(action: () => Promise<BrowserSession>) {
+  async function locked<T>(action: () => Promise<T>) {
     ensureOpen();
     if (!navigator.locks) throw new Error("Session client requires Web Locks");
     return navigator.locks.request(scope, () => {
@@ -62,13 +132,31 @@ export function createBrowserSessionClient(onInvalidate?: () => void) {
     });
   }
 
-  function fail(error: unknown): never {
-    if (error instanceof ResponseError && error.response.status === 503) {
-      const value = Number(error.response.headers.get("Retry-After"));
-      const seconds = Number.isSafeInteger(value) && value > 0 ? value : 1;
+  async function fail(error: unknown, operation?: string): Promise<never> {
+    if (!(error instanceof ResponseError)) throw error;
+    const response = error.response;
+    const { status } = response;
+    const code = await errorCode(response);
+    if (
+      status === 503 &&
+      (!operation || operation === "login" || operation === "logout")
+    ) {
+      const seconds = delaySeconds(response);
       retryAt = performance.now() + seconds * 1000;
       throw new SessionUnavailableError(seconds);
     }
+    if (status === 429 || status === 503) {
+      const delay = delaySeconds(response);
+      const reason = code ?? (status === 429 ? "RATE_LIMITED" : "UNAVAILABLE");
+      if (operation)
+        cooldowns.set(operation, {
+          until: performance.now() + delay * 1000,
+          status,
+          code: reason,
+        });
+      throw new BrowserOperationError(status, reason, delay);
+    }
+    if (code) throw new BrowserOperationError(status, code);
     throw error;
   }
 
@@ -100,6 +188,7 @@ export function createBrowserSessionClient(onInvalidate?: () => void) {
     send: (proof: string) => Promise<BrowserSession | void>,
   ) {
     return locked(async () => {
+      checkCooldown(operation);
       const current = await beforeChange(operation, authenticated);
       ensureOpen();
       if (
@@ -125,7 +214,7 @@ export function createBrowserSessionClient(onInvalidate?: () => void) {
           ) {
             await snapshot();
           }
-          fail(error);
+          return fail(error, operation);
         });
         if (operation === "login") {
           // Acknowledge cookie delivery while the origin lock is still held.
@@ -154,10 +243,61 @@ export function createBrowserSessionClient(onInvalidate?: () => void) {
           );
         });
       } finally {
-        writing = false;
-        channel.postMessage("invalidate");
-        if (closed) channel.close();
-        else onInvalidate?.();
+        publishInvalidation();
+      }
+    });
+  }
+
+  // Bind even anonymous operations to the state observed by this tab. The
+  // callback never receives the API or raw cookies and cannot bypass locking.
+  function operation<T>(
+    previous: BrowserSession,
+    key: string,
+    access: "active" | "anonymous" | "either",
+    mutating: boolean,
+    send: (proof: string) => Promise<T>,
+  ) {
+    const { authenticated, csrfToken } = previous;
+    return locked(async () => {
+      checkCooldown(key);
+      const current = await snapshot();
+      ensureOpen();
+      if (
+        authenticated !== current.authenticated ||
+        !csrfToken ||
+        csrfToken !== current.csrfToken ||
+        (access === "active" && !authenticated) ||
+        (access === "anonymous" && authenticated)
+      ) {
+        onInvalidate?.();
+        throw new SessionChangedError(
+          "Session changed. Reload before continuing.",
+        );
+      }
+      writing = mutating;
+      try {
+        const result = await send(csrfToken);
+        ensureOpen();
+        return result;
+      } catch (error) {
+        if (
+          mutating &&
+          !closed &&
+          (!(error instanceof ResponseError) ||
+            (error.response.status >= 500 && error.response.status !== 503))
+        ) {
+          // A lost response is ambiguous. Read state once, never replay a command.
+          await snapshot();
+        }
+        if (
+          !mutating &&
+          error instanceof ResponseError &&
+          (error.response.status === 401 || error.response.status === 403)
+        )
+          onInvalidate?.();
+        return fail(error, key);
+      } finally {
+        if (mutating) publishInvalidation();
       }
     });
   }
@@ -172,6 +312,261 @@ export function createBrowserSessionClient(onInvalidate?: () => void) {
     logout(previous: BrowserSession) {
       return change(previous, "logout", (xCSRFToken) =>
         api.logoutBrowser({ xCSRFToken }),
+      );
+    },
+    startActivation(
+      previous: BrowserSession,
+      browserActivationStart: BrowserActivationStart,
+    ) {
+      return operation(
+        previous,
+        "startActivation",
+        "anonymous",
+        true,
+        (xCSRFToken) =>
+          api.startBrowserActivation({ xCSRFToken, browserActivationStart }),
+      );
+    },
+    confirmActivation(
+      previous: BrowserSession,
+      browserActivationConfirmation: BrowserActivationConfirmation,
+    ) {
+      return operation(
+        previous,
+        "confirmActivation",
+        "anonymous",
+        true,
+        (xCSRFToken) =>
+          api.confirmBrowserActivation({
+            xCSRFToken,
+            browserActivationConfirmation,
+          }),
+      );
+    },
+    config(previous: BrowserSession) {
+      return operation(previous, "config", "either", false, () =>
+        api.getBrowserConfig(),
+      );
+    },
+    startSignup(
+      previous: BrowserSession,
+      browserEmailChallengeStart: BrowserEmailChallengeStart,
+    ) {
+      return operation(previous, "startSignup", "either", true, (xCSRFToken) =>
+        api.startBrowserSignup({ xCSRFToken, browserEmailChallengeStart }),
+      );
+    },
+    completeSignup(
+      previous: BrowserSession,
+      browserEmailSignupCompletion: BrowserEmailSignupCompletion,
+    ) {
+      return operation(
+        previous,
+        "completeSignup",
+        "either",
+        true,
+        (xCSRFToken) =>
+          api.completeBrowserSignup({
+            xCSRFToken,
+            browserEmailSignupCompletion,
+          }),
+      );
+    },
+    startPasswordReset(
+      previous: BrowserSession,
+      browserEmailChallengeStart: BrowserEmailChallengeStart,
+    ) {
+      return operation(
+        previous,
+        "startPasswordReset",
+        "either",
+        true,
+        (xCSRFToken) =>
+          api.startBrowserPasswordReset({
+            xCSRFToken,
+            browserEmailChallengeStart,
+          }),
+      );
+    },
+    completePasswordReset(
+      previous: BrowserSession,
+      browserPasswordResetCompletion: BrowserPasswordResetCompletion,
+    ) {
+      return operation(
+        previous,
+        "completePasswordReset",
+        "either",
+        true,
+        (xCSRFToken) =>
+          api.completeBrowserPasswordReset({
+            xCSRFToken,
+            browserPasswordResetCompletion,
+          }),
+      );
+    },
+    account(previous: BrowserSession) {
+      return operation(previous, "account", "active", false, () =>
+        api.getBrowserAccount(),
+      );
+    },
+    sessions(previous: BrowserSession) {
+      return operation(previous, "sessions", "active", false, () =>
+        api.listBrowserSessions(),
+      );
+    },
+    revokeSessions(
+      previous: BrowserSession,
+      browserSessionRevocation: BrowserSessionRevocation,
+    ) {
+      return operation(
+        previous,
+        "revokeSessions",
+        "active",
+        true,
+        (xCSRFToken) =>
+          api.revokeBrowserSessions({ xCSRFToken, browserSessionRevocation }),
+      );
+    },
+    changePassword(
+      previous: BrowserSession,
+      browserPasswordChange: BrowserPasswordChange,
+    ) {
+      return operation(
+        previous,
+        "changePassword",
+        "active",
+        true,
+        (xCSRFToken) =>
+          api.changeBrowserPassword({ xCSRFToken, browserPasswordChange }),
+      );
+    },
+    startEmailChange(
+      previous: BrowserSession,
+      browserEmailChangeStart: BrowserEmailChangeStart,
+    ) {
+      return operation(
+        previous,
+        "startEmailChange",
+        "active",
+        true,
+        (xCSRFToken) =>
+          api.startBrowserEmailChange({ xCSRFToken, browserEmailChangeStart }),
+      );
+    },
+    pendingEmailChanges(previous: BrowserSession) {
+      return operation(previous, "pendingEmailChanges", "active", false, () =>
+        api.getBrowserEmailChanges(),
+      );
+    },
+    completeEmailChange(
+      previous: BrowserSession,
+      browserEmailChangeCompletion: BrowserEmailChangeCompletion,
+    ) {
+      return operation(
+        previous,
+        "completeEmailChange",
+        "active",
+        true,
+        (xCSRFToken) =>
+          api.completeBrowserEmailChange({
+            xCSRFToken,
+            browserEmailChangeCompletion,
+          }),
+      );
+    },
+    setupTwoFactor(
+      previous: BrowserSession,
+      browserTwoFactorSetupRequest: BrowserTwoFactorSetupRequest,
+    ) {
+      return operation(
+        previous,
+        "setupTwoFactor",
+        "active",
+        true,
+        (xCSRFToken) =>
+          api.setupBrowserTwoFactor({
+            xCSRFToken,
+            browserTwoFactorSetupRequest,
+          }),
+      );
+    },
+    confirmTwoFactor(
+      previous: BrowserSession,
+      browserTwoFactorProof: BrowserTwoFactorProof,
+    ) {
+      return operation(
+        previous,
+        "confirmTwoFactor",
+        "active",
+        true,
+        (xCSRFToken) =>
+          api.confirmBrowserTwoFactor({ xCSRFToken, browserTwoFactorProof }),
+      );
+    },
+    rotateRecoveryCodes(
+      previous: BrowserSession,
+      browserTwoFactorProof: BrowserTwoFactorProof,
+    ) {
+      return operation(
+        previous,
+        "rotateRecoveryCodes",
+        "active",
+        true,
+        (xCSRFToken) =>
+          api.rotateBrowserRecoveryCodes({ xCSRFToken, browserTwoFactorProof }),
+      );
+    },
+    disableTwoFactor(
+      previous: BrowserSession,
+      browserTwoFactorProof: BrowserTwoFactorProof,
+    ) {
+      return operation(
+        previous,
+        "disableTwoFactor",
+        "active",
+        true,
+        (xCSRFToken) =>
+          api.disableBrowserTwoFactor({ xCSRFToken, browserTwoFactorProof }),
+      );
+    },
+    locale(previous: BrowserSession) {
+      return operation(previous, "locale", "active", false, () =>
+        api.getBrowserLocale(),
+      );
+    },
+    updateLocale(previous: BrowserSession, browserLocale: BrowserLocale) {
+      return operation(previous, "updateLocale", "active", true, (xCSRFToken) =>
+        api.updateBrowserLocale({ xCSRFToken, browserLocale }),
+      );
+    },
+    requestDeletion(
+      previous: BrowserSession,
+      browserAccountDeletionRequest: BrowserAccountDeletionRequest,
+    ) {
+      return operation(
+        previous,
+        "requestDeletion",
+        "active",
+        true,
+        async (xCSRFToken) => {
+          // Establish and send back the HttpOnly marker before the irreversible
+          // request. The server owns the per-account idempotency key and secret.
+          await api.prepareBrowserDeletion({ xCSRFToken });
+          ensureOpen();
+          return api.requestBrowserDeletion({
+            xCSRFToken,
+            browserAccountDeletionRequest,
+          });
+        },
+      );
+    },
+    deletionStatus(previous: BrowserSession) {
+      return operation(
+        previous,
+        "deletionStatus",
+        "anonymous",
+        false,
+        (xCSRFToken) => api.getBrowserDeletionStatus({ xCSRFToken }),
       );
     },
     close() {

@@ -102,12 +102,12 @@ services:
       site: {database: web_bff_site}
       admin: {database: web_bff_admin}
     publishes: []
-    consumes: []
-    synchronous_dependencies: []
-    planned_synchronous_dependencies: [identity, user]
+    consumes: [account.deletion.requested]
+    synchronous_dependencies: [identity, user]
     implementation_note: >-
-      Local Caddy routes each host to its own instance, keys and cookie.
-      Only the site supports synthetic local sign-in. Admin sign-in is disabled.
+      Isolated hosts, stores, keys and cookies. Site uses public Identity and User operations
+      and acknowledges erasure. Admin requires the separate internal owner contract and workload key.
+      Synthetic login is restricted to a local site without live providers.
 
   - id: identity
     name: Identity Service

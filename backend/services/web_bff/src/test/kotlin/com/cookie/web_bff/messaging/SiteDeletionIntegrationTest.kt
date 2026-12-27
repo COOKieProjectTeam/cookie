@@ -1,0 +1,336 @@
+package com.cookie.web_bff.messaging
+
+import com.cookie.web_bff.generated.browser.model.BrowserAccountDeletionRequest
+import com.cookie.web_bff.http.BrowserJson
+import com.cookie.web_bff.session.*
+import com.sun.net.httpserver.HttpServer
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry
+import io.nats.client.Nats
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.*
+import org.junit.jupiter.api.BeforeAll
+import org.junit.jupiter.api.Tag
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import org.springframework.dao.DataAccessException
+import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.jdbc.datasource.DriverManagerDataSource
+import org.springframework.jdbc.support.JdbcTransactionManager
+import org.springframework.mock.env.MockEnvironment
+import org.testcontainers.containers.GenericContainer
+import org.testcontainers.junit.jupiter.Container
+import org.testcontainers.junit.jupiter.Testcontainers
+import org.testcontainers.postgresql.PostgreSQLContainer
+import tools.jackson.databind.json.JsonMapper
+import java.net.InetSocketAddress
+import java.time.Instant
+import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+@Tag("integration")
+@Testcontainers
+class SiteDeletionIntegrationTest {
+    companion object {
+        class NatsContainer : GenericContainer<NatsContainer>("nats:2.14.6-alpine")
+
+        @Container @JvmStatic val nats = NatsContainer().withCommand("-js").withExposedPorts(4222)
+        @Container @JvmStatic val postgres = PostgreSQLContainer("postgres:18.6")
+            .withUsername("owner").withDatabaseName("web_bff_site")
+        private val master = ByteArray(32) { it.toByte() }
+        private val origin = "https://site.localhost"
+        private val binding = StoreBinding("site", origin, master)
+        private val mapper = JsonMapper.builder().findAndAddModules().also(BrowserJson()::customize).build()
+        private lateinit var owner: JdbcTemplate
+        private lateinit var source: DriverManagerDataSource
+
+        @BeforeAll @JvmStatic
+        fun migrate() {
+            val admin = DriverManagerDataSource(postgres.jdbcUrl, postgres.username, postgres.password)
+            val password = randomId()
+            owner = JdbcTemplate(admin)
+            owner.execute("CREATE ROLE web_bff_app LOGIN PASSWORD '$password'")
+            binding.migrate(admin)
+            source = DriverManagerDataSource(postgres.jdbcUrl, "web_bff_app", password)
+        }
+    }
+
+    private val db = JdbcTemplate(source)
+    private val store = SessionStore(db, JdbcTransactionManager(source), SessionSecrets(master, "site", origin))
+    private val handler = SiteDeletion(source, binding, mapper)
+    private val account = UUID.randomUUID()
+    private val request = UUID.randomUUID()
+    private val marker = randomId()
+    private val password = BrowserAccountDeletionRequest("password")
+    private val instant = Instant.now().toString()
+
+    private fun login(id: UUID = account): AuthorizedSession {
+        val attempt = store.intents.claim(store.intents.prepare(null))
+        val credentials = Credentials("access", "refresh", 120, 600, id, UUID.randomUUID())
+        val result = store.intents.finish(attempt, credentials, store)
+        return checkNotNull(store.snapshot(checkNotNull(result.cookie)))
+    }
+
+    private fun event(
+        id: UUID = UUID.randomUUID(),
+        producer: String = "identity",
+        aggregate: UUID = account,
+        deletion: UUID = request,
+    ) = """
+        {"event_id":"$id","event_type":"account.deletion.requested","event_version":1,
+         "producer":"$producer","aggregate_type":"account","aggregate_id":"$aggregate","occurred_at":"$instant",
+         "payload":{"accountId":"$account","deletionRequestId":"$deletion","requestedAt":"$instant"}}
+    """.trimIndent().encodeToByteArray()
+
+    private fun count(table: String) = db.queryForObject("SELECT count(*) FROM web_bff.$table", Int::class.java)
+
+    @AfterEach
+    fun clean() {
+        server?.stop(0)
+        owner.execute("TRUNCATE web_bff.login_intents, web_bff.sessions, web_bff.email_changes, web_bff.deletion_receipts")
+    }
+
+    @Test
+    fun jetStreamErasesOnlyTheTargetAndQuarantinesInvalidMessages() {
+        val first = login()
+        login()
+        val other = login(UUID.randomUUID())
+        db.update("INSERT INTO web_bff.email_changes VALUES (?, ?, now())", first.hash, UUID.randomUUID())
+        val env = MockEnvironment().apply {
+            setActiveProfiles("test")
+            setProperty("web-bff.nats-url", "nats://${nats.host}:${nats.getMappedPort(4222)}")
+            setProperty("web-bff.nats-provision-local", "true")
+        }
+        val metrics = SimpleMeterRegistry()
+        val consumer = SiteDeletionConsumer(env, source, binding, mapper, metrics)
+        val message = event()
+        try {
+            consumer.poll()
+            Nats.connect(env.getRequiredProperty("web-bff.nats-url")).use { connection ->
+                val js = connection.jetStream()
+                listOf(event(producer = "user"), event(aggregate = other.account), message, message).forEach {
+                    js.publish(SiteDeletion.SUBJECT, it)
+                }
+                consumer.poll()
+            }
+            assertEquals(2.0, metrics.counter("cookie.web_bff.deletion.quarantined").count())
+            assertEquals(1.0, metrics.counter("cookie.web_bff.deletion.duplicates").count())
+            assertEquals(0.0, metrics.counter("cookie.web_bff.deletion.failed").count())
+        } finally {
+            consumer.close()
+        }
+        assertEquals(2, count("message_quarantine"))
+        assertEquals(1, count("sessions"))
+        assertEquals(1, count("login_intents"))
+        assertEquals(0, count("email_changes"))
+        assertEquals(other.hash, db.queryForObject("SELECT session_hash FROM web_bff.sessions", String::class.java))
+        assertThrows<LoginDenied> { login() }
+        assertThrows<DataAccessException> {
+            db.update("INSERT INTO web_bff.login_intents VALUES (?, now(), now(), ?)", randomId(), first.hash)
+        }
+        assertThrows<DataAccessException> { db.update("DELETE FROM web_bff.account_tombstones") }
+        assertThrows<InvalidSiteDeletion> { handler.handle(SiteDeletion.SUBJECT, event(deletion = UUID.randomUUID())) }
+        assertEquals(1, count("sessions"))
+    }
+
+    @Test
+    fun sessionInsertWaitingOnErasureReadsTheCommittedTombstone() {
+        Executors.newSingleThreadExecutor().use { pool ->
+            val inserted = store.tx.execute {
+                db.queryForList(
+                    "SELECT pg_advisory_xact_lock(hashtextextended('web_bff:account:' || ?::text, 0))", account,
+                )
+                val future = pool.submit<Boolean> {
+                    assertThrows<LoginDenied> {
+                        store.create(Credentials("access", "refresh", 120, 600, account, UUID.randomUUID()), Instant.now())
+                    }
+                    true
+                }
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                while (db.queryForObject(
+                        "SELECT EXISTS(SELECT FROM pg_locks WHERE locktype='advisory' AND NOT granted)",
+                        Boolean::class.java,
+                    ) != true
+                ) {
+                    check(System.nanoTime() < deadline)
+                    Thread.sleep(25)
+                }
+                db.update("INSERT INTO web_bff.account_tombstones VALUES (?, ?, now())", account, request)
+                future
+            }
+            assertTrue(checkNotNull(inserted).get(5, TimeUnit.SECONDS))
+        }
+        assertEquals(0, count("sessions"))
+    }
+
+    private data class Call(val path: String, val secret: String, val key: String?, val auth: String?)
+    private val calls = CopyOnWriteArrayList<Call>()
+    private var server: HttpServer? = null
+
+    private fun operations(reply: (Call) -> Pair<Int, String>): DeletionOperations {
+        val http = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server = http
+        http.createContext("/v1/auth/") { exchange ->
+            exchange.use {
+                val headers = it.requestHeaders
+                val call = Call(it.requestURI.path.substringAfterLast('/'),
+                    mapper.readTree(it.requestBody).required("statusSecret").asString(),
+                    headers.getFirst("Idempotency-Key"), headers.getFirst("Authorization"))
+                calls.add(call)
+                val (code, json) = reply(call)
+                if (code == 429) it.responseHeaders.add("Retry-After", "90")
+                it.responseHeaders.add("Content-Type", "application/json")
+                val body = json.encodeToByteArray()
+                it.sendResponseHeaders(code, body.size.toLong())
+                it.responseBody.write(body)
+            }
+        }
+        http.start()
+        val env = MockEnvironment().apply {
+            setActiveProfiles("test")
+            setProperty("web-bff.identity-origin", "http://127.0.0.1:${http.address.port}")
+            setProperty("web-bff.user-origin", "http://127.0.0.1:${http.address.port}")
+            setProperty("web-bff.issuer", "https://api.cookie.app")
+            setProperty("web-bff.audience", "cookie-api")
+        }
+        return DeletionOperations(store, SiteIdentity(env, mapper))
+    }
+
+    private fun accepted(id: UUID = request, available: Boolean = true) = 202 to """
+        {"deletionRequestId":"$id","status":"DELETION_PENDING","requestedAt":"$instant","statusAvailable":$available}
+    """
+    private fun receipt(id: UUID) = 200 to """
+        {"deletionRequestId":"$id","status":"DELETED","requestedAt":"$instant","completedAt":"$instant"}
+    """
+
+    @Test
+    fun rateLimitReusesBothSecretsAndRejectsAnEarlyRetry() {
+        val session = login()
+        val ops = operations { if (calls.size == 1) 429 to "{}" else accepted() }
+        assertEquals(90L, assertThrows<ApiFailure> { ops.request(marker, session, password) }.delay)
+        assertEquals(429, assertThrows<ApiFailure> { ops.request(marker, session, password) }.status)
+        assertEquals(1, calls.size)
+        db.update("UPDATE web_bff.deletion_receipts SET retry_at=now()")
+        assertTrue(ops.request(marker, session, password).statusAvailable)
+        assertEquals(2, calls.size)
+        assertEquals(calls.first(), calls.last())
+        assertNotNull(calls.first().key)
+        assertEquals(43, calls.first().secret.length)
+        assertEquals(0, count("sessions"))
+        assertTrue(db.queryForObject(
+            "SELECT accepted AND account_id IS NULL AND retry_key_cipher IS NULL FROM web_bff.deletion_receipts",
+            Boolean::class.java,
+        ) == true)
+    }
+
+    @Test
+    fun inconclusiveResponseRequiresStatusLookupBeforeReplayAndOnlyTheSameBrowserCanCheck() {
+        val session = login()
+        val ops = operations {
+            when (calls.size) {
+                1 -> 202 to "{"
+                2 -> 404 to "{}"
+                3 -> accepted()
+                else -> receipt(request)
+            }
+        }
+        assertThrows<SessionUnavailable> { ops.request(marker, session, password) }
+        db.update("UPDATE web_bff.deletion_receipts SET retry_at=now()")
+        ops.request(marker, session, password)
+        assertEquals(calls[0], calls[2])
+        assertEquals(Call("account-deletion-status", calls[0].secret, null, null), calls[1])
+        assertEquals(403, assertThrows<ApiFailure> { ops.status(null) }.status)
+        assertTrue(ops.status(randomId()).receipts.isEmpty())
+        assertEquals(3, calls.size)
+        assertEquals(request, ops.status(marker).receipts.single().deletionRequestId)
+    }
+
+    @Test
+    fun unavailableLookupDoesNotDropAnotherAccountReceiptOrTheUnknownOne() {
+        val second = UUID.randomUUID()
+        val ops = operations { call ->
+            when (calls.size) {
+                1 -> accepted()
+                2, 3 -> 503 to "{}"
+                else -> receipt(if (call.secret == calls.first().secret) request else second)
+            }
+        }
+        ops.request(marker, login(), password)
+        assertThrows<SessionUnavailable> { ops.request(marker, login(UUID.randomUUID()), password) }
+        assertNotEquals(calls[0].secret, calls[1].secret)
+        val partial = ops.status(marker)
+        assertTrue(partial.uncertain)
+        assertEquals(second, partial.receipts.single().deletionRequestId)
+        val resolved = ops.status(marker)
+        assertFalse(resolved.uncertain)
+        assertEquals(listOf(request, second), resolved.receipts.map { it.deletionRequestId })
+        assertEquals(2, count("deletion_receipts"))
+    }
+
+    @Test
+    fun duplicateSubmissionCannotRaceTheClaimOrRestoreAnErasedAccount() {
+        val first = login()
+        val second = login()
+        val waiting = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        val ops = operations { call ->
+            if (call.path == "account-deletion-status") receipt(request) else {
+                waiting.countDown()
+                check(resume.await(5, TimeUnit.SECONDS))
+                accepted()
+            }
+        }
+        Executors.newSingleThreadExecutor().use { pool ->
+            val sent = pool.submit<Boolean> { ops.request(marker, first, password).statusAvailable }
+            try {
+                assertTrue(waiting.await(5, TimeUnit.SECONDS))
+                assertEquals(429, assertThrows<ApiFailure> { ops.request(marker, second, password) }.status)
+                handler.handle(SiteDeletion.SUBJECT, event())
+                assertEquals(0, count("sessions"))
+            } finally {
+                resume.countDown()
+            }
+            assertTrue(sent.get(5, TimeUnit.SECONDS))
+        }
+        assertEquals(1, calls.size)
+        assertTrue(db.queryForObject(
+            "SELECT account_id IS NULL AND retry_key_cipher IS NULL FROM web_bff.deletion_receipts",
+            Boolean::class.java,
+        ) == true)
+        assertEquals(request, ops.status(marker).receipts.single().deletionRequestId)
+    }
+
+    @Test
+    fun aRequestWithoutStatusCapabilityDoesNotCreateAnUnresolvableReceipt() {
+        val ops = operations { accepted(available = false) }
+        assertFalse(ops.request(marker, login(), password).statusAvailable)
+        assertTrue(ops.status(marker).receipts.isEmpty())
+        assertEquals(0, count("sessions"))
+        assertEquals(0, count("deletion_receipts"))
+        assertEquals(1, calls.size)
+    }
+
+    @Test
+    fun erasureRollsBackOnFailureAndDetachedReceiptSurvivesRedeliveryAndLateRequests() {
+        val session = login()
+        val ops = operations { if (calls.size == 1) 503 to "{}" else receipt(request) }
+        assertThrows<SessionUnavailable> { ops.request(marker, session, password) }
+        val message = event()
+        owner.execute("ALTER TABLE web_bff.deletion_receipts ADD CONSTRAINT blocked CHECK (account_id IS NOT NULL)")
+        try {
+            assertThrows<DataAccessException> { handler.handle(SiteDeletion.SUBJECT, message) }
+            assertEquals(1, count("sessions"))
+        } finally {
+            owner.execute("ALTER TABLE web_bff.deletion_receipts DROP CONSTRAINT blocked")
+        }
+        assertTrue(handler.handle(SiteDeletion.SUBJECT, message))
+        assertFalse(handler.handle(SiteDeletion.SUBJECT, message))
+        assertEquals(0, count("sessions"))
+        assertThrows<LoginConflict> { ops.request(marker, session, password) }
+        assertEquals(1, calls.size)
+        assertEquals(request, ops.status(marker).receipts.single().deletionRequestId)
+        assertEquals(calls.first().secret, calls.last().secret)
+    }
+}

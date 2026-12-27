@@ -78,17 +78,20 @@ class StoreBindingIntegrationTest {
         for (invalid in listOf(config("admin"), config("site", wrongKey), config("site", origin = "https://other.invalid"))) {
             assertThrows<IllegalStateException> { invalid.storeBinding().migrate(owner) }
             assertThrows<IllegalStateException> { SystemController(sql, invalid.storeBinding()) }
-            assertThrows<IllegalStateException> { invalid.sessionService(runtime).maintain() }
+            assertThrows<IllegalStateException> { invalid.sessionService(runtime, tools.jackson.databind.json.JsonMapper.builder().build(),
+                org.springframework.beans.factory.support.DefaultListableBeanFactory().getBeanProvider(OwnerSessions::class.java)).maintain() }
             assertEquals(2, sql.queryForObject("SELECT count(*) FROM web_bff.sessions", Int::class.java))
         }
         assertEquals(0, binding.migrate(owner).migrationsExecuted)
-        val service = site.sessionService(runtime)
+        val service = site.sessionService(runtime, tools.jackson.databind.json.JsonMapper.builder().build(),
+                org.springframework.beans.factory.support.DefaultListableBeanFactory().getBeanProvider(OwnerSessions::class.java))
         service.maintain()
         assertTrue(service.current(cookie))
         assertEquals(1, sql.queryForObject("SELECT count(*) FROM web_bff.sessions", Int::class.java))
         JdbcTemplate(owner).execute("GRANT UPDATE ON web_bff.store_binding TO web_bff_app")
         assertEquals(503, probes.getReadiness().statusCode.value())
-        assertThrows<IllegalStateException> { site.sessionService(runtime) }
+        assertThrows<IllegalStateException> { site.sessionService(runtime, tools.jackson.databind.json.JsonMapper.builder().build(),
+                org.springframework.beans.factory.support.DefaultListableBeanFactory().getBeanProvider(OwnerSessions::class.java)) }
     }
 
     @Test
@@ -106,7 +109,9 @@ class StoreBindingIntegrationTest {
         assertTrue(sql.queryForObject("SELECT to_regclass('web_bff.sessions') IS NULL", Boolean::class.java) == true)
         StoreBinding.provisioned("admin", binding.bootstrap).migrate(owner)
         val runtime = DriverManagerDataSource(url, "web_bff_app", password)
-        assertThrows<IllegalStateException> { config("site").sessionService(runtime) }
-        admin.sessionService(runtime)
+        assertThrows<IllegalStateException> { config("site").sessionService(runtime, tools.jackson.databind.json.JsonMapper.builder().build(),
+                org.springframework.beans.factory.support.DefaultListableBeanFactory().getBeanProvider(OwnerSessions::class.java)) }
+        admin.sessionService(runtime, tools.jackson.databind.json.JsonMapper.builder().build(),
+                org.springframework.beans.factory.support.DefaultListableBeanFactory().getBeanProvider(OwnerSessions::class.java))
     }
 }
