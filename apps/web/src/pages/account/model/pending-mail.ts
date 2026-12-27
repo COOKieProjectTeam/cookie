@@ -6,9 +6,19 @@ import {
 } from "@/shared/api";
 import type { Action, Challenge } from "./verification";
 
-type Request = { action: Action; scope: string | undefined; id: string };
-type Receipt = Challenge & { requestId?: string };
-type Mailbox = { request?: Request; pending?: Receipt };
+type Request = {
+  action: Action;
+  scope: string | undefined;
+  generation: string;
+  sequence: number;
+};
+type Mailbox = {
+  generation?: string;
+  issued?: number;
+  accepted?: number;
+  revokedChanges?: number;
+  pending?: Challenge;
+};
 const mail = record<Mailbox | Challenge>("mail");
 const activationLock = "ritoma-email-change";
 
@@ -20,7 +30,7 @@ async function read(): Promise<Mailbox> {
 }
 
 async function commit(box: Mailbox) {
-  if (box.request || box.pending) await mail.save(box);
+  if (box.generation || box.pending) await mail.save(box);
   else await mail.clear();
   notifyAccountChange();
 }
@@ -33,19 +43,8 @@ export function sameRequest(item: Challenge | undefined, expected: Challenge) {
   );
 }
 
-export type EmailChanges = {
-  scope: string;
-  requestId: string | undefined;
-  challengeId: string | undefined;
-};
-
-export function invalidated(item: Receipt | undefined, before: EmailChanges) {
-  return (
-    item?.action === "change" &&
-    item.scope === before.scope &&
-    (item.challengeId === before.challengeId ||
-      (item.requestId !== undefined && item.requestId === before.requestId))
-  );
+export function isChangeFor(item: Challenge | undefined, scope: string) {
+  return item?.action === "change" && item.scope === scope;
 }
 
 export const pendingMail = {
@@ -62,24 +61,32 @@ export const pendingMail = {
       exclusively(async () => {
         const box = await read();
         if ((await savedScope()) !== scope || !current()) return;
-        const request = { action, scope, id: crypto.randomUUID() };
-        await mail.save({ ...box, request });
-        return request.id;
+        // The generation is lost with the mailbox on login/logout. Only a
+        // successful start advances accepted, so a failed start in another
+        // tab never supersedes a valid code still in flight.
+        const generation = box.generation ?? crypto.randomUUID();
+        const sequence = (box.issued ?? 0) + 1;
+        await mail.save({ ...box, generation, issued: sequence });
+        return { action, scope, generation, sequence };
       });
     return action === "change"
       ? exclusively(reserve, activationLock)
       : reserve();
   },
-  finish: (requestId: string, item: Challenge, current: () => boolean) =>
+  finish: (request: Request, item: Challenge, current: () => boolean) =>
     exclusively(async () => {
-      const { request } = await read();
+      const box = await read();
+      const { sequence, generation, action, scope } = request;
       if (
-        request?.id !== requestId ||
-        request.scope !== item.scope ||
+        box.generation !== generation ||
+        scope !== item.scope ||
+        action !== item.action ||
+        sequence <= (box.accepted ?? 0) ||
+        (action === "change" && sequence <= (box.revokedChanges ?? 0)) ||
         !current()
       )
         return false;
-      await commit({ pending: { ...item, requestId } });
+      await commit({ ...box, accepted: sequence, pending: item });
       return true;
     }),
   clearIf: (expected: Challenge) =>
@@ -95,45 +102,24 @@ export const pendingMail = {
   activate: (
     scope: string,
     confirm: () => Promise<void>,
-    invalidate: (before: EmailChanges) => void,
+    invalidate: (scope: string) => void,
   ) =>
     exclusively(async () => {
-      const before = await changesBeforeActivation(scope);
       await confirm();
-      invalidate(before);
+      invalidate(scope);
       // A storage error must not hide the one-time recovery codes.
-      await clearChanges(before).catch(() => undefined);
+      await clearChanges(scope).catch(() => undefined);
     }, activationLock),
 };
 
-function changesBeforeActivation(scope: string): Promise<EmailChanges> {
+function clearChanges(scope: string) {
   return exclusively(async () => {
-    const { pending, request } = await read();
-    return {
-      scope,
-      requestId:
-        request?.action === "change" && request.scope === scope
-          ? request.id
-          : undefined,
-      challengeId:
-        pending?.action === "change" && pending.scope === scope
-          ? pending.challengeId
-          : undefined,
-    };
-  });
-}
-
-function clearChanges(before: EmailChanges) {
-  return exclusively(async () => {
+    if ((await savedScope()) !== scope) return;
     const box = await read();
-    const revoke =
-      box.request?.action === "change" &&
-      box.request.scope === before.scope &&
-      box.request.id === before.requestId;
-    const discard = invalidated(box.pending, before);
-    if (!revoke && !discard) return;
-    if (revoke) delete box.request;
-    if (discard) delete box.pending;
+    // activationLock still blocks new changes. Invalidate every earlier
+    // change, even if its response arrives after the recovery codes.
+    box.revokedChanges = box.issued ?? 0;
+    if (isChangeFor(box.pending, scope)) delete box.pending;
     await commit(box);
   });
 }

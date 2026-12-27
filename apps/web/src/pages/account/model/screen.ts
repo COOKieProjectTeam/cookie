@@ -1,5 +1,4 @@
 import type { Challenge, Action } from "./verification";
-import type { EmailChanges } from "./pending-mail";
 import type { DeletionReceipt, HealthAssessmentInput } from "@/shared/api";
 
 export type Screen =
@@ -13,7 +12,7 @@ export type Screen =
       name:
         "help" | "sessions" | "two-factor" | "profile" | "delete" | "password";
     }
-  | { name: "status"; receipt?: DeletionReceipt }
+  | { name: "status"; owner: string; receipt?: DeletionReceipt }
   | { name: "send"; action: Action; email?: string | undefined }
   | { name: "verify"; challenge: Challenge };
 
@@ -26,8 +25,8 @@ export type Navigation = {
     action: Action,
     request: () => Promise<Challenge>,
   ) => Promise<void>;
-  invalidateEmailChange: (before: EmailChanges) => void;
+  invalidateEmailChange: (scope: string) => void;
   switchSession: (scope: string | undefined, screen: Screen) => Promise<void>;
-  receipt: boolean;
+  receiptOwners: string[];
   pending: Challenge | undefined;
 };

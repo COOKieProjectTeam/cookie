@@ -26,22 +26,21 @@ function EditProfile({
           const timezone = value(data, "timezone").trim();
           const profilePatch = {
             version: profile.version,
-            ...(locale !== profile.locale ? { locale } : {}),
+            // Explicitly saving even the default language pins it against late activation.
+            locale,
             ...(timezone !== profile.timezone ? { timezone } : {}),
           };
           let message = "Настройки сохранены.";
-          if (locale !== profile.locale || timezone !== profile.timezone) {
-            const body = JSON.stringify(profilePatch);
-            const idempotencyKey =
-              pending.current?.body === body
-                ? pending.current.key
-                : crypto.randomUUID();
-            pending.current = { body, key: idempotencyKey };
-            await signed(scope, (api) =>
-              api.profile.updateProfile({ idempotencyKey, profilePatch }),
-            );
-            pending.current = undefined;
-          }
+          const body = JSON.stringify(profilePatch);
+          const idempotencyKey =
+            pending.current?.body === body
+              ? pending.current.key
+              : crypto.randomUUID();
+          pending.current = { body, key: idempotencyKey };
+          await signed(scope, (api) =>
+            api.profile.updateProfile({ idempotencyKey, profilePatch }),
+          );
+          pending.current = undefined;
           if (data.has("notifications")) {
             try {
               await signed(scope, (api) =>

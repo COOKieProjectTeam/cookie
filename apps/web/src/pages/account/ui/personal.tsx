@@ -46,11 +46,11 @@ export function Personal(props: Props) {
       <>
         <h1>Ваш аккаунт</h1>
         <Loading error={account.error} retry={() => account.refetch()} />
-        {nav.receipt && (
+        {nav.receiptOwners.includes(scope) && (
           <button
             className="link"
             type="button"
-            onClick={() => nav.go({ name: "status" })}
+            onClick={() => nav.go({ name: "status", owner: scope })}
           >
             Проверить статус удаления
           </button>
@@ -87,6 +87,8 @@ export function Personal(props: Props) {
     ["Двухфакторная защита", { name: "two-factor" }],
     ["Устройства", { name: "sessions" }],
   ];
+  if (nav.receiptOwners.includes(scope))
+    items.push(["Проверить статус удаления", { name: "status", owner: scope }]);
   if (nav.pending)
     items.splice(2, 0, [
       nav.pending.action === "reset"

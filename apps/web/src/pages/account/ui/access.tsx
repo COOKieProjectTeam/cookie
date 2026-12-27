@@ -21,7 +21,8 @@ export function Login({
   nav: Navigation;
   email?: string | undefined;
 }) {
-  const { go, receipt, pending } = nav;
+  const { go, receiptOwners, pending } = nav;
+  const [owner] = receiptOwners;
   return (
     <>
       <h1>Вход в Ritoma</h1>
@@ -66,11 +67,11 @@ export function Login({
           Ввести код из письма
         </button>
       )}
-      {receipt && (
+      {owner && (
         <button
           className="link"
           type="button"
-          onClick={() => go({ name: "status" })}
+          onClick={() => go({ name: "status", owner })}
         >
           Проверить статус удаления
         </button>

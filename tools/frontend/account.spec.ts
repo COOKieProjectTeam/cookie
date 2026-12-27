@@ -998,3 +998,221 @@ for (const statusAvailable of [true, false]) {
     },
   );
 }
+
+const deletionAccepted = () => ({
+  deletionRequestId: challengeId,
+  status: "DELETION_PENDING",
+  requestedAt: new Date().toISOString(),
+  statusAvailable: true,
+});
+
+async function submitDeletion(page: Page) {
+  await button(page, "Удалить аккаунт").click();
+  await page.getByLabel("Текущий пароль").fill(password);
+  await page.getByRole("checkbox").check();
+  await button(page, "Удалить аккаунт").click();
+}
+
+test("a second account's 503 preserves the first deletion receipt after logout", async ({
+  page,
+}) => {
+  await account(page);
+  const secrets: string[] = [];
+  const lookups: string[] = [];
+  await page.route("**/v1/auth/account-deletion-requests", (route) => {
+    secrets.push(post(route).statusSecret);
+    return secrets.length === 1
+      ? route.fulfill({ status: 202, json: deletionAccepted() })
+      : route.fulfill({ status: 503, json: { code: "UNAVAILABLE" } });
+  });
+  await page.route("**/v1/auth/account-deletion-status", (route) => {
+    const secret = post(route).statusSecret;
+    lookups.push(secret);
+    return secret === secrets[0]
+      ? route.fulfill({ json: deletionAccepted() })
+      : route.fulfill({ status: 404, json: { code: "NOT_FOUND" } });
+  });
+  await page.route("**/v1/auth/logout", noContent);
+  await submitDeletion(page);
+  await expect(page.getByText(/Заявка принята/)).toBeVisible();
+  const second = {
+    id: "12bcb4c9-da97-4bf8-acd9-d65cfda4a083",
+    email: "other@example.com",
+  };
+  await page.route("**/v1/auth/account", (route) =>
+    route.fulfill({ json: { ...second, twoFactorEnabled: false } }),
+  );
+  await page.route("**/v1/auth/email/login", (route) =>
+    route.fulfill({
+      json: { ...tokens, accessToken: "second-access", user: second },
+    }),
+  );
+  await button(page, "Назад").click();
+  await page.getByLabel("Электронная почта").fill(second.email);
+  await page.getByLabel("Пароль", { exact: true }).fill(password);
+  await button(page, "Войти").click();
+  await expect(page.getByText(second.email)).toBeVisible();
+  await expect(button(page, "Проверить статус удаления")).toHaveCount(0);
+  await submitDeletion(page);
+  await expect(page.getByRole("alert")).toBeVisible();
+  expect(secrets[1]).not.toBe(secrets[0]);
+  await button(page, "Проверить, принята ли заявка").click();
+  await button(page, "Проверить статус").click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  expect(lookups).toEqual([secrets[1]]);
+  await button(page, "Назад").click();
+  await button(page, "Выйти из аккаунта").click();
+  await expect(button(page, "Войти")).toBeVisible();
+  await page.reload();
+  await button(page, "Проверить статус удаления").click();
+  await button(page, "Проверить статус").click();
+  await expect.poll(() => lookups.length).toBe(2);
+  expect(lookups[1]).toBe(secrets[0]);
+  await expect(page.getByText(/Заявка принята/)).toBeVisible();
+  const selector = page.getByLabel("Сохранённая заявка");
+  await expect(selector).toBeVisible();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBe(true);
+  if ((page.viewportSize()?.width ?? 0) > 1280) {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await expect(selector).toBeVisible();
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= window.innerWidth,
+      ),
+    ).toBe(true);
+  }
+  const { violations } = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+    .analyze();
+  expect(violations).toEqual([]);
+  await selector.selectOption({ label: "Заявка №2" });
+  await expect(page.getByText(/Заявка принята/)).toHaveCount(0);
+  await button(page, "Проверить статус").press("Enter");
+  await expect(page.getByRole("alert")).toBeVisible();
+  expect(lookups[2]).toBe(secrets[1]);
+  await page.getByRole("checkbox").check();
+  await button(page, "Убрать статус из браузера").click();
+  await button(page, "Проверить статус удаления").click();
+  await expect(selector).toHaveCount(0);
+  await button(page, "Проверить статус").click();
+  await expect(page.getByText(/Заявка принята/)).toBeVisible();
+  expect(lookups[3]).toBe(secrets[0]);
+});
+
+test("a deletion retry after 429 and reload keeps the key and status secret", async ({
+  page,
+}) => {
+  await account(page);
+  const attempts: { key: string | undefined; secret: string }[] = [];
+  await page.route("**/v1/auth/account-deletion-requests", (route) => {
+    attempts.push({
+      key: route.request().headers()["idempotency-key"],
+      secret: post(route).statusSecret,
+    });
+    return attempts.length === 1
+      ? route.fulfill({
+          status: 429,
+          headers: { "Retry-After": "1" },
+          json: { code: "WAIT" },
+        })
+      : route.fulfill({ status: 202, json: deletionAccepted() });
+  });
+  await submitDeletion(page);
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(button(page, "Удалить аккаунт")).toBeEnabled();
+  await page.reload();
+  await submitDeletion(page);
+  await expect(page.getByText(/Заявка принята/)).toBeVisible();
+  expect(attempts[0]?.key).toHaveLength(36);
+  expect(attempts[0]?.secret).toHaveLength(43);
+  expect(attempts[1]).toEqual(attempts[0]);
+});
+
+test("an earlier email change remains usable after another tab gets 401", async ({
+  page,
+  context,
+}) => {
+  const first = "first@example.com";
+  const start = "**/v1/auth/email/change/start";
+  let release!: () => void;
+  const delayed = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await account(page);
+  await context.route("**/v1/auth/account", (route) =>
+    route.fulfill({ json: { ...user, twoFactorEnabled: false } }),
+  );
+  await context.route("**/v1/auth/config", (route) =>
+    route.fulfill({ json: { russianDomainsOnly: false } }),
+  );
+  await context.route(start, async (route) => {
+    if (post(route).email !== first)
+      return route.fulfill({
+        status: 401,
+        json: { code: "INVALID_CREDENTIALS" },
+      });
+    await delayed;
+    return route.fulfill({
+      status: 202,
+      json: { challengeId, expiresAt: expiresAt() },
+    });
+  });
+  await page.route("**/v1/auth/email/change/complete", (route) => {
+    expect(post(route)).toEqual({ challengeId, code });
+    return noContent(route);
+  });
+  const other = await context.newPage();
+  await other.goto(origin);
+  await expect(other.getByText(email)).toBeVisible();
+  await Promise.all([page.waitForRequest(start), requestChange(page, first)]);
+  await requestChange(other, "second@example.com");
+  await expect(other.getByRole("alert")).toBeVisible();
+  release();
+  await expect(page.getByLabel("Код из письма")).toBeVisible();
+  await page.reload();
+  await button(page, "Подтвердить новую почту").click();
+  await expect(page.getByText(first)).toBeVisible();
+  await page.getByLabel("Код из письма").fill(code);
+  await button(page, "Подтвердить почту").click();
+  await expect(page.getByLabel("Электронная почта")).toHaveValue(first);
+});
+
+test("explicitly saving the default locale sends a versioned PATCH", async ({
+  page,
+}) => {
+  await account(page);
+  const patches: unknown[] = [];
+  await page.route("**/v1/me/goal-attempts/current", (route) =>
+    route.fulfill({ status: 404, json: { code: "ATTEMPT_NOT_FOUND" } }),
+  );
+  await page.route("**/v1/me/profile", (route) => {
+    if (route.request().method() === "PATCH") {
+      patches.push(post(route));
+      expect(route.request().headers()["idempotency-key"]).toHaveLength(36);
+    }
+    return route.fulfill({
+      json: {
+        userId: user.id,
+        locale: "ru",
+        timezone: "Europe/Moscow",
+        dietPreferences: [],
+        allergies: [],
+        sex: null,
+        birthDate: null,
+        heightCm: null,
+        activityLevel: null,
+        onboardingCompleted: false,
+        version: 1 + patches.length,
+      },
+    });
+  });
+  await button(page, "Настройки профиля").click();
+  await expect(page.getByLabel("Язык профиля")).toHaveValue("ru");
+  await button(page, "Сохранить настройки").click();
+  await expect(page.getByText("Настройки сохранены.")).toBeVisible();
+  expect(patches).toEqual([{ locale: "ru", version: 1 }]);
+});

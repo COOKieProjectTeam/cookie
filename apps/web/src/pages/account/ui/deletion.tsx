@@ -44,7 +44,7 @@ export function Delete({
                   notice:
                     "Заявка на удаление уже принята. Проверить статус можно только на устройстве, с которого отправили первую заявку.",
                 }
-              : { name: "status", receipt },
+              : { name: "status", owner: scope, receipt },
           );
         }}
       >
@@ -65,7 +65,7 @@ export function Delete({
         <button
           className="link"
           type="button"
-          onClick={() => nav.go({ name: "status" })}
+          onClick={() => nav.go({ name: "status", owner: scope })}
         >
           Проверить, принята ли заявка
         </button>
@@ -77,10 +77,12 @@ export function Delete({
 export function DeletionStatus({
   nav,
   scope,
+  owner,
   receipt,
 }: {
   nav: Navigation;
   scope: string | undefined;
+  owner: string;
   receipt: DeletionReceipt | undefined;
 }) {
   const [unconfirmed, setUnconfirmed] = useState(false);
@@ -92,23 +94,10 @@ export function DeletionStatus({
         Данные для проверки сохранены только в этом браузере. Если очистить его
         хранилище, проверить статус здесь уже не получится.
       </p>
-      {receipt && (
-        <div className="feedback" role="status">
-          <strong>
-            {receipt.status === "DELETED"
-              ? "Аккаунт удалён"
-              : "Заявка принята, удаление продолжается"}
-          </strong>
-          <small>Заявка от {displayDate(receipt.requestedAt)}</small>
-          {receipt.completedAt && (
-            <small>Завершено {displayDate(receipt.completedAt)}</small>
-          )}
-        </div>
-      )}
       <Form
         label="Проверить статус"
         submit={async () => {
-          const answer = await checkDeletion(scope).catch((error) => {
+          const answer = await checkDeletion(scope, owner).catch((error) => {
             if (error instanceof ApiFailure && error.code === "NO_RECEIPT")
               setUnconfirmed(true);
             throw error;
@@ -116,15 +105,51 @@ export function DeletionStatus({
           setUnconfirmed(false);
           const current = await savedScope();
           if (current && current !== scope) return;
-          await nav.switchSession(current, { name: "status", receipt: answer });
+          await nav.switchSession(current, {
+            name: "status",
+            owner,
+            receipt: answer,
+          });
         }}
-      />
+      >
+        {!scope && nav.receiptOwners.length > 1 && (
+          <label>
+            Сохранённая заявка
+            <select
+              value={nav.receiptOwners.indexOf(owner)}
+              onChange={(event) => {
+                const next = nav.receiptOwners[Number(event.target.value)];
+                if (next) nav.go({ name: "status", owner: next });
+              }}
+            >
+              {nav.receiptOwners.map((item, index) => (
+                <option key={item} value={index}>
+                  Заявка №{index + 1}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {receipt && (
+          <div className="feedback" role="status">
+            <strong>
+              {receipt.status === "DELETED"
+                ? "Аккаунт удалён"
+                : "Заявка принята, удаление продолжается"}
+            </strong>
+            <small>Заявка от {displayDate(receipt.requestedAt)}</small>
+            {receipt.completedAt && (
+              <small>Завершено {displayDate(receipt.completedAt)}</small>
+            )}
+          </div>
+        )}
+      </Form>
       {(receipt?.status === "DELETED" || unconfirmed) && (
         <Form
           secondary
           label="Убрать статус из браузера"
           submit={async () => {
-            await clearReceipt(scope);
+            await clearReceipt(scope, owner);
             await nav.switchSession(scope, { name: "home" });
           }}
         >

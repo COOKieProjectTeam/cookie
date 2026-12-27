@@ -19,7 +19,7 @@ type Session = {
 type Deletion = { scope: string; key: string; secret: string };
 type RetryLogout = { refreshToken: string; retryAt: number; expiresAt: number };
 const active = record<Session>("session");
-const deletion = record<Deletion>("deletion");
+const deletion = record<Deletion | Deletion[]>("deletion");
 const pendingLogouts = record<RetryLogout[]>("signouts");
 const channelName = "ritoma-account-changed";
 let messages: BroadcastChannel | undefined;
@@ -42,10 +42,23 @@ export function observeSession(onChange: () => void) {
 export async function savedScope() {
   return (await active.read())?.scope;
 }
-export async function hasReceipt(scope: string | undefined) {
-  const item = await deletion.read();
-  return Boolean(item && (!scope || scope === item.scope));
+async function receipts(): Promise<Deletion[]> {
+  const saved = await deletion.read();
+  // Older clients saved one receipt in the same encrypted record.
+  return Array.isArray(saved) ? saved : saved ? [saved] : [];
 }
+
+async function saveReceipts(items: Deletion[], remove: string[] = []) {
+  if (items.length) await deletion.save(items, remove);
+  else await deletion.clear(remove);
+}
+
+export async function receiptOwnersFor(scope: string | undefined) {
+  return (await receipts())
+    .filter((item) => !scope || item.scope === scope)
+    .map((item) => item.scope);
+}
+
 const saveTokens = async (scope: string, pair: TokenPair, initial = false) => {
   const {
     accessToken,
@@ -224,35 +237,43 @@ export async function logout(scope: string) {
   });
 }
 
-export async function checkDeletion(scope: string | undefined) {
-  const item = await deletion.read();
-  if (
-    !item ||
-    (scope && scope !== item.scope) ||
-    (await savedScope()) !== scope
-  )
+async function findReceipt(scope: string | undefined, owner: string) {
+  if ((scope && scope !== owner) || (await savedScope()) !== scope)
     throw new ApiFailure(404, "NO_RECEIPT");
+  const item = (await receipts()).find((entry) => entry.scope === owner);
+  if (!item) throw new ApiFailure(404, "NO_RECEIPT");
+  return item;
+}
+
+export async function checkDeletion(scope: string | undefined, owner: string) {
+  const item = await exclusively(() => findReceipt(scope, owner));
   try {
     const status = await client().access.getAccountDeletionStatus({
       deletionStatusLookup: { statusSecret: item.secret },
     });
-    if (
-      (await savedScope()) !== scope ||
-      (await deletion.read())?.key !== item.key
-    )
-      throw new ApiFailure(404, "NO_RECEIPT");
-    if (scope) await forgetSession(scope);
-    return status;
+    // Re-check the session and selected receipt together after network I/O.
+    return await exclusively(async () => {
+      if ((await findReceipt(scope, owner)).key !== item.key)
+        throw new ApiFailure(404, "NO_RECEIPT");
+      if (scope) {
+        await active.clear(["mail"]);
+        notifyAccountChange();
+      }
+      return status;
+    });
   } catch (error) {
     if (error instanceof ApiFailure && error.status === 404)
       throw new ApiFailure(404, "NO_RECEIPT");
     throw error;
   }
 }
-export function clearReceipt(scope: string | undefined) {
+export function clearReceipt(scope: string | undefined, owner: string) {
   return exclusively(async () => {
-    if ((await savedScope()) === scope && (await hasReceipt(scope)))
-      await deletion.clear();
+    if ((scope && scope !== owner) || (await savedScope()) !== scope) return;
+    await saveReceipts(
+      (await receipts()).filter((item) => item.scope !== owner),
+    );
+    notifyAccountChange();
   });
 }
 export async function requestDeletion(
@@ -261,42 +282,40 @@ export async function requestDeletion(
 ) {
   return exclusively(async () => {
     const api = client(await freshToken(scope));
-    const previous = await deletion.read();
-    const item =
-      previous?.scope === scope
-        ? previous
-        : {
-            scope,
-            key: crypto.randomUUID(),
-            secret: btoa(
-              String.fromCharCode(
-                ...crypto.getRandomValues(new Uint8Array(32)),
-              ),
-            )
-              .replaceAll("+", "-")
-              .replaceAll("/", "_")
-              .replaceAll("=", ""),
-          };
-    await deletion.save(item);
+    const items = await receipts();
+    const previous = items.find((item) => item.scope === scope);
+    const item = previous ?? {
+      scope,
+      key: crypto.randomUUID(),
+      secret: btoa(
+        String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))),
+      )
+        .replaceAll("+", "-")
+        .replaceAll("/", "_")
+        .replaceAll("=", ""),
+    };
+    // Append unconfirmed requests without hiding a previous user's receipt.
+    if (!previous) await saveReceipts([...items, item]);
     try {
       const receipt = await api.auth.requestAccountDeletion({
         idempotencyKey: item.key,
         accountDeletionRequest: { ...proof, statusSecret: item.secret },
       });
-      await active.clear(
-        receipt.statusAvailable === false ? ["mail", "deletion"] : ["mail"],
+      const others = items.filter((entry) => entry.scope !== scope);
+      await saveReceipts(
+        receipt.statusAvailable === false ? others : [item, ...others],
+        ["session", "mail"],
       );
       notifyAccountChange();
       return receipt;
     } catch (error) {
       // Undo only definite rejections of the very first submission.
       if (
-        previous?.scope !== scope &&
+        !previous &&
         error instanceof ApiFailure &&
-        [400, 401, 413, 429].includes(error.status)
+        [400, 401, 413].includes(error.status)
       ) {
-        if (previous) await deletion.save(previous);
-        else await deletion.clear();
+        await saveReceipts(items);
       }
       throw error;
     }

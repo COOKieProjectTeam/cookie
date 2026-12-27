@@ -4,7 +4,7 @@ export {
   savedScope,
   observeSession,
   notifyAccountChange,
-  hasReceipt,
+  receiptOwnersFor,
   logout,
   retrySignOuts,
   login,

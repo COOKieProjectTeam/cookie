@@ -1,13 +1,13 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import {
-  hasReceipt,
+  receiptOwnersFor,
   observeSession,
   retrySignOuts,
   savedScope,
 } from "@/shared/api";
 import type { Screen, Navigation, Draft } from "../model/screen";
-import { pendingMail, sameRequest, invalidated } from "../model/pending-mail";
+import { pendingMail, sameRequest, isChangeFor } from "../model/pending-mail";
 import { parseLink, type Challenge } from "../model/verification";
 import { Compose, Help, Login, Verify } from "./access";
 import { Personal } from "./personal";
@@ -17,7 +17,7 @@ import "./account.css";
 
 type State = {
   scope: string | undefined;
-  receipt: boolean;
+  receiptOwners: string[];
   pending: Challenge | undefined;
   screen: Screen;
 };
@@ -25,8 +25,8 @@ async function browserState(
   scope: string | undefined,
   screen: Screen,
 ): Promise<State> {
-  const [receipt, item] = await Promise.all([
-    hasReceipt(scope),
+  const [receiptOwners, item] = await Promise.all([
+    receiptOwnersFor(scope),
     pendingMail.read(),
   ]);
   const pending =
@@ -35,7 +35,7 @@ async function browserState(
       : undefined;
   if (item && !pending && item.expiresAt && item.expiresAt <= Date.now())
     await pendingMail.clearIf(item);
-  return { scope, screen, pending, receipt };
+  return { scope, screen, pending, receiptOwners };
 }
 
 const expiredRequest: Screen = {
@@ -101,7 +101,15 @@ function Content({ state, nav }: { state: State; nav: Navigation }) {
   if (screen.name === "help")
     return <Help back={() => nav.go({ name: "home" })} />;
   if (screen.name === "status")
-    return <DeletionStatus nav={nav} scope={scope} receipt={screen.receipt} />;
+    return (
+      <DeletionStatus
+        key={screen.owner}
+        nav={nav}
+        scope={scope}
+        owner={screen.owner}
+        receipt={screen.receipt}
+      />
+    );
   if (scope) return <Personal nav={nav} screen={screen} scope={scope} />;
   return (
     <Login
@@ -139,6 +147,11 @@ export function AccountPage() {
         setState((previous) => {
           if (initial || !previous || previous.scope !== scope) return snapshot;
           const { screen } = previous;
+          if (
+            screen.name === "status" &&
+            !snapshot.receiptOwners.includes(screen.owner)
+          )
+            return { ...snapshot, screen: { name: "home" } };
           if (
             screen.name === "verify" &&
             screen.challenge.action === "change" &&
@@ -212,7 +225,7 @@ export function AccountPage() {
   const nav: Navigation = {
     draft,
     remember,
-    receipt: state?.receipt ?? false,
+    receiptOwners: state?.receiptOwners ?? [],
     pending: state?.pending,
     go: (screen) => {
       generation.current++;
@@ -232,17 +245,17 @@ export function AccountPage() {
     verifyAfter: async (action, request) => {
       const id = generation.current;
       const current = () => id === generation.current;
-      const requestId = await pendingMail.begin(action, scope, current);
-      if (!requestId || !current()) return;
+      const reservation = await pendingMail.begin(action, scope, current);
+      if (!reservation || !current()) return;
       const challenge = await request();
-      const saved = await pendingMail.finish(requestId, challenge, current);
+      const saved = await pendingMail.finish(reservation, challenge, current);
       if (!current()) return;
       if (saved) nav.go({ name: "verify", challenge });
       else await nav.switchSession(scope, expiredRequest);
     },
-    invalidateEmailChange: (before) => {
+    invalidateEmailChange: (owner) => {
       setState((previous) =>
-        previous && invalidated(previous.pending, before)
+        previous && isChangeFor(previous.pending, owner)
           ? { ...previous, pending: undefined }
           : previous,
       );
