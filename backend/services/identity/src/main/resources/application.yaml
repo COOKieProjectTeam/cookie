@@ -78,6 +78,9 @@ cookie:
       batch-size: 500
       max-batches-per-run: 400
       max-run-duration: PT30S
+    owner-workload-issuer: ${COOKIE_IDENTITY_OWNER_WORKLOAD_ISSUER:}
+    owner-workload-jwks-path: ${COOKIE_IDENTITY_OWNER_WORKLOAD_JWKS_PATH:}
+    owner-factor-key: ${COOKIE_IDENTITY_OWNER_FACTOR_KEY:}
 
 logging:
   # Broad diagnostic logging must not render generated request/response

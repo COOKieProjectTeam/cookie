@@ -873,6 +873,10 @@ abstract class ValidateInternalAccessPolicies : DefaultTask() {
                     val allowed = when (edge?.get("implementation")) {
                         "implemented" -> true
                         "provider_ready" -> (userContext == "required" || grant == "required" ||
+                            (callee == "identity" && caller == "web_bff" && userContext == "forbidden" &&
+                                permission == "identity.owners.authenticate" &&
+                                id in setOf("startOwnerActivation", "confirmOwnerActivation", "loginOwner",
+                                    "checkOwnerSession", "logoutOwner")) ||
                             (callee == "meal_planner" && caller == "nutrition" && userContext == "forbidden" &&
                                 id in setOf("settleDiaryAssignment", "updateDiaryFactLink"))) &&
                             (edge["provider_operations"] as? List<*>)?.contains(id) == true

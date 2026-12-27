@@ -2,6 +2,16 @@
   "serviceId": "identity",
   "facts": [
     {
+      "id": "identity-owner-sessions",
+      "label": "Два владельца",
+      "value": "Отдельные сессии до 8 часов",
+      "description": "Утилита создаёт владельцев в двух фиксированных слотах. Выдача нового секрета восстановления или отключение аннулирует все сессии выбранного владельца.",
+      "source": {
+        "path": "backend/services/identity/src/main/resources/db/migration/V015__administrative_owners.sql",
+        "line": 45
+      }
+    },
+    {
       "id": "identity-authority",
       "label": "Граница сервиса",
       "value": "Свой PostgreSQL; publisher outbox",
@@ -383,6 +393,65 @@
     }
   ],
   "flows": [
+    {
+      "id": "identity-owner-access",
+      "title": "Вход двух владельцев в административную панель",
+      "description": "В Identity доступен закрытый контракт. Его вызывает только административный экземпляр Web BFF. Регистрация клиентов и смена их почты не влияют на доступ владельцев.",
+      "operationIds": [
+        "identity:startOwnerActivation",
+        "identity:confirmOwnerActivation",
+        "identity:loginOwner",
+        "identity:checkOwnerSession",
+        "identity:logoutOwner"
+      ],
+      "steps": [
+        {
+          "node": "web_bff",
+          "label": "Внутренний вызов",
+          "detail": "Владелец передаёт одноразовый секрет и новый пароль через административный экземпляр Web BFF.",
+          "source": {
+            "path": "contracts/openapi/internal/identity.yaml",
+            "line": 13
+          }
+        },
+        {
+          "node": "identity",
+          "label": "Проверка вызывающего сервиса",
+          "detail": "Identity проверяет подпись и срок действия токена web_bff_admin для аудитории identity. Пользовательские токены не принимаются.",
+          "source": {
+            "path": "backend/services/identity/src/main/kotlin/com/cookie/identity/owners/OwnerAccess.kt",
+            "line": 48
+          }
+        },
+        {
+          "node": "identity_db",
+          "label": "Активация",
+          "detail": "Блокировка записи владельца исключает повторное использование секрета. Подтверждение TOTP завершает настройку.",
+          "source": {
+            "path": "backend/services/identity/src/main/kotlin/com/cookie/identity/owners/OwnerAuthentication.kt",
+            "line": 39
+          }
+        },
+        {
+          "node": "identity",
+          "label": "Вход",
+          "detail": "Пароль и свежий TOTP дают непродлеваемую сессию. В базе остаётся только хеш случайного токена.",
+          "source": {
+            "path": "backend/services/identity/src/main/kotlin/com/cookie/identity/owners/OwnerAuthentication.kt",
+            "line": 87
+          }
+        },
+        {
+          "node": "identity_db",
+          "label": "Проверка доступа",
+          "detail": "Каждая проверка учитывает отзыв и срок действия сессии. Выход удаляет одну сессию.",
+          "source": {
+            "path": "backend/services/identity/src/main/kotlin/com/cookie/identity/owners/OwnerAuthentication.kt",
+            "line": 125
+          }
+        }
+      ]
+    },
     {
       "id": "identity-register",
       "title": "Совместимая регистрация с секретом устройства",
@@ -1227,6 +1296,36 @@
     }
   ],
   "operationNotes": {
+    "identity:startOwnerActivation": {
+      "flowId": "identity-owner-access",
+      "notes": [
+        "Секрет действует 30 минут. После успешного обмена он погашен, повтор запросит новый секрет через утилиту. URI настройки TOTP возвращается однократно."
+      ]
+    },
+    "identity:confirmOwnerActivation": {
+      "flowId": "identity-owner-access",
+      "notes": [
+        "На подтверждение даётся 10 минут. Успех фиксирует шаг TOTP без выдачи сессии."
+      ]
+    },
+    "identity:loginOwner": {
+      "flowId": "identity-owner-access",
+      "notes": [
+        "Нужны пароль и новый шаг TOTP. Параллельные запросы с одним кодом создают не более одной сессии."
+      ]
+    },
+    "identity:checkOwnerSession": {
+      "flowId": "identity-owner-access",
+      "notes": [
+        "Административный Web BFF проверяет каждое защищённое действие. После отзыва или истечения срока доступа нет."
+      ]
+    },
+    "identity:logoutOwner": {
+      "flowId": "identity-owner-access",
+      "notes": [
+        "Повторный выход завершён успешно. Остальные сессии сохраняются."
+      ]
+    },
     "registerWithEmail": {
       "flowId": "identity-register",
       "notes": [

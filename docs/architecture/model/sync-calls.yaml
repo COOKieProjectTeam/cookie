@@ -141,3 +141,12 @@ calls:
     authentication: public_jwks_over_tls
     user_context: none
     implementation: implemented
+
+  - caller: web_bff
+    callee: identity
+    purpose: private owner authentication for the administrative instance only
+    implementation: provider_ready
+    provider_operations: [startOwnerActivation, confirmOwnerActivation, loginOwner, checkOwnerSession, logoutOwner]
+    authentication: workload_jwt
+    workload_subject: web_bff_admin
+    user_context: forbidden

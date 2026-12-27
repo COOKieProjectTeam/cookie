@@ -344,7 +344,8 @@ expect_flag notification_image false
 classify backend/clients/identity/src/main/kotlin/JwksClient.kt
 expect_flag notification true
 expect_flag notification_image true
-expect_flag identity false
+expect_flag identity true
+expect_flag identity_image false
 classify deploy/docker/notification.Dockerfile
 expect_flag notification_image true
 expect_flag notification_container true
@@ -504,7 +505,12 @@ expect_flag public_client false
 classify backend/clients/progress/src/main/kotlin/Example.kt
 expect_flag progress true
 expect_flag food_catalog false
+classify contracts/openapi/internal/identity.yaml
+expect_flag identity true
+expect_flag service_contracts true
+expect_flag public_client false
 classify docs/architecture/model/sync-calls.yaml
+expect_flag identity true
 expect_flag progress true
 expect_flag service_contracts true
 classify backend/services/user/src/main/kotlin/Example.kt
