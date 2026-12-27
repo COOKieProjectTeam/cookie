@@ -25,6 +25,7 @@ dependencies {
     runtimeOnly("org.postgresql:postgresql")
 
     testImplementation(project(":backend:platform:starter-testing"))
+    testImplementation(project(":backend:clients:identity"))
     testImplementation(platform(libs.testcontainers.bom))
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testImplementation("org.testcontainers:testcontainers-junit-jupiter")
@@ -33,6 +34,7 @@ dependencies {
 
 val generatedPublic = layout.buildDirectory.dir("generated/openapi/public")
 val generatedRuntime = layout.buildDirectory.dir("generated/openapi/runtime")
+val generatedInternal = layout.buildDirectory.dir("generated/openapi/internal")
 
 openApiGenerate {
     generatorName.set("kotlin-spring")
@@ -94,15 +96,32 @@ tasks.register<GenerateTask>("generateRuntimeOpenApi") {
     )
 }
 
+tasks.register<GenerateTask>("generateInternalOpenApi") {
+    generatorName.set("kotlin-spring")
+    cleanupOutput.set(true)
+    inputSpec.set(rootProject.layout.projectDirectory.file("contracts/openapi/internal/identity.yaml").asFile.absolutePath)
+    outputDir.set(generatedInternal.get().asFile.absolutePath)
+    packageName.set("com.cookie.identity.generated.internalapi")
+    apiPackage.set("com.cookie.identity.generated.internalapi.api")
+    modelPackage.set("com.cookie.identity.generated.internalapi.model")
+    globalProperties.set(mapOf("apis" to "", "models" to "", "supportingFiles" to "ApiUtil.kt"))
+    configOptions.set(mapOf(
+        "interfaceOnly" to "true", "skipDefaultInterface" to "true", "useTags" to "true",
+        "useSpringBoot4" to "true", "useJackson3" to "true", "useBeanValidation" to "false",
+        "requestMappingMode" to "api_interface", "dateLibrary" to "java8", "enumPropertyNaming" to "UPPERCASE",
+    ))
+}
+
 sourceSets {
     main {
         kotlin.srcDir(generatedPublic.map { it.dir("src/main/kotlin") })
         kotlin.srcDir(generatedRuntime.map { it.dir("src/main/kotlin") })
+        kotlin.srcDir(generatedInternal.map { it.dir("src/main/kotlin") })
     }
 }
 
 tasks.named("compileKotlin") {
-    dependsOn(tasks.named("openApiGenerate"), tasks.named("generateRuntimeOpenApi"))
+    dependsOn(tasks.named("openApiGenerate"), tasks.named("generateRuntimeOpenApi"), tasks.named("generateInternalOpenApi"))
 }
 
 tasks.named("check") {

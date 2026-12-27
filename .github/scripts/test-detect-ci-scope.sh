@@ -506,6 +506,12 @@ expect_flag public_client false
 classify backend/clients/progress/src/main/kotlin/Example.kt
 expect_flag progress true
 expect_flag food_catalog false
+classify contracts/openapi/internal/identity.yaml
+expect_flag identity true
+expect_flag service_contracts true
+expect_flag public_client false
+classify backend/clients/identity/src/main/kotlin/Example.kt
+expect_flag identity true
 classify docs/architecture/model/sync-calls.yaml
 expect_flag progress true
 expect_flag service_contracts true

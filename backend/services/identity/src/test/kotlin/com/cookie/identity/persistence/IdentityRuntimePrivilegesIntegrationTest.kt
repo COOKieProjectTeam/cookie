@@ -99,6 +99,13 @@ class IdentityRuntimePrivilegesIntegrationTest {
                 }
                 if (upgrade) Flyway.configure().dataSource(owner).load().migrate()
 
+                val ownerId = migrator.queryForObject(
+                    "SELECT provision_owner('create', 1, 'role-test', ?)", UUID::class.java, ByteArray(32),
+                )
+                transactions.executeWithoutResult {
+                    runtime.queryForObject("SELECT id FROM admin_owners WHERE id = ? FOR UPDATE", UUID::class.java, ownerId)
+                    runtime.update("INSERT INTO admin_owner_audit(owner_id, action) VALUES (?, 'login_denied')", ownerId)
+                }
                 assertLegacyFactorGuard(runtime, transactions)
                 JdbcRateLimitRepository(runtime).consume("synthetic:role", Duration.ofMinutes(1))
                 assertThat(ledger.findByAccountId(request.accountId)?.id).isEqualTo(request.id)
@@ -168,6 +175,13 @@ class IdentityRuntimePrivilegesIntegrationTest {
                             "UPDATE identity_email_challenges SET code_verifier = code_verifier",
                             "UPDATE identity_email_dispatches SET account_id = account_id",
                             "DELETE FROM flyway_schema_history",
+                            "SELECT provision_owner('disable', 1, 'role-test', NULL)",
+                            "UPDATE admin_owners SET enabled = true",
+                            "UPDATE admin_owners SET login = 'replaced'",
+                            "DELETE FROM admin_owners",
+                            "INSERT INTO admin_owners(slot, login, enabled) VALUES(2, 'extra', false)",
+                            "DELETE FROM admin_owner_audit",
+                            "UPDATE admin_owner_audit SET action = 'login'",
                             "INSERT INTO future_metadata VALUES (1)",
                             "SELECT nextval('future_sequence')",
                             "CREATE TEMPORARY TABLE scratch(id integer)",

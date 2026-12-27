@@ -50,6 +50,7 @@ include(
     "backend:services:progress:domain",
     "backend:services:progress:application",
     "backend:clients:progress",
+    "backend:clients:identity",
     "backend:services:media",
     "backend:clients:media",
     "backend:clients:recipe",

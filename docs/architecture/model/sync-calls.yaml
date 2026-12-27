@@ -19,8 +19,11 @@ calls:
   - caller: web_bff
     callee: identity
     implementation: implemented
-    owner_operations: planned
-    purpose: site authentication, JWKS, account lifecycle, refresh and revocation via public Identity operations
+    purpose: public account operations and JWKS for site, internal owner authentication for admin
+    provider_operations: [startOwnerActivation, confirmOwnerActivation, loginOwner, checkOwnerSession, logoutOwner]
+    authentication: workload_jwt
+    workload_subject: web_bff_admin
+    user_context: forbidden
   - caller: web_bff
     callee: user
     implementation: implemented

@@ -1,0 +1,188 @@
+openapi: 3.0.3
+info:
+  title: Ritoma private owner authentication
+  version: 1.0.0
+  description: Only the authenticated admin Web BFF may call these operations over a private transport.
+servers:
+  - url: /
+tags:
+  - name: owners
+paths:
+  /internal/v1/owners/activation/start:
+    post:
+      operationId: startOwnerActivation
+      tags: [owners]
+      security:
+        - workloadIdentity: []
+      x-cookie-permission: identity.owners.authenticate
+      x-cookie-user-context: forbidden
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/OwnerActivationStart'}
+      responses:
+        '200':
+          description: Private response. Never cache or log.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OwnerActivation'}
+        '400': {description: Invalid input}
+        '401': {description: Invalid or expired proof}
+        '403': {description: Workload denied}
+        '413': {description: Payload too large}
+        '429': {$ref: '#/components/responses/Throttled'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /internal/v1/owners/activation/confirm:
+    post:
+      operationId: confirmOwnerActivation
+      tags: [owners]
+      security:
+        - workloadIdentity: []
+      x-cookie-permission: identity.owners.authenticate
+      x-cookie-user-context: forbidden
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/OwnerActivationProof'}
+      responses:
+        '204': {description: Completed without granting access}
+        '400': {description: Invalid input}
+        '401': {description: Invalid or expired proof}
+        '403': {description: Workload denied}
+        '413': {description: Payload too large}
+        '429': {$ref: '#/components/responses/Throttled'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /internal/v1/owners/login:
+    post:
+      operationId: loginOwner
+      tags: [owners]
+      security:
+        - workloadIdentity: []
+      x-cookie-permission: identity.owners.authenticate
+      x-cookie-user-context: forbidden
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/OwnerLogin'}
+      responses:
+        '200':
+          description: Private response. Never cache or log.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OwnerLoginResult'}
+        '400': {description: Invalid input}
+        '401': {description: Invalid or expired proof}
+        '403': {description: Workload denied}
+        '413': {description: Payload too large}
+        '429': {$ref: '#/components/responses/Throttled'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /internal/v1/owners/session:
+    post:
+      operationId: checkOwnerSession
+      tags: [owners]
+      security:
+        - workloadIdentity: []
+      x-cookie-permission: identity.owners.authenticate
+      x-cookie-user-context: forbidden
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/OwnerSessionProof'}
+      responses:
+        '200':
+          description: Private response. Never cache or log.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OwnerSession'}
+        '400': {description: Invalid input}
+        '401': {description: Invalid or expired proof}
+        '403': {description: Workload denied}
+        '413': {description: Payload too large}
+        '429': {$ref: '#/components/responses/Throttled'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /internal/v1/owners/logout:
+    post:
+      operationId: logoutOwner
+      tags: [owners]
+      security:
+        - workloadIdentity: []
+      x-cookie-permission: identity.owners.authenticate
+      x-cookie-user-context: forbidden
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/OwnerSessionProof'}
+      responses:
+        '204': {description: Completed without granting access}
+        '400': {description: Invalid input}
+        '401': {description: Invalid or expired proof}
+        '403': {description: Workload denied}
+        '413': {description: Payload too large}
+        '429': {$ref: '#/components/responses/Throttled'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+components:
+  securitySchemes:
+    workloadIdentity: {type: http, scheme: bearer, bearerFormat: workload+jwt}
+  responses:
+    Throttled:
+      description: Too many attempts
+      headers:
+        Retry-After: {schema: {type: integer, minimum: 1}}
+    Unavailable:
+      description: Dependency unavailable
+      headers:
+        Retry-After: {schema: {type: integer, minimum: 1}}
+  schemas:
+    OwnerActivationStart:
+      type: object
+      additionalProperties: false
+      required: [secret, password]
+      properties:
+        secret: {type: string, minLength: 43, maxLength: 43}
+        password: {type: string, description: 15 to 128 Unicode code points after NFC normalization}
+    OwnerActivation:
+      type: object
+      required: [activationId, totpUri, expiresAt]
+      properties:
+        activationId: {type: string, format: uuid}
+        totpUri: {type: string}
+        expiresAt: {type: string, format: date-time}
+    OwnerActivationProof:
+      type: object
+      additionalProperties: false
+      required: [activationId, code]
+      properties:
+        activationId: {type: string, format: uuid}
+        code: {type: string, pattern: '^[0-9]{6}$'}
+    OwnerLogin:
+      type: object
+      additionalProperties: false
+      required: [login, password, code]
+      properties:
+        login: {type: string, pattern: '^[a-z][a-z0-9._-]{2,63}$'}
+        password: {type: string}
+        code: {type: string, pattern: '^[0-9]{6}$'}
+    OwnerLoginResult:
+      type: object
+      required: [ownerId, sessionToken, expiresAt]
+      properties:
+        ownerId: {type: string, format: uuid}
+        sessionToken: {type: string}
+        expiresAt: {type: string, format: date-time}
+    OwnerSessionProof:
+      type: object
+      additionalProperties: false
+      required: [sessionToken]
+      properties:
+        sessionToken: {type: string, minLength: 43, maxLength: 43}
+    OwnerSession:
+      type: object
+      required: [ownerId, expiresAt]
+      properties:
+        ownerId: {type: string, format: uuid}
+        expiresAt: {type: string, format: date-time}

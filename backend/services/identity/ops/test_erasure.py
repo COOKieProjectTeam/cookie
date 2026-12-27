@@ -84,6 +84,31 @@ class ErasureTest(unittest.TestCase):
             (self.trust / f"{owner}.pub").write_bytes(key.public_key().public_bytes_raw())
         (self.tmp / "services").write_text(services)
 
+    def test_owner_provisioning_runs_only_as_operator_and_rotates_the_secret(self):
+        self.setup_identity()
+        script = str(Path(erasure.__file__).with_name("owners.py"))
+        (self.tmp / "services").write_text(
+            "[owner]\ndbname=identity\nuser=identity_migrator\n"
+            "[app]\ndbname=identity\nuser=identity_app\n"
+        )
+
+        def invoke(command, service="owner", slot="1", login="first.owner", fails=False):
+            return self.run_pg(sys.executable, "-B", script, command, slot, login,
+                               env=dict(self.env, PGSERVICE=service), fails=fails)
+
+        self.assertFalse(invoke("create", service="app", fails=True))
+        self.assertFalse(invoke("create", slot="3", fails=True))
+        first = invoke("create")
+        self.assertRegex(first, r"^[A-Za-z0-9_-]{43}$")
+        self.assertFalse(invoke("create", fails=True))
+        self.assertFalse(invoke("recover", login="other.owner", fails=True))
+        second = invoke("recover")
+        self.assertNotEqual(first, second)
+        digest = self.sql("identity", "SELECT encode(invitation_hash, 'hex') FROM admin_owners")
+        self.assertEqual(digest, hashlib.sha256(second.encode("ascii")).hexdigest())
+        self.assertFalse(invoke("disable"))
+        self.assertEqual(self.sql("identity", "SELECT enabled OR invitation_hash IS NOT NULL FROM admin_owners"), "f")
+
     def test_domain_policy_is_shared_and_operator_only(self):
         self.setup_identity()
         script = str(Path(erasure.__file__).with_name("set-domain-policy.sh"))

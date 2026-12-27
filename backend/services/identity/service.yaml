@@ -23,6 +23,20 @@ infrastructure_dependencies:
   - notification_encryption_key
   - rate_limit_hmac_key
   - two_factor_key
+internal_openapi:
+  source: contracts/openapi/internal/identity.yaml
+access:
+  http:
+    - id: identity-owner-auth
+      contract: internal
+      operations: [startOwnerActivation, confirmOwnerActivation, loginOwner, checkOwnerSession, logoutOwner]
+      permission: identity.owners.authenticate
+      exposure: internal
+      authentication:
+        workload_identity: required
+        user_context: forbidden
+      callers:
+        - service: web_bff
 probes:
   liveness: /healthz
   readiness: /readyz
@@ -34,10 +48,13 @@ ci: {
     "backend/platform/starter-postgres/**",
     "backend/platform/starter-messaging/**",
     "contracts/openapi/public/identity.yaml",
+    "contracts/openapi/internal/identity.yaml",
     "contracts/openapi/runtime.yaml",
     "contracts/openapi/generation.yaml"
   ],
   "test_inputs": [
+    "backend/clients/identity/**",
+    "docs/architecture/model/sync-calls.yaml",
     "backend/platform/starter-testing/**",
     "backend/services/*/service.yaml",
     "backend/services/*/src/main/resources/db/migration/**",
