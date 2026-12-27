@@ -13,6 +13,12 @@
   const facts = details.flatMap(d => asArray(d.facts).map(f => ({...f, service: d.serviceId})));
   const notes = Object.assign({}, ...details.map(d => d.operationNotes || {}));
   const clientOps = D.operations.filter(o => ["public", "browser"].includes(o.visibility));
+  const ownerDependency = D.calls.find(c=>c.caller==="web_bff" && c.callee==="identity" && c.workload_subject==="web_bff_admin");
+  function routesForNode(id) {
+    if (id!=="web_bff" && id!=="web_bff_admin") return clientOps.filter(o=>o.service===id);
+    const realm = id==="web_bff_admin" ? "admin" : "site";
+    return clientOps.filter(o=>o.service==="web_bff" && ["both",realm].includes(o["x-browser-realm"]));
+  }
   const views = ["map", "api", "events", "flows", "facts"];
   const viewNames = {map:"Карта системы",api:"HTTP-запросы",events:"События",flows:"Сценарии",facts:"Таймауты и правила"};
   let state = {view:"map", item:"notification", service:"", planned:false, direction:"all", flow:"", query:"", response:"", step:-1, zoom:1};
@@ -116,8 +122,8 @@
   const baseNodes = [
     {id:"browser",x:18,y:1780,w:176,sub:"HTTPS · свой origin",kind:"client"},
     {id:"web_gateway",x:278,y:1780,w:206,sub:"Два хоста · :8443",kind:"gateway"},
-    {id:"web_bff",x:660,y:1720,w:214,sub:"Сайт · тестовый вход",kind:"service"},
-    {id:"web_bff_admin",x:660,y:1840,w:214,sub:"Вход закрыт",kind:"service"},
+    {id:"web_bff",x:660,y:1720,w:214,sub:"Сайт · Identity и User",kind:"service"},
+    {id:"web_bff_admin",x:660,y:1840,w:214,sub:"Владельцы · TOTP",kind:"service"},
     {id:"web_bff_db",x:980,y:1720,w:234,sub:"PostgreSQL · web_bff_site",kind:"store"},
     {id:"web_bff_admin_db",x:980,y:1840,w:234,sub:"PostgreSQL · web_bff_admin",kind:"store"},
     {id:"media_client",x:1020,y:450,w:196,sub:"KMP · Media API :8087",kind:"client"},
@@ -164,11 +170,15 @@
     {id:"apns",x:1047,y:333,w:165,sub:"iOS · через Firebase",kind:"external"}
   ];
   const baseEdges = [
-    {id:"web-https",from:"browser",to:"web_gateway",kind:"http",label:"/api/*",path:"M194 1657H278",lx:216,ly:1805},
-    {id:"web-site",from:"web_gateway",to:"web_bff",kind:"http",label:"site.localhost",path:"M484 1640H508V1597H660",lx:532,ly:1745},
-    {id:"web-admin",from:"web_gateway",to:"web_bff_admin",kind:"http",label:"admin.localhost",path:"M484 1674H508V1717H660",lx:532,ly:1865},
-    {id:"web-site-db",from:"web_bff",to:"web_bff_db",kind:"store",label:"Сайт",path:"M874 1597H980",lx:906,ly:1745},
-    {id:"web-admin-db",from:"web_bff_admin",to:"web_bff_admin_db",kind:"store",label:"Панель",path:"M874 1717H980",lx:900,ly:1865},
+    {id:"web-https",from:"browser",to:"web_gateway",kind:"http",label:"/api/*",path:"M194 1817H278",lx:216,ly:1805},
+    {id:"web-site",from:"web_gateway",to:"web_bff",kind:"http",label:"site.localhost",path:"M484 1800H508V1757H660",lx:532,ly:1745},
+    {id:"web-admin",from:"web_gateway",to:"web_bff_admin",kind:"http",label:"admin.localhost",path:"M484 1834H508V1877H660",lx:532,ly:1865},
+    {id:"web-site-db",from:"web_bff",to:"web_bff_db",kind:"store",label:"Сайт",path:"M874 1757H980",lx:906,ly:1745},
+    {id:"web-admin-db",from:"web_bff_admin",to:"web_bff_admin_db",kind:"store",label:"Панель",path:"M874 1877H980",lx:900,ly:1865},
+    {id:"web-identity",from:"web_bff",to:"identity",kind:"http",label:"Аккаунт",path:"M684 1720V1676H216V201H276",lx:496,ly:1669},
+    {id:"web-user",from:"web_bff",to:"user",kind:"http",label:"Язык",path:"M722 1720V1698H246V638H276",lx:574,ly:1691},
+    {id:"web-erasure",from:"nats",to:"web_bff",kind:"event",label:"Удаление",path:"M704 466H751V1657H808V1720",lx:817,ly:1682},
+    {id:"web-owners",from:"web_bff_admin",to:"identity",kind:"http",label:"Вход владельцев",path:"M844 1840V1817H1228V17H348V154",lx:1014,ly:1811},
     {id:"local-media",from:"media_client",to:"media",kind:"http",label:"/v1/media",path:"M1056 524V683H921V740",lx:1060,ly:666},
     {id:"client-s3",from:"media_client",to:"object_storage",kind:"http",label:"PUT / GET",path:"M1162 524V740",lx:1081,ly:603},
     {id:"nutrition-media",from:"nutrition",to:"media",kind:"http",label:"resolveMedia · опция",path:"M486 798H766",lx:547,ly:787},
@@ -293,15 +303,17 @@
     if (!id) return `<div class="empty-inspector"><svg viewBox="0 0 48 48" aria-hidden="true"><rect x="3" y="5" width="16" height="13" rx="3"/><rect x="29" y="29" width="16" height="13" rx="3"/><path d="M11 18v17h18M19 11h18v18"/></svg><h2>Архитектура в деталях</h2><p class="muted">Выберите сервис или связь. Здесь появятся запросы, события и настройки из текущего кода.</p>${linkButton("flows",flows[0]?.id||"","Начать со сценария")}</div>`;
     const service = serviceById.get(id);
     const owner = (id.startsWith("web_bff") || id === "web_gateway") ? "web_bff" : id.startsWith("planner_") ? "meal_planner" : id.startsWith("catalog_") || id === "open_food_facts" ? "food_catalog" : id.endsWith("_db") ? id.replace(/_db$/,"") : id;
-    const ops = clientOps.filter(o=>o.service===(id==="web_bff_admin" ? "web_bff" : id));
+    const ops = routesForNode(id);
     const calls = D.calls.filter(c=>c.caller===id && (state.planned || c.status!=="planned"));
+    if (id==="web_bff_admin" && ownerDependency)
+      calls.push({...ownerDependency,purpose:"Активация и вход владельцев через закрытые операции Identity."});
     const events = D.events.filter(e=>(state.planned||e.status==="implemented")&&(e.producer===id||asArray(e.consumers).includes(id)));
     const infraDesc = {
       browser:"Браузер обращается к /api/* на своём хосте. Сессионную cookie отправляет сам браузер. Токены провайдера остаются на сервере.",
       web_gateway:"Локальный Caddy направляет HTTPS-запросы сайта и панели в разные экземпляры Web BFF. Служебные проверки снаружи недоступны.",
-      web_bff:"Сайт использует встроенный тестовый провайдер. Реальные аккаунты и профиль недоступны. У панели отдельный экземпляр сервиса, ключи, cookie и база.",
-      web_bff_admin:"Изолированный экземпляр Web BFF для панели. Вход закрыт, cookie сайта не даёт доступа.",
-      web_bff_db:"PostgreSQL хранит одноразовые попытки входа, хеши cookie, зашифрованные токены и состояние обновления и отзыва сессий сайта. База привязана к сайту и его ключу.",
+      web_bff:"При подключении Identity сайт поддерживает регистрацию, вход и управление аккаунтом. User отвечает за язык. Удаление обрабатывается через JetStream. Для автономной проверки доступен демовход.",
+      web_bff_admin:"Отдельный экземпляр для двух владельцев. Вход требует логина, пароля и TOTP. В деморежиме панель закрыта.",
+      web_bff_db:"В PostgreSQL хранятся сессии, попытки входа, запросы смены почты, квитанции и журнал обработки удаления. База привязана к сайту и его ключу.",
       web_bff_admin_db:"У панели отдельная база PostgreSQL с той же схемой и собственной привязкой к ключу. Экземпляр сайта не обращается к этой базе.",
       meal_planner:"Семь календарных дат, отдельные готовки и назначения. Проверка Pro при чтении и повторах.",
       planner_gateway:"Локальный TLS для публичных маршрутов плана, рецептов и профиля. Операции internal, operator и probes закрыты.",
@@ -350,7 +362,10 @@
     return `<div class="eyeline"><span class="pill">${eventEdge?"JetStream":edge.kind==="store"?"Хранилище":edge.kind==="planned"?"Целевая связь":"Синхронный вызов"}</span></div><h2>${esc(title(edge.from))} → ${esc(title(edge.to))}</h2><p class="muted">${esc(edge.label)}</p>
       ${eventEdge?`<div class="callout">At-least-once. Дубли допустимы; порядок не гарантирован. Потребитель фиксирует inbox и изменения в одной транзакции до ACK; invalid envelope следует отдельной durable rejection policy.</div><h3>Точные subjects</h3>${relevantEvents.map(e=>linkButton("events",eventKey(e),`<code>${esc(e.subject)}</code>`,"mini-link",{service:""})).join("")}`:
       edge.id==="notification-jwks"?`<div class="callout">Публичное получение ключей с фиксированного origin. Это не вызов доменного internal API.</div>${linkButton("api","getIdentityJwks","Открыть JWKS-контракт")}`:
-      (edge.from==="gateway"||["local-nutrition","local-media","catalog-http","web-site","web-admin"].includes(edge.id))?clientOps.filter(o=>o.service===(edge.id==="web-admin"?"web_bff":edge.to)).map(o=>linkButton("api",o.id,`${methodPill(o.method)}<code>${esc(o.path)}</code>`,"mini-link",{service:""})).join(""):
+      (edge.from==="gateway"||["local-nutrition","local-media","catalog-http","web-site","web-admin"].includes(edge.id))?routesForNode(edge.to).map(o=>linkButton("api",o.id,`${methodPill(o.method)}<code>${esc(o.path)}</code>`,"mini-link",{service:""})).join(""):
+      edge.id==="web-owners"?linkButton("flows","web-bff-admin","Вход владельца","mini-link",{service:"web_bff"}):
+      edge.id==="web-user"?linkButton("flows","web-bff-locale","Язык сайта","mini-link",{service:"web_bff"}):
+      edge.id==="web-identity"?linkButton("flows","web-bff-login","Вход на сайт","mini-link",{service:"web_bff"}):
       edge.id==="nutrition-media"?linkButton("api","media:resolveMedia","Внутренний контракт Media","mini-link",{service:"media"}):
       edge.id==="client-s3"?linkButton("flows","media-upload","Загрузка напрямую в S3","mini-link",{service:"media"})+linkButton("flows","media-download","Получение фотографии","mini-link",{service:"media"}):
       edge.label==="Готов поставщик"?'<div class="callout">Сервер и клиент проверены. Потребитель ещё не подключён.</div>':
@@ -399,7 +414,8 @@
       if (op.visibility === "operator") return label + " · mTLS + Basic";
       if (scheme?.scheme !== "bearer") return label;
       const workload = op.visibility === "workload";
-      return `${label} · Authorization: Bearer &lt;${workload?"workload":"access"} JWT&gt;${workload?" + X-Cookie-User-Token":""}`;
+      const delegated = workload && op["x-cookie-user-context"] === "required";
+      return `${label} · Authorization: Bearer &lt;${workload?"workload":"access"} JWT&gt;${delegated?" + X-Cookie-User-Token":""}`;
     }).join(" + ");
   }
   function operationDetail(op) {
@@ -417,14 +433,18 @@
       nutrition:["nutrition-jdbc","nutrition-body","nutrition-transaction","nutrition-jwks"]
     })[op.service] || [];
     const opNotes=asArray(notes[op.id]?.notes);
-    const route=notes[op.id]?.route;
+    const realm = {site:"Сайт",admin:"Панель",both:"Сайт или панель"}[op["x-browser-realm"]];
+    const route=notes[op.id]?.route || (realm ? realm+" → Локальный Caddy → "+title(op.service) : "");
     const configuredFacts=notes[op.id]?.factIds;
     const missingSecurity=[...new Set(security.flatMap(requirement=>Object.keys(requirement)))].filter(name=>!Object.hasOwn(op.securitySchemes||{},name));
     const browser = op.visibility === "browser";
     const privateRoute = !browser && op.visibility !== "public";
     const grants = asArray(serviceById.get(op.service)?.descriptor?.access?.http);
     const callers = grants.filter(grant => grant.contract === "internal" && asArray(grant.operations).includes(op.originalOperationId))
-      .flatMap(grant => asArray(grant.callers).map(item => item.service === "mobile_bff" ? "Mobile BFF" : title(item.service)));
+      .flatMap(grant => asArray(grant.callers).map(item => {
+        if (item.service === "web_bff" && asArray(ownerDependency?.provider_operations).includes(op.originalOperationId)) return title("web_bff_admin");
+        return item.service === "mobile_bff" ? "Mobile BFF" : title(item.service);
+      }));
     const caller = op.visibility === "operator" ? "Редактор · mTLS + Basic" : op.visibility === "workload" ? callers.join(", ") || "Сервис" : "Оркестратор / оператор";
     return `<div class="eyeline">${serviceMark(op.service)}<span class="pill ${privateRoute?"internal":"implemented"}">${privateRoute?"Закрыт на ingress":browser?"Браузерный маршрут":"Публичный маршрут"}</span><code>${esc(op.id)}</code></div>
       <div class="operation-path">${methodPill(op.method)}<code>${esc(op.path)}</code></div><h2>${esc(op.summary)}</h2><p class="description">${esc(op.description||"")}</p>${sourceLink(op.source,op.source?.path||"OpenAPI")}

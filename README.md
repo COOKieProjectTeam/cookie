@@ -12,7 +12,7 @@
 | `apps/admin` | панель управления Ritoma (SPA) |
 | `packages/ui` | стили и Storybook общей библиотеки |
 | `backend/services/identity` | Kotlin/JVM Identity Service v1 (email/password) |
-| [`backend/services/web_bff`](backend/services/web_bff/README.md) | Серверные сессии Ritoma. `make web-bff-smoke` проверяет оба хоста, `pnpm test:web-bff` проверяет вкладки в Chromium |
+| [`backend/services/web_bff`](backend/services/web_bff/README.md) | Серверные сессии сайта и админки. `make web-bff-live` проверяет аккаунт клиента и вход двух владельцев в Chromium через HTTPS |
 | `backend/services/notification` | Notification: SMTP email, FCM push for Android/iOS, inbox, Redis reminders, devices/settings |
 | `backend/tools/service-template` | воспроизводимый Kotlin service scaffold |
 | `backend/platform` | тонкие Kotlin runtime/test starters |

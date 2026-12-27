@@ -157,30 +157,33 @@ async function activateOwner(admin, otherAdmin, secret, login) {
   assert.equal(await submit(otherAdmin, "read"), false);
 }
 
-function checkTraffic(context) {
-  const pending = [];
+async function checkTraffic(context) {
   const problems = [];
+  // Inspect bytes before the generated client drops unknown response fields.
+  // Explicitly consume even bodies the caller only checks for HTTP status.
+  await context.addInitScript(() => {
+    const fetch = globalThis.fetch.bind(globalThis);
+    globalThis.fetch = async (...args) => {
+      const response = await fetch(...args);
+      if (
+        response.status !== 204 &&
+        response.headers.get("content-type")?.includes("application/json")
+      ) {
+        const body = await response.clone().text();
+        if (
+          /"(?:accessToken|refreshToken|sessionToken|activationId|statusSecret|idempotencyKey)"\s*:/i.test(
+            body,
+          )
+        )
+          throw new Error("Private credential crossed browser API");
+      }
+      return response;
+    };
+  });
   context.on("response", (response) => {
     if (!response.url().includes("/api/")) return;
-    pending.push(
-      (async () => {
-        const headers = response.headers();
-        if (!headers["cache-control"]?.includes("no-store"))
-          problems.push("cacheable response");
-        if (
-          response.status() !== 204 &&
-          headers["content-type"]?.includes("application/json")
-        ) {
-          const body = await response.text();
-          if (
-            /"(?:accessToken|refreshToken|sessionToken|activationId|statusSecret|idempotencyKey)"\s*:/i.test(
-              body,
-            )
-          )
-            problems.push("private credential crossed browser API");
-        }
-      })().catch(() => problems.push("unreadable response")),
-    );
+    if (!response.headers()["cache-control"]?.includes("no-store"))
+      problems.push("cacheable response");
   });
   context.on("request", (request) => {
     if (!request.url().includes("/api/")) return;
@@ -192,7 +195,6 @@ function checkTraffic(context) {
       problems.push("unexpected credentials channel");
   });
   return async () => {
-    await Promise.all(pending);
     assert.deepEqual(problems, []);
     const cookies = await context.cookies();
     assert.ok(cookies.length);
@@ -225,8 +227,8 @@ test(
     const harness = await browserHarness(t);
     const primary = await harness.context();
     const independent = await harness.context();
-    const verifyPrimary = checkTraffic(primary);
-    const verifyIndependent = checkTraffic(independent);
+    const verifyPrimary = await checkTraffic(primary);
+    const verifyIndependent = await checkTraffic(independent);
     const site = await harness.tab(primary, "site");
     const second = await harness.tab(primary, "site");
     const other = await harness.tab(independent, "site");
@@ -258,6 +260,10 @@ test(
       assert.equal(status, 404);
     }
 
+    const controls =
+      process.env.COOKIE_TEST_DISPOSABLE_STACK === "1"
+        ? await import("../../../backend/services/web_bff/ops/live-control.mjs")
+        : null;
     const policy = await submit(site, "config");
     assert.equal(typeof policy.russianDomainsOnly, "boolean");
     await signUp(site, other, email, password);
@@ -265,7 +271,14 @@ test(
       (await submit(site, "login", { email, password })).authenticated,
       true,
     );
-    assert.equal((await submit(second, "account")).email, email);
+    const initialAccount = await submit(second, "account");
+    assert.equal(initialAccount.email, email);
+    if (controls) {
+      controls.expireAccess(initialAccount.id);
+      assert.equal(await submit(second, "read"), true);
+      assert.equal((await submit(site, "account")).id, initialAccount.id);
+      t.diagnostic("Access token rotated through real Identity");
+    }
     const locale = await submit(site, "locale");
     assert.deepEqual(Object.keys(locale).sort(), ["locale", "version"]);
     assert.equal(locale.locale, "ru");
@@ -278,6 +291,7 @@ test(
     });
     assert.equal(changed.locale, "en");
     assert.deepEqual(await submit(second, "locale"), changed);
+    t.diagnostic("Signup, login, explicit locale and stale version checked");
 
     await submit(other, "login", { email, password });
     const { sessions } = await submit(site, "sessions");
@@ -342,6 +356,9 @@ test(
       newPassword: updatedPassword,
     });
     assert.equal(await submit(site, "read"), false);
+    t.diagnostic(
+      "Session revocation, password reset and credential changes checked",
+    );
 
     const credentials = { email: nextEmail, password: updatedPassword };
     const currentPassword = updatedPassword;
@@ -371,6 +388,7 @@ test(
       secondFactor: rotated.recoveryCodes[0],
     });
     assert.equal((await submit(site, "account")).twoFactorEnabled, false);
+    t.diagnostic("Site TOTP, recovery codes and factor removal checked");
 
     if (!siteOnly) {
       await activateOwner(
@@ -389,7 +407,12 @@ test(
           process.env.COOKIE_TEST_OWNER2_SECRET,
           process.env.COOKIE_TEST_OWNER2_LOGIN,
         );
-        await submit(otherAdmin, "logout");
+        if (controls) {
+          controls.disableSecondOwner();
+          assert.equal(await submit(otherAdmin, "read"), false);
+        } else {
+          await submit(otherAdmin, "logout");
+        }
         assert.equal(await submit(admin, "read"), true);
       }
       await submit(site, "logout");
@@ -397,10 +420,18 @@ test(
       await submit(site, "login", credentials);
       await submit(admin, "logout");
       assert.equal(await submit(site, "read"), true);
+      t.diagnostic("Owner activation and session isolation checked");
     }
 
     const accepted = await submit(site, "requestDeletion", { currentPassword });
     assert.equal(accepted.statusAvailable, true);
+    if (controls) {
+      await controls.assertErasure(
+        initialAccount.id,
+        accepted.deletionRequestId,
+      );
+      t.diagnostic("JetStream cleanup confirmed in the site database");
+    }
     assert.equal(await submit(second, "read"), false);
     const status = await submit(second, "deletionStatus");
     assert.ok(
@@ -432,6 +463,7 @@ test(
         (item) => item.deletionRequestId === accepted.deletionRequestId,
       ),
     );
+    t.diagnostic("Deletion receipt across account switch checked");
     await verifyPrimary();
     await verifyIndependent();
   },

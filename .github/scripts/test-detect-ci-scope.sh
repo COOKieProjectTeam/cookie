@@ -551,12 +551,16 @@ expect_flag public_client false
 for path in settings.gradle.kts .github/workflows/ci.yml contracts/openapi/runtime.yaml \
   backend/platform/starter-web/src/main/kotlin/Example.kt backend/platform/starter-postgres/src/main/kotlin/Example.kt \
   backend/platform/starter-testing/src/main/kotlin/Example.kt deploy/docker/web-bff.Caddyfile \
+  deploy/docker/web-bff.live.compose.yaml deploy/docker/web-bff.owners.compose.yaml \
+  backend/clients/identity/build.gradle.kts contracts/openapi/internal/identity.yaml \
   deploy/docker/web-bff.compose.yaml deploy/docker/web_bff.Dockerfile \
   tools/frontend/browser/session.ts tools/frontend/browser/tabs.mjs .github/actions/setup-frontend/action.yml; do
   classify "$path"
   expect_flag web_bff true
 done
 classify backend/platform/starter-messaging/src/main/kotlin/Example.kt
+expect_flag web_bff true
+classify frontend/apps/admin/src/pages/example.tsx
 expect_flag web_bff false
 
 echo "CI scope mapping tests passed."

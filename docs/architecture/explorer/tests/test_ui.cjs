@@ -744,24 +744,27 @@ test("Both Food Catalog operations display the local Caddy route", () => {
   }
 });
 
-test("Web BFF separates local hosts, session stores and planned dependencies", () => {
+test("Web BFF connects site and panel to distinct operations and stores", () => {
   const ui = harness(undefined, "#map?item=web_bff");
-  for (const id of ["web-site", "web-admin", "web-site-db", "web-admin-db"])
+  for (const id of ["web-site", "web-admin", "web-site-db", "web-admin-db", "web-identity", "web-owners", "web-user", "web-erasure"])
     assert.ok(ui.markup().includes(`data-edge="${id}"`));
   const calls = ui.data.calls.filter(c=>c.caller==="web_bff");
-  assert.deepEqual(calls.map(c=>[c.callee, c.status]).sort(), [["identity","planned"], ["user","planned"]]);
-  assert.doesNotMatch(ui.markup(), /data-edge="model-web_bff:/);
+  assert.deepEqual(calls.map(c=>[c.callee, c.status]).sort(), [["identity","implemented"], ["user","implemented"]]);
+  const owners = calls.find(c=>c.callee==="identity");
+  assert.equal(owners.workload_subject, "web_bff_admin");
+  assert.equal(owners.user_context, "forbidden");
   ui.togglePlan(true);
-  for (const call of calls) assert.ok(ui.markup().includes(`data-edge="model-web_bff:${call.callee}:planned"`));
-  ui.click('[data-edge="model-web_bff:identity:planned"]');
-  assert.match(ui.markup(), /class="map-edge planned highlighted"/);
+  assert.doesNotMatch(ui.markup(), /data-edge="model-web_bff:/);
   ui.togglePlan(false);
-  assert.doesNotMatch(ui.markup(), /edge:model-web_bff:|data-edge="model-web_bff:/);
-  assert.equal(new URLSearchParams(ui.hash().split("?")[1]).get("item"), "web_bff");
-  ui.navigate("#events?service=web_bff&plan=1");
-  assert.deepEqual(catalogIds(ui), []);
-  ui.navigate("#map?item=web_gateway");
-  ui.click('[data-edge="web-site"]');
+  for (const route of ["web-site","web-admin"]) {
+    ui.navigate("#map?item=web_gateway");
+    ui.click(`[data-edge="${route}"]`);
+    const included = ui.data.operations.filter(o=>o.service==="web_bff" && o.visibility==="browser");
+    for (const operation of included) {
+      const expected = ["both", route==="web-site" ? "site" : "admin"].includes(operation["x-browser-realm"]);
+      assert.equal(ui.markup().includes("#api?item="+encodeURIComponent(operation.id)), expected, operation.id);
+    }
+  }
   ui.click('a[href^="#api?item=web_bff%3AloginBrowser"]');
   assert.match(visibleText(detailMarkup(ui)), /__Host-web-csrf/);
   ui.click('a[href="#flows?item=web-bff-admin"]');
@@ -770,19 +773,45 @@ test("Web BFF separates local hosts, session stores and planned dependencies", (
   assert.match(ui.markup(), /class="diagram-node web_bff_db +dimmed"/);
   ui.navigate("#api?item=web_bff%3AgetBrowserSession");
   ui.click('a[href="#flows?item=web-bff-refresh"]');
-  assert.equal(ui.hash(), "#flows?item=web-bff-refresh");
   ui.click('a[href="#map?flow=web-bff-refresh"]');
   assert.match(ui.markup(), /class="diagram-node web_bff_db +selected/);
   ui.click('[data-action="next-step"]');
   assert.match(ui.markup(), /class="diagram-node web_bff +selected/);
+  for (const id of owners.provider_operations) {
+    ui.navigate("#api?item=identity%3A"+id);
+    const panel = visibleText(detailMarkup(ui));
+    assert.match(panel, /workload JWT/);
+    assert.doesNotMatch(panel, /X-Cookie-User-Token/);
+  }
+  ui.navigate("#map?flow=identity-owner-access");
+  assert.match(ui.markup(), /class="diagram-node web_bff_admin +selected/);
 });
 
-test("Web BFF browser routes use cookies and trace only local sessions", () => {
+test("Site deletion connects Identity to the site inbox without crossing into the panel", () => {
+  const ui = harness(undefined, "#events?service=web_bff&direction=consumed");
+  assert.deepEqual(catalogIds(ui), ["account.deletion.requested"]);
+  ui.togglePlan(true);
+  assert.deepEqual(catalogIds(ui), ["account.deletion.requested"]);
+  ui.navigate("#events?service=web_bff&direction=published");
+  assert.deepEqual(catalogIds(ui), []);
+  for (const flow of ["identity-delete", "web-bff-delete"]) {
+    ui.navigate("#map?flow="+flow);
+    ui.click('a[href="#flows?item=web-bff-erasure"]');
+    ui.click('a[href="#map?flow=web-bff-erasure"]');
+    assert.match(ui.markup(), /class="diagram-node web_bff_admin +dimmed"/);
+    assert.match(ui.markup(), /class="diagram-node web_bff_db +" data-action/);
+    assert.match(ui.markup(), /data-edge="web-erasure"[^>]+>.*class="map-edge event highlighted"/);
+  }
+});
+
+test("Browser contracts trace every operation and document each realm's credentials", () => {
   const ui = harness();
   const detail = ui.data.details.find(d=>d.serviceId==="web_bff");
   const ops = ui.data.operations.filter(o=>o.service==="web_bff");
-  assert.deepEqual(ops.filter(o=>o.visibility==="browser").map(o=>o.method+" "+o.path).sort(),
-    ["GET /api/session", "POST /api/login", "POST /api/logout"]);
+  const byRealm = name=>ops.filter(o=>o["x-browser-realm"]===name).map(o=>o.path).sort();
+  assert.deepEqual(byRealm("both"), ["/api/login", "/api/logout", "/api/session"]);
+  assert.deepEqual(byRealm("admin"), ["/api/activation/confirm", "/api/activation/start"]);
+  assert.equal(byRealm("site").length, 21);
   assert.deepEqual(ops.filter(o=>o.visibility!=="browser").map(o=>o.path).sort(), ["/healthz", "/readyz"]);
   for (const op of ops) {
     const note = detail.operationNotes[op.id];
@@ -791,17 +820,19 @@ test("Web BFF browser routes use cookies and trace only local sessions", () => {
     ui.navigate(`#api?service=web_bff&item=${encodeURIComponent(op.id)}`);
     const panel = visibleText(detailMarkup(ui));
     if (op.visibility==="browser") {
-      assert.match(panel, /__Host-/);
       assert.doesNotMatch(panel, /Bearer|API Gateway|Оркестратор/);
-      if (op.method==="POST") assert.match(panel, /X-CSRF-Token/);
-      else assert.match(panel, /Без авторизации/);
+      if (op.method!=="GET") assert.match(panel, /X-CSRF-Token/);
+      if (op.security.some(rule=>Object.keys(rule).length===0)) assert.match(panel, /Без авторизации/);
+      else assert.match(panel, /__Host-/);
+      if (op.path==="/api/deletion/status") assert.match(panel,/__Host-web-deletion/);
     } else {
       assert.doesNotMatch(panel, /__Host-/);
     }
     ui.click(`a[href="#map?flow=${flow.id}"]`);
     for (const step of flow.steps) {
       assert.ok(ui.markup().includes(`data-node="${step.node}"`));
-      assert.ok(!["identity","user","nats"].includes(step.node));
+      if (op["x-browser-realm"]==="site") assert.ok(!step.node.startsWith("web_bff_admin"));
+      if (op["x-browser-realm"]==="admin") assert.ok(!["web_bff","web_bff_db","user","nats"].includes(step.node));
     }
   }
 });

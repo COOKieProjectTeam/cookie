@@ -95,6 +95,19 @@ web-bff-test:
 web-bff-smoke: web-bff-up
 	$(PYTHON) backend/services/web_bff/ops/smoke.py
 
+WEB_BFF_LIVE = $(WEB_BFF_COMPOSE) -f deploy/docker/web-bff.live.compose.yaml -f deploy/docker/web-bff.owners.compose.yaml
+.PHONY: web-bff-live web-bff-live-down
+web-bff-live:
+	$(PYTHON) backend/services/web_bff/ops/dev-credentials.py
+	node backend/services/web_bff/ops/live.mjs --prepare
+	$(GRADLEW) :backend:services:web_bff:bootJar :backend:services:identity:bootJar :backend:services:notification:bootJar :backend:services:user:bootJar generateTypeScriptBrowserClient
+	$(WEB_BFF_LIVE) config --quiet
+	$(WEB_BFF_LIVE) up -d --force-recreate
+	node backend/services/web_bff/ops/live.mjs
+
+web-bff-live-down:
+	$(WEB_BFF_LIVE) down
+
 RECIPE_COMPOSE = docker compose -f deploy/docker/compose.yaml -f deploy/docker/recipe.compose.yaml
 .PHONY: recipe-build recipe-up recipe-down recipe-test recipe-contracts
 recipe-build:
