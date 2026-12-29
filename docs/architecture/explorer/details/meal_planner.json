@@ -43,7 +43,7 @@
           "detail": "Сопоставить общую overrideRevision User для всех недель. При переносе даты повторно прочитать диапазон. Второе расхождение даёт 409 INPUT_CHANGED.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/transport/PlanAvailability.kt",
-            "line": 35
+            "line": 36
           }
         },
         {
@@ -52,7 +52,7 @@
           "detail": "Сверить состав, отзыв, фактический выход и параметры рациона. Открытие нового дня само по себе не меняет рацион.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/transport/PlanAvailability.kt",
-            "line": 78
+            "line": 79
           }
         },
         {
@@ -202,7 +202,7 @@
           "detail": "Отдельно запросить подписанное разрешение на рассчитанное Planner задание. Сверить привязку к аккаунту, периоду, неделе и ревизии.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/integration/PlanningSources.kt",
-            "line": 275
+            "line": 282
           }
         }
       ]
@@ -252,7 +252,16 @@
           "detail": "Передать поручение или токен пользователя в User. Проверить владельца и ревизии ограничений и настроек. Считать traceparent до перехода в поток клиента.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/integration/PlanningSources.kt",
-            "line": 149
+            "line": 156
+          }
+        },
+        {
+          "node": "meal_planner",
+          "label": "Применить цель",
+          "detail": "Для открытых и будущих дат брать цель из поля targets конкретного дня, а если её там нет, из общего поля goal. Сохранить границы КБЖУ и минимум клетчатки. При отсутствии рассчитанной цели остановить генерацию.",
+          "source": {
+            "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/integration/PlanningSources.kt",
+            "line": 55
           }
         },
         {
@@ -348,7 +357,7 @@
           "detail": "Обойти страницы одной ревизии в пределах бюджета.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/integration/PlanningSources.kt",
-            "line": 197
+            "line": 204
           }
         },
         {
@@ -366,7 +375,7 @@
           "detail": "Проверить до десяти готовок за запрос. При SNAPSHOT_TOO_LARGE делить пакет пополам до одной готовки, сохраняя ревизию и общий бюджет вызовов.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/integration/PlanningSources.kt",
-            "line": 225
+            "line": 232
           }
         },
         {
@@ -490,7 +499,7 @@
           "detail": "Фильтровать по названию в Recipe до пагинации. Передавать курсор для следующей страницы. Порции выбранной карточки проверять отдельно.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/transport/PlanChangesController.kt",
-            "line": 128
+            "line": 132
           }
         },
         {
@@ -508,7 +517,7 @@
           "detail": "Сверить версию, исходные данные и состав изменений.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/transport/PlanChangesController.kt",
-            "line": 343
+            "line": 347
           }
         }
       ]
@@ -536,7 +545,7 @@
           "detail": "Отклонить восстановление начатой готовки или отозванной конфигурации.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/transport/PlanChangesController.kt",
-            "line": 223
+            "line": 227
           }
         }
       ]
@@ -798,7 +807,7 @@
           "detail": "Команда содержит ожидаемую версию и ключ повтора.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/transport/PlanChangesController.kt",
-            "line": 151
+            "line": 155
           }
         },
         {

@@ -191,6 +191,7 @@ class UserRuntimeIntegrationTest {
         assertThat(calendar.accountId).isEqualTo(user)
         val first = client.call(caller) { it.getScheduledUserPlanningContext(grant, window) }
         assertThat(first.days).hasSize(7)
+        assertThat(first.goal).isNull()
         assertThat(first.days.all { it.targets == null }).isTrue()
         val jwt = token(user)
         val publicWindow = PlanningWindow(user, start, window.weekEnd)
@@ -230,6 +231,49 @@ class UserRuntimeIntegrationTest {
         jdbc.update("UPDATE profiles SET onboarding_completed=true WHERE user_id=?", user)
         val cooking = client.call(workload("recipe")) { it.getCookingRestrictions(jwt) }
         assertThat(cooking).isEqualTo(manual.safety)
+    }
+
+    @Test fun planningClientsReceiveOneGoalWithIntactBounds() {
+        val user = id()
+        activate(user)
+        val store = context.getBean(JdbcUserStore::class.java)
+        val date = LocalDate.now(ZoneOffset.UTC)
+        val range = mapOf("kind" to "RANGE", "low" to 2100, "center" to 2200, "high" to 2300)
+        val goal = mapOf(
+            "id" to id(), "revision" to 1, "effectiveFrom" to date, "outcome" to "CALCULATED",
+            "calories" to range, "proteinG" to mapOf("kind" to "RANGE", "low" to 105, "center" to 110, "high" to 115),
+            "fatG" to mapOf("kind" to "RANGE", "low" to 173.33, "center" to 182.22, "high" to 191.11),
+            "carbsG" to mapOf("kind" to "UPPER_LIMIT", "high" to 30),
+            "fiberG" to mapOf("kind" to "AT_LEAST", "low" to 31),
+        )
+        // Supply a synthetic accepted goal through the same commit journal as Health results.
+        store.transactions.executeWithoutResult {
+            store.lock(user)
+            store.jdbc.update("UPDATE profiles SET onboarding_completed=true,goal_revision=1 WHERE user_id=?", user)
+            store.event(user, "user.goal.changed", store.bump(user),
+                mapOf("userId" to user, "nutritionGoalVersion" to goal), 2)
+        }
+        await().atMost(Duration.ofSeconds(10)).until {
+            jdbc.queryForObject("SELECT captured_seq=latest_seq FROM progress_source_accounts WHERE user_id=?",
+                Boolean::class.java, user) == true
+        }
+        val client = UserPlanningClient(URI.create("http://127.0.0.1:$port"), allowLocalHttp = true)
+        val caller = workload("meal_planner")
+        val window = ScheduledPlanningWindow(accountId = user, jobId = id(), cycleId = id(), weekStart = date.plusDays(2), weekEnd = date.plusDays(8))
+        val scheduled = client.call(caller) { it.getScheduledUserPlanningContext(signGrant(user, id(), window), window) }
+        val manual = client.call(caller) { it.getUserPlanningContext(token(user), PlanningWindow(user, window.weekStart, window.weekEnd)) }
+        assertThat(manual).isEqualTo(scheduled)
+        assertThat(manual.days).hasSize(7).allMatch { it.targets == null }
+        val shared = requireNotNull(manual.goal)
+        assertThat(shared.calories?.low).isEqualByComparingTo("2100")
+        assertThat(shared.calories?.center).isEqualByComparingTo("2200")
+        assertThat(shared.calories?.high).isEqualByComparingTo("2300")
+        assertThat(shared.fatG?.low).isEqualByComparingTo("173.33")
+        assertThat(shared.proteinG?.high).isEqualByComparingTo("115")
+        assertThat(shared.carbsG?.kind?.value).isEqualTo("UPPER_LIMIT")
+        assertThat(shared.carbsG?.high).isEqualByComparingTo("30")
+        assertThat(shared.fiberG?.kind?.value).isEqualTo("AT_LEAST")
+        assertThat(shared.fiberG?.low).isEqualByComparingTo("31")
     }
 
     private fun activate(user:UUID) {

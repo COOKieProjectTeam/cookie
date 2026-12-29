@@ -73,6 +73,12 @@ Identity owns accounts and credentials; Health owns weight measurements.
     resolution, locale can change, while assessment inputs are locked. One
     matching result commits the inbox, attempt, profile, goal, optional initial
     water, outbox and contiguous Progress facts. Redelivery cannot repeat it.
+12. Both planning calls return the same effective goals for the authorized window.
+    User sends the common goal once, preserving ranges, caps and minimums.
+    A date can carry a different goal, for example when a new assessment
+    takes effect after the open day. Closed and skipped dates expose no goals.
+    A cheat day does not change the goal. The digest covers the complete response
+    except the digest itself.
 
 Health issues a signed preview. User accepts it asynchronously at
 `POST /v1/me/onboarding` or `POST /v1/me/goals/acceptances`. See ADR 0016

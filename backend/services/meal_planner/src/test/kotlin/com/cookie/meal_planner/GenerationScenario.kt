@@ -112,6 +112,7 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
     @Volatile private var markerForWeek: ((LocalDate) -> Int)?=null
     private fun context(start:LocalDate): Any {
         val markedDay=markerForWeek?.invoke(start) ?: this.markedDay
+        val openDay=LocalDate.parse(calendar["openDay"].toString())
         val revision=if (changedSecondWeek && start!=this.start) 2 else 1
         val energy=if (revisedGoal) 110 else if (checkpoint=="STORAGE" || checkpoint=="PRESENTATION") 200 else 100
         val range=mapOf("low" to energy,"center" to energy,"high" to energy,"kind" to "RANGE")
@@ -123,13 +124,19 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
             "allergies" to (if(revision==2) listOf("MILK") else emptyList()),"excludedIngredientIds" to profileExclusions)
         return mapOf("accountId" to account,"profileVersion" to revision,"planningRevision" to planningRevision,"goalRevision" to 1,
             "overrideRevision" to markerRevision,"contextDigest" to (if(revisedGoal) "v2" else "v1")+calendar["openDay"]+markerRevision,"onboardingCompleted" to true,"calendar" to calendar,
-            "safety" to safety,"dietPreferences" to emptyList<String>(),
-            "days" to List(7) { i -> mapOf("localDate" to start.plusDays(i.toLong()).toString(),"targets" to targets,
-                "cheatDay" to (i==markedDay || (i==3 && extraFreeDay)),"overrideRevision" to (if (i==markedDay) markerRevision else 0),"calendarState" to when {
+            "safety" to safety,"dietPreferences" to emptyList<String>(), "goal" to targets,
+            "days" to List(7) { i ->
+                val date=start.plusDays(i.toLong())
+                val state=when {
                     travel && i==2 -> "TRAVEL_SKIPPED"
-                    i==0 && calendar["openDay"]==start.toString() && calendar["awaitingOpening"]==false -> "OPEN"
+                    date<openDay -> "CLOSED"
+                    date==openDay && calendar["awaitingOpening"]==false -> "OPEN"
                     else -> "FUTURE"
-                }) })
+                }
+                mapOf("localDate" to date.toString(),"calendarState" to state,
+                    "cheatDay" to (i==markedDay || (i==3 && extraFreeDay)),
+                    "overrideRevision" to (if (i==markedDay) markerRevision else 0))
+            })
     }
 
     private val serving = mapOf("value" to "1","unit" to if (checkpoint=="FRACTION") "SERVING" else "PIECE")
@@ -444,7 +451,9 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
         if (checkpoint=="EXPIRY") {
             generate()
             // The provider emitted no terminal event. Time alone must fence both the API and worker.
-            sql.update("""UPDATE subscription_periods SET valid_until=now(),valid_until_submicro_ns=0
+            // End the period just after its start, independent of skew between DB and JVM clocks.
+            sql.update("""UPDATE subscription_periods SET valid_until=valid_from + interval '1 microsecond',
+                valid_until_submicro_ns=valid_from_submicro_ns
                 WHERE account_id=?""",account)
             check(worker.claim()==null)
             calendar(code=403)
@@ -533,6 +542,13 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
             "FRESH" -> {
                 advance(false)
                 val id=uri.substringAfterLast('/')
+                // Published snapshots must still be readable by a version-one Planner after rollback.
+                check(sql.queryForObject("""SELECT count(*) FROM generation_inputs g
+                    JOIN plan_days d ON d.account_id=g.account_id AND d.plan_id=?
+                    WHERE g.account_id=? AND g.job_id=? AND g.schema_version=1
+                    AND g.context #> '{user,goal}' IS NULL AND d.targets->>'outcome'='CALCULATED'
+                    AND d.targets=g.context->'user'->'days'->d.day_index->'targets'""",
+                    Int::class.java,UUID.fromString(id),account,job)==7)
                 val published=plan(id)
                 check(published.path("freshness").asString()=="CURRENT")
                 val original=published.path("days")
@@ -551,8 +567,26 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
                 }
                 check(call("$uri/regenerate",mapOf("expectedRevision" to 1,"confirmDiscardChanges" to true),409)
                     .path("code").asString()=="REGENERATION_FORBIDDEN")
+                calendar=calendar+mapOf("openDay" to start.plusDays(1).toString(),
+                    "openedAt" to tomorrow.plusSeconds(86400).toString(),"closesAt" to tomorrow.plusSeconds(172800).toString())
+                check(plan(id).path("freshness").asString()=="CURRENT")
                 revisedGoal=true
                 check(plan(id).path("freshness").asString()=="INPUT_CHANGED")
+                // Removing a future item does not make a subsequently skipped date editable.
+                revisedGoal=false
+                val item=original.path(2).path("items").first().path("planItemId").asString()
+                val command=mapOf("expectedRevision" to 1,"changes" to listOf(mapOf("action" to "REMOVE","itemId" to item)))
+                val proposal=call("$uri/changes",command)
+                val applied=call("$uri/changes",command+("confirmationDigest" to proposal.path("confirmationDigest").asString()))
+                val undo="$uri/changes/"+applied.path("changeId").asString()+"/undo"
+                calendar=calendar+mapOf("openDay" to start.plusDays(3).toString(),
+                    "openedAt" to tomorrow.plusSeconds(259200).toString(),"closesAt" to tomorrow.plusSeconds(345600).toString())
+                travel=true
+                val failure=call(undo,mapOf("expectedRevision" to 2),409)
+                check(failure.path("code").asString()=="UNDO_UNAVAILABLE") { failure.toString() }
+                travel=false
+                val closed=call(undo,mapOf("expectedRevision" to 2),409)
+                check(closed.path("code").asString()=="DAY_CLOSED") { closed.toString() }
             }
             "TRAVEL" -> {
                 val skipped=plan(uri.substringAfterLast('/')).path("days").path(2)

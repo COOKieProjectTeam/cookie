@@ -27,7 +27,8 @@ internal class PlanAvailability(
             safety.copy(planningRevision=other.planningRevision)==other.safety &&
             user.dietPreferences==other.user.dietPreferences && calendar.nextTimezone==other.calendar.nextTimezone &&
             days.zip(other.days).all { (a,b) ->
-                a.localDate==b.localDate && a.travelSkipped==b.travelSkipped && a.targets==b.targets
+                a.localDate==b.localDate && a.travelSkipped==b.travelSkipped &&
+                    (b.closed || targetsFor(a)==other.targetsFor(b))
             }
 
     private data class Snapshot(val menu:MealPlan,val state:CurrentPlan,val original:PlannerContext?)

@@ -88,7 +88,7 @@
       "description": "Production gateway пока не маршрутизирует /v1/me/*. Production deployment не активирован.",
       "source": {
         "path": "backend/services/user/README.md",
-        "line": 99
+        "line": 105
       }
     },
     {
@@ -431,10 +431,10 @@
         {
           "node": "user_db",
           "label": "Семь дат",
-          "detail": "Для расчёта недели получить принятые цели, исключения и контрольную сумму.",
+          "detail": "Вернуть общую цель с диапазонами КБЖУ один раз. У открытой или будущей даты указать собственную цель, если она отличается. Закрытые и пропущенные даты не получают целей.",
           "source": {
             "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/PlanningContextRepository.kt",
-            "line": 76
+            "line": 116
           }
         }
       ]
@@ -661,7 +661,7 @@
     "user:getUserPlanningContext": {
       "flowId": "user-planning-context",
       "notes": [
-        "Чтение для подтверждённого аккаунта без создания профиля. Planner и Recipe проверяют этот контекст перед применением."
+        "При изменении меню Planner берёт общую цель из поля goal. Если у даты есть своя цель в поле targets, Planner использует её. Читдей сохраняет обычную цель."
       ],
       "factIds": [
         "user-database"
@@ -671,7 +671,7 @@
     "user:getScheduledUserPlanningContext": {
       "flowId": "user-planning-context",
       "notes": [
-        "Чтение для подтверждённого аккаунта без создания профиля. Planner и Recipe проверяют этот контекст перед применением."
+        "По разрешению на фоновое задание Planner получает общую цель и исключения для отдельных дат. Если хотя бы на одну открытую или будущую дату цель не задана, User опускает поле goal и Planner останавливает генерацию."
       ],
       "factIds": [
         "user-database"

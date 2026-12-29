@@ -100,27 +100,47 @@ class PlanningContextRepository(private val store: JdbcUserStore) {
             WHERE user_id=? AND local_date BETWEEN ? AND ?""", { row, _ ->
             row.getObject(1, LocalDate::class.java) to row.getLong(2)
         }, user, start, start.plusDays(6)).toMap()
-        val days = (0L..6L).map { offset ->
-            val date = start.plusDays(offset)
-            val effective = calendarDays[date]
-            val state = when {
-                effective?.skipped == true -> "TRAVEL_SKIPPED"
-                date < day.date -> "CLOSED"
-                date == day.date && !day.awaitingOpening -> "OPEN"
-                else -> "FUTURE"
-            }
-            mapOf("localDate" to date, "targets" to effective?.goal,
-                "cheatDay" to (date in exclusions), "overrideRevision" to (exclusions[date] ?: 0L), "calendarState" to state)
-        }
         val values = linkedMapOf<String, Any?>(
             "accountId" to user, "profileVersion" to profile.version, "planningRevision" to ingredients.planningRevision,
             "goalRevision" to revisions["goal_revision"], "overrideRevision" to revisions["override_revision"],
             "calendar" to calendar, "onboardingCompleted" to profile.onboardingCompleted,
             "safety" to safety(profile, ingredients), "dietPreferences" to profile.dietPreferences.map { it.name }.sorted(),
-            "days" to days,
         )
+        values.putAll(planningDates(start, day, calendarDays, exclusions))
         values["contextDigest"] = java.util.HexFormat.of().formatHex(
             MessageDigest.getInstance("SHA-256").digest(mapper.writeValueAsBytes(values)))
         values
+    }
+}
+
+internal fun <T : Any> planningDates(
+    start: LocalDate, day: OpenDay, calendarDays: Map<LocalDate, ProjectedDate<T>>, overrides: Map<LocalDate, Long>,
+): Map<String, Any> {
+    val dates = List(7) { start.plusDays(it.toLong()) }
+    // The last eligible date normally carries the newly accepted goal. An earlier
+    // date may still use the previous one. Never fill a gap with another day's goal.
+    val eligible = dates.filter { it >= day.date && calendarDays[it]?.skipped != true }
+    val goals = eligible.map { calendarDays[it]?.goal }
+    val shared = goals.takeIf { null !in it }?.lastOrNull()
+    val days = dates.map { date ->
+        val effective = calendarDays[date]
+        val state = when {
+            effective?.skipped == true -> "TRAVEL_SKIPPED"
+            date < day.date -> "CLOSED"
+            date == day.date && !day.awaitingOpening -> "OPEN"
+            else -> "FUTURE"
+        }
+        buildMap<String, Any> {
+            put("localDate", date)
+            put("calendarState", state)
+            put("cheatDay", date in overrides)
+            put("overrideRevision", overrides[date] ?: 0L)
+            val goal = effective?.goal
+            if (date in eligible && goal != null && goal != shared) put("targets", goal)
+        }
+    }
+    return buildMap {
+        if (shared != null) put("goal", shared)
+        put("days", days)
     }
 }
