@@ -1,6 +1,6 @@
 [versions]
 angus-mail = "2.0.5"
-bouncycastle-lts = "2.73.13"
+bouncycastle-lts = "2.73.14"
 icu4j = "78.3"
 google-auth = "1.43.0"
 jnats = "2.27.0"
