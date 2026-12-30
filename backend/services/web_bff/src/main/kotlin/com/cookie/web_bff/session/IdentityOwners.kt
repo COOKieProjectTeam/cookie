@@ -61,24 +61,22 @@ internal class IdentityOwners(env: Environment, private val mapper: ObjectMapper
 
     // Use the generated client's operation definitions with the same bounded transport as site calls.
     private inline fun <reified T : Any> send(config: RequestConfig<*>): T {
-        val response = try {
+        val request = try {
             require(config.method == RequestMethod.POST && config.requiresAuthentication &&
                 config.path.startsWith("/internal/v1/owners/") && config.params.isEmpty() && config.query.isEmpty())
-            val request = HttpRequest.newBuilder(source.resolve(config.path)).timeout(timeout)
+            HttpRequest.newBuilder(source.resolve(config.path)).timeout(timeout)
                 .header("Content-Type", "application/json").header("Accept", "application/json")
                 .header("Authorization", "Bearer " + workload())
                 .apply { clientAddress(proxy)?.let { header("X-Forwarded-For", it) } }
                 .POST(HttpRequest.BodyPublishers.ofByteArray(mapper.writeValueAsBytes(config.body))).build()
-            http.send(request, timeout, 8192)
         } catch (_: Exception) { throw SessionUnavailable() }
-        val delay = response.headers().firstValue("Retry-After").orElse("").toLongOrNull()?.coerceIn(1, 2147483647)
+        val response = http.sendUpstream(request, timeout, 8192)
         when (response.statusCode()) {
             400 -> throw invalid()
             401 -> throw LoginDenied()
-            429 -> throw ApiFailure(429, "RATE_LIMITED", delay ?: 1)
             204 -> if (T::class == Unit::class) return Unit as T else throw SessionUnavailable()
             200 -> if (T::class == Unit::class) throw SessionUnavailable()
-            else -> throw SessionUnavailable(delay ?: 2)
+            else -> throw SessionUnavailable(response.headers().retryDelay() ?: 2)
         }
         return try { mapper.readValue(response.body(), T::class.java) } catch (_: Exception) { throw SessionUnavailable() }
     }

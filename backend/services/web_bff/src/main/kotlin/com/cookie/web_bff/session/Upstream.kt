@@ -12,6 +12,7 @@ import tools.jackson.databind.ObjectMapper
 import java.net.InetAddress
 import java.net.URI
 import java.net.http.HttpClient
+import java.net.http.HttpHeaders
 import java.net.http.HttpRequest
 import java.time.Clock
 import java.time.Duration
@@ -40,6 +41,27 @@ internal fun clientAddress(proxy: String): String? {
     return runCatching { InetAddress.getByName(forwarded).hostAddress }.getOrDefault(peer)
 }
 
+internal fun HttpHeaders.retryDelay(): Long? =
+    firstValue("Retry-After").orElse("").toLongOrNull()?.coerceIn(1, Int.MAX_VALUE.toLong())
+
+// These statuses are conclusive at headers, even if the body stalls, exceeds
+// the byte limit or is truncated. Other errors still need bounded body checks.
+internal fun BoundedHttpExchange.sendUpstream(request: HttpRequest, timeout: Duration, maximumBytes: Int) = try {
+    send(request, timeout, maximumBytes) { info ->
+        when (val status = info.statusCode()) {
+            429 -> ApiFailure(status, "RATE_LIMITED", info.headers().retryDelay() ?: 1)
+            in 500..599 -> SessionUnavailable(info.headers().retryDelay() ?: 2)
+            else -> null
+        }
+    }
+} catch (failure: ApiFailure) {
+    throw failure
+} catch (failure: SessionUnavailable) {
+    throw failure
+} catch (_: Exception) {
+    throw SessionUnavailable()
+}
+
 internal class SiteIdentity(env: Environment, val mapper: ObjectMapper) : LiveSessions {
     private val source = serviceOrigin(env, "identity")
     private val user = serviceOrigin(env, "user")
@@ -54,33 +76,29 @@ internal class SiteIdentity(env: Environment, val mapper: ObjectMapper) : LiveSe
     )
     private val proxy = env.getProperty("web-bff.trusted-proxy", "").trim()
 
+    fun address(): String? = clientAddress(proxy)?.let { InetAddress.ofLiteral(it).hostAddress }
+
     fun call(
         action: String,
         body: Any? = null,
         session: AuthorizedSession? = null,
         expected: Int = 200,
         key: UUID? = null,
+        clientIp: String? = address(),
     ): JsonNode {
         val profile = action == "profile"
         val target = if (profile) user.resolve("/v1/me/profile") else source.resolve("/v1/auth/$action")
         val request = HttpRequest.newBuilder(target).timeout(timeout).header("Accept", "application/json")
         if (session != null) request.header("Authorization", "Bearer " + session.token)
         if (key != null) request.header("Idempotency-Key", key.toString())
-        clientAddress(proxy)?.let { request.header("X-Forwarded-For", it) }
+        clientIp?.let { request.header("X-Forwarded-For", it) }
         if (body != null) {
             request.header("Content-Type", "application/json")
             request.method(if (profile) "PATCH" else "POST", HttpRequest.BodyPublishers.ofByteArray(mapper.writeValueAsBytes(body)))
         }
-        val response = try {
-            http.send(request.build(), timeout, if (action == "sessions") 524_288 else 65_536)
-        } catch (_: Exception) {
-            throw SessionUnavailable()
-        }
+        val response = http.sendUpstream(request.build(), timeout, if (action == "sessions") 524_288 else 65_536)
         val status = response.statusCode()
         if (status != expected) {
-            val pause = response.headers().firstValue("Retry-After").orElse("").toLongOrNull()?.coerceIn(1, 2147483647)
-            if (status >= 500) throw SessionUnavailable(pause ?: 2)
-            if (status == 429) throw ApiFailure(status, "RATE_LIMITED", pause ?: 1)
             // Only Identity's empty, uncached 404 can count as a missing capability.
             if (action == "account-deletion-status" && status == 404 &&
                 (response.body().isNotEmpty() || response.headers().allValues("Cache-Control").none {
@@ -102,18 +120,30 @@ internal class SiteIdentity(env: Environment, val mapper: ObjectMapper) : LiveSe
     inline fun <reified T : Any> read(value: JsonNode): T =
         try { mapper.treeToValue(value, T::class.java) } catch (_: Exception) { throw SessionUnavailable() }
 
+    private fun refreshToken(data: JsonNode): String {
+        val field = data.required("refreshToken")
+        require(field.isString)
+        return field.asString().also { require(it.codePointCount(0, it.length) in 32..512) }
+    }
+
+    private fun lifetime(data: JsonNode, name: String): Long {
+        val value = data.required(name)
+        require(value.isIntegralNumber && value.canConvertToLong())
+        return value.asLong()
+    }
+
     private fun credentials(data: JsonNode, login: Boolean): Credentials = try {
         val access = data.required("accessToken").asString()
         val principal = verifier.authenticate(access)
         if (login) require(principal.accountId.toString() == data.required("user").required("id").asString())
         // The signed expiry is second-granular. Refresh early enough for one bounded call.
         val remaining = Duration.between(java.time.Instant.now(), principal.tokenExpiresAt).seconds - timeout.seconds
-        Credentials(access, data.required("refreshToken").asString(),
-            minOf(remaining, data.required("accessTokenExpiresIn").asLong()),
-            data.required("refreshTokenExpiresIn").asLong(), principal.accountId, requireNotNull(principal.sessionId))
+        Credentials(access, refreshToken(data),
+            minOf(remaining, lifetime(data, "accessTokenExpiresIn")),
+            lifetime(data, "refreshTokenExpiresIn"), principal.accountId, requireNotNull(principal.sessionId))
     } catch (_: Exception) {
         // A refresh is retried using its existing key. A failed new login has no durable session yet.
-        if (login) runCatching { logout(data.required("refreshToken").asString()) }
+        if (login) runCatching { logout(refreshToken(data)) }
         throw SessionUnavailable()
     }
 

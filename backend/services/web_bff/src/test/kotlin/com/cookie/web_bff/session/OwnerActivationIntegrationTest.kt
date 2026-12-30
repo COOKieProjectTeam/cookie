@@ -73,6 +73,20 @@ class OwnerActivationIntegrationTest {
     }
 
     @Test
+    fun crashAfterConfirmationStillPermitsFreshLoginEvenAfterRejectedRetry() {
+        val nonce = replica().anonymousNonce(null)
+        replica().activation!!.start(nonce, input)
+        identity.afterConfirmation = { throw SimulatedCrash() }
+        assertThrows<SimulatedCrash> { replica().activation!!.confirm(nonce, "123456") }
+        assertThrows<LoginDenied> { replica().activation!!.confirm(nonce, "123456") }
+        assertEquals(0, identity.loginCalls)
+        assertThrows<LoginDenied> { replica().login("owner", input.password, nonce, "123456") }
+        assertTrue(replica().current(replica().login("owner", input.password, nonce, "123457")))
+    }
+
+    private class SimulatedCrash : Error()
+
+    @Test
     fun `a lost confirmation reply permits a fresh login without granting a session itself`() {
         val nonce = replica().anonymousNonce(null)
         replica().activation!!.start(nonce, input)
@@ -110,6 +124,7 @@ class OwnerActivationIntegrationTest {
         val owner: UUID = UUID.randomUUID()
         val setup: UUID = UUID.randomUUID()
         var duringStart: () -> Unit = {}
+        var afterConfirmation: () -> Unit = {}
         var loginCalls = 0
         var unreachable = false
         var loseAfterConfirmation = false
@@ -124,6 +139,7 @@ class OwnerActivationIntegrationTest {
             if (unreachable) throw SessionUnavailable()
             if (activated || id != setup || code != "123456") throw LoginDenied()
             activated = true
+            afterConfirmation()
             if (loseAfterConfirmation) throw SessionUnavailable()
         }
 

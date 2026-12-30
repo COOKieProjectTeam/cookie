@@ -61,7 +61,7 @@ internal class LoginIntents(
         // Read it in a second statement after taking the lock (READ COMMITTED).
         if (db.queryForObject(
             """SELECT EXISTS(SELECT 1 FROM web_bff.activations WHERE nonce_hash=?
-               AND expires_at>clock_timestamp() AND NOT confirm_uncertain)""", Boolean::class.java, hash,
+               AND expires_at>clock_timestamp() AND unresolved_confirmations=0)""", Boolean::class.java, hash,
         ) == true) throw LoginConflict()
         Attempt(hash, at)
     })
@@ -88,7 +88,7 @@ internal class LoginIntents(
         )
         // Cancellation or expiry won the race. Keep even a very late response's
         // still-live refresh credential for revocation, never for browser access.
-        if (accepted == 1) Result(cookie, null) else Result(null, store.revokeInTransaction(sessionId))
+        if (accepted == 1) Result(cookie, null) else Result(null, store.revokeInTransaction(sessionId, pair.account != null))
     })
 
     // In the same transaction as local logout, invalidate any pending completion.

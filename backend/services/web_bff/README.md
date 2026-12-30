@@ -52,7 +52,17 @@ Keep at most 12 independent receipts per browser. The browser marker lasts
 365 days, unresolved capabilities have a 395-day retention window renewed
 on use, completed results expire 30 days after completion. Two definitive
 misses at least 30 days apart without a hit allow cleanup after a lost result. Poll least recently checked receipts first. All-upstream failure returns 429 or 503 with Retry-After. A partial response retains successes and sets uncertain.
-A generic upstream error is inconclusive.
+A generic upstream error is inconclusive. An individual 503 allows the next lookup.
+On the first 429 stop the batch. A partial 200 includes Retry-After, which the
+coordinator exposes as `retryAfterSeconds` and applies only to deletion status.
+The site shares the deadline in PostgreSQL by keyed digest of the normalized
+address it forwards to Identity. This also covers a status check before a retry
+of a deletion request. Configure Identity to trust the BFF peers for matching
+IP scopes. Without that trust Identity can apply a wider limit to the peer.
+Maintenance removes up to 100 expired limits per pass.
+
+V012 changes the activation outcome column and adds the site receipt limits.
+Stop old replicas before migration. Restart both realms with the updated binaries.
 
 ### Key changes
 
@@ -163,3 +173,7 @@ The next pass starts 30 seconds after completion. Only the site consumes account
 - W9. Retries for an older failing batch cannot starve independent due revocations. A replica unable to read the refresh credential cannot initialize a rotation.
 - W10. Before HTTP or background work, each replica must match the database's owner-provisioned realm and key binding. A mismatch must leave session records untouched.
 - W11. Provider lifetimes are bounded by the remaining family lifetime, including time spent waiting for the provider. An exhausted lifetime fails closed. Login field limits count Unicode code points independently of the body byte limit.
+- W12. Only a matching provider may claim a logout. A demo worker cannot acknowledge a live family, even with sign-in disabled. An explicit single-session revocation permits an omitted or false `all` and rejects null.
+- W13. Before calling Identity the admin records each unresolved confirmation. A rejection releases only that attempt. Interrupted confirmation permits a separate login with fresh credentials but cannot grant a session.
+- W14. Both adapters honor 429 and 5xx headers before reading the body. A receipt lookup shares its 429 deadline across browsers and replicas at the same address. Partial results survive.
+- W15. A malformed profile success preserves the locale retry key. A validated read can retire a previously observed command above the actual profile version without overwriting a concurrent replacement.

@@ -186,31 +186,35 @@ class SessionStore(
     }
 
     // The row becomes an outbox item in the same commit that removes browser access.
-    internal fun revoke(cookie: String?, nonce: String? = null): Claim? = tx.execute {
+    internal fun revoke(cookie: String?, nonce: String?, live: Boolean): Claim? = tx.execute {
         // A logout may precede delivery of the login response. In that case the
         // browser still sends the anonymous nonce and possibly an older, dead cookie.
         val issued = nonce?.let(intents::cancel)
         val id = issued ?: cookie?.let(secrets::hash) ?: return@execute null
-        revokeInTransaction(id)
+        revokeInTransaction(id, live)
     }
 
-    internal fun revokeInTransaction(id: String): Claim? {
+    internal fun revokeInTransaction(id: String, live: Boolean): Claim? {
         val row = active(id) ?: return null
         db.update(
             """UPDATE web_bff.sessions SET revoked_at = clock_timestamp(), access_cipher = NULL,
-               pending_cipher = NULL WHERE session_hash = ?""",
+               pending_cipher = NULL, claim_id = NULL, lease_until = NULL, retry_at = NULL
+               WHERE session_hash = ?""",
             id,
         )
-        return claim(row, null)
+        // A misconfigured replica still closes local access. Only the matching
+        // provider may handle this credential, synchronously or in maintenance.
+        return if (row.bound == live) claim(row, null) else null
     }
 
-    internal fun takeLogout(): Claim? = tx.execute {
+    internal fun takeLogout(live: Boolean): Claim? = tx.execute {
         val row = db.query(
             """SELECT *, clock_timestamp() AS observed_at FROM web_bff.sessions
                WHERE revoked_at IS NOT NULL AND expires_at > now()
+                 AND (account_id IS NOT NULL) = ?
                  AND COALESCE(retry_at, lease_until, revoked_at) <= now()
                ORDER BY COALESCE(retry_at, lease_until, revoked_at), session_hash
-               LIMIT 1 FOR UPDATE SKIP LOCKED""", mapper,
+               LIMIT 1 FOR UPDATE SKIP LOCKED""", mapper, live,
         ).singleOrNull() ?: return@execute null
         claim(row, null)
     }

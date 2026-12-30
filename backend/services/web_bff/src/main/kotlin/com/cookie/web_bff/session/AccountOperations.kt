@@ -1,6 +1,7 @@
 package com.cookie.web_bff.session
 
 import com.cookie.web_bff.generated.browser.model.*
+import tools.jackson.databind.JsonNode
 import java.sql.Timestamp
 import java.time.ZoneOffset
 import java.util.UUID
@@ -22,17 +23,32 @@ internal class AccountOperations(
     fun locale(session: AuthorizedSession, patch: BrowserLocale? = null): BrowserLocale {
         if (patch != null && (patch.version < 1 || patch.locale !in setOf("ru", "en"))) throw invalid()
         // User authenticates JWTs offline. The caller checked the live Identity family first.
-        val profile = if (patch == null) site.call("profile", session = session) else saveLocale(session, patch)
-        return try {
-            require(profile.required("userId").asString() == session.account.toString())
-            BrowserLocale(profile.required("version").asLong(), profile.required("locale").asString())
-                .also { require(it.locale in setOf("ru", "en") && it.version > 0) }
-        } catch (_: Exception) { throw SessionUnavailable() }
+        if (patch != null) return saveLocale(session, patch)
+        // Only reconcile commands observed before the GET. A late read must never
+        // retire a newer command or the key for a retry at the observed version.
+        val pending = db.query(
+            "SELECT command_key FROM web_bff.locale_commands WHERE session_hash=?",
+            { rs, _ -> rs.getObject(1, UUID::class.java) }, session.hash,
+        )
+        val current = readLocale(session, site.call("profile", session = session))
+        for (key in pending) db.update(
+            "DELETE FROM web_bff.locale_commands WHERE session_hash=? AND command_key=? AND profile_version>?",
+            session.hash, key, current.version,
+        )
+        return current
     }
+
+    private fun readLocale(session: AuthorizedSession, profile: JsonNode): BrowserLocale = try {
+        require(profile.required("userId").asString() == session.account.toString())
+        val version = profile.required("version")
+        require(version.isIntegralNumber && version.canConvertToLong())
+        BrowserLocale(version.asLong(), profile.required("locale").asString())
+            .also { require(it.locale in setOf("ru", "en") && it.version > 0) }
+    } catch (_: Exception) { throw SessionUnavailable() }
 
     // A definite reply ends this command. A lost reply or 503 must reuse the original UUIDv4
     // even on another replica. A later explicit save with a stale version gets a fresh key.
-    private fun saveLocale(session: AuthorizedSession, patch: BrowserLocale): tools.jackson.databind.JsonNode {
+    private fun saveLocale(session: AuthorizedSession, patch: BrowserLocale): BrowserLocale {
         val key = db.query(
             """INSERT INTO web_bff.locale_commands AS prior(session_hash, locale, profile_version, command_key)
                SELECT session_hash, ?, ?, ? FROM web_bff.sessions
@@ -52,8 +68,10 @@ internal class AccountOperations(
             if (failure.status != 429) finish()
             throw failure
         }
+        val updated = readLocale(session, result)
+        if (updated.version != patch.version + 1 || updated.locale != patch.locale) throw SessionUnavailable()
         finish()
-        return result
+        return updated
     }
 
     fun startChange(session: AuthorizedSession, input: BrowserEmailChangeStart): BrowserEmailChallengeReceipt {
@@ -87,7 +105,7 @@ internal class AccountOperations(
     }
 
     fun revoke(session: AuthorizedSession, input: BrowserSessionRevocation) {
-        if ((input.sessionId != null) == (input.all == true) || input.all == false) throw invalid()
+        if ((input.sessionId != null) == (input.all == true)) throw invalid()
         site.call("sessions/revoke", input, session, 204)
         if (input.sessionId != null) {
             db.update("DELETE FROM web_bff.sessions WHERE account_id=? AND sid=?", session.account, input.sessionId)

@@ -670,9 +670,10 @@ paths:
         - $ref: '#/components/parameters/CsrfToken'
       responses:
         '200':
-          description: Available receipts and the outcome of checking the remaining requests
+          description: Available receipts. When rate limited after a partial result, uncertain is true and Retry-After applies to subsequent lookups.
           headers:
             Set-Cookie: {$ref: '#/components/headers/ReceiptMarker'}
+            Retry-After: {$ref: '#/components/headers/RetryAfter'}
           content:
             application/json:
               schema: {$ref: '#/components/schemas/BrowserDeletionStatus'}
@@ -862,7 +863,7 @@ components:
         sessions: {type: array, items: {$ref: '#/components/schemas/BrowserAccountSession'}}
     BrowserSessionRevocation:
       type: object
-      description: Exactly one target, either sessionId or all=true.
+      description: Exactly one target. Supply sessionId with all omitted or false, or all=true without sessionId. Explicit null for all is invalid.
       additionalProperties: false
       required: [currentPassword]
       properties:

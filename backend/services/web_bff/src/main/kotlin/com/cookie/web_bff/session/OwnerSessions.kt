@@ -28,7 +28,7 @@ internal class ActivationOperations(private val store: SessionStore, private val
                 """INSERT INTO web_bff.activations(nonce_hash,activation_cipher,expires_at)
                    VALUES (?, ?, clock_timestamp()+interval '20 seconds')
                    ON CONFLICT(nonce_hash) DO UPDATE SET activation_cipher=excluded.activation_cipher,
-                     expires_at=excluded.expires_at,confirm_uncertain=false
+                     expires_at=excluded.expires_at,unresolved_confirmations=0
                    WHERE activations.expires_at<=clock_timestamp()""",
                 hash, reservation.toByteArray(),
             )
@@ -51,22 +51,27 @@ internal class ActivationOperations(private val store: SessionStore, private val
 
     fun confirm(nonce: String, code: String) {
         val hash = store.secrets.hash(nonce) ?: throw LoginConflict()
-        val cipher = store.db.query(
-            """SELECT a.activation_cipher FROM web_bff.activations a
-               JOIN web_bff.login_intents i ON i.nonce_hash=a.nonce_hash
-               WHERE a.nonce_hash=? AND a.expires_at>clock_timestamp() AND octet_length(a.activation_cipher)>43
-                 AND i.expires_at>clock_timestamp() AND i.claimed_at IS NULL""",
-            { rs, _ -> rs.getBytes(1) }, hash,
-        ).singleOrNull() ?: throw LoginConflict()
-        val id = UUID.fromString(store.secrets.open(hash, "activation", cipher))
+        // Commit before dispatch. Even process death after Identity commits must
+        // allow a separate login. The setup itself never authenticates the owner.
+        val (cipher, id) = checkNotNull(store.tx.execute {
+            if (store.db.queryForList(
+                """SELECT 1 FROM web_bff.login_intents WHERE nonce_hash=? AND expires_at>clock_timestamp()
+                   AND claimed_at IS NULL FOR UPDATE""", hash,
+            ).isEmpty()) throw LoginConflict()
+            val encrypted = store.db.query(
+                """UPDATE web_bff.activations SET unresolved_confirmations=unresolved_confirmations+1
+                   WHERE nonce_hash=? AND expires_at>clock_timestamp() AND octet_length(activation_cipher)>43
+                   RETURNING activation_cipher""",
+                { rs, _ -> rs.getBytes(1) }, hash,
+            ).singleOrNull() ?: throw LoginConflict()
+            encrypted to UUID.fromString(store.secrets.open(hash, "activation", encrypted))
+        })
         try {
             owners.confirm(id, code)
-        } catch (failure: SessionUnavailable) {
-            // Identity may have committed. Keep the encrypted setup for a manual retry
-            // but permit a separate login with fresh credentials in the same browser.
-            store.db.update(
-                "UPDATE web_bff.activations SET confirm_uncertain=true WHERE nonce_hash=? AND activation_cipher=?",
-                hash, cipher,
+        } catch (failure: Exception) {
+            if (failure is LoginDenied || (failure is ApiFailure && failure.status in 400..499)) store.db.update(
+                """UPDATE web_bff.activations SET unresolved_confirmations=unresolved_confirmations-1
+                   WHERE nonce_hash=? AND activation_cipher=?""", hash, cipher,
             )
             throw failure
         }

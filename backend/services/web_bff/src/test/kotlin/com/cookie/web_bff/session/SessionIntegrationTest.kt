@@ -3,6 +3,16 @@ package com.cookie.web_bff.session
 import com.cookie.web_bff.generated.runtime.model.ProbeStatus
 import com.cookie.web_bff.generated.browser.model.*
 import com.cookie.web_bff.http.BrowserJson
+import com.nimbusds.jose.JOSEObjectType
+import com.nimbusds.jose.JWSAlgorithm
+import com.nimbusds.jose.JWSHeader
+import com.nimbusds.jose.crypto.ECDSASigner
+import com.nimbusds.jose.jwk.Curve
+import com.nimbusds.jose.jwk.JWKSet
+import com.nimbusds.jose.jwk.KeyUse
+import com.nimbusds.jose.jwk.gen.ECKeyGenerator
+import com.nimbusds.jwt.JWTClaimsSet
+import com.nimbusds.jwt.SignedJWT
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
@@ -78,8 +88,10 @@ class SessionIntegrationTest {
                 exchange.use {
                     val (status, json) = handler(it)
                     val data = json.toByteArray()
-                    it.sendResponseHeaders(status, data.size.toLong())
-                    it.responseBody.write(data)
+                    if (status == 204) it.sendResponseHeaders(204, -1) else {
+                        it.sendResponseHeaders(status, data.size.toLong())
+                        it.responseBody.write(data)
+                    }
                 }
             }
             server.start()
@@ -100,6 +112,153 @@ class SessionIntegrationTest {
     private fun liveCookie() = store().create(
         Credentials(randomId(), randomId(), 300, 3600, UUID.randomUUID(), UUID.randomUUID()), java.time.Instant.now(),
     )
+
+    @Test
+    fun incompleteRotationDoesNotReplaceRefreshOrRetryKey() {
+        val accountId = UUID.fromString("0199f6b6-661f-72e9-ad55-c42f68d233fa")
+        val sid = UUID.fromString("0199f6b6-661f-72e9-ad55-c42f68d233fb")
+        val cookie = store().create(Credentials(randomId(), randomId(), 300, 3600, accountId, sid), java.time.Instant.now())
+        val session = requireNotNull(store().snapshot(cookie))
+        sql.update("UPDATE web_bff.sessions SET access_until=now() WHERE session_hash=?", session.hash)
+        val key = ECKeyGenerator(Curve.P_256).algorithm(JWSAlgorithm.ES256)
+            .keyUse(KeyUse.SIGNATURE).keyID("test").generate()
+        val now = java.time.Instant.now()
+        val access = SignedJWT(
+            JWSHeader.Builder(JWSAlgorithm.ES256).type(JOSEObjectType("at+jwt")).keyID(key.keyID).build(),
+            JWTClaimsSet.Builder().issuer("https://api.cookie.app").audience("cookie-api")
+                .subject(session.account.toString()).claim("sid", session.sid.toString())
+                .jwtID("0199f6b6-661f-72e9-ad55-c42f68d233fc").issueTime(java.util.Date.from(now))
+                .expirationTime(java.util.Date.from(now.plusSeconds(900))).build(),
+        ).apply { sign(ECDSASigner(key)) }.serialize()
+        val sent = java.util.concurrent.CopyOnWriteArrayList<Pair<String, String>>()
+        withSite({ exchange ->
+            if (exchange.requestURI.path.endsWith("jwks")) 200 to JWKSet(key.toPublicJWK()).toString()
+            else {
+                sent.add(exchange.requestHeaders.getFirst("Idempotency-Key") to exchange.requestBody.readAllBytes().decodeToString())
+                val refresh = if (sent.size == 1) "x" else randomId()
+                200 to """{"accessToken":"$access","refreshToken":"$refresh","accessTokenExpiresIn":900,"refreshTokenExpiresIn":3600}"""
+            }
+        }) { account ->
+            fun read() = SessionService(store(), account.site, true).authorized(cookie)
+            assertThrows<SessionUnavailable> { read() }
+            assertEquals(1, sql.update("UPDATE web_bff.sessions SET retry_at=now() WHERE pending_cipher IS NOT NULL"))
+            assertEquals(session.sid, read()?.sid)
+            assertEquals(2, sent.size)
+            assertTrue(sent[0] == sent[1])
+        }
+    }
+
+    @Test
+    fun demoReplicasCannotAcknowledgeLiveLogoutJobs() {
+        val cookie = liveCookie()
+        val calls = AtomicInteger()
+        withSite({ if (calls.incrementAndGet() == 1) 503 to "{}" else 204 to "" }) { account ->
+            SessionService(store(), account.site, true).logout(cookie)
+            assertNull(store().snapshot(cookie))
+            assertEquals(1, sql.update("UPDATE web_bff.sessions SET retry_at=now() WHERE revoked_at IS NOT NULL"))
+            SessionService(store(), DemoIdentity("", secrets), false).maintain()
+            SessionService(store(), DemoIdentity(randomId(), secrets), true).maintain()
+            assertEquals(1, sql.queryForObject("SELECT count(*) FROM web_bff.sessions WHERE claim_id IS NULL", Int::class.java))
+            SessionService(store(), account.site, true).maintain()
+            assertEquals(2, calls.get())
+            assertEquals(0, sql.queryForObject("SELECT count(*) FROM web_bff.sessions", Int::class.java))
+        }
+    }
+
+    @Test
+    fun logoutAtWrongProviderClosesLocalAccessButLeavesDeliveryToMatchingWorker() {
+        val live = liveCookie()
+        val demo = replica().login("demo", "test")
+        val calls = AtomicInteger()
+        withSite({ calls.incrementAndGet(); 204 to "" }) { account ->
+            val real = SessionService(store(), account.site, true)
+            val disabled = SessionService(store(), DemoIdentity("", secrets), false)
+            disabled.logout(live)
+            real.logout(demo)
+            assertNull(store().snapshot(live))
+            assertFalse(replica().current(demo))
+            assertEquals(0, calls.get())
+            disabled.maintain()
+            real.maintain()
+            assertEquals(1, calls.get())
+            assertEquals(0, sql.queryForObject("SELECT count(*) FROM web_bff.sessions", Int::class.java))
+        }
+    }
+
+    @Test
+    fun singleSessionRevocationAcceptsOmittedOrFalseAndRejectsAmbiguousTargets() {
+        val current = requireNotNull(store().snapshot(liveCookie()))
+        val other = liveCookie()
+        val bodies = java.util.concurrent.CopyOnWriteArrayList<String>()
+        withSite({ exchange ->
+            bodies.add(exchange.requestBody.readAllBytes().decodeToString())
+            204 to ""
+        }) { account ->
+            for (all in listOf(null, false)) {
+                val target = UUID.randomUUID()
+                val cookie = store().create(Credentials(randomId(), randomId(), 300, 3600, current.account, target),
+                    java.time.Instant.now())
+                val json = """{"currentPassword":"test","sessionId":"$target"${if (all == null) "" else ",\"all\":false"}}"""
+                account.revoke(current, account.site.mapper.readValue(json, BrowserSessionRevocation::class.java))
+                val sent = account.site.mapper.readTree(bodies.last())
+                assertEquals(target.toString(), sent.path("sessionId").asString())
+                if (all == null) assertFalse(sent.has("all")) else assertFalse(sent.required("all").asBoolean())
+                assertNull(store().snapshot(cookie))
+            }
+            for (invalid in listOf(BrowserSessionRevocation("test", current.sid, true),
+                    BrowserSessionRevocation("test", all = false), BrowserSessionRevocation("test"))) {
+                assertEquals(400, assertThrows<ApiFailure> { account.revoke(current, invalid) }.status)
+            }
+            assertEquals(2, bodies.size)
+            account.revoke(current, BrowserSessionRevocation("test", all = true))
+            assertEquals(3, bodies.size)
+            assertNotNull(store().snapshot(other))
+        }
+    }
+
+    @Test
+    fun freshProfileReadUnblocksLowerActualVersionButPreservesMatchingRetry() {
+        val session = requireNotNull(store().snapshot(liveCookie()))
+        val keys = java.util.concurrent.CopyOnWriteArrayList<String>()
+        withSite({ exchange ->
+            if (exchange.requestMethod == "GET") 200 to """{"userId":"${session.account}","version":1,"locale":"en"}"""
+            else {
+                keys.add(exchange.requestHeaders.getFirst("Idempotency-Key"))
+                if (keys.size < 3) 503 to "{}" else 200 to """{"userId":"${session.account}","version":2,"locale":"ru"}"""
+            }
+        }) { account ->
+            val other = AccountOperations(store(), account.site)
+            assertThrows<SessionUnavailable> { account.locale(session, BrowserLocale(9, "ru")) }
+            val patch = BrowserLocale(other.locale(session).version, "ru")
+            assertThrows<SessionUnavailable> { other.locale(session, patch) }
+            assertEquals(1L, account.locale(session).version)
+            assertEquals(2L, account.locale(session, patch).version)
+            assertNotEquals(keys[0], keys[1])
+            assertEquals(keys[1], keys[2])
+        }
+    }
+
+    @Test
+    fun malformedLocaleSuccessKeepsOriginalKeyAcrossReplicas() {
+        val session = requireNotNull(store().snapshot(liveCookie()))
+        val keys = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val patch = BrowserLocale(1, "ru")
+        withSite({ exchange ->
+            keys.add(exchange.requestHeaders.getFirst("Idempotency-Key"))
+            200 to when (keys.size) {
+                1 -> """{"userId":"${session.account}"}"""
+                2 -> """{"userId":"${UUID.randomUUID()}","version":2,"locale":"ru"}"""
+                3 -> """{"userId":"${session.account}","version":2,"locale":"en"}"""
+                4 -> """{"userId":"${session.account}","version":1,"locale":"ru"}"""
+                5 -> """{"userId":"${session.account}","version":"2","locale":"ru"}"""
+                else -> """{"userId":"${session.account}","version":2,"locale":"ru"}"""
+            }
+        }) { account ->
+            repeat(5) { assertThrows<SessionUnavailable> { account.locale(session, patch) } }
+            assertEquals(2L, AccountOperations(store(), account.site).locale(session, patch).version)
+            assertEquals(1, keys.distinct().size)
+        }
+    }
 
     @Test
     fun rejectedParallelChangePreservesOtherTabAndFactorConfirmationFencesLateReceipts() {

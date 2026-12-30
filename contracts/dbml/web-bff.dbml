@@ -74,8 +74,16 @@ Table web_bff.email_changes {
 Table web_bff.activations {
   nonce_hash text [pk]
   activation_cipher bytea [not null]
-  confirm_uncertain boolean [not null, default: false]
+  unresolved_confirmations integer [not null, default: 0]
   expires_at timestamptz [not null]
+}
+
+Table web_bff.receipt_limits {
+  scope_hash text [pk, note: 'Site-only keyed digest of the receipt lookup address']
+  expires_at timestamptz [not null]
+  indexes {
+    expires_at [name: 'receipt_limits_expiry']
+  }
 }
 
 Table web_bff.deletion_receipts {

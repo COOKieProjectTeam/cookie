@@ -35,11 +35,11 @@ class BrowserHttpTest {
     private val sessions = mock(SessionService::class.java)
     private val json = JsonMapper.builder().findAndAddModules().also(BrowserJson()::customize).build()
 
-    private inner class Browser(admin: Boolean = false) {
+    private inner class Browser(admin: Boolean = false, private val live: Boolean = false) {
         val name = if (admin) "__Host-admin" else "__Host-web"
         val host = if (admin) "admin.localhost:8443" else "site.localhost:8443"
         val origin = "https://$host"
-        private val settings = BrowserSettings(admin, origin, name, SecretKeySpec(ByteArray(32), "HmacSHA256"))
+        private val settings = BrowserSettings(admin, origin, name, SecretKeySpec(ByteArray(32), "HmacSHA256"), live)
         private val request = object : MockHttpServletRequest() {
             override fun getCookies(): Array<out Cookie>? =
                 (RequestContextHolder.currentRequestAttributes() as ServletRequestAttributes).request.cookies
@@ -55,7 +55,7 @@ class BrowserHttpTest {
             assertEquals("no-store", response.getHeader("Cache-Control"))
             assertNull(response.getHeader("Access-Control-Allow-Origin"))
             if (status >= 400) {
-                assertTrue(response.contentAsString.isEmpty())
+                if (!live) assertTrue(response.contentAsString.isEmpty())
                 assertTrue(response.getHeaders("Set-Cookie").isEmpty())
             }
             return response
@@ -179,6 +179,20 @@ class BrowserHttpTest {
         assertFalse(json.readTree(foreign.contentAsByteArray).path("authenticated").asBoolean())
         assertEquals("__Host-admin-csrf", foreign.cookies.single().name)
         admin.expect(admin.login(foreign), 403)
+        verifyNoInteractions(sessions)
+    }
+
+    @Test
+    fun explicitNullRevocationFlagCannotSelectASession() {
+        val site = Browser(live = true)
+        val initial = site.bootstrap()
+        val target = java.util.UUID.randomUUID()
+        for (flag in listOf("null", "0", "\"false\"")) {
+            site.expect(post("/api/account/sessions/revoke").cookie(*initial.cookies)
+                .header("X-CSRF-Token", initial.proof()).header("Origin", site.origin)
+                .contentType("application/json")
+                .content("""{"currentPassword":"test","sessionId":"$target","all":$flag}"""), 400)
+        }
         verifyNoInteractions(sessions)
     }
 

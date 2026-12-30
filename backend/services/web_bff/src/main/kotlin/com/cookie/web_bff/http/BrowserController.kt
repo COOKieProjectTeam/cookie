@@ -164,8 +164,9 @@ class BrowserController(
         if (cookie()?.let(sessions::current) == true) throw ApiFailure(403, "ACCESS_DENIED")
         val marker = request.cookieValue(DELETION_COOKIE)?.takeIf { it.matches(NONCE) }
             ?: throw ApiFailure(403, "MISSING_BROWSER_RECEIPT")
-        return ResponseEntity.ok().header(HttpHeaders.SET_COOKIE, deletionCookie(marker))
-            .body(operations.deletions.status(marker))
+        val response = ResponseEntity.ok().header(HttpHeaders.SET_COOKIE, deletionCookie(marker))
+        val status = operations.deletions.status(marker) { response.header(HttpHeaders.RETRY_AFTER, it.toString()) }
+        return response.body(status)
     }
 
     private fun deletionCookie(marker: String) = hostCookie(DELETION_COOKIE, marker) + "; Max-Age=31536000"

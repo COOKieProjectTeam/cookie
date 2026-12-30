@@ -2,10 +2,13 @@ package com.cookie.web_bff.messaging
 
 import com.cookie.web_bff.generated.browser.model.BrowserAccountDeletionRequest
 import com.cookie.web_bff.http.BrowserJson
+import com.cookie.web_bff.http.BrowserController
+import com.cookie.web_bff.http.DELETION_COOKIE
 import com.cookie.web_bff.session.*
 import com.sun.net.httpserver.HttpServer
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry
 import io.nats.client.Nats
+import jakarta.servlet.http.Cookie
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.BeforeAll
@@ -18,6 +21,9 @@ import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.datasource.DriverManagerDataSource
 import org.springframework.jdbc.support.JdbcTransactionManager
 import org.springframework.mock.env.MockEnvironment
+import org.springframework.mock.web.MockHttpServletRequest
+import org.springframework.web.context.request.RequestContextHolder
+import org.springframework.web.context.request.ServletRequestAttributes
 import org.testcontainers.containers.GenericContainer
 import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
@@ -91,7 +97,7 @@ class SiteDeletionIntegrationTest {
     @AfterEach
     fun clean() {
         server?.stop(0)
-        owner.execute("TRUNCATE web_bff.login_intents, web_bff.sessions, web_bff.email_changes, web_bff.locale_commands, web_bff.deletion_receipts")
+        owner.execute("TRUNCATE web_bff.login_intents, web_bff.sessions, web_bff.email_changes, web_bff.locale_commands, web_bff.deletion_receipts, web_bff.receipt_limits")
     }
 
     @Test
@@ -184,6 +190,7 @@ class SiteDeletionIntegrationTest {
     private data class Call(val path: String, val secret: String, val key: String?, val auth: String?)
     private val calls = CopyOnWriteArrayList<Call>()
     private var server: HttpServer? = null
+    private lateinit var site: SiteIdentity
 
     private fun operations(
         nanoTime: () -> Long = System::nanoTime,
@@ -216,7 +223,8 @@ class SiteDeletionIntegrationTest {
             setProperty("web-bff.issuer", "https://api.cookie.app")
             setProperty("web-bff.audience", "cookie-api")
         }
-        return DeletionOperations(store, SiteIdentity(env, mapper), nanoTime)
+        site = SiteIdentity(env, mapper)
+        return DeletionOperations(store, site, nanoTime)
     }
 
     private fun accepted(id: UUID = request, available: Boolean = true) = 202 to """
@@ -294,6 +302,118 @@ class SiteDeletionIntegrationTest {
         val damaged = ops.status(marker)
         assertTrue(damaged.uncertain)
         assertEquals(second, damaged.receipts.single().deletionRequestId)
+    }
+
+    @Test
+    fun partialStatusStopsOnRateLimitAndOtherReplicaWaitsBeforeNextLookup() {
+        val ids = List(3) { UUID.randomUUID() }
+        val ops = operations { call ->
+            when {
+                call.path == "account-deletion-requests" -> accepted(ids[calls.size - 1])
+                calls.size == 5 -> 429 to "{}"
+                else -> receipt(ids[calls.indexOfFirst { it.secret == call.secret }])
+            }
+        }
+        repeat(3) { ops.request(marker, login(UUID.randomUUID()), password) }
+        val response = statusResponse()
+        val partial = requireNotNull(response.body)
+        assertEquals(200, response.statusCode.value())
+        assertEquals("90", response.headers.getFirst("Retry-After"))
+        assertTrue(partial.uncertain)
+        assertEquals(listOf(ids.first()), partial.receipts.map { it.deletionRequestId })
+        assertEquals(5, calls.size)
+        val other = DeletionOperations(SessionStore(db, JdbcTransactionManager(source), store.secrets), site)
+        val limited = assertThrows<ApiFailure> { other.status(marker) }
+        assertEquals(429, limited.status)
+        assertTrue(limited.delay in 80L..90L)
+        assertEquals(5, calls.size)
+        db.update("UPDATE web_bff.receipt_limits SET expires_at=now()")
+        SessionService(store, site, true).maintain()
+        assertEquals(0, count("receipt_limits"))
+        assertFalse(other.status(marker).uncertain)
+        assertEquals(calls[2].secret, calls[5].secret)
+    }
+
+    private fun statusResponse() = run {
+        val request = MockHttpServletRequest().apply { setCookies(Cookie(DELETION_COOKIE, marker)) }
+        val settings = BrowserSettings(false, origin, "__Host-web", store.secrets.csrfKey, true)
+        BrowserController(request, settings, SessionService(store, site, true)).getBrowserDeletionStatus("test")
+    }
+
+    @Test
+    fun blockedReceiptRechecksPauseCommittedByAnotherReplicaBeforeDispatch() {
+        val firstLookup = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        val secondMarker = randomId()
+        val ops = operations { call ->
+            when {
+                call.path == "account-deletion-requests" -> accepted()
+                calls.size == 4 -> {
+                    firstLookup.countDown()
+                    check(resume.await(5, TimeUnit.SECONDS))
+                    receipt(request)
+                }
+                call.secret == calls[2].secret -> 429 to "{}"
+                else -> receipt(UUID.randomUUID())
+            }
+        }
+        repeat(2) { ops.request(marker, login(UUID.randomUUID()), password) }
+        ops.request(secondMarker, login(), password)
+        val other = DeletionOperations(SessionStore(db, JdbcTransactionManager(source), store.secrets), site)
+        Executors.newFixedThreadPool(2).use { pool ->
+            val result = pool.submit<Boolean> { ops.status(marker).uncertain }
+            assertTrue(firstLookup.await(5, TimeUnit.SECONDS))
+            store.tx.executeWithoutResult {
+                db.queryForList(
+                    """SELECT receipt_id FROM web_bff.deletion_receipts WHERE browser_hash=?
+                       AND last_checked_at IS NULL FOR UPDATE""", store.secrets.hash(marker),
+                ).single()
+                resume.countDown()
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                while (db.queryForObject(
+                        "SELECT EXISTS(SELECT FROM pg_locks WHERE NOT granted AND locktype='transactionid')",
+                        Boolean::class.java,
+                    ) != true
+                ) {
+                    check(System.nanoTime() < deadline)
+                    Thread.sleep(25)
+                }
+                val blocked = pool.submit<Int> { assertThrows<ApiFailure> { other.status(secondMarker) }.status }
+                assertEquals(429, blocked.get(5, TimeUnit.SECONDS))
+            }
+            assertTrue(result.get(5, TimeUnit.SECONDS))
+        }
+        assertEquals(5, calls.size)
+        assertEquals(1, db.queryForObject(
+            "SELECT count(*) FROM web_bff.deletion_receipts WHERE last_checked_at IS NULL", Int::class.java,
+        ))
+    }
+
+    @Test
+    fun receiptCooldownIsSharedAcrossMarkersAtOneAddressAndIsolatedFromOtherAddresses() {
+        val second = randomId()
+        val ops = operations { call ->
+            when {
+                call.path == "account-deletion-requests" -> accepted()
+                calls.size == 3 -> 429 to "{}"
+                else -> receipt(request)
+            }
+        }
+        ops.request(marker, login(), password)
+        ops.request(second, login(UUID.randomUUID()), password)
+        fun checkFrom(ip: String, cookie: String) = try {
+            val request = MockHttpServletRequest().apply {
+                remoteAddr = ip
+                addHeader("X-Forwarded-For", randomId())
+            }
+            RequestContextHolder.setRequestAttributes(ServletRequestAttributes(request))
+            DeletionOperations(store, site).status(cookie)
+        } finally { RequestContextHolder.resetRequestAttributes() }
+        assertEquals(429, assertThrows<ApiFailure> { checkFrom("192.0.2.1", marker) }.status)
+        assertEquals(429, assertThrows<ApiFailure> { checkFrom("192.0.2.1", second) }.status)
+        assertEquals(3, calls.size)
+        assertFalse(checkFrom("192.0.2.2", second).uncertain)
+        assertEquals(4, calls.size)
     }
 
     @Test

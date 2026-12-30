@@ -83,7 +83,7 @@ class SessionService(
     }
 
     fun logout(cookie: String?, nonce: String? = null) {
-        store.revoke(cookie, nonce)?.let(::deliverLogout)
+        store.revoke(cookie, nonce, identity is LiveSessions)?.let(::deliverLogout)
     }
 
     private fun deliverLogout(claim: SessionStore.Claim) {
@@ -101,8 +101,9 @@ class SessionService(
     @Scheduled(fixedDelay = 30_000)
     fun maintain() {
         store.purgeExpired()
+        account?.deletions?.purgeExpiredLimits()
         repeat(32) {
-            deliverLogout(store.takeLogout() ?: return)
+            deliverLogout(store.takeLogout(identity is LiveSessions) ?: return)
         }
     }
 }

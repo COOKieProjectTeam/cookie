@@ -573,7 +573,23 @@ export function createBrowserSessionClient(onInvalidate?: () => void) {
         "deletionStatus",
         "anonymous",
         false,
-        (xCSRFToken) => api.getBrowserDeletionStatus({ xCSRFToken }),
+        async (xCSRFToken) => {
+          const response = await api.getBrowserDeletionStatusRaw({
+            xCSRFToken,
+          });
+          const retryAfterSeconds = response.raw.headers.has("Retry-After")
+            ? delaySeconds(response.raw)
+            : undefined;
+          if (retryAfterSeconds && !closed) {
+            cooldowns.set("deletionStatus", {
+              until: performance.now() + retryAfterSeconds * 1000,
+              status: 429,
+              code: "RATE_LIMITED",
+              proof: undefined,
+            });
+          }
+          return { ...(await response.value()), retryAfterSeconds };
+        },
       );
     },
     close() {

@@ -79,7 +79,19 @@ class StoreBindingIntegrationTest {
             .placeholders(mapOf("storeRealm" to "site", "storeVerifier" to binding.bootstrap.substringAfter(':')))
             .load().migrate()
         assertThrows<IllegalStateException> { site.service(runtime) }
+        val nonceHash = randomId()
+        Flyway.configure().dataSource(owner).target(MigrationVersion.fromVersion("11"))
+            .placeholders(mapOf("storeRealm" to "site", "storeVerifier" to binding.bootstrap.substringAfter(':')))
+            .load().migrate()
+        sql.update(
+            """INSERT INTO web_bff.activations(nonce_hash,activation_cipher,expires_at,confirm_uncertain)
+               VALUES (?,?,now()+interval '1 minute',true)""", nonceHash, byteArrayOf(1),
+        )
+        assertThrows<IllegalStateException> { site.service(runtime) }
         assertTrue(binding.migrate(owner).migrationsExecuted > 0)
+        assertEquals(1, sql.queryForObject(
+            "SELECT unresolved_confirmations FROM web_bff.activations WHERE nonce_hash=?", Int::class.java, nonceHash,
+        ))
         val probes = SystemController(sql, binding)
         assertEquals(200, probes.getReadiness().statusCode.value())
         assertThrows<DataAccessException> { sql.execute("DELETE FROM web_bff.store_binding") }
@@ -131,7 +143,8 @@ class StoreBindingIntegrationTest {
         assertThrows<IllegalStateException> { admin.service(runtime) }
         sql.execute("REVOKE SELECT ON web_bff.account_tombstones FROM web_bff_app")
         admin.service(runtime)
-        sql.execute("ALTER TABLE web_bff.activations DROP COLUMN confirm_uncertain")
+        assertThrows<DataAccessException> { JdbcTemplate(runtime).queryForList("SELECT * FROM web_bff.receipt_limits") }
+        sql.execute("ALTER TABLE web_bff.activations DROP COLUMN unresolved_confirmations")
         assertThrows<IllegalStateException> { admin.service(runtime) }
     }
 }

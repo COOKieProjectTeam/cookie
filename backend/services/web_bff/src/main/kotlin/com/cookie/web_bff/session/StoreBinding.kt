@@ -92,10 +92,15 @@ class StoreBinding private constructor(private val realm: String, private val ve
                        ('web_bff.sessions', 'account_id'), ('web_bff.sessions', 'sid'),
                        ('web_bff.sessions', 'created_at'), ('web_bff.sessions', 'email_generation'),
                        ('web_bff.deletion_receipts', 'missing_since'), ('web_bff.deletion_receipts', 'completed'),
-                       ('web_bff.deletion_receipts', 'last_checked_at'), ('web_bff.activations', 'confirm_uncertain')
+                       ('web_bff.deletion_receipts', 'last_checked_at'), ('web_bff.activations', 'unresolved_confirmations')
                    ) AS required(name, col)
                    WHERE has_column_privilege(name, col, 'SELECT') IS NOT TRUE
                )
+               AND NOT EXISTS (
+                   SELECT FROM (VALUES ('SELECT'), ('INSERT'), ('UPDATE'), ('DELETE')) AS rights(permission)
+                   WHERE has_table_privilege('web_bff.receipt_limits', permission) IS DISTINCT FROM ?
+               )
+               AND NOT has_table_privilege('web_bff.receipt_limits', 'TRUNCATE, REFERENCES, TRIGGER')
                AND NOT EXISTS (
                    SELECT 1 FROM (VALUES ('web_bff.sessions'::regclass, 'guard_session_account'),
                        ('web_bff.deletion_receipts'::regclass, 'guard_receipt_account')) AS guards(rel, name)
@@ -103,7 +108,7 @@ class StoreBinding private constructor(private val realm: String, private val ve
                        WHERE tgrelid = guards.rel AND tgname = guards.name AND tgenabled IN ('O', 'A'))
                )
             """.trimIndent(),
-            Boolean::class.java, realm == "site", realm == "site",
+            Boolean::class.java, realm == "site", realm == "site", realm == "site",
         ) == true
     } catch (_: DataAccessException) {
         false

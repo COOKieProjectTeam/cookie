@@ -587,6 +587,29 @@ test("the marker response and deletion command hold one lock across tabs", async
   ]);
 });
 
+test("partial receipts keep the rate limit without blocking session reads", async () => {
+  const { first, fetchApi } = tabs();
+  fetchApi
+    .mockResolvedValueOnce(Response.json(anonymous))
+    .mockResolvedValueOnce(
+      Response.json(
+        { receipts: [receipt], uncertain: true },
+        { headers: { "Retry-After": "90" } },
+      ),
+    )
+    .mockResolvedValueOnce(Response.json(anonymous));
+  await expect(first.deletionStatus(anonymous)).resolves.toMatchObject({
+    receipts: [{ deletionRequestId: receipt.deletionRequestId }],
+    uncertain: true,
+    retryAfterSeconds: 90,
+  });
+  await expect(first.deletionStatus(anonymous)).rejects.toMatchObject({
+    status: 429,
+  });
+  await expect(first.read()).resolves.toEqual(anonymous);
+  expect(fetchApi).toHaveBeenCalledTimes(3);
+});
+
 test("a delayed status renewal finishes before sign-in and a later stale lookup is blocked", async () => {
   const { first, second, fetchApi } = tabs();
   let release!: (response: Response) => void;

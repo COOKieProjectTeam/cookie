@@ -70,12 +70,49 @@ internal class DeletionOperations(
         ticket
     })
 
+    fun purgeExpiredLimits() {
+        db.update("""DELETE FROM web_bff.receipt_limits WHERE ctid IN
+            (SELECT ctid FROM web_bff.receipt_limits WHERE expires_at<=now()
+             ORDER BY expires_at LIMIT 100 FOR UPDATE SKIP LOCKED)""")
+    }
+
+    // The UPDATE can wait on another replica. Read the shared limit in a new
+    // READ COMMITTED statement afterwards. A blocked attempt rolls back its turn.
+    private fun reserveLookup(ticket: Ticket, scope: String) = store.tx.execute {
+        if (ticket.key == null && db.update(
+                """UPDATE web_bff.deletion_receipts SET last_checked_at=clock_timestamp()
+                   WHERE receipt_id=? AND expires_at>clock_timestamp()""", ticket.id,
+            ) != 1
+        ) return@execute false
+        val wait = db.query(
+            """SELECT greatest(1, ceil(extract(epoch FROM expires_at-clock_timestamp())))::bigint
+               FROM web_bff.receipt_limits WHERE scope_hash=? AND expires_at>clock_timestamp()""",
+            { rs, _ -> rs.getLong(1) }, scope,
+        ).singleOrNull()
+        if (wait != null) throw ApiFailure(429, "RATE_LIMITED", wait)
+        true
+    } == true
+
+    // Both polling and the pre-replay lookup share Identity's per-address limit.
     private fun lookup(ticket: Ticket): BrowserDeletionReceipt? {
+        val address = site.address()
+        val scope = secrets.receiptScope(address)
+        if (!reserveLookup(ticket, scope)) return null
         val receipt = try {
             site.read<BrowserDeletionReceipt>(
-                site.call("account-deletion-status", mapOf("statusSecret" to ticket.secret)),
+                site.call("account-deletion-status", mapOf("statusSecret" to ticket.secret), clientIp = address),
             )
         } catch (failure: ApiFailure) {
+            if (failure.status == 429) {
+                val delay = db.queryForObject(
+                    """INSERT INTO web_bff.receipt_limits AS prior(scope_hash,expires_at)
+                       VALUES (?,clock_timestamp()+?*interval '1 second')
+                       ON CONFLICT(scope_hash) DO UPDATE SET expires_at=greatest(prior.expires_at,excluded.expires_at)
+                       RETURNING greatest(1,ceil(extract(epoch FROM expires_at-clock_timestamp())))::bigint""",
+                    Long::class.java, scope, failure.delay ?: 1L,
+                )
+                throw ApiFailure(429, "RATE_LIMITED", delay)
+            }
             if (failure.status == 404) {
                 // A single miss is inconclusive. Require a second confirmed miss
                 // at least one full receipt window later with no intervening hit.
@@ -159,7 +196,7 @@ internal class DeletionOperations(
         )
     }
 
-    fun status(cookie: String?): BrowserDeletionStatus {
+    fun status(cookie: String?, onLimited: (Long) -> Unit = {}): BrowserDeletionStatus {
         renew(cookie)
         val tickets = db.query(
             """SELECT receipt_id,secret_cipher FROM web_bff.deletion_receipts
@@ -169,18 +206,10 @@ internal class DeletionOperations(
         )
         val receipts = mutableListOf<BrowserDeletionReceipt>()
         var observed = false
-        var limited = false
         var retryAfter = 0L
         val start = nanoTime()
         for ((id, encrypted) in tickets) {
             if (nanoTime() - start >= Duration.ofSeconds(6).toNanos()) break
-            // Advance before the network call so a slow or failing receipt cannot
-            // monopolize the next status request, even on a different replica.
-            if (db.update(
-                    """UPDATE web_bff.deletion_receipts SET last_checked_at=clock_timestamp()
-                       WHERE receipt_id=? AND expires_at>now()""", id,
-                ) != 1
-            ) continue
             try {
                 val receipt = lookup(Ticket(id, secrets.open(id.toString(), "status", encrypted), null, false))
                 observed = true // Includes an authoritative but inconclusive Identity 404.
@@ -188,12 +217,15 @@ internal class DeletionOperations(
             } catch (failure: SessionUnavailable) {
                 retryAfter = maxOf(retryAfter, failure.retryAfterSeconds)
             } catch (failure: ApiFailure) {
-                limited = limited || failure.status == 429
+                if (failure.status == 429) {
+                    if (!observed) throw failure
+                    onLimited(failure.delay ?: 1L)
+                    break
+                }
                 retryAfter = maxOf(retryAfter, failure.delay ?: 1L)
             }
         }
         if (!observed && retryAfter > 0) {
-            if (limited) throw ApiFailure(429, "RATE_LIMITED", retryAfter)
             throw SessionUnavailable(retryAfter)
         }
         return BrowserDeletionStatus(receipts, receipts.size != tickets.size)
