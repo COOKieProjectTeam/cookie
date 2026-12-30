@@ -4,6 +4,8 @@ import com.cookie.notification.application.NotificationService
 import com.cookie.notification.domain.DevicePlatform
 import com.cookie.notification.domain.InvalidNotificationInput
 import com.cookie.notification.domain.RegisterDevice
+import com.cookie.notification.domain.SettingsCommand
+import com.cookie.notification.domain.SettingsConflict
 import com.cookie.notification.domain.SettingsPatch
 import com.cookie.notification.generated.api.NotificationsApi
 import com.cookie.notification.generated.model.NotificationSettings
@@ -37,8 +39,15 @@ class NotificationsController(
     override fun getNotificationSettings(): ResponseEntity<NotificationSettings> =
         ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.getSettings(accountId()).transport())
 
-    override fun updateNotificationSettings(notificationSettingsPatch: NotificationSettingsPatch): ResponseEntity<NotificationSettings> {
+    override fun updateNotificationSettings(
+        idempotencyKey: UUID,
+        ifMatchVersion: Long,
+        notificationSettingsPatch: NotificationSettingsPatch,
+    ): ResponseEntity<NotificationSettings> {
         val userId = accountId()
+        if (!idempotencyKey.toString().equals(request.getHeaders("Idempotency-Key").toList().singleOrNull(), ignoreCase = true) ||
+            request.getHeaders("If-Match-Version").toList().singleOrNull() != ifMatchVersion.toString()
+        ) throw InvalidNotificationInput("Expected a single UUID and version")
         val value = notificationSettingsPatch
         if (value.water != null && value.water.enabled == null ||
             value.food != null && value.food.enabled == null && value.food.inactiveForMinutes == null ||
@@ -60,8 +69,13 @@ class NotificationsController(
             timezone = value.timezone,
             locale = value.locale?.value,
         )
-        if (patch == SettingsPatch()) throw InvalidNotificationInput("Empty settings patch")
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.updateSettings(userId, patch).transport())
+        val command = SettingsCommand(idempotencyKey, ifMatchVersion, patch)
+        return try {
+            val current = service.updateSettings(userId, command)
+            ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(current.transport())
+        } catch (conflict: SettingsConflict) {
+            ResponseEntity.status(HttpStatus.CONFLICT).cacheControl(CacheControl.noStore()).body(conflict.current.transport())
+        }
     }
 
     override fun registerDevice(pushDeviceInput: PushDeviceInput): ResponseEntity<PushDevice> {
@@ -105,6 +119,7 @@ class NotificationsController(
     }
 
     private fun com.cookie.notification.domain.NotificationSettings.transport() = NotificationSettings(
+        version = version,
         locale = NotificationSettings.Locale.forValue(locale),
         water = NotificationSettingsWater(waterEnabled),
         food = NotificationSettingsFood(foodEnabled, foodInactiveMinutes),

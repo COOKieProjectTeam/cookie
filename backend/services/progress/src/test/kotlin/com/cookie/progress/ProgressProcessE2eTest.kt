@@ -113,11 +113,12 @@ class ProgressProcessE2eTest : ServiceProcesses() {
         expect(call("notification", "/v1/notifications/devices", token, "POST", mapOf(
             "platform" to "ANDROID", "token" to "synthetic-fcm-token", "deviceId" to "progress-e2e",
         )), 201)
+        val settings = json(call("notification", "/v1/notifications/settings", token))
         expect(call("notification", "/v1/notifications/settings", token, "PATCH", mapOf(
             "timezone" to "UTC", "goalWarning" to mapOf("enabled" to true),
             "water" to mapOf("enabled" to false), "food" to mapOf("enabled" to false),
             "weighIn" to mapOf("enabled" to false), "quietHours" to mapOf("start" to "00:00", "end" to "00:00"),
-        )), 200)
+        ), keyed = true, ifMatchVersion = settings.path("version").longValue()), 200)
         eventually("Scheduler completes its evaluation without a calorie warning for CHEAT_DAY") {
             assertThat(notificationCount(
                 "SELECT count(*) FROM reminder_deadlines WHERE user_id=? AND due_at>clock_timestamp()", account,

@@ -1,5 +1,5 @@
 // COOKie — Notification Service PostgreSQL schema.
-// Mirrors V001__notification_core.sql through V009__delivery_lookup_indexes.sql.
+// Mirrors V001__notification_core.sql through V011__settings_commands.sql.
 // Cross-service identifiers are logical references only, never foreign keys.
 
 Table account_tombstones as AccountTombstones {
@@ -10,6 +10,7 @@ Table account_tombstones as AccountTombstones {
 }
 
 Table settings as Settings {
+  version bigint [not null, default: 1, note: 'Positive settings revision, independent of delivery timestamps']
   user_id uuid [pk, note: 'Logical Identity account id']
   water_enabled boolean [not null, default: true]
   food_enabled boolean [not null, default: true]
@@ -32,6 +33,17 @@ Table settings as Settings {
   updated_at timestamptz [not null, default: `clock_timestamp()`]
   Note: 'Service: Notification. PostgreSQL owns timer baselines; profile locale only fills a non-overridden default'
 }
+
+Table settings_commands as SettingsCommands {
+  user_id uuid [not null]
+  command_id uuid [not null]
+  expected_version bigint [not null, note: 'Positive observed settings version']
+  patch_hash bytea [not null, note: '32-byte digest of normalized partial settings']
+  indexes {
+    (user_id, command_id) [pk]
+  }
+}
+Ref: SettingsCommands.user_id > Settings.user_id [delete: cascade]
 
 Table push_devices as PushDevices {
   id uuid [pk]

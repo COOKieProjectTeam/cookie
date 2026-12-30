@@ -66,7 +66,7 @@ class NotificationCoreIntegrationTest {
         eligibility=ProjectedPushEligibility(jdbc,repository,tx,mapper)
     }
     @BeforeEach fun clean() {
-        jdbc.execute("TRUNCATE delivery_attempts,delivery_jobs,settings,push_devices,inbox_events,event_projections,reminder_deadlines,reminder_occurrences,account_tombstones,message_quarantine")
+        jdbc.execute("TRUNCATE delivery_attempts,delivery_jobs,settings_commands,settings,push_devices,inbox_events,event_projections,reminder_deadlines,reminder_occurrences,account_tombstones,message_quarantine")
     }
     @Test fun `inbox duplicate is durable and email queue is atomic`() {
         val attempt=UUID.randomUUID()
@@ -90,14 +90,32 @@ class NotificationCoreIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT deleted FROM event_projections",Boolean::class.java)).isTrue()
         assertThat(jdbc.queryForObject("SELECT version FROM event_projections",Long::class.java)).isEqualTo(3)
     }
+    @Test fun `profile changes invalidate stale edits only when default locale changes`() {
+        val user = UUID.randomUUID()
+        val observed = repository.settings(user)
+        fun profile(version: Long, locale: String) =
+            send("user.profile.updated", mapOf("userId" to user, "locale" to locale), version)
+        profile(1, "en")
+        profile(2, "en")
+        assertThat(repository.settings(user)).isEqualTo(observed.copy(locale = "en", version = 2))
+        val stale = SettingsCommand(UUID.randomUUID(), observed.version, SettingsPatch(locale = "ru"))
+        assertThatThrownBy { repository.updateSettings(user, stale) }.isInstanceOf(SettingsConflict::class.java)
+        val explicit = repository.changeSettings(user, SettingsPatch(locale = "en"))
+        profile(3, "ru")
+        assertThat(repository.settings(user)).isEqualTo(explicit)
+    }
+
     @Test fun `account deletion prevents API and late events from resurrecting state`() {
         val user=UUID.randomUUID()
         repository.registerDevice(user,RegisterDevice(DevicePlatform.IOS,"device","token"))
+        val command = SettingsCommand(UUID.randomUUID(), 1, SettingsPatch(timezone = "UTC"))
+        repository.updateSettings(user, command)
         send("account.deletion.requested",mapOf("accountId" to user,"deletionRequestId" to UUID.randomUUID(),"requestedAt" to Instant.now().toString()))
         send("account.activated",mapOf("userId" to user,"accountMetadata" to emptyMap<String,String>()))
         send("nutrition.water.changed",mapOf("userId" to user,"localDate" to "2026-09-17","totalMl" to 200,"lastConsumedAt" to Instant.now().toString()),version=1)
         assertThat(count("settings")).isZero();assertThat(count("push_devices")).isZero();assertThat(count("event_projections")).isZero()
-        assertThatThrownBy { repository.updateSettings(user,SettingsPatch(timezone="UTC")) }.isInstanceOf(NotificationAccountDeleted::class.java)
+        assertThat(count("settings_commands")).isZero()
+        assertThatThrownBy { repository.updateSettings(user, command) }.isInstanceOf(NotificationAccountDeleted::class.java)
     }
     @Test fun `postgres scheduler survives redis loss and stale generations cannot emit`() {
         val user=readyUser()
@@ -480,7 +498,7 @@ class NotificationCoreIntegrationTest {
     }
     private fun readyUser():UUID {
         val user=UUID.randomUUID()
-        repository.updateSettings(user,SettingsPatch(timezone="UTC",quietStart=java.time.LocalTime.MIDNIGHT,quietEnd=java.time.LocalTime.MIDNIGHT))
+        repository.changeSettings(user,SettingsPatch(timezone="UTC",quietStart=java.time.LocalTime.MIDNIGHT,quietEnd=java.time.LocalTime.MIDNIGHT))
         repository.registerDevice(user,RegisterDevice(DevicePlatform.IOS,"device","token-${UUID.randomUUID()}"))
         return user
     }

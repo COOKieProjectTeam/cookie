@@ -112,18 +112,18 @@ class IdentityToNotificationIntegrationTest {
         assertThat(initial.statusCode()).isEqualTo(200)
         assertThat(mapper.readTree(initial.body()).hasNonNull("timezone")).isFalse()
 
-        assertThat(request(notificationPort, "PATCH", "/v1/notifications/settings", """{"timezone":"Europe/London","locale":"en","food":{"enabled":false}}""", jwt).statusCode())
-            .isEqualTo(200)
-        val patch = request(notificationPort, "PATCH", "/v1/notifications/settings", """{"water":{"enabled":false}}""", jwt)
+        checkSettingsReplay(jwt)
+
+        val first = patchSettings(jwt, 3, """{"timezone":"Europe/London","locale":"en","food":{"enabled":false}}""")
+        assertThat(first.statusCode()).isEqualTo(200)
+        val patch = patchSettings(jwt, 4, """{"water":{"enabled":false}}""")
+        assertThat(patch.statusCode()).isEqualTo(200)
         assertThat(mapper.readTree(patch.body()).path("locale").stringValue()).isEqualTo("en")
         assertThat(mapper.readTree(patch.body()).path("food").path("enabled").booleanValue()).isFalse()
-        assertThat(request(notificationPort, "PATCH", "/v1/notifications/settings", """{"timezone":null,"water":{"enabled":true}}""", jwt).statusCode())
-            .isEqualTo(400)
-        assertThat(request(notificationPort, "PATCH", "/v1/notifications/settings", """{"food":{}}""", jwt).statusCode()).isEqualTo(400)
-        assertThat(request(notificationPort, "PATCH", "/v1/notifications/settings", """{"timezone":"fake/zone"}""", jwt).statusCode()).isEqualTo(400)
-        for (invalid in listOf("""{"food":{"inactiveForMinutes":1.5}}""", """{"water":{"enabled":"false"}}""",
+        for (invalid in listOf("""{"timezone":null,"water":{"enabled":true}}""", """{"food":{}}""",
+            """{"timezone":"fake/zone"}""", """{"food":{"inactiveForMinutes":1.5}}""", """{"water":{"enabled":"false"}}""",
             """{"water":{"enabled":true},"userId":"untrusted"}""")) {
-            assertThat(request(notificationPort, "PATCH", "/v1/notifications/settings", invalid, jwt).statusCode()).isEqualTo(400)
+            assertThat(patchSettings(jwt, 5, invalid).statusCode()).isEqualTo(400)
         }
         assertThat(get(notificationPort, "/v1/notifications/settings").statusCode()).isEqualTo(401)
         assertThat(get(notificationPort, "/v1/healthz").statusCode()).isEqualTo(404)
@@ -220,6 +220,39 @@ class IdentityToNotificationIntegrationTest {
         awaitMailCount(10)
         assertThat(latestMessage(email)).contains("Адрес для входа в Ritoma изменён", "Your Ritoma email changed")
             .doesNotContain("https:", update.getValue("code"), changed)
+    }
+
+    private fun patchSettings(jwt: String, version: Long, body: String, key: UUID = UUID.randomUUID()) =
+        request(notificationPort, "PATCH", "/v1/notifications/settings", body, jwt,
+            mapOf("Idempotency-Key" to key.toString(), "If-Match-Version" to version.toString()))
+
+    private fun checkSettingsReplay(jwt: String) {
+        val key = UUID.randomUUID()
+        val on = """{"goalWarning":{"enabled":true}}"""
+        val off = """{"goalWarning":{"enabled":false}}"""
+        assertThat(patchSettings(jwt, 1, on, key).statusCode()).isEqualTo(200)
+        val disabled = patchSettings(jwt, 2, off)
+        assertThat(disabled.statusCode()).isEqualTo(200)
+        val replay = patchSettings(jwt, 1, on, key)
+        assertThat(replay.statusCode()).isEqualTo(200)
+        val current = mapper.readTree(get(notificationPort, "/v1/notifications/settings", jwt).body())
+        assertThat(current.path("goalWarning").path("enabled").booleanValue()).isFalse()
+        assertThat(current.path("version").longValue()).isEqualTo(3)
+        assertThat(mapper.readTree(replay.body())).isEqualTo(current)
+        assertThat(mapper.readTree(disabled.body())).isEqualTo(current)
+        for (conflict in listOf(patchSettings(jwt, 2, on), patchSettings(jwt, 3, on, key), patchSettings(jwt, 1, off, key))) {
+            assertThat(conflict.statusCode()).isEqualTo(409)
+            assertThat(conflict.headers().firstValue("Cache-Control").orElse("")).contains("no-store")
+            assertThat(mapper.readTree(conflict.body())).isEqualTo(current)
+        }
+        val headers = mapOf("Idempotency-Key" to UUID.randomUUID().toString(), "If-Match-Version" to "3")
+        for (invalid in listOf(emptyMap(), headers - "Idempotency-Key", headers - "If-Match-Version",
+            headers + ("If-Match-Version" to "0"), headers + ("Idempotency-Key" to "1-1-1-1-1"),
+            headers + ("if-match-version" to "3"), headers + ("idempotency-key" to key.toString()))) {
+            assertThat(request(notificationPort, "PATCH", "/v1/notifications/settings", on, jwt, invalid).statusCode())
+                .describedAs("Invalid settings headers %s", invalid.keys).isEqualTo(400)
+        }
+        assertThat(mapper.readTree(get(notificationPort, "/v1/notifications/settings", jwt).body())).isEqualTo(current)
     }
 
     private fun checkDeviceRemoval(owner: String, other: String) {

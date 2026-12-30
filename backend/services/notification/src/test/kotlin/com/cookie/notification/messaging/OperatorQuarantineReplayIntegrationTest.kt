@@ -78,7 +78,7 @@ class OperatorQuarantineReplayIntegrationTest {
 
     @BeforeEach
     fun cleanDatabase() {
-        jdbc.execute("""TRUNCATE delivery_attempts,delivery_jobs,settings,push_devices,inbox_events,
+        jdbc.execute("""TRUNCATE delivery_attempts,delivery_jobs,settings_commands,settings,push_devices,inbox_events,
             event_projections,reminder_deadlines,reminder_occurrences,account_tombstones,message_quarantine""")
     }
 

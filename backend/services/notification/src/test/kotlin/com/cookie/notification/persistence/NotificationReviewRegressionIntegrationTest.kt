@@ -90,6 +90,108 @@ class NotificationReviewRegressionIntegrationTest {
         return Fixture(schema, owner, source(schema, "notification_app", "review-app"))
     }
 
+    @Test fun `settings upgrade preserves existing preferences and command receipts survive grant resets`() {
+        val f = fixture("10")
+        val user = UUID.randomUUID()
+        f.owner.update("""INSERT INTO settings(user_id, timezone, scheduling_started_at, food_enabled, meal_planner_enabled)
+            VALUES (?, 'Europe/London', '2026-09-10T12:00:00Z', false, false)""", user)
+        Flyway.configure().dataSource(f.ownerSource).schemas(f.schema).load().migrate()
+        val before = f.repository.settings(user)
+        assertThat(before.version).isEqualTo(1)
+        assertThat(before.foodEnabled || before.mealPlannerEnabled).isFalse()
+        assertThat(before.timezone).isEqualTo("Europe/London")
+        assertThat(before.schedulingStartedAt).isEqualTo(Instant.parse("2026-09-10T12:00:00Z"))
+        val command = SettingsCommand(UUID.randomUUID(), 1, SettingsPatch(goalWarningEnabled = false))
+        val disabled = f.repository.updateSettings(user, command)
+        assertThat(disabled).isEqualTo(before.copy(version = 2, goalWarningEnabled = false))
+        f.owner.execute("SELECT notification_apply_runtime_grants()")
+        assertThat(f.repository.updateSettings(user, command)).isEqualTo(disabled)
+        assertThatThrownBy { f.jdbc.update("DELETE FROM settings_commands") }.isInstanceOf(DataAccessException::class.java)
+        assertThatThrownBy { f.jdbc.update("UPDATE settings_commands SET expected_version=3") }.isInstanceOf(DataAccessException::class.java)
+        assertThat(f.repository.changeSettings(user, SettingsPatch(goalWarningEnabled = true)).version).isEqualTo(3)
+    }
+
+    @Test fun `rollback on migrated schema rejects legacy PATCH and versions profile locale changes`() {
+        val f = fixture()
+        val user = UUID.randomUUID()
+        val observed = f.repository.changeSettings(user, SettingsPatch(goalWarningEnabled = false))
+        // Pre-upgrade PATCH always assigns the override flag, even without locale in the request.
+        assertThatThrownBy {
+            f.jdbc.update("""UPDATE settings SET goal_warning_enabled=true, locale='en',
+                locale_overridden=(locale_overridden OR false), updated_at=clock_timestamp() WHERE user_id=?""", user)
+        }.isInstanceOf(DataAccessException::class.java)
+        assertThat(f.repository.settings(user)).isEqualTo(observed)
+        f.jdbc.update("UPDATE settings SET locale='en' WHERE user_id=? AND NOT locale_overridden", user)
+        val stale = SettingsCommand(UUID.randomUUID(), observed.version, SettingsPatch(goalWarningEnabled = true))
+        assertThatThrownBy { f.repository.updateSettings(user, stale) }.isInstanceOf(SettingsConflict::class.java)
+        assertThat(f.repository.settings(user)).isEqualTo(observed.copy(version = 3, locale = "en"))
+    }
+
+    @Test fun `simultaneous duplicate commands and competing edits consume a version only once`() {
+        val f = fixture()
+        val user = UUID.randomUUID()
+        val a = SettingsCommand(UUID.randomUUID(), 1, SettingsPatch(waterEnabled = false))
+        val b = SettingsCommand(UUID.randomUUID(), 1, SettingsPatch(foodEnabled = false))
+        val start = CountDownLatch(1)
+        val writes = listOf(a, b, a, b).map { command ->
+            CompletableFuture.supplyAsync {
+                start.await()
+                try {
+                    command to f.repository.updateSettings(user, command)
+                } catch (conflict: SettingsConflict) {
+                    null to conflict.current
+                }
+            }
+        }
+        start.countDown()
+        val results = writes.map { it.get(10, TimeUnit.SECONDS) }
+        val current = f.repository.settings(user)
+        assertThat(current.version).isEqualTo(2)
+        assertThat(current.waterEnabled xor current.foodEnabled).isTrue()
+        assertThat(results.map { it.second }).containsOnly(current)
+        val winner = if (current.waterEnabled) b else a
+        assertThat(results.mapNotNull { it.first }).containsExactly(winner, winner)
+        assertThat(f.jdbc.queryForObject("SELECT generation FROM reminder_deadlines", Long::class.java)).isEqualTo(1)
+        assertThat(f.jdbc.queryForObject("SELECT count(*) FROM settings_commands", Int::class.java)).isEqualTo(1)
+        val other = UUID.randomUUID()
+        assertThat(f.repository.updateSettings(other, winner).version).isEqualTo(2)
+    }
+
+    @Test fun `rollback releases command and replay after another change leaves schedule untouched`() {
+        val f = fixture()
+        val user = UUID.randomUUID()
+        val on = SettingsCommand(UUID.randomUUID(), 1, SettingsPatch(timezone = "UTC", foodEnabled = true,
+            goalWarningEnabled = true, quietStart = LocalTime.MIDNIGHT))
+        TransactionTemplate(f.manager).executeWithoutResult {
+            f.repository.updateSettings(user, on)
+            it.setRollbackOnly()
+        }
+        assertThat(f.repository.settings(user).version).isEqualTo(1)
+        assertThat(f.jdbc.queryForObject("SELECT count(*) FROM settings_commands", Int::class.java)).isZero()
+        assertThat(f.jdbc.queryForObject("SELECT count(*) FROM reminder_deadlines", Int::class.java)).isZero()
+        f.repository.updateSettings(user, on)
+        val off = f.repository.changeSettings(user, SettingsPatch(timezone = "Europe/London", foodEnabled = false,
+            goalWarningEnabled = false, quietStart = LocalTime.of(23, 0), locale = "en"))
+        f.jdbc.update("""INSERT INTO delivery_jobs(id, dedup_key, channel, user_id, device_id, kind,
+            expires_at, next_attempt_at, last_code) VALUES (?, 'pending', 'PUSH', ?, ?, 'WATER',
+            now() + interval '1 day', now() + interval '1 hour', 'QUIET_HOURS')""",
+            UUID.randomUUID(), user, UUID.randomUUID())
+        fun schedule() = f.jdbc.queryForMap("""SELECT scheduling_started_at, food_started_at, water_started_at,
+            updated_at, generation, due_at, next_attempt_at, expires_at FROM settings
+            JOIN reminder_deadlines USING (user_id) JOIN delivery_jobs USING (user_id)""")
+        val before = schedule()
+        val restarted = JdbcNotificationRepository(f.jdbc, TransactionTemplate(f.manager))
+        assertThat(restarted.updateSettings(user, on)).isEqualTo(off)
+        assertThatThrownBy { restarted.updateSettings(user, on.copy(key = UUID.randomUUID())) }
+            .isInstanceOf(SettingsConflict::class.java)
+        assertThat(schedule()).isEqualTo(before)
+        val fresh = restarted.updateSettings(user, on.copy(key = UUID.randomUUID(), expectedVersion = off.version))
+        assertThat(fresh.goalWarningEnabled && fresh.foodEnabled).isTrue()
+        assertThat(fresh.version).isEqualTo(4)
+        assertThat(fresh.locale).isEqualTo("en")
+        assertThat(schedule()["next_attempt_at"]).isNotEqualTo(before["next_attempt_at"])
+    }
+
     @ParameterizedTest @EnumSource(DevicePlatform::class)
     fun `cross platform registration transfers exclusive FCM ownership`(first: DevicePlatform) {
         val f = fixture()
@@ -139,7 +241,7 @@ class NotificationReviewRegressionIntegrationTest {
         val f = fixture()
         val user = UUID.randomUUID()
         val device = f.repository.registerDevice(user, RegisterDevice(DevicePlatform.ANDROID, "a", "shared-token")).device
-        f.repository.updateSettings(user, SettingsPatch(timezone="UTC", quietStart=LocalTime.MIDNIGHT, quietEnd=LocalTime.MIDNIGHT))
+        f.repository.changeSettings(user, SettingsPatch(timezone="UTC", quietStart=LocalTime.MIDNIGHT, quietEnd=LocalTime.MIDNIGHT))
         val id = UUID.randomUUID()
         f.jdbc.update("INSERT INTO reminder_occurrences(id,user_id,kind,cycle_key,scheduled_at) VALUES (?,?,'FOOD','test',now())", id, user)
         val deliveries = JdbcDeliveryRepository(f.jdbc, f.manager)
@@ -250,7 +352,7 @@ class NotificationReviewRegressionIntegrationTest {
                 VALUES (?,?,'PUSH',?,?,?,?,'2026-09-18T00:00:00Z',?,'EXPIRED',3)""",
                 UUID.randomUUID(), id.toString(), user, UUID.randomUUID(), id, kind, status)
         }
-        repository.updateSettings(user, SettingsPatch(timezone="America/New_York"))
+        repository.changeSettings(user, SettingsPatch(timezone="America/New_York"))
         val expected = if (status == "ACCEPTED") "2026-09-18T00:00:00Z" else "2026-09-18T04:00:00Z"
         assertThat(f.jdbc.queryForList("SELECT expires_at FROM delivery_jobs", Timestamp::class.java).map { requireNotNull(it).toInstant() })
             .containsOnly(Instant.parse(expected))
@@ -260,7 +362,7 @@ class NotificationReviewRegressionIntegrationTest {
         val state = JdbcReminderStateLoader(f.jdbc, repository, mapper).load(user)!!
         assertThat(ReminderPlanner.isEligible(state, ReminderKind.WEIGH, "2026-09-17",
             Instant.parse("2026-09-17T08:00:00Z"), Instant.parse("2026-09-18T01:00:00Z"))).isTrue()
-        repository.updateSettings(user, SettingsPatch(timezone="Europe/Moscow"))
+        repository.changeSettings(user, SettingsPatch(timezone="Europe/Moscow"))
         if (status != "ACCEPTED") assertThat(f.jdbc.queryForList("SELECT expires_at FROM delivery_jobs", Timestamp::class.java)
             .map { requireNotNull(it).toInstant() }).containsOnly(Instant.parse("2026-09-17T21:00:00Z"))
     }

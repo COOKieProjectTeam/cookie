@@ -231,16 +231,17 @@ abstract class ServiceProcesses {
     }
 
     protected fun call(service: String, path: String, token: String? = null, method: String = "GET",
-                     body: Any? = null, keyed: Boolean = false): HttpResponse<String> =
-        request(URI("http://127.0.0.1:" + ports.getValue(service) + path), token, method, body, keyed)
+                     body: Any? = null, keyed: Boolean = false, ifMatchVersion: Long? = null): HttpResponse<String> =
+        request(URI("http://127.0.0.1:" + ports.getValue(service) + path), token, method, body, keyed, ifMatchVersion)
 
     protected fun request(uri: URI, token: String? = null, method: String = "GET", body: Any? = null,
-                        keyed: Boolean = false): HttpResponse<String> {
+                        keyed: Boolean = false, ifMatchVersion: Long? = null): HttpResponse<String> {
         val content = body?.let { HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(it)) }
             ?: HttpRequest.BodyPublishers.noBody()
         val builder = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(12))
             .header("Content-Type", "application/json").method(method, content)
         token?.let { builder.header("Authorization", "Bearer $it") }
+        ifMatchVersion?.let { builder.header("If-Match-Version", it.toString()) }
         if (keyed) builder.header("Idempotency-Key", UUID.randomUUID().toString())
         return http.send(builder.build(), HttpResponse.BodyHandlers.ofString())
     }

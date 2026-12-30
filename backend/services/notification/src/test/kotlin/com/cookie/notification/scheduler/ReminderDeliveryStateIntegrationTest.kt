@@ -7,6 +7,7 @@ import com.cookie.notification.domain.ReminderKind
 import com.cookie.notification.domain.SettingsPatch
 import com.cookie.notification.messaging.NotificationEventHandler
 import com.cookie.notification.persistence.JdbcNotificationRepository
+import com.cookie.notification.persistence.changeSettings
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry
 import org.assertj.core.api.Assertions.assertThat
 import org.flywaydb.core.Flyway
@@ -57,7 +58,7 @@ class ReminderDeliveryStateIntegrationTest {
         val source = DriverManagerDataSource(postgres.jdbcUrl, postgres.username, postgres.password)
         Flyway.configure().dataSource(source).load().migrate()
         jdbc = JdbcTemplate(source)
-        jdbc.execute("""TRUNCATE delivery_attempts,delivery_jobs,settings,push_devices,inbox_events,
+        jdbc.execute("""TRUNCATE delivery_attempts,delivery_jobs,settings_commands,settings,push_devices,inbox_events,
             event_projections,reminder_deadlines,reminder_occurrences,account_tombstones,message_quarantine""")
         val manager = DataSourceTransactionManager(source)
         val tx = TransactionTemplate(manager)
@@ -80,7 +81,7 @@ class ReminderDeliveryStateIntegrationTest {
         clock.set(nextDay(Instant.now()).plusSeconds(22 * 3600 + 58 * 60))
         val user = dailyUser(ReminderKind.WEIGH)
         repository.registerDevice(user, RegisterDevice(DevicePlatform.ANDROID, "second", "second-$user"))
-        repository.updateSettings(user, SettingsPatch(quietStart = LocalTime.of(23, 0), quietEnd = LocalTime.of(8, 0)))
+        repository.changeSettings(user, SettingsPatch(quietStart = LocalTime.of(23, 0), quietEnd = LocalTime.of(8, 0)))
         scheduler.process(user)
         val (quiet, throttled) = deliveries.claim(2)
         clock.set(clock.get().plusSeconds(4 * 60))
@@ -99,7 +100,7 @@ class ReminderDeliveryStateIntegrationTest {
             Timestamp::class.java, id)!!.toInstant()
         val backoff = retryAt(throttled.id)
         assertThat(retryAt(quiet.id)).isAfter(quiet.expiresAt)
-        repository.updateSettings(user, SettingsPatch(locale = "en"))
+        repository.changeSettings(user, SettingsPatch(locale = "en"))
         assertThat(deliveries.claim(2)).isEmpty()
 
         if (change == "timezone-after-expiry") {
@@ -110,7 +111,7 @@ class ReminderDeliveryStateIntegrationTest {
             assertThat(jdbc.queryForObject("SELECT status FROM delivery_jobs WHERE id=?", String::class.java, quiet.id))
                 .isEqualTo("EXPIRED")
         }
-        repository.updateSettings(user, when (change) {
+        repository.changeSettings(user, when (change) {
             "start" -> SettingsPatch(quietStart = LocalTime.of(8, 0))
             "end" -> SettingsPatch(quietEnd = LocalTime.of(23, 0))
             else -> SettingsPatch(timezone = "America/New_York")
@@ -351,9 +352,9 @@ class ReminderDeliveryStateIntegrationTest {
         change(3,true,1800)
         check(status()=="PENDING" && expiry()==now.plusSeconds(1800))
         check(eligible())
-        repository.updateSettings(user,SettingsPatch(mealPlannerEnabled=false))
+        repository.changeSettings(user,SettingsPatch(mealPlannerEnabled=false))
         check(!eligible())
-        repository.updateSettings(user,SettingsPatch(mealPlannerEnabled=true))
+        repository.changeSettings(user,SettingsPatch(mealPlannerEnabled=true))
         check(eligible())
         change(4,false)
         change(2,true)
@@ -366,7 +367,7 @@ class ReminderDeliveryStateIntegrationTest {
 
     private fun user(food: Boolean, water: Boolean, weigh: Boolean = false, goals: Boolean = false): UUID {
         val user = UUID.randomUUID()
-        repository.updateSettings(user, SettingsPatch(timezone = "UTC", foodEnabled = food, waterEnabled = water,
+        repository.changeSettings(user, SettingsPatch(timezone = "UTC", foodEnabled = food, waterEnabled = water,
             weighEnabled = weigh, goalWarningEnabled = goals, quietStart = LocalTime.MIDNIGHT, quietEnd = LocalTime.MIDNIGHT))
         val started = Timestamp.from(clock.get().minusSeconds(28_800))
         jdbc.update("UPDATE settings SET scheduling_started_at=?,food_started_at=?,water_started_at=? WHERE user_id=?",

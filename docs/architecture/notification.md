@@ -45,6 +45,29 @@ is a separate mobile prerequisite. For iOS, upload the Apple APNs authentication
 to the Firebase project. Notification stores only FCM credentials and sends both
 platforms through FCM HTTP v1; Firebase delivers the iOS message through APNs.
 
+### Editing settings across devices
+
+Read `version` with GET and send it as `If-Match-Version` on PATCH. Generate
+one UUID `Idempotency-Key` per user action. Keep the same account, key,
+version and partial body across transport retries. The response always
+describes the current snapshot at the time of the operation. Clients should
+ignore older responses if they have already seen a higher version.
+
+Under the account lock, a recognized retry returns 200 without touching
+settings, jobs, deadlines or Redis. A key reused with another version or
+different supplied fields, or an unrecognized command against a different
+version, returns 409 with current settings. Show them before accepting a new
+user action. Never automatically rebase a stale action. Each accepted action
+advances the version once, even when values already match. An actual change to
+the default locale from User also advances it. Delivery timestamps have no effect.
+
+Migration V011 starts existing rows at version 1 without resetting schedules.
+The same transaction records the account-scoped command UUID, expected version
+and digest of normalized patch fields. Receipts live until settings are deleted
+by account erasure. The runtime can select and insert receipts only. The key
+cannot be reconstructed from a legacy PATCH, so missing headers return 400.
+See the [rollout requirements](../../deploy/production/README.md).
+
 ## Reminder rules
 
 Defaults enable each type, with food inactivity 240 minutes, water inactivity
@@ -257,7 +280,7 @@ append-only; Flyway history and future tables receive no runtime grants.
 Quarantine payload metadata is immutable to runtime: it can insert the allowlisted
 columns and delete only records older than 30 days, enforced by row-level security.
 The separately authorized `notification_replay` role may update only replay
-bookkeeping columns. Provisioning reapplies the V008 permission policy.
+bookkeeping columns. Provisioning reapplies the V008 policy and V011 receipt grants.
 
 Production runtime and operator replay have Flyway disabled and receive no
 schema-owner credential. The candidate image runs an isolated migration process

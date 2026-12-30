@@ -442,8 +442,12 @@ class UserRuntimeIntegrationTest {
         fun settings(method:String="GET",body:String?=null):HttpResponse<String> {
             val request=HttpRequest.newBuilder(URI.create("http://127.0.0.1:$notifyPort/v1/notifications/settings"))
                 .timeout(Duration.ofSeconds(3)).header("Authorization","Bearer $jwt").header("Content-Type","application/json")
-                .method(method,body?.let(HttpRequest.BodyPublishers::ofString) ?: HttpRequest.BodyPublishers.noBody()).build()
-            return http.send(request,HttpResponse.BodyHandlers.ofString())
+                .method(method,body?.let(HttpRequest.BodyPublishers::ofString) ?: HttpRequest.BodyPublishers.noBody())
+            if (method == "PATCH") {
+                val version = mapper.readTree(settings().body()).path("version").longValue()
+                request.header("Idempotency-Key", UUID.randomUUID().toString()).header("If-Match-Version", version.toString())
+            }
+            return http.send(request.build(),HttpResponse.BodyHandlers.ofString())
         }
         try {
             await().atMost(Duration.ofSeconds(30)).ignoreExceptions().until { settings().statusCode()==200 }
