@@ -137,7 +137,8 @@ access:
       client_certificate: required
       password: required
 messaging:
-  publishes: []
+  publishes:
+    - {type: recipe.cooking_session.changed, version: 1}
   consumes:
     - {type: account.deletion.requested, version: 1}
 synchronous_dependencies: [identity, user, meal_planner]

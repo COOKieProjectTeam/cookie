@@ -1,6 +1,9 @@
 package com.cookie.recipe
 
 import com.cookie.recipe.config.RecipeProperties
+import com.cookie.recipe.messaging.CookingOutbox
+import com.cookie.recipe.messaging.RecipeBroker
+import com.cookie.recipe.messaging.RecipeDeletion
 import com.cookie.recipe.operator.*
 import com.cookie.recipe.generated.operatorapi.model.*
 import org.mockito.Mockito
@@ -38,7 +41,20 @@ class RecipeRevocationIntegrationTest {
         owner = JdbcTemplate(admin)
         for (role in listOf("recipe_app", "recipe_operator", "recipe_provisioner"))
             owner.execute("CREATE ROLE $role LOGIN PASSWORD 'test-only-runtime'")
-        Flyway.configure().dataSource(admin).load().migrate()
+        Flyway.configure().dataSource(admin).target("10").load().migrate()
+        val legacy=UUID.randomUUID()
+        val failed=UUID.randomUUID()
+        owner.update("INSERT INTO recipe_account_state(account_id) VALUES(?)",legacy)
+        owner.update("""INSERT INTO planned_start_attempts(account_id,attempt_id,idempotency_key,request_hash,planned_cook_id)
+            VALUES(?,?,?,?,?)""",legacy,UUID.randomUUID(),failed,"hash",UUID.randomUUID())
+        val upgrade=Flyway.configure().dataSource(admin).load()
+        assertThrows<org.flywaydb.core.api.FlywayException> { upgrade.migrate() }
+        owner.update("""UPDATE planned_start_attempts SET state='ABORTED',reason=
+            '{"code":"PLANNER_UNAVAILABLE","status":503,"details":{}}'::jsonb,
+            confirmed_at=now(),next_attempt_at=NULL WHERE account_id=?""",legacy)
+        upgrade.migrate()
+        check(owner.queryForObject("""SELECT result#>>'{plannedRejection,code}' FROM recipe_commands
+            WHERE account_id=? AND idempotency_key=? AND request_hash='hash'""",String::class.java,legacy,failed)=="PLANNER_UNAVAILABLE")
         val runtime = DriverManagerDataSource(postgres.jdbcUrl, "recipe_app", "test-only-runtime")
         db = RecipeDatabase(JdbcTemplate(runtime), TransactionTemplate(DataSourceTransactionManager(runtime)))
         check(!db.ready())
@@ -111,6 +127,7 @@ class RecipeRevocationIntegrationTest {
         val cooking = com.cookie.recipe.persistence.Cooking(db, paid, commands, Cursors(properties, clock))
         val user = UUID.fromString("019a0000-0000-7000-8000-000000000022")
         RecipeInternalHttp().planning(postgres.jdbcUrl, user, recipe, owner)
+        checkPublication(user)
         owner.update("UPDATE recipe_delivery_guard SET checked_at=clock_timestamp()")
         val start = UUID.randomUUID()
         fun startOnce() = mapper.node(cooking.start(user, start, recipe, pinned, 1, null).result)
@@ -136,9 +153,52 @@ class RecipeRevocationIntegrationTest {
         assertThrows<org.springframework.dao.DataAccessException> {
             editor.jdbc.update("DELETE FROM recipe_version_revocations WHERE recipe_id=?", recipe)
         }
+        val deletion=RecipeDeletion(db,mapper)
+        val now=java.time.Instant.now().toString()
+        val envelope=com.cookie.platform.messaging.EventEnvelope(UUID.randomUUID(),"account.deletion.requested",1,
+            java.time.Instant.now(),"identity","account",user.toString(),mapper.node(mapOf(
+                "accountId" to user,"deletionRequestId" to UUID.randomUUID(),"requestedAt" to now)))
+        owner.update("UPDATE outbox_events SET published_at=NULL WHERE account_id=?",user)
+        val queue=CookingOutbox(db,Mockito.mock(RecipeBroker::class.java),properties)
+        val claims=queue.claim()
+        check(claims.size==5)
+        check(deletion.handle(RecipeDeletion.SUBJECT,mapper.writeValueAsBytes(envelope)))
+        check(claims.all { queue.payload(it)==null && !queue.complete(it) })
+        check(owner.queryForObject("SELECT count(*) FROM outbox_events WHERE account_id=?",Int::class.java,user)==0)
+        check(assertThrows<RecipeFailure> { startOnce() }.code=="NOT_FOUND")
+    }
+
+    private fun checkPublication(user: UUID) {
+        val settings = RecipeProperties().apply { natsUrl="nats://${nats.host}:${nats.getMappedPort(4222)}" }
+        val env = org.springframework.mock.env.MockEnvironment().apply { setActiveProfiles("test") }
+        val broker = RecipeBroker(settings,env)
+        try {
+            val outbox = CookingOutbox(db,broker,settings)
+            val connection = broker.connection()
+            val management = connection.jetStreamManagement()
+            val expected = owner.queryForList("SELECT envelope::text FROM outbox_events WHERE account_id=?",
+                String::class.java,user).map { mapper.readTree(it) }
+            // Lose a broker ACK before saving it locally. Republishing must use the same message ID.
+            // Deliver a correction before its completion and start, then lose the acknowledgement.
+            val lost = expected.single { it.path("aggregate_version").asLong()==4L }
+            connection.jetStream().publish(CookingOutbox.SUBJECT,
+                io.nats.client.impl.Headers().add("Nats-Msg-Id",lost.text("event_id")),mapper.writeValueAsBytes(lost))
+            outbox.publishAvailable()
+            val stream = RecipeBroker.STREAM
+            check(management.getStreamInfo(stream).streamState.lastSequence==5L)
+            val received = (1L..5L).map { seq ->
+                val message = management.getMessage(stream,seq)
+                check(message.subject==CookingOutbox.SUBJECT)
+                mapper.readTree(message.data)
+            }
+            check(received.first()==lost && received.toSet()==expected.toSet())
+            check(owner.queryForObject("SELECT count(*) FROM outbox_events WHERE published_at IS NULL",Int::class.java)==0)
+        } finally { broker.close() }
     }
 
     companion object {
+        @Container @JvmStatic val nats = org.testcontainers.containers.GenericContainer("nats:2.14.6-alpine3.22")
+            .withExposedPorts(4222).withCommand("-js")
         @Container @JvmStatic val postgres = PostgreSQLContainer("postgres:18.6-alpine3.24")
     }
 }

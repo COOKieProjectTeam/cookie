@@ -68,9 +68,9 @@ calls:
     purpose: read versioned diary facts by actual date for remaining-day recalculation
   - caller: recipe
     callee: meal_planner
-    purpose: reserve the pinned batch, confirm the local decision and project session corrections
+    purpose: read the pinned planned cook before creating a local session
     implementation: implemented
-    operations: [reservePlannedCook, settlePlannedCook, updatePlannedCookSession]
+    operations: [getPlannedCookAssignment]
   - caller: nutrition
     callee: media
     implementation: implemented

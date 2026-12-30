@@ -84,6 +84,7 @@ class RecipeInternalController(
                 result["sourceType"]="COOKING_SESSION"
                 result["cookingSessionId"]=sessionId
                 result["cookingSessionVersion"]=session["version"]!!
+                session["plannedCookId"]?.let { result["plannedCookId"]=it }
                 result["title"]=session["title"]!!
                 val saved = mapper.convertValue(session["composition"],Composition::class.java)
                 saved.copy(basisYield=(session["actualYield"] as? com.cookie.recipe.domain.Output) ?: saved.basisYield)

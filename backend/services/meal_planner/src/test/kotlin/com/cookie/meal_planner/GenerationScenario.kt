@@ -54,8 +54,6 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
         "TRACE" -> "59"
         "RECALC" -> "60"
         "PROFILE" -> "61"
-        "COOK_PROGRESS" -> "71"
-        "DETACHED_COOK" -> "72"
         "PRESENTATION" -> "62"
         "BACKOFF" -> "63"
         "EXPIRY" -> "64"
@@ -536,10 +534,6 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
             "PRESENTATION" -> {
                 advance(false)
                 verifyAppliedCards(uri,tomorrow)
-            }
-            "COOK_PROGRESS","DETACHED_COOK" -> {
-                advance(false)
-                verifyCookingRevisions(uri,tomorrow)
             }
             "RECALC" -> {
                 advance(false)
@@ -1290,60 +1284,6 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
     }
 
     private val regressions=mutableListOf<String>()
-
-    private fun verifyCookingRevisions(uri:String,opening:Instant) {
-        fun current()=plan(uri.substringAfterLast('/'))
-        fun revision()=current().path("week").path("revision").longValue()
-        val items=current().path("days").first().path("items")
-        val item=items.first()
-        val cook=item.path("plannedCookId").asString()
-        val attempt=UUID.randomUUID()
-        val session=UUID.randomUUID()
-        internal("planned-cooks/$cook/start-reservations",mapOf("accountId" to account,"attemptId" to attempt),true)
-        internal("cook-start-attempts/$attempt/decision",mapOf("accountId" to account,"plannedCookId" to cook,
-            "sessionId" to session,"outcome" to "COMMITTED"),false)
-        val before=revision()
-        fun fact(version:Int,status:String,details:Map<String,Any> = emptyMap(),code:Int=200) =
-            internal("planned-cooks/$cook/session",mapOf("accountId" to account,"sessionId" to session,
-                "version" to version,"status" to status)+details,false,code)
-        val completed=mapOf("actualYield" to "1","completedAt" to opening.plusSeconds(60))
-        val path="$uri/changes"
-        if(checkpoint=="DETACHED_COOK") {
-            val remove=mapOf("action" to "REMOVE","itemId" to item.path("planItemId").asString())
-            val input=mapOf("expectedRevision" to before,"changes" to listOf(remove))
-            val proposal=call(path,input)
-            val removed=call(path,input+("confirmationDigest" to proposal.path("confirmationDigest").asString()))
-            check(removed.path("revision").longValue()==before+1)
-            check(current().path("cooks").none { it.path("plannedCookId").asString()==cook })
-            fact(3,"COMPLETED",completed)
-            check(revision()==before+1) { "A detached cook revised the week" }
-            fact(3,"CANCELLED",code=409)
-            check(fact(2,"IN_PROGRESS").path("state").asString()=="COMPLETED")
-            return
-        }
-
-        fun visible()=current().path("cooks").single { it.path("plannedCookId").asString()==cook }
-        val cookVersion=visible().path("version")
-        fact(3,"IN_PROGRESS")
-        check(revision()==before && visible().path("sessionVersion").longValue()==3L) { "Progress revised the week" }
-        check(visible().path("version")==cookVersion)
-        fact(3,"CANCELLED",code=409)
-        fact(2,"COMPLETED",completed)
-        val shuffle=mapOf("action" to "SHUFFLE","itemId" to items.last().path("planItemId").asString())
-        val applied=call(path,mapOf("expectedRevision" to before,"changes" to listOf(shuffle)))
-        check(applied.path("revision").longValue()==before+1)
-        fact(4,"IN_PROGRESS")
-        val undo=call("$path/"+applied.path("changeId").asString()+"/undo",mapOf("expectedRevision" to before+1))
-        check(undo.path("revision").longValue()==before+2)
-        fact(6,"COMPLETED",completed)
-        fact(7,"COMPLETED",completed+("actualYield" to "1.00"))
-        check(revision()==before+3 && visible().path("sessionVersion").longValue()==7L)
-        fact(8,"COMPLETED",completed+("completedAt" to opening.plusSeconds(61)))
-        check(revision()==before+4)
-        fact(9,"COMPLETED",completed+mapOf("completedAt" to opening.plusSeconds(61),"actualYield" to "2"))
-        check(revision()==before+5 && visible().path("actualYield").asString()=="2")
-        fact(10,"CANCELLED",code=409)
-    }
 
     private fun reserves(planId:String) {
         val uri="/meal-plans/$planId"

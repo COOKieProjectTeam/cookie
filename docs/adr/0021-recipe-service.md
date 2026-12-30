@@ -11,7 +11,21 @@ Editors will prepare drafts separately from immutable publications. Each
 version freezes its local groups, variants, five nutrient values per line and
 calculation version. Purchases use whole servings and exact ratios. A historical
 session keeps the composition after entitlement expiry. New uses recheck rights.
-No Recipe event producer, cross-service SQL, deployed ingress or diary writes.
+Recipe does not use cross-service SQL, expose production ingress or write the diary.
+
+### Amendment 2026-12-30 — linked cooking
+
+The Recipe side of the reservation protocol is retired. Only a new link reads the current
+assignment under delegated authority. That read fixes which planned cook the session refers to.
+Subsequent menu edits leave the pinned session usable. The account write lock and unique
+account/cook constraint serialize competing starts. A saved key resolves before a new link.
+
+Recipe publishes `recipe.cooking_session.changed.v1` for linked starts, terminal changes and yield
+corrections through the transactional outbox in [ADR 0004](0004-transactional-messaging.md).
+The event carries full state. The highest session version wins even when completion arrives
+before start. Steps remain local. The owner of a replacement assignment never inherits the
+earlier cook's state. [Cutover](../../backend/services/recipe/ops/recovery.md#transition-to-linked-cooking-events)
+requires draining the legacy decisions and upgrading the Planner reader and inbox.
 See [invariants](../../backend/services/recipe/README.md).
 
 ## Operator transport

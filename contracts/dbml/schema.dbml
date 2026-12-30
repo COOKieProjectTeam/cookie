@@ -993,6 +993,26 @@ Table recipe_planned_start_attempts {
 Ref: recipe_planned_start_attempts.account_id > recipe_recipe_account_state.account_id
 Ref: recipe_planned_start_attempts.(account_id, session_id) > recipe_cooking_sessions.(account_id, id)
 
+Table recipe_outbox_events {
+  event_id uuid [pk]
+  account_id uuid [not null]
+  session_id uuid [not null]
+  version bigint [not null]
+  envelope jsonb [not null]
+  occurred_at timestamptz [not null]
+  available_at timestamptz [not null]
+  claim_id uuid
+  claimed_until timestamptz
+  attempts integer [not null]
+  published_at timestamptz
+  last_error text
+  indexes {
+    (account_id, session_id, version) [unique]
+  }
+}
+
+Ref: recipe_outbox_events.(account_id, session_id) > recipe_cooking_sessions.(account_id, id) [delete: cascade]
+
 Table recipe_cooking_yield_revisions {
   session_id uuid [not null]
   account_id uuid [not null]

@@ -553,13 +553,6 @@ class PlannerMigrationIntegrationTest {
         GenerationScenario(pg.jdbcUrl,sql,dir).run()
     }
 
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings=["COOK_PROGRESS","DETACHED_COOK"])
-    fun cookingRevisions(checkpoint:String, @org.junit.jupiter.api.io.TempDir dir: java.nio.file.Path) {
-        owner.update("UPDATE meal_planner_delivery_guard SET checked_at=clock_timestamp()")
-        GenerationScenario(pg.jdbcUrl,sql,dir,checkpoint).run()
-    }
-
     @Test fun profileSignalMovesFifthDayToTenInTheNextEffectiveZone() {
         val account=UUID.randomUUID()
         val plan=UUID.randomUUID()

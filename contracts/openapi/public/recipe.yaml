@@ -340,8 +340,11 @@ paths:
     post:
       operationId: startCookingSession
       description: >-
-        With plannedCookId, use RecipeError.details.plannedStartState to resolve the attempt.
-        NOT_STARTED (503 PLANNER_UNAVAILABLE before reservation) and PENDING (409 START_PENDING)
+        With plannedCookId, an existing matching session returns 200 even after menu edits.
+        A new link checks the assignment once, then commits the session and event locally.
+        An assignment replaced before the check returns 409 PLANNED_COOK_UNAVAILABLE.
+        Use RecipeError.details.plannedStartState to resolve the attempt.
+        NOT_STARTED (503 PLANNER_UNAVAILABLE before lookup) and legacy PENDING (409 START_PENDING)
         allow replay of the exact request with its original Idempotency-Key. ABORTED is a stored
         rejection, even for 503 PLANNER_UNAVAILABLE or 409 ACTIVE_SESSION_EXISTS. Replay returns
         that rejection. Only a new user intent after resolving the cause uses a fresh key.

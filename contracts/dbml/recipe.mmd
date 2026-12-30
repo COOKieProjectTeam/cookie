@@ -251,6 +251,20 @@ erDiagram
         timestamptz completed_at
         timestamptz cancelled_at
     }
+    outbox_events {
+        uuid event_id PK
+        uuid account_id FK
+        uuid session_id FK
+        bigint version
+        jsonb envelope
+        timestamptz occurred_at
+        timestamptz available_at
+        uuid claim_id
+        timestamptz claimed_until
+        int attempts
+        timestamptz published_at
+        text last_error
+    }
     cooking_yield_revisions {
         uuid session_id PK, FK
         uuid account_id FK
@@ -287,4 +301,5 @@ erDiagram
     recipe_account_state ||--o{ recipe_commands : "account_id"
     recipe_account_state ||--o{ cooking_sessions : "account_id"
     recipe_variant_index ||--o{ cooking_sessions : "recipe_id, recipe_version, variant_id"
+    cooking_sessions ||--o{ outbox_events : "account_id, session_id"
     cooking_sessions ||--o{ cooking_yield_revisions : "account_id, session_id"

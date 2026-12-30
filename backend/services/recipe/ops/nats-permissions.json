@@ -1,6 +1,7 @@
 {
   "publish": {
     "allow": [
+      "cookie.events.recipe.cooking_session.changed.v1",
       "$JS.API.CONSUMER.INFO.COOKIE_EVENTS.recipe-lifecycle-v1",
       "$JS.API.CONSUMER.MSG.NEXT.COOKIE_EVENTS.recipe-lifecycle-v1",
       "$JS.ACK.COOKIE_EVENTS.recipe-lifecycle-v1.>",

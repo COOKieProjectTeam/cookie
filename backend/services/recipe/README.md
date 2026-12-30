@@ -50,9 +50,17 @@ for the base revision, verification runs and dependencies.
   a permanent HTTPS URL on an explicitly approved host can publish one.
 - R26 Only completed sessions supply a cooked batch to Nutrition. An authorized catalog selection
   is independent of session state and never changes progress. Completion never prompts for yield.
+  Only a completed planned session supplies its pinned `plannedCookId` to Nutrition, even before
+  event delivery. Catalog and standalone session snapshots omit this field.
 - R27 A variant pins measures, equivalents per standard serving, default amount and planning range
   together with its composition. Input increments are independent of planning increments and whole
   cooking output. Every planned point is exact. Missing policies retain legacy allocations and v1 snapshots.
+- R28 An account has at most one session per planned cook. A saved command or an existing session
+  resolves locally before mutable Planner data. Only a new link reads the verified assignment.
+  A concurrent edit after that read cannot retarget or invalidate the pinned session.
+- R29 Each linked start, completion, cancellation or correction commits its full versioned state
+  to the outbox in the same transaction. Steps stay local. Dispatch retries the same event ID
+  until acknowledged. Account erasure removes pending data and forbids a delayed start.
 
 ## Local development
 
@@ -83,12 +91,15 @@ Run make recipe-down to stop Recipe containers. Shared services and volumes stay
 Use a fresh UUID Idempotency-Key per mutation. Retry with the original key, path and payload after transport failure.
 Respect the current version for session transitions. A new cook requires the current published version.
 A stale catalog cursor requires restarting pagination. Send a single command key header. For a planned
-start include `plannedCookId` and the assigned selection and servings. Recipe reserves the cook through
-the [Planner API](../../../contracts/openapi/internal/meal_planner.yaml), verifies User restrictions and
-persists the owner decision. Use `RecipeError.details.plannedStartState` (KMP `RecipeRequestException.plannedStartState`).
+start include `plannedCookId` and the assigned selection and servings. A matching existing session
+returns 200 before any upstream call. A new one reads `getPlannedCookAssignment` through the
+[Planner client](../../clients/meal_planner), checks current restrictions, entitlement and the
+reviewed recipe, then commits the session, receipt and event together. Planner receives full
+state through [JetStream](../../../docs/architecture/messaging.md#recipe-service).
+Use `RecipeError.details.plannedStartState` (KMP `RecipeRequestException.plannedStartState`).
 
-- `NOT_STARTED` means the dependency configuration prevented an attempt. `PENDING` means the
-  owner has not decided. Keep the original key, path and payload for both.
+- `NOT_STARTED` means the dependency configuration prevented an attempt. Legacy `PENDING`
+  means the previous writer has not decided. Keep the original key, path and payload for both.
 - `ABORTED` means the rejection was saved, including for 503 and active session conflicts.
   Replaying the key returns that decision even after recovery or cancellation. A new attempt
   requires resolving the cause and an explicit new user intent with a fresh key.

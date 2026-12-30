@@ -583,11 +583,11 @@
         },
         {
           "node": "recipe",
-          "label": "Подтвердить сессию",
-          "detail": "Commit сессии, попытки и квитанции проходит в БД Recipe.",
+          "label": "Зафиксировать сессию",
+          "detail": "Recipe сохраняет сессию, квитанцию и событие вместе. Старый маршрут подтверждения не вызывается.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Cooking.kt",
-            "line": 73
+            "line": 77
           }
         },
         {
@@ -602,10 +602,10 @@
         {
           "node": "meal_planner",
           "label": "Принять факт",
-          "detail": "Сравнить статус, время завершения до микросекунды и числовой выход. При тех же данных обновить только версию доставки. Новый факт меняет ревизию неархивной недели, пока у партии есть действующее назначение.",
+          "detail": "Сравнить время завершения с точностью PostgreSQL до микросекунды. Применить только новую версию сессии, сохранить исходный выход.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/internalapi/CookingReservationsController.kt",
-            "line": 104
+            "line": 86
           }
         }
       ]
@@ -868,34 +868,25 @@
     {
       "id": "planner-commit-recovery",
       "title": "Неизвестный исход старта",
-      "description": "Решение о сессии принадлежит Recipe. Истечение таймера в Planner не освобождает резерв.",
+      "description": "Recipe хранит решение и событие в своей БД. Прежние операции Planner остаются до обновления поставщика.",
       "operationIds": [],
       "steps": [
         {
           "node": "recipe",
-          "label": "Найти попытку",
-          "detail": "Выбрать просроченные попытки, решения без подтверждения и изменения статуса или выхода.",
+          "label": "Проверить ключ",
+          "detail": "Повтор команды возвращает результат владельцу из Recipe.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/PlannedStarts.kt",
-            "line": 141
+            "line": 93
           }
         },
         {
           "node": "recipe",
-          "label": "Перечитать решение",
-          "detail": "Прочитать решение под блокировкой. Отправить вне транзакции. Сохранить повтор, если за время доставки изменился статус или выход. Локальные шаги повторной доставки не требуют.",
+          "label": "Восстановить доставку",
+          "detail": "Повторно взять событие после истечения аренды и передать его с тем же event_id.",
           "source": {
-            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/PlannedStarts.kt",
-            "line": 184
-          }
-        },
-        {
-          "node": "meal_planner",
-          "label": "Принять решение",
-          "detail": "Противоречащий исход запрещён. Ранний ABORTED защищает от запоздалого резервирования.",
-          "source": {
-            "path": "contracts/openapi/internal/meal_planner.yaml",
-            "line": 86
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/messaging/CookingOutbox.kt",
+            "line": 52
           }
         }
       ]

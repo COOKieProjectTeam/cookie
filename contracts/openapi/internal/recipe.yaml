@@ -539,6 +539,10 @@ components:
         cookingSessionId:
           type: string
           format: uuid
+        plannedCookId:
+          type: string
+          format: uuid
+          description: Immutable assignment of a completed planned session, independent of delivery to Meal Planner. Omitted for catalog and unplanned sessions.
         cookingSessionVersion:
           type: integer
           format: int64

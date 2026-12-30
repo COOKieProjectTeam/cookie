@@ -91,7 +91,9 @@ class RecipeBrokerPermissionsTest {
                 assertThat(acknowledged.ackFloor.streamSequence).isGreaterThanOrEqualTo(source.seqno)
                 assertThat(acknowledged.numAckPending).isZero()
 
-                val forbidden = listOf(RecipeDeletion.SUBJECT, "cookie.events.recipe.changed.v1",
+                val cooking = js.publish(com.cookie.recipe.messaging.CookingOutbox.SUBJECT,ownerData)
+                assertThat(cooking.stream).isEqualTo(stream)
+                val forbidden = listOf("cookie.events.recipe.cooking_session.changed.v2",RecipeDeletion.SUBJECT, "cookie.events.recipe.changed.v1",
                     "\$JS.API.STREAM.INFO.$stream", "\$JS.API.CONSUMER.INFO.$stream.other",
                     "\$JS.ACK.$stream.other.1.1.1.1.0", "\$JS.ACK.domain.account.$stream.other.1.1.1.1.0")
                 for (subject in forbidden) {
@@ -104,7 +106,7 @@ class RecipeBrokerPermissionsTest {
                     connection.flush(timeout)
                     assertThat(errors.poll(3, TimeUnit.SECONDS)).contains("Permissions Violation", subject)
                 }
-                assertThat(management.getStreamInfo(stream).streamState.lastSequence).isEqualTo(source.seqno)
+                assertThat(management.getStreamInfo(stream).streamState.lastSequence).isEqualTo(cooking.seqno)
                 val deniedRequests = mapOf(
                     "\$JS.API.STREAM.MSG.GET.$stream" to """{"seq":${source.seqno}}""",
                     "\$JS.API.CONSUMER.NAMES.$stream" to "{}",

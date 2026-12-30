@@ -153,6 +153,16 @@ events:
     consumers: [progress]
     payload: [userId, event]
 
+  - type: recipe.cooking_session.changed
+    version: 1
+    producer: recipe
+    consumers: [meal_planner]
+    payload: [accountId, plannedCookId, sessionId, version, status, actualYield, completedAt]
+    implementation_note: >-
+      Full linked session state, aggregate_type cooking_session, aggregate_id sessionId,
+      aggregate_version version. Only COMPLETED includes completedAt and optional actualYield.
+      Step-only versions are not published.
+
   - type: nutrition.media.attached
     version: 1
     producer: nutrition
