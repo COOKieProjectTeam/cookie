@@ -202,7 +202,7 @@
           "detail": "Отдельно запросить подписанное разрешение на рассчитанное Planner задание. Сверить привязку к аккаунту, периоду, неделе и ревизии.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/integration/PlanningSources.kt",
-            "line": 282
+            "line": 288
           }
         }
       ]
@@ -252,7 +252,7 @@
           "detail": "Передать поручение или токен пользователя в User. Проверить владельца и ревизии ограничений и настроек. Считать traceparent до перехода в поток клиента.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/integration/PlanningSources.kt",
-            "line": 156
+            "line": 162
           }
         },
         {
@@ -357,7 +357,7 @@
           "detail": "Обойти страницы одной ревизии в пределах бюджета.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/integration/PlanningSources.kt",
-            "line": 204
+            "line": 210
           }
         },
         {
@@ -375,7 +375,7 @@
           "detail": "Проверить до десяти готовок за запрос. При SNAPSHOT_TOO_LARGE делить пакет пополам до одной готовки, сохраняя ревизию и общий бюджет вызовов.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/integration/PlanningSources.kt",
-            "line": 232
+            "line": 238
           }
         },
         {
@@ -466,6 +466,15 @@
         },
         {
           "node": "meal_planner",
+          "label": "Сохранить закрытые назначения",
+          "detail": "После отмены REMOVE снимает выбранную порцию, RETRY_COOK переносит доступные назначения на новую партию. При снятии порции после позднего подтверждения срок хранения проверяется для оставшихся открытых и будущих дат. Закрытые порции учитываются при проверке выхода.",
+          "source": {
+            "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/transport/PlanChangesController.kt",
+            "line": 279
+          }
+        },
+        {
+          "node": "meal_planner",
           "label": "Проверить порции",
           "detail": "Обнаружить дробный остаток и отсутствие целой партии.",
           "source": {
@@ -517,7 +526,7 @@
           "detail": "Сверить версию, исходные данные и состав изменений.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/transport/PlanChangesController.kt",
-            "line": 347
+            "line": 360
           }
         }
       ]
@@ -545,7 +554,7 @@
           "detail": "Отклонить восстановление начатой готовки или отозванной конфигурации.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/transport/PlanChangesController.kt",
-            "line": 227
+            "line": 229
           }
         }
       ]
@@ -725,10 +734,10 @@
         {
           "node": "user",
           "label": "Сверить ограничения",
-          "detail": "Сопоставить обязательные ограничения User для всех недель. При изменении вернуть INPUT_CHANGED.",
+          "detail": "Сверить обязательные ограничения User для всех недель. Проверить цели только на запрошенные даты. При расхождении ограничений вернуть INPUT_CHANGED.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/transport/PurchasePreviewController.kt",
-            "line": 100
+            "line": 102
           }
         },
         {

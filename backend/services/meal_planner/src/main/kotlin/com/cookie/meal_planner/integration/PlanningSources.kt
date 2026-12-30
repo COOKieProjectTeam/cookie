@@ -55,7 +55,11 @@ internal val PlanningDay.closed get()=calendarState==PlanningDay.CalendarState.C
 internal fun PlannerContext.targetsFor(day: PlanningDay): PlanningTargets? =
     if (day.travelSkipped || day.closed) null else day.targets ?: user.goal
 
-fun PlannerContext.week(): WeekInput = with(user) {
+fun PlannerContext.week(): WeekInput = weekForGoals(null)
+
+internal fun PlannerContext.purchaseWeek(from: LocalDate, to: LocalDate): WeekInput = weekForGoals(from..to)
+
+private fun PlannerContext.weekForGoals(range: ClosedRange<LocalDate>?): WeekInput = with(user) {
     if (!onboardingCompleted) throw MealPlannerFailure("PROFILE_INCOMPLETE",409)
     fun bound(target: HealthNutritionTarget?): Target = when (target?.kind?.value) {
         "RANGE" -> Target(target.low ?: noGoal(),target.high ?: noGoal(),target.center)
@@ -66,7 +70,9 @@ fun PlannerContext.week(): WeekInput = with(user) {
     val goals = days.map { day ->
         // User supplies ordinary targets even when this date carries a cheat-day flag.
         if (day.closed && day.localDate >= calendar.openDay) unavailable()
-        if (day.travelSkipped || day.closed) GoalDay(day.localDate,emptyList(),skip=true) else {
+        if (day.travelSkipped || day.closed || (range!=null && day.localDate !in range)) {
+            GoalDay(day.localDate,emptyList(),skip=true)
+        } else {
             val t = targetsFor(day)?.takeIf { it.outcome.value=="CALCULATED" } ?: noGoal()
             GoalDay(day.localDate,listOf(t.calories,t.proteinG,t.fatG,t.carbsG).map(::bound),t.fiberG?.low)
         }

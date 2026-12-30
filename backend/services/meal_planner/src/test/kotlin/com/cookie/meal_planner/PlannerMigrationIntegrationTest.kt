@@ -548,6 +548,13 @@ class PlannerMigrationIntegrationTest {
         GenerationScenario(pg.jdbcUrl,sql,dir,checkpoint).run()
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings=["CANCEL_REMOVE","CANCEL_RETRY","LATE_COMPLETION","PURCHASE_TODAY"])
+    fun sharedCookAcrossDays(checkpoint:String, @org.junit.jupiter.api.io.TempDir dir: java.nio.file.Path) {
+        owner.update("UPDATE meal_planner_delivery_guard SET checked_at=clock_timestamp()")
+        GenerationScenario(pg.jdbcUrl,sql,dir,checkpoint).run()
+    }
+
     @Test fun firstWeekThroughHttpAndLeaseRecovery(@org.junit.jupiter.api.io.TempDir dir: java.nio.file.Path) {
         owner.update("UPDATE meal_planner_delivery_guard SET checked_at=clock_timestamp()")
         GenerationScenario(pg.jdbcUrl,sql,dir).run()

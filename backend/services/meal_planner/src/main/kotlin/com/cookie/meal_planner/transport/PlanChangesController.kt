@@ -177,6 +177,7 @@ internal class PlanChangesController(
                     } else {
                         require(op.servingCount==null)
                         val old=rows[requireNotNull(op.itemId)] ?: missing()
+                        if (old.status=="CANCELLED" && input.context.days[old.day].travelSkipped) conflict("DAY_UNAVAILABLE")
                         rows[old.id]=old.copy(day=day,meal=meal,position=input.week.template.indexOf(meal))
                     }
                     continue
@@ -184,6 +185,7 @@ internal class PlanChangesController(
                 require(op.date==null && op.mealType==null)
                 val row=rows[requireNotNull(op.itemId)] ?: missing()
                 if (s.days[row.day].date<input.today) conflict("DAY_CLOSED")
+                if (row.status=="CANCELLED" && input.week.days[row.day].skip) conflict("DAY_UNAVAILABLE")
                 when(action) {
                     "REPLACE","SHUFFLE" -> {
                         if (row.status=="CANCELLED" || input.week.days[row.day].skip) conflict("DAY_UNAVAILABLE")
@@ -272,18 +274,31 @@ internal class PlanChangesController(
         val corrections=mutableListOf<AllocationAdjustment>()
         val pins=mutableListOf<Entry>()
         for (id in touched) {
-            val original=s.items.filter { it.cook==id }
-            val group=entries.filter { it.cook==id }
+            val retry=id in proposal.retry
+            // A retry gets a new identity. Leave historical assignments on the cancelled cook.
+            fun included(item: Entry) = item.cook==id && (!retry || !input.week.days[item.day].skip)
+            val original=s.items.filter(::included)
+            val group=entries.filter(::included)
             if (group.isEmpty()) {
                 if (original.any { it.started }) warnings.add("RELEASED_PORTION")
                 continue
             }
             val row=group.first()
             val old=original.firstOrNull()
-            if (row.status=="CANCELLED" && id !in proposal.retry) conflict("COOK_CANCELLED")
+            val detachOnly=group.size<original.size && original.containsAll(group)
+            if (row.status=="CANCELLED" && !retry && !detachOnly) conflict("COOK_CANCELLED")
             val card=row.card
             if (!card.eligible(input.week,true)) conflict("RECIPE_UNAVAILABLE")
-            if (!PlanChanges.distribution(group.map { it.serving },input.week,row.completed))
+            if (row.status=="CANCELLED" && !retry) {
+                // Detaching a portion does not resize or revive the cancelled batch.
+                warnings.add("SHARED_COOK")
+                pins.add(row)
+                continue
+            }
+            // A late completion can postdate a closed slot. It still counts against yield below.
+            val distribution=if (row.completed!=null && detachOnly)
+                group.filter { s.days[it.day].date>=input.today } else group
+            if (!PlanChanges.distribution(distribution.map { it.serving },input.week,row.completed))
                 conflict(if (row.completed!=null) "STORAGE_WINDOW_EXCEEDED" else "RECIPE_UNAVAILABLE")
             val batch=PlanChanges.batch(row.ordered,row.started,group.map { it.halves })
             if (batch==null) {
@@ -299,7 +314,7 @@ internal class PlanChangesController(
                     original.map { it.id },listOf(id),emptyList(),listOf(if(row.started) "YIELD_EXCEEDED" else "FRACTIONAL_REMAINDER"),
                     corrections=corrections),Edit(affected,added.toList()))
             }
-            val recreate=old==null || batch.replaceCook || id in proposal.retry
+            val recreate=old==null || batch.replaceCook || retry
             // An unchanged assignment remains bound to its reviewed publication, even after archival.
             if (!recreate) pins.add(row)
             if (row.started) {

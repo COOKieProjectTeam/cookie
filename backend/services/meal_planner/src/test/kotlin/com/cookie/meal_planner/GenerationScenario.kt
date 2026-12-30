@@ -57,6 +57,10 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
         "PRESENTATION" -> "62"
         "BACKOFF" -> "63"
         "EXPIRY" -> "64"
+        "CANCEL_REMOVE" -> "65"
+        "CANCEL_RETRY" -> "66"
+        "LATE_COMPLETION" -> "67"
+        "PURCHASE_TODAY" -> "68"
         else -> "44"
     })
     private val internalKey=ECKeyGenerator(Curve.P_256).keyID("workload").generate()
@@ -95,7 +99,7 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
     @Volatile private var calendar=mapOf("accountId" to account,"calendarRevision" to 3,"timezone" to "UTC",
         "openDay" to today.toString(),"openedAt" to today.atStartOfDay(ZoneOffset.UTC).toInstant().toString(),"closesAt" to start.atStartOfDay(ZoneOffset.UTC).toInstant().toString(),
         "nextTimezone" to "UTC","awaitingOpening" to false)
-    private val profileExclusions=List(if (checkpoint=="EXCLUSIONS") 256 else 0) { UUID.randomUUID() }
+    @Volatile private var profileExclusions=List(if (checkpoint=="EXCLUSIONS") 256 else 0) { UUID.randomUUID() }
     @Volatile private var revisedGoal=false
     private val preferencesPath="/meal-planner/preferences"
     fun configureTemplate(vararg meals:String) {
@@ -110,6 +114,7 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
     private val trace="00-11111111111111111111111111111111-2222222222222222-01"
     private val traced=java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     @Volatile private var markerForWeek: ((LocalDate) -> Int)?=null
+    @Volatile private var noGoalFrom:LocalDate?=null
     private fun context(start:LocalDate): Any {
         val markedDay=markerForWeek?.invoke(start) ?: this.markedDay
         val openDay=LocalDate.parse(calendar["openDay"].toString())
@@ -119,12 +124,17 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
         val upper=mapOf("high" to 100,"kind" to "UPPER_LIMIT")
         val targets=mapOf("outcome" to "CALCULATED","effectiveFrom" to today.toString(),"revision" to 1,
             "calories" to range,"proteinG" to upper,"fatG" to upper,"carbsG" to upper)
+        val cutoff=noGoalFrom
+        val missingGoal=cutoff?.let {
+            mapOf("outcome" to "NO_CALORIE_GOAL","revision" to 2,"effectiveFrom" to it)
+        }
+        val goalRevision=if(missingGoal==null) 1 else 2
         val planningRevision=revision+markerRevision-1
         val safety=mapOf("accountId" to account,"planningRevision" to planningRevision,"restrictions" to emptyList<String>(),
             "allergies" to (if(revision==2) listOf("MILK") else emptyList()),"excludedIngredientIds" to profileExclusions)
-        return mapOf("accountId" to account,"profileVersion" to revision,"planningRevision" to planningRevision,"goalRevision" to 1,
-            "overrideRevision" to markerRevision,"contextDigest" to (if(revisedGoal) "v2" else "v1")+calendar["openDay"]+markerRevision,"onboardingCompleted" to true,"calendar" to calendar,
-            "safety" to safety,"dietPreferences" to emptyList<String>(), "goal" to targets,
+        return mapOf("accountId" to account,"profileVersion" to revision,"planningRevision" to planningRevision,"goalRevision" to goalRevision,
+            "overrideRevision" to markerRevision,"contextDigest" to (if(revisedGoal) "v2" else "v1")+calendar["openDay"]+markerRevision+goalRevision,"onboardingCompleted" to true,"calendar" to calendar,
+            "safety" to safety,"dietPreferences" to emptyList<String>(), "goal" to (missingGoal ?: targets),
             "days" to List(7) { i ->
                 val date=start.plusDays(i.toLong())
                 val state=when {
@@ -133,27 +143,31 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
                     date==openDay && calendar["awaitingOpening"]==false -> "OPEN"
                     else -> "FUTURE"
                 }
-                mapOf("localDate" to date.toString(),"calendarState" to state,
+                // User shares the last effective goal and overrides earlier dates individually.
+                val override=if (cutoff!=null && date<cutoff)
+                    mapOf("targets" to targets) else emptyMap()
+                override+mapOf("localDate" to date.toString(),"calendarState" to state,
                     "cheatDay" to (i==markedDay || (i==3 && extraFreeDay)),
                     "overrideRevision" to (if (i==markedDay) markerRevision else 0))
             })
     }
 
-    private val serving = mapOf("value" to "1","unit" to if (checkpoint=="FRACTION") "SERVING" else "PIECE")
+    private val sharedLunch=checkpoint in setOf("FRACTION","CANCEL_REMOVE","CANCEL_RETRY","LATE_COMPLETION","PURCHASE_TODAY")
+    private val serving = mapOf("value" to "1","unit" to if (sharedLunch) "SERVING" else "PIECE")
     private fun nutrition(kcal:Int) = mapOf("calories" to kcal.toString(),"proteinG" to "1","fatG" to "1",
         "carbsG" to "1","fiberG" to "1")
     private val vectors = mapOf("2" to nutrition(50),"4" to nutrition(100)) +
-        if(checkpoint=="FRACTION") mapOf("1" to nutrition(25),"3" to nutrition(75)) else emptyMap()
+        if(sharedLunch) mapOf("1" to nutrition(25),"3" to nutrition(75)) else emptyMap()
     private val ingredient=UUID.randomUUID()
     private val group=UUID.randomUUID()
-    private val cards=List(if (checkpoint=="FRACTION") 32 else 16) { i ->
+    private val cards=List(if (sharedLunch) 32 else 16) { i ->
         val selection=mapOf("recipeId" to UUID.randomUUID(),"recipeVersion" to 1,"variantId" to UUID.randomUUID(),
             "excludedLineIds" to emptyList<String>(),"choiceSelections" to emptyList<String>(),"quantitySteps" to emptyList<String>())
-        // FRACTION uses one shared lunch, independent dinners and extra manual-only choices.
-        val shared=checkpoint=="FRACTION" && i==0
+        // Shared scenarios use one shared lunch, independent dinners and extra manual-only choices.
+        val shared=sharedLunch && i==0
         val meals=when {
-            shared || (checkpoint=="FRACTION" && i==31) -> listOf("LUNCH")
-            checkpoint=="FRACTION" && i<15 -> listOf("DINNER")
+            shared || (sharedLunch && i==31) -> listOf("LUNCH")
+            sharedLunch && i<15 -> listOf("DINNER")
             else -> listOf("LUNCH","DINNER")
         }
         val policy=mapOf("allowed" to shared,"maxElapsedHours" to if (shared) 168 else 0,
@@ -174,7 +188,7 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
         val title=query.path("titleContains").takeIf { it.isString }?.asString().orEmpty()
         val visible=when {
             hideCurrent -> emptyList()
-            checkpoint!="FRACTION" -> cards
+            !sharedLunch -> cards
             manual || explicit!=null -> cards.dropLast(1)+listOf(cards.last()+("preference" to "DO_NOT_RECOMMEND"))
             else -> cards.take(15).filter { shuffleDigest==null || it["selectionDigest"]==shuffleDigest }
         }.filter { card ->
@@ -531,6 +545,25 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
         check(result.path("status").asString()=="COMPLETED") { result.toString() }
         val uri="/meal-plans/"+result.path("resultPlanId").asString()
         when(checkpoint) {
+            "PURCHASE_TODAY" -> {
+                advance(false)
+                val path="/meal-plan-ingredients/preview"
+                val dates=mapOf("from" to start,"to" to start)
+                val before=call(path,dates)
+                check(before.path("cooks").any { it.path("requestedServings").intValue()==7 })
+                noGoalFrom=start.plusDays(1)
+                check(call(path,dates)==before)
+                check(call(path,dates+("to" to start.plusDays(1)),409).path("code").asString()=="NO_CALORIE_GOAL")
+                revoked=true
+                check(call(path,dates,409).path("code").asString()=="RECIPE_REVOKED")
+                revoked=false
+                profileExclusions=listOf(ingredient)
+                check(call(path,dates,409).path("code").asString()=="RESTRICTIONS_CHANGED")
+            }
+            "CANCEL_REMOVE","CANCEL_RETRY","LATE_COMPLETION" -> {
+                advance(false)
+                verifySharedCookAfterClose(uri,tomorrow)
+            }
             "PRESENTATION" -> {
                 advance(false)
                 verifyAppliedCards(uri,tomorrow)
@@ -1138,15 +1171,111 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
         verifyMarkerMove(second)
     }
 
-    private fun verifyRetryCook(uri:String,date:LocalDate) {
-        fun current()=calendar(date,date).path("plans").single()
-        val item=current().path("days").single().path("items").single()
-        val cook=item.path("plannedCookId").asString()
+    private fun startCook(cook:String):UUID {
         val attempt=UUID.randomUUID()
         val session=UUID.randomUUID()
         internal("planned-cooks/$cook/start-reservations",mapOf("accountId" to account,"attemptId" to attempt),true)
         internal("cook-start-attempts/$attempt/decision",mapOf("accountId" to account,"plannedCookId" to cook,
             "sessionId" to session,"outcome" to "COMMITTED"),false)
+        return session
+    }
+
+    private fun verifySharedCookAfterClose(uri:String,opening:Instant) {
+        fun current()=calendar().path("plans").single()
+        fun lunches(plan:JsonNode)=plan.path("days").toList().mapNotNull { day ->
+            day.path("items").firstOrNull { it.path("mealType").asString()=="LUNCH" }
+        }
+        val original=lunches(current())
+        val cook=original.first().path("plannedCookId").asString()
+        check(original.size==7 && original.all { it.path("plannedCookId").asString()==cook })
+        val session=startCook(cook)
+        // A confirmed link in the closing day must survive every change to another day.
+        val first=original.first().path("planItemId").asString()
+        val diary=UUID.randomUUID()
+        internal("plan-items/$first/diary-reservations",mapOf("accountId" to account,"attemptId" to diary),true,200,"nutrition")
+        internal("diary-attempts/$diary/decision",mapOf("accountId" to account,"planItemId" to first,
+            "outcome" to "COMMITTED","mealId" to UUID.randomUUID(),"dishId" to UUID.randomUUID(),
+            "eatenDate" to start,"dayVersion" to 1,"factVersion" to 1),false,200,"nutrition")
+        val fact=mapOf("accountId" to account,"sessionId" to session,"version" to 2)
+        val late=checkpoint=="LATE_COMPLETION"
+        if (!late) internal("planned-cooks/$cook/session",fact+("status" to "CANCELLED"),false)
+        calendar=calendar+mapOf("openDay" to start.plusDays(1).toString(),
+            "openedAt" to opening.plusSeconds(86400).toString(),"closesAt" to opening.plusSeconds(172800).toString())
+        if (late) {
+            val completion=fact+mapOf("status" to "COMPLETED","completedAt" to opening.plusSeconds(90000))
+            internal("planned-cooks/$cook/session",completion+("actualYield" to "5"),false)
+            // Six servings remain, including the protected serving on the closed day.
+            val remove=mapOf("action" to "REMOVE","itemId" to original[1].path("planItemId"))
+            val request=mapOf("expectedRevision" to current().path("week").path("revision"),"changes" to listOf(remove))
+            check(call("$uri/changes",request,409).path("code").asString()=="YIELD_EXCEEDED")
+            internal("planned-cooks/$cook/session",completion+mapOf("version" to 3,"actualYield" to "6"),false)
+        }
+
+        val before=current()
+        val items=lunches(before)
+        check(items.first().path("confirmedLinkCount").intValue()==1)
+        val retry=checkpoint=="CANCEL_RETRY"
+        fun request(index:Int)=mapOf("expectedRevision" to before.path("week").path("revision").longValue(),
+            "changes" to listOf(mapOf("action" to if(retry) "RETRY_COOK" else "REMOVE","itemId" to items[index].path("planItemId"))))
+        val path="$uri/changes"
+        check(call(path,request(0),409).path("code").asString()=="DAY_CLOSED")
+        val body=request(1)
+        val preview=call(path,body)
+        check(preview.path("status").asString()=="PROPOSAL")
+        check(preview.path("affectedItems").none { it==items.first().path("planItemId") })
+        val confirmed=body+("confirmationDigest" to preview.path("confirmationDigest").asString())
+        if (retry) {
+            val resize=mapOf("action" to "RESIZE","itemId" to items[2].path("planItemId"),"servingCount" to "0.5")
+            val retryOp=mapOf("action" to "RETRY_COOK","itemId" to items[1].path("planItemId"))
+            val fractional=call(path,body+("changes" to listOf(resize,retryOp)))
+            check(fractional.path("status").asString()=="CORRECTION_REQUIRED")
+            check(fractional.path("corrections").none { it.path("itemId").asString()==first })
+        }
+        // A reservation arriving between preview and confirmation protects any rewritten item.
+        val protected=items[if(retry) 2 else 1].path("planItemId").asString()
+        val pending=UUID.randomUUID()
+        internal("plan-items/$protected/diary-reservations",mapOf("accountId" to account,"attemptId" to pending),true,200,"nutrition")
+        check(call(path,confirmed,409).path("code").asString()=="DIARY_PROTECTED")
+        internal("diary-attempts/$pending/decision",mapOf("accountId" to account,"planItemId" to protected,
+            "outcome" to "ABORTED"),false,200,"nutrition")
+        val key=UUID.randomUUID()
+        val applied=call(path,confirmed,key=key)
+        check(call(path,confirmed,key=key)==applied)
+        val after=current()
+        checkAppliedCards(applied,after)
+        val remaining=lunches(after)
+        check(remaining.first()==items.first())
+        val old=after.path("cooks").single { it.path("plannedCookId").asString()==cook }
+        check(old.path("sessionId").asString()==session.toString())
+        check(old.path("status").asString()==if(late) "COMPLETED" else "CANCELLED")
+        if (retry) {
+            val next=remaining[1].path("plannedCookId")
+            check(next.asString()!=cook && remaining.size==7 && remaining.drop(1).all { it.path("plannedCookId")==next })
+            check(remaining.drop(1).none { row -> items.any { it.path("planItemId")==row.path("planItemId") } })
+            val batch=after.path("cooks").single { it.path("plannedCookId")==next }
+            check(batch.path("status").asString()=="PLANNED" && batch.path("requestedServings").intValue()==6)
+            check(sql.queryForObject("""SELECT count(*) FROM planned_cook_lineage
+                WHERE account_id=? AND predecessor=? AND successor=?""",Int::class.java,account,
+                UUID.fromString(cook),UUID.fromString(next.asString()))==1)
+        } else {
+            check(remaining.drop(1).map { it.path("planItemId") }==items.drop(2).map { it.path("planItemId") })
+            check(remaining.all { it.path("plannedCookId").asString()==cook })
+            if (late) {
+                check(Instant.parse(old.path("completedAt").asString())==opening.plusSeconds(90000))
+                // The final open assignment still has to fit in the 168-hour window.
+                internal("planned-cooks/$cook/session",fact+mapOf("version" to 4,"status" to "COMPLETED",
+                    "actualYield" to "6","completedAt" to opening.minusSeconds(1)),false)
+                val stale=request(2)+("expectedRevision" to current().path("week").path("revision"))
+                check(call(path,stale,409).path("code").asString()=="STORAGE_WINDOW_EXCEEDED")
+            }
+        }
+    }
+
+    private fun verifyRetryCook(uri:String,date:LocalDate) {
+        fun current()=calendar(date,date).path("plans").single()
+        val item=current().path("days").single().path("items").single()
+        val cook=item.path("plannedCookId").asString()
+        val session=startCook(cook)
         internal("planned-cooks/$cook/session",mapOf("accountId" to account,"sessionId" to session,"version" to 2,
             "status" to "CANCELLED"),false)
         val cancelled=current()
