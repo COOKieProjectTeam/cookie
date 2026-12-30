@@ -3,7 +3,7 @@
 Autonomous Kotlin service on the Identity/platform foundation from main. Owns
 meals, editable food snapshots, saved dishes and hydration. No Food Catalog read
 is needed to record a client-provided snapshot. Media attachments are optional.
-Recipe import remains planned.
+Recipe facts use an owned, immutable calculation basis.
 
 ## Behavioral invariants (implementation acceptance criteria)
 
@@ -61,6 +61,21 @@ Recipe import remains planned.
     publishes a single nutrition.media.attached v1 via the same outbox. Failed
     batches, transaction rollbacks and idempotent replays emit no confirmation.
 
+12. Only a confirmed amount adds food. A new clientGeneratedId creates another meal
+    and dish. Replaying under the same owner precedes remote checks, even after
+    a recipe edit. A different request or deleted result conflicts.
+13. A plan link requires the owner's exact assignment and selection. Cooking state
+    never changes here. Only explicit completed-session imports depend on a session.
+    Portion input uses the recipe measure step, independently of planning bounds.
+    Corrections and history use the stored basis. Unknown conversions are rejected.
+14. Under the account lock the meal, day revisions, Progress snapshots and link
+    event commit together. Planner receives full states by dish version.
+    Moves include both dates. Deletion retracts one link. A concurrent plan
+    change after a successful read cannot retarget or erase the fact.
+15. A planning read authenticates both Meal Planner and the account. The same
+    lock covers all food on the actual date, revision, digest and requested
+    live links across dates. Missing nutrients never become zero.
+
 ## Media attachments
 
 See [ADR 0018](../../../docs/adr/0018-media-service.md). Enable by setting
@@ -91,7 +106,6 @@ deleting a meal preserves shared images until explicit Media or account deletion
 - Full notification delivery/scheduling and Identity HTTP → Nutrition lifecycle
   remain outside the Nutrition → Notification ingestion test. That test now runs
   the actual Notification JAR, migrations and consumer against a separate DB.
-- Recipe import requires the authenticated Recipe service and its contract.
 - Production rollout is outside this PR; do not deploy or merge automatically.
 
 ## Build and verification
@@ -287,3 +301,49 @@ KMP возвращает успешный ответ 201 или 200 для creat
    Старый сервер игнорирует заголовок. После первого подтверждения при откате
    сохраните V004, права, обработку ключей и проверку версий. Закройте изменённые
    маршруты для старого сервера, пока совместимый обработчик недоступен.
+
+## Съел
+
+[Контракт интеграции с Planner](../../../docs/architecture/nutrition-planning-integration.md)
+описывает версию назначения, проверку перед записью и асинхронную доставку.
+Для выбора блюда из каталога передавайте selection, для завершённой партии
+cookingSessionId и cookingSessionVersion. Начинать или завершать готовку для
+записи не нужно. История по historyDishId и historyVersion создаёт независимую
+копию с прежним количеством. Для добавки по плану используйте источник плана
+и новый ключ. Для шаблона previewSavedDish и consumeSavedDish используют
+одинаковые expectedSavedDishVersion и multiplier. По умолчанию множитель равен 1.
+
+Выбор меры ограничен списком из предварительного расчёта. Шаг ввода независим
+от сетки подбора. PLAN_FRACTION означает долю назначения, BATCH_FRACTION
+относится к выходу всей выбранной партии. Для точного количества из назначения
+сохраняется рассчитанная Planner сумма по строкам. Для другого количества
+умножаем nutritionTotal на долю выхода и округляем один раз до тысячных.
+Нельзя добавлять отдельные продукты внутрь снимка рецепта. Добавляйте их
+отдельным блюдом. При переносе меняйте дату и время в исходной зоне.
+
+Для исходящих вызовов укажите COOKIE_NUTRITION_RECIPE_ORIGIN и
+COOKIE_NUTRITION_PLANNER_ORIGIN, а также пути к сменяемым файлам JWT
+COOKIE_NUTRITION_RECIPE_TOKEN_PATH и COOKIE_NUTRITION_PLANNER_TOKEN_PATH.
+Нужны отдельные токены с субъектом nutrition и аудиторией соответствующего
+сервиса. HTTPS обязателен, кроме loopback в dev/test. Общий предел каждого
+вызова 5 секунд, соединение до 2 секунд, ответ до 512 КиБ. При отсутствии
+подключения недоступны только новые записи и расчёты с этим источником.
+Ключи для внутреннего чтения задаются через COOKIE_NUTRITION_WORKLOAD_ISSUER
+и COOKIE_NUTRITION_WORKLOAD_JWKS_PATH отдельно от ключей Identity.
+
+Для ручного пересчёта используйте общий клиент NutritionClient.day. Внутренний
+маршрут закрыт на внешнем ingress. Включите право публикации
+`cookie.events.nutrition.plan_item_fact.changed.v1` и проверьте потребителя
+Meal Planner. Новые факты хранятся в существующих meals и outbox_events.
+После первой записи по рецепту не допускайте старые экземпляры к записи
+или пересчёту итогов. Они не поддерживают снимки и отзыв связей. При откате
+приостановите запись до запуска совместимой версии.
+
+В совместном тестовом окружении смонтируйте только каталог
+`.cache/meal-planner/nutrition-tokens` с файлами `meal_planner` и `recipe`
+в Nutrition для чтения. Укажите эти файлы в настройках исходящих токенов.
+Для входящих запросов используйте issuer `https://workloads.fixture.test`
+и публичные ключи `workers.json` стенда. Подключите доверенный сертификат стенда.
+Для взаимных запросов нужны общая сеть, приватные HTTPS-адреса поставщиков
+и отдельная настройка адреса Nutrition в Planner. Автономный compose
+Food Catalog не включает эти интеграции.

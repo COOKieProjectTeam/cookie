@@ -6,8 +6,24 @@ database: nutrition
 public_openapi:
   source: contracts/openapi/public/nutrition.yaml
 runtime_openapi: contracts/openapi/runtime.yaml
+internal_openapi:
+  source: contracts/openapi/internal/nutrition.yaml
+access:
+  http:
+    - id: nutrition-planning-read
+      contract: internal
+      operations: [readNutritionPlanningDay]
+      permission: nutrition.planning.read
+      exposure: internal
+      authentication:
+        workload_identity: required
+        user_context: required
+      callers:
+        - service: meal_planner
 messaging:
   publishes:
+    - type: nutrition.plan_item_fact.changed
+      version: 1
     - type: nutrition.media.attached
       version: 1
     - type: nutrition.meal.created
@@ -33,7 +49,7 @@ messaging:
       version: 1
     - type: progress.nutrition_replay.requested
       version: 1
-synchronous_dependencies: [media]
+synchronous_dependencies: [media, recipe]
 infrastructure_dependencies: [postgresql, nats_jetstream, identity_public_jwks]
 probes:
   liveness: /healthz
@@ -46,6 +62,13 @@ ci: {
     "backend/platform/starter-postgres/**",
     "backend/platform/starter-messaging/**",
     "backend/clients/media/**",
+    "backend/clients/recipe/**",
+    "backend/clients/nutrition/**",
+    "contracts/openapi/internal/nutrition.yaml",
+    "backend/clients/meal_planner/**",
+    "contracts/openapi/internal/recipe.yaml",
+    "contracts/openapi/internal/meal_planner.yaml",
+    "contracts/openapi/public/recipe.yaml",
     "contracts/openapi/internal/media.yaml",
     "contracts/openapi/public/nutrition.yaml",
     "contracts/openapi/runtime.yaml",

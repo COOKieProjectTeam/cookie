@@ -11,7 +11,7 @@ import java.time.LocalDate
 import java.util.UUID
 
 @Controller
-class DiaryController(private val service: NutritionService, private val request: HttpServletRequest, private val mapper: ObjectMapper, private val media: DiaryMedia) : DiaryApi {
+class DiaryController(private val service: NutritionService, private val request: HttpServletRequest, private val mapper: ObjectMapper, private val media: DiaryMedia, private val recipes: RecipeDiary) : DiaryApi {
     private fun execute(operation: String,args: Map<String,Any?>,input: JsonNode?=null) =
         service.execute(request.getAttribute("nutrition.user") as UUID,operation,args,input,
             UUID.fromString(request.getAttribute(com.cookie.platform.web.RequestIdFilter.REQUEST_ID_ATTRIBUTE) as String),
@@ -22,7 +22,7 @@ class DiaryController(private val service: NutritionService, private val request
         if(node.isObject) {
             val result=node.deepCopy() as tools.jackson.databind.node.ObjectNode
             node.properties().forEach { (key,value) ->
-                if(key == "canonicalCarbs") result.remove(key)
+                if(key in setOf("canonicalCarbs","recipeSnapshot")) result.remove(key)
                 else if(key in service.snapshots.nutrients && value.isNumber)
                     result.put(key,value.decimalValue().toPlainString())
                 else result.set(key,publicBody(value))
@@ -31,6 +31,35 @@ class DiaryController(private val service: NutritionService, private val request
         }
         if(node.isArray) return mapper.createArrayNode().also { result -> node.forEach { result.add(publicBody(it)) } }
         return node
+    }
+
+    private fun recipe(preview: Boolean) = recipes.execute(
+        request.getAttribute("nutrition.user") as UUID, request.getAttribute("nutrition.token") as String,
+        request.getHeader("traceparent"),
+        UUID.fromString(request.getAttribute(com.cookie.platform.web.RequestIdFilter.REQUEST_ID_ATTRIBUTE) as String),
+        request.getAttribute("nutrition.body") as JsonNode, preview, request.getAttribute("nutrition.validUntil") as java.time.Instant)
+
+    override fun previewDiaryRecipe(diaryRecipePreviewInput: DiaryRecipePreviewInput): ResponseEntity<DiaryRecipePreview> =
+        ResponseEntity.ok(mapper.treeToValue(publicBody(recipe(true).body), DiaryRecipePreview::class.java))
+
+    override fun addRecipeToDiary(addRecipeToDiaryInput: AddRecipeToDiaryInput): ResponseEntity<RecipeDiaryFact> {
+        val result = recipe(false)
+        return ResponseEntity.status(result.status).body(mapper.treeToValue(publicBody(result.body), RecipeDiaryFact::class.java))
+    }
+
+    override fun updateDiaryRecipeAmount(dishId: UUID, diaryRecipeAmountPatch: DiaryRecipeAmountPatch): ResponseEntity<RecipeDiaryFact> {
+        val result = execute("updateDiaryRecipeAmount",mapOf("dishId" to dishId),request.getAttribute("nutrition.body") as JsonNode)
+        return ResponseEntity.ok(mapper.treeToValue(publicBody(result.body), RecipeDiaryFact::class.java))
+    }
+
+    override fun listDiaryPlanItemFacts(diaryPlanItemQuery: DiaryPlanItemQuery): ResponseEntity<List<RecipeDiaryFact>> {
+        val result = execute("listDiaryPlanItemFacts", emptyMap(), request.getAttribute("nutrition.body") as JsonNode)
+        return ResponseEntity.ok(result.body!!.toList().map { mapper.treeToValue(publicBody(it), RecipeDiaryFact::class.java) })
+    }
+
+    override fun previewSavedDish(savedDishId: UUID, savedDishPreviewInput: SavedDishPreviewInput): ResponseEntity<SavedDishPreview> {
+        val result = execute("previewSavedDish",mapOf("savedDishId" to savedDishId),request.getAttribute("nutrition.body") as JsonNode)
+        return ResponseEntity.ok(mapper.treeToValue(publicBody(result.body), SavedDishPreview::class.java))
     }
 
     override fun addDishToMeal(mealId: java.util.UUID, addDishToMealInput: AddDishToMealInput): ResponseEntity<Dish> {

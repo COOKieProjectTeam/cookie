@@ -153,6 +153,17 @@ events:
     consumers: [progress]
     payload: [userId, event]
 
+  - type: nutrition.plan_item_fact.changed
+    version: 1
+    producer: nutrition
+    consumers: [meal_planner]
+    aggregate_type: dish
+    payload: [accountId, mealId, dishId, planItemId, plannedCookId, factVersion, eatenDate, dayVersion, active]
+    implementation_note: >-
+      Full state for the original assignment. The aggregate ID and version equal dishId and factVersion.
+      Moves also include previousDate and previousDayVersion. A deletion keeps the date and sets active=false.
+      Apply only the highest factVersion per owner and dish, even for removal before creation.
+
   - type: nutrition.media.attached
     version: 1
     producer: nutrition

@@ -1,0 +1,75 @@
+openapi: 3.0.3
+info:
+  title: COOKie Nutrition internal API
+  version: 1.0.0
+servers:
+  - url: /
+tags:
+  - name: nutritionPlanning
+    description: Owner-scoped day totals and current plan links for Meal Planner.
+paths:
+  /internal/v1/nutrition/planning-day:
+    post:
+      tags: [nutritionPlanning]
+      operationId: readNutritionPlanningDay
+      summary: Read one consistent snapshot of actual food and requested live links.
+      security:
+        - workloadIdentity: []
+      x-cookie-permission: nutrition.planning.read
+      x-cookie-user-context: required
+      parameters:
+        - {name: X-Cookie-User-Token, in: header, required: true, schema: {type: string}, description: Raw Identity access token of the account owner.}
+        - {name: traceparent, in: header, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/NutritionPlanningQuery'}
+      responses:
+        '200':
+          description: No-store snapshot. Empty days have exact zeros. Failed reads never mean zero.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NutritionPlanningDay'}
+        '400': {description: Invalid request}
+        '401': {description: Invalid credentials}
+        '403': {description: Caller or owner denied}
+        '503': {description: Verification or storage unavailable}
+components:
+  securitySchemes:
+    workloadIdentity:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    NutritionPlanningQuery:
+      type: object
+      additionalProperties: false
+      required: [accountId, localDate, planItemIds]
+      properties:
+        accountId: {type: string, format: uuid}
+        localDate: {type: string, format: date}
+        planItemIds:
+          type: array
+          maxItems: 1000
+          items: {type: string, format: uuid}
+          description: Distinct plan item IDs. Empty requests only day totals.
+    NutritionPlanningDay:
+      type: object
+      additionalProperties: false
+      required: [accountId, localDate, revision, digest, complete, total, linkedPlanItemIds, linkedCounts]
+      properties:
+        accountId: {type: string, format: uuid}
+        localDate: {type: string, format: date}
+        revision: {type: integer, format: int64, minimum: 0, description: Per actual date including deletions. Zero before first change.}
+        digest: {type: string, pattern: '^[a-f0-9]{64}$', description: Covers owner and date plus revision and totals and the unordered requested IDs and their active counts.}
+        complete: {type: boolean, description: All five totals including fiber are known.}
+        total: {$ref: '../public/nutrition.yaml#/components/schemas/Nutrition'}
+        linkedPlanItemIds:
+          type: array
+          description: Requested IDs with live facts on any date including historical assignments.
+          items: {type: string, format: uuid}
+        linkedCounts:
+          type: object
+          description: Positive counts keyed by canonical lowercase UUID. Missing requested IDs have zero active links.
+          additionalProperties: {type: integer, minimum: 1}

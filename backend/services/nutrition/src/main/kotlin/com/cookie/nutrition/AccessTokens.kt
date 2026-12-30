@@ -35,7 +35,9 @@ class AccessTokens(private val properties: NutritionProperties) {
         require(public.map { it.keyID }.distinct().size==public.size)
         public.associateBy { it.keyID }
     } catch (_: Exception) { throw NutritionFailure(503,"AUTHENTICATION_UNAVAILABLE") }
-    fun verify(raw: String, now: Instant = Instant.now()): UUID {
+    data class Owner(val id: UUID, val validUntil: Instant)
+
+    fun verify(raw: String, now: Instant = Instant.now()): Owner {
         val token=try {
             require(raw.length in 1..16384)
             SignedJWT.parse(raw).also {
@@ -53,7 +55,7 @@ class AccessTokens(private val properties: NutritionProperties) {
             require(!issued.isAfter(now) && expires.isAfter(now) && expires.isAfter(issued))
             c.notBeforeTime?.let { require(!it.toInstant().isAfter(now)) }
             fun uuid(rawId: String): UUID = UUID.fromString(rawId).also { require(it.version()==7 && it.variant()==2 && it.toString()==rawId.lowercase()) }
-            uuid(requireNotNull(c.jwtid));uuid(requireNotNull(c.getStringClaim("sid")));uuid(requireNotNull(c.subject))
+            uuid(requireNotNull(c.jwtid));uuid(requireNotNull(c.getStringClaim("sid")));Owner(uuid(requireNotNull(c.subject)),expires)
         } catch (_: Exception) { throw NutritionFailure(401,"UNAUTHORIZED") }
     }
 }
@@ -61,8 +63,12 @@ class AuthenticationFilter(private val tokens: AccessTokens,private val mapper: 
     override fun shouldNotFilter(request: HttpServletRequest) = request.requestURI in setOf("/healthz","/readyz")
     override fun doFilterInternal(request: HttpServletRequest,response: HttpServletResponse,chain: FilterChain) {
         try {
-            val raw=request.getHeader("Authorization")?.takeIf { it.startsWith("Bearer ") }?.substring(7) ?: throw NutritionFailure(401,"UNAUTHORIZED")
-            request.setAttribute("nutrition.user",tokens.verify(raw))
+            val raw = if (request.requestURI == "/internal/v1/nutrition/planning-day") {
+                request.getHeaders("X-Cookie-User-Token").toList().singleOrNull() ?: throw NutritionFailure(401,"UNAUTHORIZED")
+            } else request.getHeader("Authorization")?.takeIf { it.startsWith("Bearer ") }?.substring(7) ?: throw NutritionFailure(401,"UNAUTHORIZED")
+            val owner=tokens.verify(raw)
+            request.setAttribute("nutrition.user",owner.id)
+            request.setAttribute("nutrition.validUntil",owner.validUntil)
             request.setAttribute("nutrition.token",raw)
             response.setHeader("Cache-Control", "private, no-store")
             if(request.method in setOf("POST","PATCH")) {

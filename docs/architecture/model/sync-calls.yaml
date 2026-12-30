@@ -54,17 +54,18 @@ calls:
 
   - caller: nutrition
     callee: recipe
-    implementation: provider_ready
-    provider_operations: [resolveRecipeForNutrition]
+    implementation: implemented
+    operations: [resolveRecipeForNutrition]
     purpose: resolve immutable catalog selection or owned completed cook for diary import
   - caller: nutrition
     callee: meal_planner
-    purpose: reserve linked diary assignments and settle Nutrition decisions
+    purpose: gated assignment read for linked diary facts, legacy provider operations are unused
     implementation: provider_ready
     provider_operations: [reserveDiaryAssignment, settleDiaryAssignment, updateDiaryFactLink]
   - caller: meal_planner
     callee: nutrition
-    implementation: planned
+    implementation: provider_ready
+    provider_operations: [readNutritionPlanningDay]
     purpose: read versioned diary facts by actual date for remaining-day recalculation
   - caller: recipe
     callee: meal_planner

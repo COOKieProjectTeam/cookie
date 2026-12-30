@@ -38,6 +38,13 @@ cookie:
     nats-credentials-path: ${COOKIE_NATS_CREDENTIALS_PATH:}
     nats-truststore-path: ${COOKIE_NATS_TRUSTSTORE_PATH:}
     nats-truststore-password: ${COOKIE_NATS_TRUSTSTORE_PASSWORD:}
+    workload-issuer: ${COOKIE_NUTRITION_WORKLOAD_ISSUER:}
+    workload-jwks-path: ${COOKIE_NUTRITION_WORKLOAD_JWKS_PATH:}
+    diary:
+      recipe-origin: ${COOKIE_NUTRITION_RECIPE_ORIGIN:}
+      recipe-token-path: ${COOKIE_NUTRITION_RECIPE_TOKEN_PATH:}
+      planner-origin: ${COOKIE_NUTRITION_PLANNER_ORIGIN:}
+      planner-token-path: ${COOKIE_NUTRITION_PLANNER_TOKEN_PATH:}
     media:
       origin: ${COOKIE_NUTRITION_MEDIA_ORIGIN:}
       workload-token-path: ${COOKIE_NUTRITION_MEDIA_WORKLOAD_TOKEN_PATH:}

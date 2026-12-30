@@ -38,9 +38,7 @@ class NutritionService(val jdbc: JdbcTemplate, val tx: TransactionTemplate, val 
     private fun executeLocal(user: UUID, operation: String, args: Map<String, Any?>, input: JsonNode?,
                              correlationId: UUID?, photos: DiaryPhotos): Result =
         requireNotNull(tx.execute {
-            lock(user)
-            if(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM account_tombstones WHERE user_id=?)",Boolean::class.java,user)==true)
-                throw NutritionFailure(403,"ACCOUNT_DELETED")
+            lockActive(user)
             val p=input ?: snapshots.obj()
             fun arg(name: String): String = args[name]?.toString() ?: invalid()
             fun id(name: String): UUID = try { UUID.fromString(arg(name)) } catch (_: IllegalArgumentException) { invalid() }
@@ -59,13 +57,15 @@ class NutritionService(val jdbc: JdbcTemplate, val tx: TransactionTemplate, val 
                     val old=row("meals",user,id("mealId")); checkVersion(old,expected())
                     jdbc.update("UPDATE meals SET document=NULL,version=version+1 WHERE id=? AND user_id=?",old.id,user)
                     event(user,"nutrition.meal.deleted","meal",old.id.toString(),old.version+1,snapshots.obj("mealId" to old.id,"userId" to user),correlationId)
-                    dayEvent(user,old.day!!,correlationId); Result(204)
+                    dayEvent(user,old.day!!,correlationId)
+                    changedFacts(user,old.document!!,null,correlationId)
+                    Result(204)
                 }
                 "addDishToMeal" -> confirmDish(user,id("mealId"),p,correlationId,photos)
                 "addFoodEntry" -> confirmCreation(user, operation, args, p, id("dishId")) {
                     mutateChild(user,operation,args,p,correlationId,photos)
                 }
-                "updateDish","deleteDish","updateFoodEntry","deleteFoodEntry" ->
+                "updateDish","deleteDish","updateFoodEntry","deleteFoodEntry","updateDiaryRecipeAmount" ->
                     mutateChild(user,operation,args,p,correlationId,photos)
                 "getRecentFoods" -> Result(200, recentFoods(jdbc, snapshots, user, limit(args)))
                 "createSavedDish" -> confirmCreation(user, operation, args, p) {
@@ -97,9 +97,28 @@ class NutritionService(val jdbc: JdbcTemplate, val tx: TransactionTemplate, val 
                     val old=row("saved_dishes",user,id("savedDishId"));checkVersion(old,expected())
                     jdbc.update("DELETE FROM saved_dishes WHERE id=? AND user_id=?",old.id,user); Result(204)
                 }
+                "listDiaryPlanItemFacts" -> {
+                    snapshots.fields(p, setOf("planItemIds"), setOf("planItemIds"))
+                    val ids = p.path("planItemIds")
+                    if (!ids.isArray || ids.size() !in 1..100) invalid()
+                    val items = ids.toList().map { snapshots.uuid(it.asString()) }.toSet()
+                    if (items.size != ids.size()) invalid()
+                    val facts = linkedFacts(user,items)
+                    Result(200, mapper.valueToTree(facts))
+                }
+                "previewSavedDish" -> {
+                    snapshots.fields(p, setOf("expectedSavedDishVersion","multiplier"), setOf("expectedSavedDishVersion"))
+                    val template = row("saved_dishes",user,id("savedDishId"))
+                    checkVersion(template, snapshots.version(p,"expectedSavedDishVersion"))
+                    val items = snapshots.scaledItems(template.document!!, p.get("multiplier"))
+                        .map { snapshots.entry(it, storedSource = true) }
+                    Result(200, snapshots.obj("multiplier" to (p.get("multiplier")?.asString() ?: "1"),
+                        "nutrition" to snapshots.total(items)))
+                }
                 "consumeSavedDish" -> {
                     val required = setOf("clientGeneratedId","localDate","eatenAt","timezone")
-                    snapshots.fields(p, required + "expectedSavedDishVersion", required)
+                    snapshots.fields(p, required + setOf("expectedSavedDishVersion","multiplier"), required)
+                    if (p.has("multiplier") && !p.has("expectedSavedDishVersion")) invalid()
                     val expected = if (p.has("expectedSavedDishVersion")) snapshots.version(p,"expectedSavedDishVersion") else null
                     val savedId=id("savedDishId")
                     val hash=hash(snapshots.obj("savedDishId" to savedId,"input" to p))
@@ -109,8 +128,8 @@ class NutritionService(val jdbc: JdbcTemplate, val tx: TransactionTemplate, val 
                     if (expected != null) checkVersion(template,expected)
                     val saved = template.document!!
                     val meal=(p.deepCopy() as ObjectNode)
-                    meal.remove("expectedSavedDishVersion")
-                    meal.set("dishes",mapper.valueToTree(listOf(snapshots.obj("name" to saved.path("name"),"items" to saved.path("items").toList().map(snapshots::entryInput)))))
+                    meal.remove(listOf("expectedSavedDishVersion","multiplier"))
+                    meal.set("dishes",mapper.valueToTree(listOf(snapshots.obj("name" to saved.path("name"),"items" to snapshots.scaledItems(saved,p.get("multiplier"))))))
                     val created=createMeal(user,meal,photos,hash,correlationId, fromSavedDish = true)
                     Result(201,created.body!!.path("meal"))
                 }
@@ -144,6 +163,12 @@ class NutritionService(val jdbc: JdbcTemplate, val tx: TransactionTemplate, val 
             }
         })
 
+    internal fun lockActive(user: UUID) {
+        lock(user)
+        if (jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM account_tombstones WHERE user_id=?)",Boolean::class.java,user)==true)
+            throw NutritionFailure(403,"ACCOUNT_DELETED")
+    }
+
     fun lock(user: UUID) {
         check(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive())
         // A collision only reduces concurrency; it never changes ownership checks.
@@ -155,10 +180,10 @@ class NutritionService(val jdbc: JdbcTemplate, val tx: TransactionTemplate, val 
     private fun row(table: String,user: UUID,id: UUID): Row = jdbc.query(
         "SELECT id,version,${if(table=="saved_dishes") "NULL::date" else "local_date"} AS local_date,document::text FROM $table WHERE id=? AND user_id=? AND document IS NOT NULL",
         { rs,_ -> Row(rs.getObject("id",UUID::class.java),rs.getLong("version"),rs.getObject("local_date",LocalDate::class.java),snapshots.document(rs.getString("document"))) },id,user).singleOrNull() ?: missing()
-    private fun documents(table: String,user: UUID,date: LocalDate? = null): List<JsonNode> = jdbc.query(
+    internal fun documents(table: String,user: UUID,date: LocalDate? = null): List<JsonNode> = jdbc.query(
         "SELECT document::text FROM $table WHERE user_id=? AND document IS NOT NULL" + if(date==null) " ORDER BY id" else " AND local_date=? ORDER BY id",
         { rs,_ -> snapshots.document(rs.getString(1)) },*if(date==null) arrayOf<Any>(user) else arrayOf<Any>(user,date))
-    private fun hash(n: JsonNode): String {
+    internal fun hash(n: JsonNode): String {
         fun canonical(v: JsonNode): Any? = when {
             v.isObject -> v.properties().sortedBy { it.key }.associate { it.key to canonical(it.value) }
             v.isArray -> v.toList().map(::canonical)
@@ -169,7 +194,7 @@ class NutritionService(val jdbc: JdbcTemplate, val tx: TransactionTemplate, val 
         }
         return MessageDigest.getInstance("SHA-256").digest(mapper.writeValueAsBytes(canonical(n))).joinToString("") { "%02x".format(it) }
     }
-    private fun replay(table: String,user: UUID,clientId: UUID,hash: String): ObjectNode? = jdbc.query(
+    internal fun replay(table: String,user: UUID,clientId: UUID,hash: String): ObjectNode? = jdbc.query(
         "SELECT request_hash,document::text FROM $table WHERE user_id=? AND client_generated_id=?", { rs,_ ->
             if(rs.getString(1)!=hash || rs.getString(2)==null) conflict()
             snapshots.document(rs.getString(2))
@@ -281,7 +306,19 @@ class NutritionService(val jdbc: JdbcTemplate, val tx: TransactionTemplate, val 
         else {
             val dish=dishes.firstOrNull { it.path("id").stringValue()==childId || it.path("items").any { item -> item.path("id").stringValue()==childId } } ?: missing()
             val items=dish.path("items").toList().map { (it.deepCopy() as ObjectNode) }.toMutableList()
+            if (dish.has("recipeFact") && op == "addFoodEntry") conflict()
             when(op) {
+                "updateDiaryRecipeAmount" -> {
+                    snapshots.fields(p,setOf("version","consumedAmount"),setOf("version","consumedAmount"))
+                    if (!dish.has("recipeFact") || snapshots.version(p) != snapshots.version(dish)) conflict()
+                    val calculated = RecipePortions(snapshots,dish.path("recipeSnapshot")).calculate(p.path("consumedAmount"))
+                    val fact = dish.path("recipeFact") as ObjectNode
+                    fact.set("consumedAmount", calculated.path("consumedAmount"))
+                    fact.set("nutrition", calculated.path("nutrition"))
+                    dish.set("nutrition", calculated.path("nutrition"))
+                    dish.put("version", Math.addExact(snapshots.version(dish),1))
+                    result=fact
+                }
                 "updateDish" -> {
                     val changed=snapshots.merge(dish,p,setOf("name","mediaIds"))
                     if (p.has("name")) snapshots.text(changed,"name")
@@ -310,12 +347,104 @@ class NutritionService(val jdbc: JdbcTemplate, val tx: TransactionTemplate, val 
             photos.attachDishes(listOf(requireNotNull(result)))
         }
         saveMeal(user,old,meal,correlationId)
+        if (op == "updateDiaryRecipeAmount" || op == "updateDish") {
+            val current = meal.path("dishes").single { it.path("id").asString() == childId }
+            result = if (op == "updateDish") current else current.path("recipeFact")
+        }
         return Result(if(op.startsWith("delete")) 204 else if(op.startsWith("add")) 201 else 200,result)
     }
+    private val timeFields = listOf("eatenAt","localDate","timezone")
+
+    internal fun historyDish(user: UUID, source: JsonNode): JsonNode {
+        val id = snapshots.uuid(source, "historyDishId").toString()
+        val meal = mealForChild(user, id, true) ?: missing()
+        val dish = row("meals",user,meal).document!!.path("dishes").single { it.path("id").asString() == id }
+        if (!dish.has("recipeFact")) invalid()
+        if (snapshots.version(dish) != snapshots.version(source,"historyVersion")) conflict()
+        return dish
+    }
+
+    internal fun createRecipe(user: UUID, key: UUID, hash: String, input: JsonNode, basis: JsonNode,
+                              fact: ObjectNode, correlation: UUID): JsonNode {
+        val mealId = UUID.randomUUID()
+        val dishId = UUID.randomUUID()
+        val meal = snapshots.obj("id" to mealId, "version" to 1L, "localDate" to input.path("localDate"),
+            "timezone" to input.path("timezone"), "eatenAt" to snapshots.timestamp(input,"eatenAt").toInstant().toString())
+        fact.put("mealId", mealId.toString()).put("dishId", dishId.toString()).put("version", 1L)
+        timeFields.forEach { fact.set(it, meal.path(it)) }
+        for (name in listOf("plannedAmount","cookingSessionId","cookingSessionVersion")) {
+            if (basis.hasNonNull(name)) fact.set(name, basis.path(name))
+        }
+        val dish = snapshots.obj("id" to dishId, "mealId" to mealId, "name" to basis.path("title"), "version" to 1L,
+            "mediaIds" to emptyList<UUID>(), "photos" to emptyList<String>(), "items" to emptyList<String>(),
+            "nutrition" to fact.path("nutrition"), "canonicalCarbs" to true, "recipeSnapshot" to basis)
+        if (input.path("source").has("planItemId")) {
+            for (name in listOf("planId","planItemId","plannedCookId"))
+                fact.put(name,snapshots.uuid(input.path("source"), name).toString())
+            fact.put("planRevision", snapshots.version(input.path("source"),"planRevision"))
+        }
+        dish.set("recipeFact",fact)
+        meal.set("dishes",mapper.valueToTree(listOf(dish)))
+        meal.set("nutrition",fact.path("nutrition"))
+        insert("meals",user,mealId,key,hash,meal)
+        mealEvent(user,meal,"created",correlation)
+        dayEvent(user,snapshots.date(meal),correlation)
+        if (fact.has("planItemId")) linkEvent(user,fact,true,null,correlation)
+        return fact
+    }
+
+    private fun linkedFacts(user: UUID, items: Collection<UUID>): List<JsonNode> {
+        if (items.isEmpty()) return emptyList()
+        return jdbc.query("""SELECT (dish->'recipeFact')::text
+                        FROM meals CROSS JOIN LATERAL jsonb_array_elements(document->'dishes') dish
+                        WHERE user_id=? AND document IS NOT NULL
+                        AND dish->'recipeFact'->>'planItemId' IN (${items.joinToString { "?" }})
+                        ORDER BY local_date,id""", { rs, _ -> mapper.readTree(rs.getString(1)) },
+                        user, *items.map(UUID::toString).toTypedArray())
+    }
+
+    internal fun dayVersion(user: UUID, date: LocalDate): Long = jdbc.queryForObject(
+        "SELECT coalesce((SELECT version FROM day_versions WHERE user_id=? AND local_date=? AND kind='day'),0)",
+        Long::class.java,user,date)!!
+
+    private fun changedFacts(user: UUID, before: JsonNode, after: JsonNode?, correlation: UUID?) {
+        for (old in before.path("dishes").filter { it.path("recipeFact").has("planItemId") }) {
+            val current = after?.path("dishes")?.firstOrNull { it.path("id") == old.path("id") }
+            if (current != null && snapshots.version(old) == snapshots.version(current)) continue
+            val fact = (current ?: old).path("recipeFact")
+            val previous = snapshots.date(before).takeUnless { it == snapshots.date(fact) }
+            linkEvent(user, fact, current != null, previous, correlation)
+        }
+    }
+
+    // Full replacement, including a terminal version for deletion delivered before creation.
+    private fun linkEvent(user: UUID, fact: JsonNode, active: Boolean, previous: LocalDate?, correlation: UUID?) {
+        val version = if (active) snapshots.version(fact) else Math.addExact(snapshots.version(fact), 1)
+        val day = snapshots.date(fact)
+        val dish = snapshots.uuid(fact, "dishId")
+        val payload = snapshots.obj("accountId" to user, "mealId" to fact.path("mealId"), "dishId" to dish,
+            "planItemId" to fact.path("planItemId"), "plannedCookId" to fact.path("plannedCookId"),
+            "factVersion" to version, "eatenDate" to day.toString(), "dayVersion" to dayVersion(user,day),
+            "active" to active)
+        if (previous != null) payload.put("previousDate",previous.toString())
+            .put("previousDayVersion",dayVersion(user,previous))
+        event(user,"nutrition.plan_item_fact.changed","dish",dish.toString(),version,payload,correlation)
+    }
+
     private fun saveMeal(user: UUID,old: Row,value: ObjectNode,correlationId: UUID?) {
         value.put("eatenAt",snapshots.timestamp(value,"eatenAt").toInstant().toString())
+        for (dish in value.path("dishes").filter { it.has("recipeFact") }) {
+            val fact = dish.path("recipeFact") as ObjectNode
+            if (snapshots.version(fact) == snapshots.version(dish) &&
+                timeFields.any { fact.path(it) != value.path(it) }) {
+                (dish as ObjectNode).put("version", Math.addExact(snapshots.version(dish),1))
+            }
+            fact.put("version", snapshots.version(dish))
+            timeFields.forEach { fact.set(it, value.path(it)) }
+        }
         update("meals",user,old.id,value);mealEvent(user,value,"updated",correlationId)
         setOf(old.day!!,snapshots.date(value)).forEach { dayEvent(user,it,correlationId) }
+        changedFacts(user,old.document!!,value,correlationId)
     }
     private fun validateWater(value: JsonNode) {
         val amount=value.path("amountMl")
@@ -333,7 +462,7 @@ class NutritionService(val jdbc: JdbcTemplate, val tx: TransactionTemplate, val 
     private fun dayEvent(user: UUID,date: LocalDate,correlationId: UUID?): JsonNode {
         val meals = documents("meals", user, date)
         val totals = snapshots.total(meals)
-        val mealsWithFood = meals.filter { meal -> meal.path("dishes").any { dish -> !dish.path("items").isEmpty } }
+        val mealsWithFood = meals.filter { meal -> meal.path("dishes").any { dish -> dish.has("recipeFact") || !dish.path("items").isEmpty } }
         event(user,"nutrition.day.changed","nutrition_day","$user:$date",nextDayVersion(user,date,"day"),
             snapshots.obj("userId" to user,"localDate" to date,"nutritionTotals" to totals,
                 "mealCount" to meals.size, "hasFoodEntries" to mealsWithFood.isNotEmpty(),

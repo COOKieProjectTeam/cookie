@@ -456,91 +456,6 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthorized"
 
-  /diary/recipe:
-    post:
-      tags: [diary]
-      operationId: addRecipeToDiary
-      summary: Добавить рецепт в дневник (создаёт снапшот через Recipe Service)
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/AddRecipeToDiaryInput"
-      responses:
-        "200":
-          description: Идентичный повтор возвращает текущую запись
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/RecipeDiaryFact'}
-        "409":
-          $ref: "#/components/responses/Conflict"
-        "503":
-          description: Источник временно недоступен при первом импорте
-        "201":
-          description: Приём пищи и блюдо из рецепта созданы
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/RecipeDiaryFact"
-        "400":
-          $ref: "#/components/responses/BadRequest"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "404":
-          $ref: "#/components/responses/NotFound"
-
-  /diary/dishes/{dishId}/recipe-amount:
-    patch:
-      tags: [diary]
-      operationId: updateDiaryRecipeAmount
-      summary: Пересчитать порцию по сохранённой базе блюда
-      parameters:
-        - {name: dishId, in: path, required: true, schema: {type: string, format: uuid}}
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [version, consumedAmount]
-              properties:
-                version: {type: integer, format: int64, minimum: 1}
-                consumedAmount: {$ref: '#/components/schemas/OutputAmount'}
-      responses:
-        "200":
-          description: Актуальный факт
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/RecipeDiaryFact'}
-        "400": {$ref: '#/components/responses/BadRequest'}
-        "401": {$ref: '#/components/responses/Unauthorized'}
-        "404": {$ref: '#/components/responses/NotFound'}
-        "409": {$ref: '#/components/responses/Conflict'}
-
-  /diary/plan-item-facts:
-    post:
-      tags: [diary]
-      operationId: listDiaryPlanItemFacts
-      summary: Прочитать действующие записи своего дневника по позициям плана, независимо от даты еды
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [planItemIds]
-              properties:
-                planItemIds: {type: array, minItems: 1, maxItems: 100, uniqueItems: true, items: {type: string, format: uuid}}
-      responses:
-        "200":
-          description: Все совпадения в дневнике текущего аккаунта; без совпадений возвращается пустой массив
-          content:
-            application/json:
-              schema: {type: array, items: {$ref: '#/components/schemas/RecipeDiaryFact'}}
-        "400": {$ref: '#/components/responses/BadRequest'}
-        "401": {$ref: '#/components/responses/Unauthorized'}
-
   /saved-dishes:
     get:
       tags: [diary]
@@ -1739,7 +1654,7 @@ components:
         name:
           type: string
           nullable: true
-        recipeFact: {$ref: '#/components/schemas/RecipeDiaryFact'}
+        recipeFact: {$ref: './public/nutrition.yaml#/components/schemas/RecipeDiaryFact'}
         photos:
           type: array
           items:
@@ -1886,47 +1801,6 @@ components:
               nutrition:
                 $ref: '#/components/schemas/Nutrition'
 
-    DiaryRecipeSource:
-      oneOf:
-        - type: object
-          required: [selection]
-          additionalProperties: false
-          properties:
-            selection: {$ref: './public/recipe.yaml#/components/schemas/RecipeSelection'}
-        - type: object
-          required: [cookingSessionId]
-          additionalProperties: false
-          properties:
-            cookingSessionId: {type: string, format: uuid}
-
-    AddRecipeToDiaryInput:
-      type: object
-      required: [source, consumedAmount, clientGeneratedId, eatenAt, localDate, timezone]
-      properties:
-        source: {$ref: '#/components/schemas/DiaryRecipeSource'}
-        consumedAmount: {$ref: '#/components/schemas/OutputAmount'}
-        clientGeneratedId: {type: string, format: uuid}
-        planItemId: {type: string, format: uuid}
-        eatenAt: {type: string, format: date-time}
-        localDate: {type: string, format: date}
-        timezone: {type: string, description: IANA time zone}
-
-    RecipeDiaryFact:
-      type: object
-      required: [dishId, mealId, version, selection, basisYield, consumedAmount, eatenAt, localDate, nutrition]
-      properties:
-        dishId: {type: string, format: uuid}
-        mealId: {type: string, format: uuid}
-        version: {type: integer, format: int64, minimum: 1, description: Dish optimistic version}
-        selection: {$ref: './public/recipe.yaml#/components/schemas/RecipeSelection'}
-        cookingSessionId: {type: string, format: uuid}
-        planItemId: {type: string, format: uuid}
-        basisYield: {$ref: './public/recipe.yaml#/components/schemas/RecipeOutputAmount'}
-        consumedAmount: {$ref: '#/components/schemas/OutputAmount'}
-        eatenAt: {type: string, format: date-time}
-        localDate: {type: string, format: date}
-        nutrition: {$ref: './public/nutrition.yaml#/components/schemas/Nutrition'}
-
     SavedDishInput:
       type: object
       required: [name, items]
@@ -2064,13 +1938,6 @@ components:
         baseUnit:
           type: string
           enum: [G, ML]
-
-    OutputAmount:
-      type: object
-      required: [value, unit]
-      properties:
-        value: {type: number, minimum: 0, exclusiveMinimum: true}
-        unit: {type: string, enum: [SERVING, PIECE]}
 
     CartServings:
       type: integer

@@ -150,6 +150,7 @@ services:
     openapi_tags: [diary]
     dbml: contracts/dbml/nutrition.dbml
     publishes:
+      - nutrition.plan_item_fact.changed
       - nutrition.media.attached
       - nutrition.meal.created
       - nutrition.meal.updated
@@ -160,8 +161,8 @@ services:
       - nutrition.progress_cut.confirmed
       - nutrition.progress_fact.replayed
     consumes: [account.deletion.requested, progress.nutrition_cut.requested, progress.nutrition_replay.requested]
-    synchronous_dependencies: [media]
-    planned_synchronous_dependencies: [recipe, meal_planner]
+    synchronous_dependencies: [media, recipe]
+    planned_synchronous_dependencies: [meal_planner]
     implementation_note: Optional Media client for attachments. Diary reads tolerate unavailable URLs.
 
   - id: recipe

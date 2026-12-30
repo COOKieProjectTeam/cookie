@@ -1434,6 +1434,348 @@ class NutritionIntegrationTest {
         assertThat(http(u,"DELETE","/v1/diary/dishes/${dish.path("id").stringValue()}",version=2).statusCode()).isEqualTo(204)
     }
 
+    // Independent build against the old Planner contract. In the combined build only
+    // PlannerAssignments is loaded, so the same cases exercise the generated GET.
+    @org.springframework.boot.test.context.TestConfiguration(proxyBeanMethods=false)
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnMissingClass("com.cookie.nutrition.PlannerAssignments")
+    class LegacyContractTestConfig {
+        @org.springframework.context.annotation.Bean
+        fun syntheticAssignment() = AssignmentReader { user,item,_,_ ->
+            providers.calls.add("/internal/v1/plan-items/$item" to providers.selection)
+            providers.assignment(user)
+        }
+    }
+
+    private fun workload(caller: String = "meal_planner") = SignedJWT(
+        JWSHeader.Builder(JWSAlgorithm.ES256).keyID(workloadKey.keyID).type(JOSEObjectType("workload+jwt")).build(),
+        JWTClaimsSet.Builder().issuer("https://workload.test").audience("nutrition").subject(caller)
+            .issueTime(Date.from(Instant.now().minusSeconds(1))).expirationTime(Date.from(Instant.now().plusSeconds(120)))
+            .build()).apply { sign(ECDSASigner(workloadKey)) }.serialize()
+
+    private fun planningDay(user: UUID, date: String, delegated: String=token(user), caller: String="meal_planner") =
+        com.cookie.nutrition.client.NutritionClient(URI("http://127.0.0.1:$port"),true).day(
+            user,java.time.LocalDate.parse(date),listOf(providers.item),workload(caller),delegated)
+
+    @Test fun planningDayChecksBothIdentitiesAndUnknownTotals() {
+        val u = user()
+        val date = "2026-10-21"
+        val empty = planningDay(u,date)
+        assertThat(empty.complete).isTrue()
+        assertThat(empty.revision).isZero()
+        assertThatThrownBy { planningDay(u,date,token(user())) }.isInstanceOf(Exception::class.java)
+        assertThatThrownBy { planningDay(u,date,caller="recipe") }.isInstanceOf(Exception::class.java)
+        call(u,"createMeal",meal())
+        val actual = planningDay(u,date)
+        assertThat(actual.complete).isFalse()
+        assertThat(actual.total.calories.toBigDecimal()).isEqualByComparingTo("150")
+        assertThat(actual.total.carbsG).isNull()
+        assertThat(actual.digest).isNotEqualTo(empty.digest)
+        assertThat(actual.revision).isOne()
+    }
+
+    private fun preview(u: UUID, source: JsonNode, value: String? = null, status: Int = 200): JsonNode {
+        val body = service.snapshots.obj("source" to source)
+        if (value != null) body.set("consumedAmount",service.snapshots.obj("value" to value,"unit" to "PIECE"))
+        val response = http(u,"POST","/v1/diary/recipe/preview",body)
+        assertThat(response.statusCode()).describedAs(response.body()).isEqualTo(status)
+        return json(response.body())
+    }
+
+    private fun confirm(source: JsonNode, shown: JsonNode) = service.snapshots.obj("source" to source,
+        "clientGeneratedId" to UUID.randomUUID(), "localDate" to "2026-10-20","eatenAt" to "2026-10-21T01:00:00Z",
+        "timezone" to "America/New_York","consumedAmount" to shown.path("consumedAmount"),
+        "previewDigest" to shown.path("previewDigest"))
+
+    private fun addRecipe(u: UUID, body: JsonNode, status: Int = 201): JsonNode {
+        val response = http(u,"POST","/v1/diary/recipe",body)
+        assertThat(response.statusCode()).describedAs(response.body()).isEqualTo(status)
+        return json(response.body())
+    }
+
+    @Test fun planningDayChecksExpiryAfterTheAccountLock() {
+        val u = user()
+        val until = Instant.now().plusMillis(1450).truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
+        val jwt = token(u,until)
+        val server = URI("http://127.0.0.1:$port/internal/v1/nutrition/planning-day")
+        val request = HttpRequest.newBuilder(server).header("Authorization","Bearer " + workload())
+            .header("Content-Type","application/json").header("X-Cookie-User-Token",jwt)
+            .POST(HttpRequest.BodyPublishers.ofString("""{"accountId":"$u","localDate":"2026-10-21","planItemIds":[]}""")).build()
+        val response = service.tx.execute {
+            service.lock(u)
+            val future = HttpClient.newHttpClient().sendAsync(request,HttpResponse.BodyHandlers.ofString())
+            Thread.sleep(maxOf(1L,until.toEpochMilli()-System.currentTimeMillis()+30))
+            future
+        }.get(5,TimeUnit.SECONDS)
+        assertThat(response.statusCode()).isEqualTo(401)
+        assertThat(response.body()).doesNotContain("calories")
+    }
+
+    @Test fun recipeLinkFailureRollsBackMealAndProgress() {
+        val u = user()
+        val source = providers.source(plan=true,completed=false)
+        val command = confirm(source,preview(u,source))
+        val owner = JdbcTemplate(DriverManagerDataSource(postgres.jdbcUrl,postgres.username,postgres.password))
+        owner.execute("""ALTER TABLE outbox_events ADD CONSTRAINT test_link_failure
+            CHECK (subject <> 'cookie.events.nutrition.plan_item_fact.changed.v1') NOT VALID""")
+        try {
+            addRecipe(u,command,503)
+            for (table in listOf("meals","day_versions","progress_source_facts","outbox_events"))
+                assertThat(count(u,table)).isZero()
+        } finally { owner.execute("ALTER TABLE outbox_events DROP CONSTRAINT test_link_failure") }
+        addRecipe(u,command)
+        addRecipe(u,command,200)
+        assertThat(count(u,"progress_source_facts")).isOne()
+        assertThat(count(u,"outbox_events")).isEqualTo(3)
+    }
+
+    @Test fun recipeMobileCommandRetainsQuantityIntentAndVersion() = kotlinx.coroutines.runBlocking<Unit> {
+        val u = user()
+        val engine = io.ktor.client.engine.cio.CIO.create()
+        try {
+            val client = FoodCommands("http://127.0.0.1:$port/v1",engine,token(u))
+            val source = foodCommandJson.decodeFromString<com.cookie.mobile.generated.model.DiaryRecipeSource>(
+                providers.source(plan=true,completed=false).toString())
+            val amount = com.cookie.mobile.generated.model.DiaryPortion("2.5","PIECE")
+            for ((stale,expected) in listOf(
+                source.copy(planRevision=7) to FoodProblem.PLAN_CONFLICT,
+                com.cookie.mobile.generated.model.DiaryRecipeSource(cookingSessionId=providers.session.toString(),
+                    cookingSessionVersion=2) to FoodProblem.RECIPE_CONFLICT)) {
+                try {
+                    client.preview(stale,amount)
+                    fail("Stale previews must be rejected")
+                } catch (e: FoodConfirmationFailure) { assertThat(e.problem).isEqualTo(expected) }
+            }
+            val shown = client.preview(source,amount).body()
+            fun command() = com.cookie.mobile.food.EatRecipe(source,shown,kotlinx.datetime.LocalDate.parse("2026-10-20"),
+                kotlin.time.Instant.parse("2026-10-20T14:00:00Z"),"UTC")
+            val intent = command()
+            val fact = client.eat(intent).body()
+            val retry = foodCommandJson.decodeFromString<com.cookie.mobile.food.EatRecipe>(foodCommandJson.encodeToString(intent))
+            assertThat(client.eat(retry).body().dishId).isEqualTo(fact.dishId)
+            val extra = client.eat(command()).body()
+            assertThat(extra.dishId).isNotEqualTo(fact.dishId)
+            val updated = client.correct(fact,amount.copy(value="3")).body()
+            assertThat(updated.version).isEqualTo(2)
+            assertThat(client.remove(updated).status).isEqualTo(204)
+            assertThat(client.facts(setOf(providers.item.toString())).body().single().dishId).isEqualTo(extra.dishId)
+        } finally { engine.close() }
+    }
+
+    @Test fun recipeHistoryAndCorrectionsStayPinned() {
+        val u = user()
+        val source = providers.source(plan=false,completed=false)
+        // The resolver canonicalizes explicit zero quantity steps.
+        val controls = source.at("/selection/quantitySteps") as tools.jackson.databind.node.ArrayNode
+        controls.add(service.snapshots.obj("lineId" to UUID.randomUUID(),"steps" to 0))
+        val shown = preview(u,source)
+        assertThat(shown.at("/consumedAmount/value").asString()).isEqualTo(if (providers.version2) "3" else "2")
+        val command = confirm(source,preview(u,source,"2.5"))
+        assertThat(count(u,"meals")).isZero()
+        val fact = addRecipe(u,command)
+        val id = fact.path("dishId").asString()
+        assertThat(fact.at("/nutrition/calories").asString().toBigDecimal()).isEqualByComparingTo("250")
+        assertThat(fact.hasNonNull("planItemId")).isFalse()
+        val patch = json("""{"version":1,"consumedAmount":{"value":"9","unit":"PIECE"}}""")
+        try {
+            providers.calories="1600"
+            addRecipe(u,command.deepCopy().put("clientGeneratedId",UUID.randomUUID().toString()),409)
+            providers.failRead=true
+            val calls = providers.calls.size
+            val path = "/v1/diary/dishes/$id"
+            assertThat(http(u,"POST","$path/items",meal().at("/dishes/0/items/0")).statusCode()).isEqualTo(409)
+            assertThat(http(user(),"PATCH","$path/recipe-amount",patch).statusCode()).isEqualTo(404)
+            assertThat(http(u,"PATCH","$path/recipe-amount",patch).statusCode()).isEqualTo(200)
+            assertThat(http(u,"PATCH","$path/recipe-amount",patch).statusCode()).isEqualTo(409)
+            val history = service.snapshots.obj("historyDishId" to id,"historyVersion" to 2)
+            preview(user(),history,status=404)
+            val previous = preview(u,history)
+            assertThat(previous.at("/consumedAmount/value").asString()).isEqualTo("9")
+            assertThat(previous.at("/nutrition/calories").asString().toBigDecimal()).isEqualByComparingTo("900")
+            val copy = addRecipe(u,confirm(history,previous))
+            assertThat(copy.path("dishId").asString()).isNotEqualTo(id)
+            assertThat(addRecipe(u,command,200).path("version").asInt()).isEqualTo(2)
+            assertThat(providers.calls).hasSize(calls)
+            val day = http(u,"GET","/v1/diary/days/2026-10-20")
+            assertThat(day.statusCode()).isEqualTo(200)
+            assertThat(day.body()).doesNotContain("recipeSnapshot","linkAttempt","canonicalCarbs")
+            assertThat(json(day.body()).at("/total/carbsG").asString().toBigDecimal()).isEqualByComparingTo("180")
+            assertThat(count(u,"progress_source_facts")).isEqualTo(3)
+            assertThat(events(u).filter { it.path("event_type").asString()=="nutrition.day.changed" })
+                .allMatch { it.at("/payload/hasFoodEntries").asBoolean() }
+        } finally {
+            providers.calories="800"
+            providers.failRead=false
+        }
+    }
+
+    @Test fun recipeLinkedFactsOrderRetriesMovesAndRemoval() {
+        val u = user()
+        val endpoint = "/v1/diary/plan-item-facts"
+        val query = service.snapshots.obj("planItemIds" to listOf(providers.item))
+        fun facts(account: UUID) = json(http(account,"POST",endpoint,query).body())
+        val source = providers.source(plan=true,completed=false)
+        source.put("planItemId",providers.item.toString().uppercase())
+        val shown = preview(u,source)
+        assertThat(shown.at("/consumedAmount/value").asString()).isEqualTo("4")
+        assertThat(count(u,"meals")).isZero()
+        preview(u,source.deepCopy().put("plannedCookId",UUID.randomUUID().toString()),status=409)
+        assertThat(shown.at("/nutrition/calories").asString().toBigDecimal()).isEqualByComparingTo("400.001")
+        preview(u,source,"2.73",400)
+        assertThat(preview(u,source,"2.5").at("/nutrition/calories").asString().toBigDecimal()).isEqualByComparingTo("250")
+        val command = confirm(source,preview(u,source,"3"))
+        val first = addRecipe(u,command)
+        val id = first.path("dishId").asString()
+        val extra = confirm(source,preview(u,source,"2"))
+        val barrier = CyclicBarrier(3)
+        val replies = Executors.newFixedThreadPool(3).use { pool ->
+            List(3) { pool.submit<HttpResponse<String>> { barrier.await(); http(u,"POST","/v1/diary/recipe",extra) } }.map { it.get() }
+        }
+        assertThat(replies.map { it.statusCode() }.sorted()).containsExactly(200,200,201)
+        val second = json(replies.first().body())
+        assertThat(second.path("dishId").asString()).isNotEqualTo(id)
+        val n = providers.calls.size
+        addRecipe(u,extra,200)
+        addRecipe(u,extra.deepCopy().put("timezone","America/Chicago"),409)
+        assertThat(providers.calls).hasSize(n)
+        assertThat(count(u,"progress_source_facts")).isEqualTo(2)
+        assertThat(facts(user()).size()).isZero()
+        assertThat(facts(u).size()).isEqualTo(2)
+        val day = planningDay(u,"2026-10-20")
+        assertThat(day.complete).isTrue()
+        assertThat(day.total.calories.toBigDecimal()).isEqualByComparingTo("500")
+        assertThat(day.linkedCounts[providers.item.toString()]).isEqualTo(2)
+        assertThat(planningDay(u,"2026-10-21").linkedPlanItemIds).containsExactly(providers.item)
+        val total = call(u,"getDiaryDay",null,"date" to "2026-10-20").body!!.path("total")
+        assertThat(total.path("calories").decimalValue()).isEqualByComparingTo("500")
+        val dish = "/v1/diary/dishes/$id"
+        val meal = "/v1/diary/meals/" + first.path("mealId").asString()
+        val patch = json("""{"version":1,"consumedAmount":{"value":"2.5","unit":"PIECE"}}""")
+        assertThat(http(u,"PATCH","$dish/recipe-amount",patch).statusCode()).isEqualTo(200)
+        val move = json("""{"version":2,"localDate":"2026-10-21","eatenAt":"2026-10-21T12:00:00Z"}""")
+        assertThat(http(u,"PATCH",meal,move).statusCode()).isEqualTo(200)
+        val moved = facts(u).single { it.path("dishId").asString()==id }
+        assertThat(moved.path("localDate").asString()).isEqualTo("2026-10-21")
+        assertThat(moved.path("version").asLong()).isEqualTo(3)
+        assertThat(http(u,"DELETE",dish,version=2).statusCode()).isEqualTo(409)
+        assertThat(http(u,"DELETE",dish,version=3).statusCode()).isEqualTo(204)
+        assertThat(facts(u).size()).isOne()
+        addRecipe(u,command,409)
+        assertThat(http(u,"DELETE","/v1/diary/meals/"+second.path("mealId").asString(),version=1).statusCode()).isEqualTo(204)
+        assertThat(facts(u).size()).isZero()
+        assertThat(planningDay(u,"2026-10-21").linkedCounts).isEmpty()
+        assertThat(providers.calls).hasSize(n)
+        val links = events(u).filter { it.path("event_type").asString()=="nutrition.plan_item_fact.changed" }
+        assertThat(links).hasSize(6)
+        for (envelope in links) {
+            assertThat(envelope.path("aggregate_type").asString()).isEqualTo("dish")
+            assertThat(envelope.path("aggregate_id")).isEqualTo(envelope.at("/payload/dishId"))
+            assertThat(envelope.path("aggregate_version")).isEqualTo(envelope.at("/payload/factVersion"))
+            assertThat(envelope.at("/payload/accountId").asString()).isEqualTo(u.toString())
+            assertThat(envelope.at("/payload/planItemId").asString()).isEqualTo(providers.item.toString())
+            assertThat(envelope.at("/payload/plannedCookId").asString()).isEqualTo(providers.cook.toString())
+            assertThat(envelope.path("payload").has("sourceSeq")).isFalse()
+        }
+        val changes = links.filter { it.path("aggregate_id").asString()==id }
+            .map { it.path("payload") }.sortedBy { it.path("factVersion").asLong() }
+        assertThat(changes.map { it.path("factVersion").asLong() }).containsExactly(1L,2L,3L,4L)
+        assertThat(changes[2].path("previousDate").asString()).isEqualTo("2026-10-20")
+        assertThat(changes[2].path("previousDayVersion").asLong()).isEqualTo(4)
+        assertThat(changes[2].path("dayVersion").asLong()).isOne()
+        assertThat(changes.last().path("active").asBoolean()).isFalse()
+        assertThat(links.count { !it.at("/payload/active").asBoolean() }).isEqualTo(2)
+        // Force actual JetStream delivery in reverse order and repeat the same event IDs.
+        val subject = "cookie.events.nutrition.plan_item_fact.changed.v1"
+        for (change in links.sortedByDescending { it.path("aggregate_version").asLong() }) {
+            val eventId = change.path("event_id").asString()
+            val headers = io.nats.client.impl.Headers().add("Nats-Msg-Id", eventId)
+            val sent = natsConnection.jetStream().publish(subject,headers,mapper.writeValueAsBytes(change))
+            assertThat(sent.isDuplicate).isFalse()
+        }
+        repeat(2) { outbox.publishAvailable() }
+        assertThat(service.jdbc.queryForObject("""SELECT count(*) FROM outbox_events WHERE user_id=?
+            AND subject=? AND published_at IS NOT NULL""",Int::class.java,u,subject)).isEqualTo(6)
+    }
+
+    @Test fun recipeCheckBeforeReplacementKeepsOriginalLink() {
+        val u = user()
+        val source = providers.source(plan=true,completed=true)
+        preview(u,source.deepCopy().put("cookingSessionVersion",6),status=409)
+        val command = confirm(source,preview(u,source))
+        try {
+            providers.failRead=true
+            addRecipe(u,command,503)
+            providers.failRead=false
+            providers.foreign=true
+            addRecipe(u,command,409)
+            providers.foreign=false
+            providers.revision=5
+            addRecipe(u,command,409)
+            providers.revision=7
+            providers.projected=false
+            if (providers.provesBatch) {
+                providers.wrongBatch=true
+                addRecipe(u,command,409)
+                providers.wrongBatch=false
+            } else {
+                addRecipe(u,command,409)
+                providers.projected=true
+            }
+            providers.replaced=true
+            addRecipe(u,command,409)
+            assertThat(events(u)).isEmpty()
+            assertThat(count(u,"meals")).isZero()
+            providers.replaced=false
+            providers.replaceAfterRead=true
+            val fact = addRecipe(u,command)
+            assertThat(providers.replaced).isTrue()
+            assertThat(fact.path("planItemId").asString()).isEqualTo(providers.item.toString())
+            assertThat(fact.path("cookingSessionVersion").asLong()).isEqualTo(7L)
+            val requests = providers.calls.size
+            addRecipe(u,command,200)
+            val id = fact.path("dishId").asString()
+            val patch = json("""{"version":1,"consumedAmount":{"value":"0.5","unit":"PLAN_FRACTION"}}""")
+            assertThat(http(u,"PATCH","/v1/diary/dishes/$id/recipe-amount",patch).statusCode()).isEqualTo(200)
+            val day = planningDay(u,"2026-10-20")
+            assertThat(day.total.calories.toBigDecimal()).isEqualByComparingTo("200")
+            // Explicitly take another portion of yesterday's dish, even after its assignment disappeared.
+            val history = service.snapshots.obj("historyDishId" to id,"historyVersion" to 2)
+            val more = confirm(history,preview(u,history,"2.5"))
+            val extra = addRecipe(u,more)
+            assertThat(extra.hasNonNull("planItemId")).isFalse()
+            assertThat(extra.path("dishId")).isNotEqualTo(fact.path("dishId"))
+            assertThat(addRecipe(u,more,200)).isEqualTo(extra)
+            assertThat(http(u,"DELETE","/v1/diary/dishes/$id",version=2).statusCode()).isEqualTo(204)
+            val remaining = planningDay(u,"2026-10-20")
+            assertThat(remaining.linkedCounts).isEmpty()
+            assertThat(remaining.total.calories.toBigDecimal()).isEqualByComparingTo("250")
+            assertThat(providers.calls).hasSize(requests)
+        } finally {
+            providers.failRead=false
+            providers.foreign=false
+            providers.revision=6
+            providers.projected=true
+            providers.wrongBatch=false
+            providers.replaced=false
+            providers.replaceAfterRead=false
+        }
+    }
+
+    @Test fun savedDishPreviewAndScaledConsumption() {
+        val u = user()
+        val saved = call(u,"createSavedDish",meal().at("/dishes/0")).body!!
+        val path = "/v1/saved-dishes/"+saved.path("id").asString()
+        val input = service.snapshots.obj("expectedSavedDishVersion" to 1,"multiplier" to "0.5")
+        val shown = http(u,"POST","$path/preview",input)
+        assertThat(shown.statusCode()).isEqualTo(200)
+        assertThat(json(shown.body()).at("/nutrition/calories").asString().toBigDecimal()).isEqualByComparingTo("75")
+        input.put("clientGeneratedId",UUID.randomUUID().toString()).put("localDate","2026-10-21")
+            .put("eatenAt","2026-10-21T12:00:00Z").put("timezone","Europe/Moscow")
+        val result = http(u,"POST","$path/consume",input)
+        assertThat(result.statusCode()).isEqualTo(201)
+        assertThat(json(result.body()).at("/nutrition/calories").asString().toBigDecimal()).isEqualByComparingTo("75")
+        assertThat(http(u,"POST","$path/consume",input).statusCode()).isEqualTo(200)
+    }
+
     private fun http(u: UUID,method: String,path: String,body: JsonNode?=null,version: Int?=null,token: String=token(u),raw: String?=null,requestId: String?=null,key: String?=null): HttpResponse<String> {
         val builder=HttpRequest.newBuilder(URI("http://127.0.0.1:$port$path")).header("Authorization","Bearer $token").header("Content-Type","application/json")
         version?.let { builder.header("If-Match-Version",it.toString()) }
@@ -1441,8 +1783,15 @@ class NutritionIntegrationTest {
         requestId?.let { builder.header("X-Request-Id",it) }
         return HttpClient.newHttpClient().send(builder.method(method,(raw ?: body?.toString())?.let { HttpRequest.BodyPublishers.ofString(it) }?:HttpRequest.BodyPublishers.noBody()).build(),HttpResponse.BodyHandlers.ofString())
     }
-    private fun token(u: UUID): String = SignedJWT(JWSHeader.Builder(JWSAlgorithm.ES256).keyID(key.keyID).type(JOSEObjectType("at+jwt")).build(),JWTClaimsSet.Builder().issuer("https://api.cookie.app").audience("cookie-api").subject(u.toString()).jwtID(user().toString()).claim("sid",user().toString()).issueTime(Date.from(Instant.now().minusSeconds(1))).expirationTime(Date.from(Instant.now().plusSeconds(600))).build()).apply { sign(ECDSASigner(key)) }.serialize()
+    private fun token(u: UUID, expires: Instant = Instant.now().plusSeconds(600)): String = SignedJWT(JWSHeader.Builder(JWSAlgorithm.ES256).keyID(key.keyID).type(JOSEObjectType("at+jwt")).build(),JWTClaimsSet.Builder().issuer("https://api.cookie.app").audience("cookie-api").subject(u.toString()).jwtID(user().toString()).claim("sid",user().toString()).issueTime(Date.from(Instant.now().minusSeconds(1))).expirationTime(Date.from(expires)).build()).apply { sign(ECDSASigner(key)) }.serialize()
     companion object {
+        val workloadKey=ECKeyGenerator(Curve.P_256).keyID("workload").keyUse(KeyUse.SIGNATURE).algorithm(JWSAlgorithm.ES256).generate()
+        val workloadKeys=Files.createTempFile("workload-jwks-",".json").also {
+            Files.writeString(it,JWKSet(workloadKey.toPublicJWK()).toString())
+            it.toFile().deleteOnExit()
+        }
+        val providers = DiaryProviderFixture()
+        @org.junit.jupiter.api.AfterAll @JvmStatic fun closeProviders() = providers.close()
         val key=ECKeyGenerator(Curve.P_256).keyID("test").keyUse(KeyUse.SIGNATURE).algorithm(JWSAlgorithm.ES256).generate()
         val jwks=Files.createTempFile("nutrition-jwks-",".json").also { Files.writeString(it,JWKSet(key.toPublicJWK()).toString());it.toFile().deleteOnExit() }
         class NatsContainer: GenericContainer<NatsContainer>("nats:2.14.6-alpine")
@@ -1450,6 +1799,9 @@ class NutritionIntegrationTest {
             .withCommand("postgres", "-c", "wal_level=logical")
         @Container @JvmStatic val nats=NatsContainer().withCommand("-js").withExposedPorts(4222)
         @DynamicPropertySource @JvmStatic fun properties(r: DynamicPropertyRegistry) {
+            providers.register(r)
+            r.add("cookie.nutrition.workload-issuer") { "https://workload.test" }
+            r.add("cookie.nutrition.workload-jwks-path") { workloadKeys.toString() }
             Flyway.configure().dataSource(postgres.jdbcUrl,postgres.username,postgres.password).load().migrate()
             val owner=JdbcTemplate(DriverManagerDataSource(postgres.jdbcUrl,postgres.username,postgres.password))
             owner.execute("CREATE ROLE nutrition_runtime LOGIN PASSWORD 'runtime-test'")

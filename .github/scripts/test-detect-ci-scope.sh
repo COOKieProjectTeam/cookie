@@ -409,6 +409,7 @@ expect_flag nutrition true
 expect_flag media true
 expect_flag identity false
 classify contracts/openapi/public/nutrition.yaml
+expect_flag planned_openapi true
 expect_flag nutrition true
 expect_flag public_client true
 classify backend/platform/starter-messaging/src/main/kotlin/Example.kt
@@ -498,6 +499,12 @@ classify contracts/openapi/internal/recipe.yaml
 expect_flag recipe true
 expect_flag public_client false
 expect_flag service_contracts true
+classify contracts/openapi/internal/nutrition.yaml
+expect_flag nutrition true
+expect_flag service_contracts true
+expect_flag public_client false
+classify backend/clients/nutrition/src/main/kotlin/NutritionClient.kt
+expect_flag nutrition true
 classify contracts/openapi/internal/progress.yaml
 expect_flag progress true
 expect_flag service_contracts true
