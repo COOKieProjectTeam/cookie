@@ -5,8 +5,12 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.serialization.kotlinx.json.json
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import java.net.InetSocketAddress
@@ -45,6 +49,7 @@ class AuthCoordinatorTest {
         override fun now() = time
     }
     private val store = Store()
+    private var beforeClear: suspend () -> Unit = {}
     private val cleared = mutableListOf<String>()
     private val requests = CopyOnWriteArrayList<String>()
     private val rotations = AtomicInteger()
@@ -52,6 +57,8 @@ class AuthCoordinatorTest {
     private val otherSecret = "B".repeat(42) + "A"
     private val capabilities = AtomicInteger()
     private var refreshFailure = 503
+    @Volatile private var offline = false
+    @Volatile private var pushStatus = 503
     private var deletionStatus = 503
     private var acceptOther = false
     private val first = "00000000-0000-7000-8000-000000000001"
@@ -65,6 +72,10 @@ class AuthCoordinatorTest {
             val requestBody = exchange.requestBody.bufferedReader().use { it.readText() }
             val key = exchange.requestHeaders.getFirst("Idempotency-Key")
             requests += "$route|$key|$requestBody"
+            if (offline) {
+                exchange.close()
+                return@createContext
+            }
             val (status, body) = when (route) {
                 "auth/email/login" -> {
                     val id = if ("other@" in requestBody) second else first
@@ -90,6 +101,11 @@ class AuthCoordinatorTest {
                 }
                 "auth/account-deletion-status" -> 200 to
                     """{"deletionRequestId":"$second","status":"DELETION_PENDING","requestedAt":"2026-03-01T00:00:00Z"}"""
+                "notifications/device-registrations/$second" -> {
+                    if (exchange.requestMethod == "DELETE" &&
+                        exchange.requestHeaders.getFirst("Authorization") == "Bearer access-test"
+                    ) pushStatus to "" else 401 to "{}"
+                }
                 "auth/logout" -> 204 to ""
                 else -> 503 to "{}"
             }
@@ -104,7 +120,10 @@ class AuthCoordinatorTest {
             block {
                 AuthCoordinator("http://127.0.0.1:${server.address.port}/v1", client, store, {
                     if (capabilities.getAndIncrement() == 0) secret else otherSecret
-                }, clock) { cleared.add(it) }
+                }, clock) {
+                    beforeClear()
+                    cleared.add(it)
+                }
             }
         } finally {
             client.close()
@@ -337,6 +356,167 @@ class AuthCoordinatorTest {
         other.credentialsChanged(bearer)
         assertEquals(second, store.state.login?.owner)
         assertEquals(401, assertFailsWith<AuthFailure> { other.access(bearer) }.status)
+    }
+
+    @Test
+    fun failedPurgeStillUnregistersPushAndRevokesBeforeRestart() = scenario { create ->
+        val auth = create()
+        auth.login("one@example.org", "synthetic-password", null)
+        pushStatus = 204
+        beforeClear = { error("private cache unavailable") }
+        val failure = assertFailsWith<LogoutCleanupFailure> { auth.logout(second) }
+        assertTrue(failure.result.pushRemoved)
+        assertTrue(failure.result.serverRevoked)
+        assertNull(store.state.login)
+        assertEquals(listOf("auth/email/login", "notifications/device-registrations/$second", "auth/logout"),
+            requests.map { it.substringBefore('|') })
+        assertTrue(requests.last().contains("refresh-test"))
+
+        beforeClear = {}
+        val restarted = create()
+        assertEquals(401, assertFailsWith<AuthFailure> { restarted.access() }.status)
+        restarted.logout(first)
+        restarted.logout()
+        assertEquals(listOf(first), cleared)
+        assertEquals(3, requests.size)
+    }
+
+    @Test
+    fun failedPurgeBlocksAccountSwitchUntilOriginalOwnerIsCleared() = scenario { create ->
+        val auth = create()
+        auth.login("one@example.org", "synthetic-password", null)
+        beforeClear = { error("private cache unavailable") }
+        val failure = assertFailsWith<LogoutCleanupFailure> { auth.logout() }
+        val restarted = create()
+        assertFailsWith<IllegalStateException> { restarted.login("other@example.org", "another-password", null) }
+        assertEquals(1, requests.count { it.startsWith("auth/email/login") })
+        assertNull(store.state.login)
+
+        beforeClear = {}
+        val other = restarted.login("other@example.org", "another-password", null)
+        restarted.retryPrivateStateCleanup(failure.pending)
+        assertEquals(listOf(first), cleared)
+        assertEquals(second, other.owner)
+        assertSame(other, restarted.access())
+    }
+
+    @Test
+    fun failedPurgeAcknowledgementAllowsIdempotentLocalRetry() = scenario { create ->
+        val auth = create()
+        auth.login("one@example.org", "synthetic-password", null)
+        beforeClear = { store.failNext = true }
+        val failure = assertFailsWith<LogoutCleanupFailure> { auth.logout() }
+        assertTrue(failure.result.serverRevoked)
+        assertNull(store.state.login)
+        assertTrue(requests.last().startsWith("auth/logout"))
+        beforeClear = {}
+        create().logout()
+        assertEquals(listOf(first, first), cleared)
+        assertEquals(2, requests.size)
+    }
+
+    @Test
+    fun offlineLogoutStillRetriesThePurgeWithoutRestoringAccess() = scenario { create ->
+        val auth = create()
+        auth.login("one@example.org", "synthetic-password", null)
+        offline = true
+        beforeClear = { error("private cache unavailable") }
+        val failure = assertFailsWith<LogoutCleanupFailure> { auth.logout(second) }
+        assertFalse(failure.result.pushRemoved)
+        assertFalse(failure.result.serverRevoked)
+        assertNull(store.state.login)
+        val restarted = create()
+        assertEquals(401, assertFailsWith<AuthFailure> { restarted.access() }.status)
+        assertTrue(requests.any { it.startsWith("notifications/") })
+        assertTrue(requests.last().startsWith("auth/logout"))
+        val count = requests.size
+        offline = false
+        beforeClear = {}
+        restarted.retryPrivateStateCleanup()
+        assertEquals(listOf(first), cleared)
+        assertEquals(count, requests.size)
+    }
+
+    @Test
+    fun failedSignOutWriteBlocksAccessUntilLogoutCanCommit() = scenario { create ->
+        val auth = create()
+        auth.login("one@example.org", "synthetic-password", null)
+        val original = assertNotNull(store.state.login)
+        rotations.set(1)
+        store.failNext = true
+        assertFailsWith<IllegalStateException> { auth.logout(second) }
+        assertSame(original, store.state.login)
+        assertEquals(401, assertFailsWith<AuthFailure> { auth.access() }.status)
+        assertEquals(1, requests.size)
+        assertTrue(cleared.isEmpty())
+        assertTrue(auth.logout(second).serverRevoked)
+        assertNull(store.state.login)
+        assertEquals(listOf(first), cleared)
+        val other = auth.login("other@example.org", "another-password", null)
+        assertSame(other, auth.access())
+    }
+
+    @Test
+    fun delayedCleanupOnlyMatchesTheOriginalOwnerAndGeneration() = scenario { create ->
+        val auth = create()
+        auth.login("one@example.org", "synthetic-password", null)
+        beforeClear = { error("busy") }
+        val old = assertFailsWith<LogoutCleanupFailure> { auth.logout() }.pending
+        beforeClear = {}
+        auth.login("one@example.org", "synthetic-password", null)
+        beforeClear = { error("busy") }
+        val current = assertFailsWith<LogoutCleanupFailure> { auth.logout() }.pending
+        assertEquals(first, current.owner)
+        assertFalse(old.generation == current.generation)
+
+        beforeClear = {}
+        val restarted = create()
+        restarted.retryPrivateStateCleanup(old)
+        restarted.retryPrivateStateCleanup(PendingCleanup(second, current.generation))
+        assertSame(current, store.state.pendingCleanup)
+        val retry = PendingCleanup(current.owner, current.generation)
+        coroutineScope { List(2) { async { restarted.retryPrivateStateCleanup(retry) } }.awaitAll() }
+        assertNull(store.state.pendingCleanup)
+        assertEquals(listOf(first, first), cleared)
+        assertEquals(4, requests.size)
+    }
+
+    @Test
+    fun cancellationAfterLocalCommitKeepsOnlyThePurgeForRestart() = scenario { create ->
+        val auth = create()
+        auth.login("one@example.org", "synthetic-password", null)
+        beforeClear = { awaitCancellation() }
+        coroutineScope {
+            val logout = async(start = CoroutineStart.UNDISPATCHED) { auth.logout(second) }
+            assertNull(store.state.login)
+            assertEquals(first, store.state.pendingCleanup?.owner)
+            logout.cancelAndJoin()
+        }
+        beforeClear = {}
+        val restarted = create()
+        assertEquals(401, assertFailsWith<AuthFailure> { restarted.access() }.status)
+        restarted.retryPrivateStateCleanup()
+        assertEquals(listOf(first), cleared)
+        assertEquals(1, requests.size)
+    }
+
+    @Test
+    fun cancelledPurgeLeavesOnlyCleanupAndIndependentDeletionReceipts() = scenario { create ->
+        val auth = create()
+        val access = auth.login("one@example.org", "synthetic-password", null)
+        assertFailsWith<AuthFailure> { auth.requestDeletion(access, "synthetic-password") }
+        val receipt = auth.deletionReceipts().single()
+        beforeClear = { throw CancellationException("purge interrupted") }
+        assertFailsWith<CancellationException> { auth.logout() }
+        assertNull(store.state.login)
+        assertTrue(requests.last().startsWith("auth/logout"))
+        val restarted = create()
+        restarted.forgetReceipt(receipt)
+        assertNotNull(store.state.pendingCleanup)
+        beforeClear = {}
+        restarted.retryPrivateStateCleanup()
+        assertEquals(listOf(first), cleared)
+        assertTrue(restarted.deletionReceipts().isEmpty())
     }
 
     @Test
