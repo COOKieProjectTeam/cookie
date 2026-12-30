@@ -18,6 +18,7 @@ import com.nimbusds.jwt.JWTClaimsSet
 import com.nimbusds.jwt.SignedJWT
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectMapper
+import tools.jackson.databind.node.JsonNodeFactory
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
@@ -27,8 +28,7 @@ import java.util.UUID
 
 /** Canonical wire profile shared by the producer and consumer of accepted assessments. */
 object AssessmentWire {
-    const val REQUEST = "user.goal_assessment.requested"
-    const val RESULT = "health.goal_assessment.resolved"
+    const val INITIAL_WEIGHT = "user.initial_weight.requested"
     const val TYPE = "health-receipt+jwt"
 
     fun validInput(node: JsonNode): Boolean {
@@ -53,8 +53,41 @@ object AssessmentWire {
         }
     }
 
-    fun calculationInput(node: JsonNode): JsonNode = (node.deepCopy() as tools.jackson.databind.node.ObjectNode)
-        .also { it.remove(listOf("foodRestrictions", "dietStyles", "allergies")) }
+    /** The measurement is signed separately so Health never needs the rest of the questionnaire. */
+    fun weightInput(input: JsonNode): JsonNode = JsonNodeFactory.instance.objectNode().apply {
+        for (name in listOf("currentWeightKg", "measuredAt", "measurementOffsetMinutes")) {
+            set(name, requireNotNull(input.get(name)))
+        }
+    }
+
+    fun initialWeight(mapper: ObjectMapper, account: UUID, receipt: String, acceptedAt: Instant, input: JsonNode): JsonNode =
+        mapper.valueToTree(mapOf(
+            "accountId" to account, "receipt" to receipt, "acceptedAt" to acceptedAt.toString(),
+            "weight" to weightInput(input),
+        ))
+
+    /** Read only after claims() verifies Health's signature. Old hash-only receipts require a new preview. */
+    fun assessment(mapper: ObjectMapper, claims: JWTClaimsSet, input: JsonNode): JsonNode {
+        val nonce = UUID.fromString(claims.jwtid)
+        if (claims.getStringClaim("purpose") == "INITIAL") {
+            require(claims.getStringClaim("initialWeightHash") == hash(mapper, weightInput(input), nonce))
+        }
+        // A JSON string preserves decimal precision across the JWT library's generic claim types.
+        val result = mapper.readTree(requireNotNull(claims.getStringClaim("assessmentJson")))
+        require(result.isObject && claims.getStringClaim("resultHash") == hash(mapper, result, nonce))
+        require(result.path("assessmentDate").stringValue() == claims.getStringClaim("assessmentDate"))
+        require(result.path("policyVersion").stringValue() == claims.getStringClaim("policyVersion"))
+        val water = result.path("waterMl")
+        require(water.isIntegralNumber && water.canConvertToInt() && water.intValue() in 1..20000)
+        val targets = listOf("calories", "proteinG", "fatG", "carbsG", "fiberG")
+        when (result.path("outcome").stringValue()) {
+            "CALCULATED" -> require(!result.hasNonNull("reason") && targets.all { result.path(it).isObject })
+            "NO_CALORIE_GOAL" -> require(targets.none(result::hasNonNull) &&
+                result.path("reason").stringValue() in setOf("OUTSIDE_POLICY_SCOPE", "BELOW_CALORIE_FLOOR"))
+            else -> throw IllegalArgumentException("Unacceptable assessment outcome")
+        }
+        return result
+    }
 
     fun hash(mapper: ObjectMapper, node: JsonNode, nonce: UUID? = null): String {
         val canonical = mapper.writeValueAsBytes(canonical(mapper, node))

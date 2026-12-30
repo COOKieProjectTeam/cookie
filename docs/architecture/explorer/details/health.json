@@ -3,12 +3,22 @@
   "facts": [
     {
       "id": "health-policy",
-      "label": "Nutrition policy",
+      "label": "Расчёт КБЖУ",
       "value": "eer2023-v1 · BigDecimal",
-      "description": "Inclusive target range. Preview receipts expire at local midnight or in 30 minutes.",
+      "description": "Для калорий, белков и жиров Health задаёт диапазоны. Для углеводов возможен верхний предел, для клетчатки действует минимум.",
       "source": {
         "path": "backend/services/health/domain/src/main/kotlin/com/cookie/health/domain/AssessmentPolicy.kt",
         "line": 43
+      }
+    },
+    {
+      "id": "health-receipt",
+      "label": "Срок действия расчёта",
+      "value": "До 30 минут",
+      "description": "Подтвердить расчёт нужно в течение 30 минут и до ближайшей полуночи в часовом поясе анкеты. При доставке веса Health проверяет срок на момент подтверждения в User.",
+      "source": {
+        "path": "backend/services/health/src/main/kotlin/com/cookie/health/transport/AssessmentController.kt",
+        "line": 51
       }
     },
     {
@@ -26,12 +36,13 @@
     {
       "id": "health-preview",
       "title": "Предпросмотр КБЖУ",
-      "description": "Health подписывает привязанный к аккаунту результат. User принимает его отдельным запросом.",
+      "description": "Health рассчитывает рекомендации без записи измерений и целей. Клиент передаёт подтверждённый пользователем результат в User вместе с анкетой.",
       "operationIds": [
         "calculateNutritionAssessment"
       ],
       "nextFlows": [
-        "user-assessment-accept"
+        "user-assessment-accept",
+        "user-assessment-result"
       ],
       "steps": [
         {
@@ -45,8 +56,8 @@
         },
         {
           "node": "health",
-          "label": "Identity JWT",
-          "detail": "Account ownership and a signed receipt.",
+          "label": "Проверить запрос",
+          "detail": "Health определяет аккаунт по токену Identity и проверяет параметры анкеты.",
           "source": {
             "path": "backend/services/health/src/main/kotlin/com/cookie/health/transport/AssessmentController.kt",
             "line": 36
@@ -54,11 +65,29 @@
         },
         {
           "node": "health_db",
-          "label": "Check deletion",
-          "detail": "Shared account transaction without a business write.",
+          "label": "Проверить аккаунт",
+          "detail": "Под общей блокировкой Health проверяет, не удалён ли аккаунт.",
           "source": {
             "path": "backend/services/health/src/main/kotlin/com/cookie/health/persistence/HealthDatabase.kt",
             "line": 20
+          }
+        },
+        {
+          "node": "health",
+          "label": "Рассчитать рекомендации",
+          "detail": "Health рассчитывает КБЖУ для локальной даты. Если снижение веса недоступно и Health предлагает поддержание, для подтверждения нужен отдельный расчёт с этой целью.",
+          "source": {
+            "path": "backend/services/health/src/main/kotlin/com/cookie/health/transport/AssessmentController.kt",
+            "line": 49
+          }
+        },
+        {
+          "node": "health",
+          "label": "Подписать результат",
+          "detail": "В receipt входят результат расчёта в assessmentJson, хеш анкеты, назначение и версии профиля и цели. Для INITIAL подпись также связывает значение веса, время измерения и смещение часового пояса.",
+          "source": {
+            "path": "backend/services/health/src/main/kotlin/com/cookie/health/security/AssessmentReceipts.kt",
+            "line": 56
           }
         }
       ]
@@ -113,29 +142,74 @@
     },
     {
       "id": "health-execute",
-      "title": "Исполнить принятую оценку",
-      "description": "Health воспроизводит расчёт и доставляет защищённый результат.",
+      "title": "Записать первый вес после онбординга",
+      "description": "User уже подтвердил цель. Health сохраняет измерение в фоне и публикует событие для Progress и Notification.",
       "operationIds": [],
       "nextFlows": [
-        "user-assessment-result"
+        "notification-snapshot-ingestion"
       ],
       "steps": [
         {
+          "node": "user",
+          "label": "Отправить из outbox",
+          "detail": "User публикует user.initial_weight.requested v1. При недоступности брокера повторяет отправку с тем же идентификатором события.",
+          "source": {
+            "path": "backend/services/user/src/main/kotlin/com/cookie/user/messaging/UserPublisher.kt",
+            "line": 31
+          }
+        },
+        {
           "node": "nats",
-          "label": "Delivery",
-          "detail": "User command reaches the Health durable.",
+          "label": "Доставить в Health",
+          "detail": "JetStream доставляет команду подписчику Health. В открытой части сообщения передаются accountId и receiptId. Значение веса, время, смещение и receipt зашифрованы для Health.",
           "source": {
             "path": "backend/services/health/src/main/kotlin/com/cookie/health/messaging/HealthDeletion.kt",
-            "line": 77
+            "line": 106
           }
         },
         {
           "node": "health_db",
-          "label": "Commit",
-          "detail": "Inbox, first weight, execution and result share the transaction.",
+          "label": "Исключить повторную обработку",
+          "detail": "Health блокирует аккаунт и сохраняет идентификатор события в inbox. Уже полученное событие или отметка об удалении аккаунта останавливают обработку.",
           "source": {
-            "path": "backend/services/health/src/main/kotlin/com/cookie/health/messaging/HealthAssessmentExecution.kt",
-            "line": 38
+            "path": "backend/services/health/src/main/kotlin/com/cookie/health/messaging/InitialWeightConsumer.kt",
+            "line": 39
+          }
+        },
+        {
+          "node": "health",
+          "label": "Проверить измерение",
+          "detail": "Health расшифровывает команду и сверяет подпись receipt, аккаунт, назначение INITIAL и хеш измерения. Срок проверяется на момент принятия в User, поэтому задержка доставки не отменяет запись.",
+          "source": {
+            "path": "backend/services/health/src/main/kotlin/com/cookie/health/messaging/InitialWeightConsumer.kt",
+            "line": 73
+          }
+        },
+        {
+          "node": "health_db",
+          "label": "Сохранить первое измерение",
+          "detail": "В одной транзакции Health фиксирует inbox, вес и событие health.weight.changed v2 в outbox. Повтор с другим идентификатором события не создаёт второе измерение и не восстанавливает удалённое.",
+          "source": {
+            "path": "backend/services/health/src/main/kotlin/com/cookie/health/messaging/InitialWeightConsumer.kt",
+            "line": 47
+          }
+        },
+        {
+          "node": "nats",
+          "label": "Подтвердить доставку",
+          "detail": "Обработчик отправляет ACK после фиксации транзакции. При временной ошибке JetStream повторит доставку. В карантине остаются только метаданные некорректной команды.",
+          "source": {
+            "path": "backend/platform/starter-messaging/src/main/kotlin/com/cookie/platform/messaging/JetStreamPullConsumer.kt",
+            "line": 64
+          }
+        },
+        {
+          "node": "health",
+          "label": "Передать данные об измерении",
+          "detail": "Health публикует событие изменения веса для Progress и Notification. Подтверждение цели в User уже завершено.",
+          "source": {
+            "path": "backend/services/health/src/main/kotlin/com/cookie/health/messaging/HealthPublisher.kt",
+            "line": 43
           }
         }
       ]
@@ -179,10 +253,10 @@
         {
           "node": "health_db",
           "label": "Проверить схему и доступ БД",
-          "detail": "Проверить схему и доступ БД",
+          "detail": "Проверить доступ к таблицам и убедиться, что миграция вывела из эксплуатации прежний механизм подтверждения.",
           "source": {
-            "path": "backend/services/health/src/main/kotlin/com/cookie/health/transport/SystemController.kt",
-            "line": 14
+            "path": "backend/services/health/src/main/kotlin/com/cookie/health/persistence/HealthDatabase.kt",
+            "line": 27
           }
         }
       ]
@@ -190,7 +264,14 @@
   ],
   "operationNotes": {
     "calculateNutritionAssessment": {
-      "flowId": "health-preview"
+      "flowId": "health-preview",
+      "notes": [
+        "Результаты CALCULATED и NO_CALORIE_GOAL можно подтвердить в User. Для MAINTENANCE_PREVIEW_AVAILABLE Health не выдаёт receipt."
+      ],
+      "factIds": [
+        "health-policy",
+        "health-receipt"
+      ]
     },
     "addWeightMeasurement": {
       "flowId": "health-import"

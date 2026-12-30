@@ -290,7 +290,7 @@
           "detail": "User публикует user.profile.updated.v1 через outbox после фиксации профиля.",
           "source": {
             "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/JdbcUserStore.kt",
-            "line": 138
+            "line": 134
           }
         },
         {

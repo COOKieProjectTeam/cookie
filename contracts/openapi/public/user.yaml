@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: COOKie User API
-  version: 3.0.0
+  version: 4.0.0
   description: User-owned profile, accepted nutrition goals, hydration and cheat days. Identity
     activation is asynchronous; the first verified request also initializes an incomplete
     profile when needed. Runtime/probes are private.
@@ -693,7 +693,10 @@ paths:
       tags: [profile]
       security: [{accessToken: []}]
       operationId: completeOnboarding
-      description: The first weight must be dated within years 0001 through 9999 after applying measurementOffsetMinutes. An invalid day returns 400 without creating a pending attempt.
+      description: >-
+        Confirm the signed INITIAL preview and save the profile and goals immediately.
+        The first weight is delivered asynchronously to Health. Its date must be
+        within years 0001 through 9999 after applying measurementOffsetMinutes.
       parameters:
         - name: Idempotency-Key
           description: A single UUIDv4 per account and operation. Retry with the original key and input.
@@ -706,14 +709,11 @@ paths:
           application/json:
             schema: {$ref: '#/components/schemas/GoalAcceptance'}
       responses:
-        '202':
-          description: Accepted for asynchronous execution
-          headers:
-            Location:
-              schema: {type: string}
+        '200':
+          description: Profile and goal committed. Repeat the same request and key to retrieve this result.
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/GoalAttempt'}
+              schema: {$ref: '#/components/schemas/GoalAcceptanceResult'}
         '400':
           description: Invalid input
           content:
@@ -730,7 +730,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/UserError'}
         '409':
-          description: Stale preview, conflicting command or incompatible attempt state
+          description: Stale or already used preview, conflicting command or incompatible onboarding state
           content:
             application/json:
               schema: {$ref: '#/components/schemas/UserError'}
@@ -753,6 +753,7 @@ paths:
       tags: [profile]
       security: [{accessToken: []}]
       operationId: acceptNutritionAssessment
+      description: Confirm a signed RECALC preview immediately without recording a weight.
       parameters:
         - name: Idempotency-Key
           description: A single UUIDv4 per account and operation. Retry with the original key and input.
@@ -765,14 +766,11 @@ paths:
           application/json:
             schema: {$ref: '#/components/schemas/GoalAcceptance'}
       responses:
-        '202':
-          description: Accepted for asynchronous execution
-          headers:
-            Location:
-              schema: {type: string}
+        '200':
+          description: Profile and goal committed. Repeat the same request and key to retrieve this result.
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/GoalAttempt'}
+              schema: {$ref: '#/components/schemas/GoalAcceptanceResult'}
         '400':
           description: Invalid input
           content:
@@ -789,7 +787,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/UserError'}
         '409':
-          description: Stale preview, conflicting command or incompatible attempt state
+          description: Stale or already used preview, conflicting command or incompatible onboarding state
           content:
             application/json:
               schema: {$ref: '#/components/schemas/UserError'}
@@ -807,90 +805,6 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/UserError'}
 
-  /me/goal-attempts/current:
-    get:
-      tags: [profile]
-      security: [{accessToken: []}]
-      operationId: getCurrentGoalAttempt
-      summary: Resume the current pending assessment for this account
-      responses:
-        '200':
-          description: Current attempt state
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/GoalAttempt'}
-        '400':
-          description: Invalid input
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/UserError'}
-        '401':
-          description: Invalid access token
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/UserError'}
-        '403':
-          description: Account deletion received
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/UserError'}
-        '404':
-          description: Attempt not found
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/UserError'}
-        '503':
-          description: Dependency unavailable
-          headers:
-            Retry-After:
-              schema: {type: integer, minimum: 1}
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/UserError'}
-  /me/goal-attempts/{onboardingId}:
-    get:
-      tags: [profile]
-      security: [{accessToken: []}]
-      operationId: getGoalAttempt
-      parameters:
-        - name: onboardingId
-          in: path
-          required: true
-          schema: {type: string, format: uuid}
-      responses:
-        '200':
-          description: Current attempt state
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/GoalAttempt'}
-        '400':
-          description: Invalid input
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/UserError'}
-        '401':
-          description: Invalid access token
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/UserError'}
-        '403':
-          description: Account deletion received
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/UserError'}
-        '404':
-          description: Attempt not found
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/UserError'}
-        '503':
-          description: Dependency unavailable
-          headers:
-            Retry-After:
-              schema: {type: integer, minimum: 1}
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/UserError'}
 components:
   securitySchemes:
     accessToken:
@@ -1050,7 +964,7 @@ components:
           type: integer
           format: int64
           description: Optimistic version advanced by PATCH and completed assessments.
-            Pending attempts, hydration and daily overrides do not advance it.
+            Hydration and daily overrides do not advance it.
         userId:
           type: string
           format: uuid
@@ -1214,7 +1128,7 @@ components:
         activity: {type: string, enum: [INACTIVE, LOW_ACTIVE, ACTIVE, VERY_ACTIVE]}
         macroProfile: {type: string, enum: [BALANCED, HIGH_PROTEIN, LOW_CARB, KETO]}
         standardAdultPolicyApplies: {type: boolean}
-        measuredAt: {type: string, format: date-time}
+        measuredAt: {type: string, format: date-time, description: Measurement instant with at most microsecond precision. Send the same value as in the preview.}
         measurementOffsetMinutes: {type: integer, minimum: -1080, maximum: 1080}
         foodRestrictions:
           type: array
@@ -1250,20 +1164,18 @@ components:
         nextCursor: {type: string, nullable: true}
     GoalAcceptance:
       type: object
+      description: Return the signed receipt and unchanged input from the same Health preview.
       required: [receipt, input]
       additionalProperties: false
       properties:
         receipt: {type: string, minLength: 1, maxLength: 8192}
         input: {$ref: '#/components/schemas/HealthAssessmentInput'}
-    GoalAttempt:
+    GoalAcceptanceResult:
       type: object
-      required: [onboardingId, status, statusUrl]
+      required: [onboardingCompleted, outcome, goalRevision, hydrationRevision]
       properties:
-        onboardingId: {type: string, format: uuid}
-        status: {type: string, enum: [PENDING, COMPLETED, NEEDS_NEW_PREVIEW]}
-        statusUrl: {type: string}
-        outcome: {type: string}
+        onboardingCompleted: {type: boolean, description: Always true after a successful acceptance.}
+        outcome: {type: string, enum: [CALCULATED, NO_CALORIE_GOAL]}
         reason: {type: string}
-        goalRevision: {type: integer, format: int64}
-        hydrationRevision: {type: integer, format: int64}
-        initialWeightId: {type: string, format: uuid}
+        goalRevision: {type: integer, format: int64, minimum: 1}
+        hydrationRevision: {type: integer, format: int64, minimum: 0}

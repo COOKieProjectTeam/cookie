@@ -82,10 +82,12 @@ Table weight_measurements as HealthWeights {
   source text [not null]
   connection_id uuid
   external_id text
-  first_weight boolean [not null]
+  first_weight boolean [not null, note: 'At most one per user, including deleted rows']
   version bigint [not null]
   value_kg numeric(5,2)
   measured_at timestamptz
+  measurement_offset_minutes integer
+  measurement_local_date date
   deleted boolean [not null]
   indexes {
     (user_id,id) [pk]
@@ -148,17 +150,6 @@ Table outbox_events as HealthOutbox {
   attempt_count integer [not null]
   published_at timestamptz
   last_error text
-}
-
-Table assessment_executions as HealthAssessmentExecutions {
-  user_id uuid [not null]
-  attempt_id uuid [not null]
-  receipt_id uuid [not null]
-  encrypted_result text [not null]
-  indexes {
-    (user_id,attempt_id) [pk]
-    (user_id,receipt_id) [unique]
-  }
 }
 
 Ref: HealthPrimaryPeriods.(user_id, connection_id) > HealthConnections.(user_id, id)

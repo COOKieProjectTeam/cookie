@@ -9,7 +9,21 @@ of active connections, independent of the presence of measurements.
 
 Health owns weight, daily activity and nutrition assessments. See the
 [accepted policy and invariants](../../../docs/adr/0016-health-data-service.md).
-User owns accepted goals. Its acceptance returns 202 and an attempt URI.
+User accepts the signed result synchronously. See [ADR 0030](../../../docs/adr/0030-synchronous-goal-acceptance.md).
+
+## Assessment guarantees
+
+1. A preview calculates once and writes no measurement. Health signs the
+   exact recommendation, input hash, owner, purpose, versions and local date.
+   The receipt expires within 30 minutes or at local midnight, whichever is
+   earlier. A maintenance suggestion requires a separate preview.
+2. Only INITIAL binds a first measurement. Health verifies the encrypted
+   command and signed measurement at the time User accepted it, including
+   its offset. Broker delay and later policy releases do not change the goal.
+3. Health commits the inbox, the first weight and its v2 change event together.
+   A duplicate never overwrites a corrected weight or restores a deleted one.
+   Account deletion prevents late delivery from restoring any measurements.
+   RECALC creates no measurement, even when the submitted weight changes.
 
 ## Local operation
 
@@ -48,14 +62,18 @@ curl --fail http://localhost:8085/v1/health/weight -H "Authorization: Bearer $CO
 
 Health uses an ES256 private JWK with a `kid` at `COOKIE_HEALTH_RECEIPT_KEY_PATH`.
 User and Health use the corresponding public JWKS at
-`COOKIE_HEALTH_RECEIPT_VERIFICATION_KEYS`. For each service, configure its
-distinct RSA-OAEP-256 private JWKS at `COOKIE_HEALTH_ASSESSMENT_DECRYPTION_KEYS`
-or `COOKIE_USER_ASSESSMENT_DECRYPTION_KEYS`. Mount the corresponding public
-JWKS in the other service via `COOKIE_HEALTH_ASSESSMENT_ENCRYPTION_KEYS` and
-`COOKIE_USER_ASSESSMENT_ENCRYPTION_KEYS`. Order the active encryption key first.
-Retain old verification and decryption keys while attempts or broker messages
-still reference them. Development can use an ephemeral signing key for
-preview-only smoke tests.
+`COOKIE_HEALTH_RECEIPT_VERIFICATION_KEYS`. Mount the RSA-OAEP-256 private JWKS
+only in Health at `COOKIE_HEALTH_ASSESSMENT_DECRYPTION_KEYS`. User encrypts
+first weights using the corresponding `COOKIE_HEALTH_ASSESSMENT_ENCRYPTION_KEYS`
+public JWKS. Order the active encryption key first. Keep verification and
+decryption keys until receipts expire and all related outbox, broker and
+recovery messages have drained. Development can use an ephemeral signing
+key for preview-only smoke tests.
+
+Provision [the Health durable](../../../deploy/production/config/health-consumer.json)
+and [its permissions](../../../deploy/production/config/health-nats-permissions.json)
+before enabling onboarding. For existing environments follow the
+[coordinated cutover](../../../docs/adr/0030-synchronous-goal-acceptance.md#cutover-and-recovery).
 
 ## Imports
 

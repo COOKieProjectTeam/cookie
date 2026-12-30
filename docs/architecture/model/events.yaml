@@ -1,6 +1,6 @@
 schema_version: 1
 model_status: target
-updated_at: 2026-12-12
+updated_at: 2026-12-30
 source:
   miro_board: https://miro.com/app/board/uXjVGuhJKXc=/
 
@@ -321,16 +321,14 @@ events:
       A drink already prevents a reminder for two hours. Earlier snapshots omit the field.
     aggregate_version_required: true
 
-  - type: user.goal_assessment.requested
+  - type: user.initial_weight.requested
     version: 1
     producer: user
     consumers: [health]
-    payload: [accountId, attemptId, encryptedPayload]
-    aggregate_version_required: true
-
-  - type: health.goal_assessment.resolved
-    version: 1
-    producer: health
-    consumers: [user]
-    payload: [accountId, attemptId, encryptedPayload]
+    aggregate_type: user
+    payload: [accountId, receiptId, encryptedPayload]
+    implementation_note: >-
+      User queues the encrypted measurement only when committing INITIAL onboarding,
+      including NO_CALORIE_GOAL. Health verifies the receipt at the time of acceptance
+      and records the first weight at most once per account. RECALC sends no command.
     aggregate_version_required: true

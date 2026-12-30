@@ -112,10 +112,6 @@ class JdbcUserStore(val jdbc: JdbcTemplate, val transactions: TransactionTemplat
     },userId).single()
     override fun update(userId: UUID,key: UUID,value: ProfileChange): Profile = command(userId,key,"profile",value,Profile::class.java) {
         val old = loadProfile(userId)
-        val changesAssessment = value.heightCm != null || value.activityLevel != null || value.timezone != null ||
-            value.dietPreferences != null || value.allergies != null
-        if (changesAssessment && jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM goal_attempts WHERE user_id=? AND status='PENDING')",
-                Boolean::class.java,userId) == true) throw UserFailure("ATTEMPT_IN_PROGRESS",409)
         if(old.version != value.version) throw UserFailure("VERSION_CONFLICT",409)
         jdbc.update("""UPDATE profiles SET height_cm=COALESCE(?,height_cm),activity_level=COALESCE(?,activity_level),
             timezone=COALESCE(?,timezone),locale=COALESCE(?,locale),profile_version=profile_version+1,

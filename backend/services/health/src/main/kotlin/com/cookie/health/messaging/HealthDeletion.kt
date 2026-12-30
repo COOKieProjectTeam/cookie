@@ -76,7 +76,7 @@ class HealthDeletion(private val database: HealthDatabase, private val mapper: O
     }
 
     companion object {
-        private val ERASE_IN_ORDER = listOf("outbox_events", "assessment_executions", "command_receipts", "import_batches", "purge_jobs",
+        private val ERASE_IN_ORDER = listOf("outbox_events", "command_receipts", "import_batches", "purge_jobs",
             "weight_measurements", "activity_source_days", "activity_day_versions", "primary_connection_periods", "connections", "connection_summaries")
         const val CONSUMER = "health-lifecycle-v1"
         const val TYPE = "account.deletion.requested"
@@ -90,7 +90,7 @@ class HealthConsumer(
     broker: HealthBroker,
     private val properties: HealthProperties,
     deletion: HealthDeletion,
-    assessments: HealthAssessmentExecution,
+    initialWeight: InitialWeightConsumer,
     measurements: HealthMeasurements,
     database: HealthDatabase,
     metrics: MeterRegistry,
@@ -103,7 +103,7 @@ class HealthConsumer(
         durable = HealthDeletion.CONSUMER,
         handle = {
             when (it.subject) {
-                HealthAssessmentExecution.SUBJECT -> assessments.handle(it.subject, it.data)
+                InitialWeightConsumer.SUBJECT -> initialWeight.handle(it.subject, it.data)
                 HealthDeletion.ACTIVATION -> deletion.activate(it.data, measurements)
                 else -> deletion.handle(it.subject, it.data)
             }

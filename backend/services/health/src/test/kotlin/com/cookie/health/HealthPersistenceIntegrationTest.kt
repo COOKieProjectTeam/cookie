@@ -1,12 +1,20 @@
 package com.cookie.health
 
+import com.cookie.contracts.assessment.AssessmentKeyUnavailable
+import com.cookie.contracts.assessment.AssessmentWire
 import com.cookie.health.config.HealthProperties
 import com.cookie.health.messaging.HealthBroker
 import com.cookie.health.messaging.HealthDeletion
 import com.cookie.health.messaging.HealthPublisher
+import com.cookie.health.messaging.InitialWeightConsumer
+import com.cookie.health.messaging.InvalidHealthEvent
 import com.cookie.health.persistence.HealthDatabase
 import com.cookie.health.persistence.HealthImports
 import com.cookie.health.persistence.HealthMeasurements
+import com.cookie.health.security.AssessmentReceipts
+import com.nimbusds.jose.jwk.JWKSet
+import com.nimbusds.jose.jwk.gen.RSAKeyGenerator
+import com.nimbusds.jwt.SignedJWT
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry
 import io.nats.client.JetStreamOptions
 import io.nats.client.Nats
@@ -22,6 +30,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
+import org.junit.jupiter.api.io.TempDir
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.datasource.DataSourceTransactionManager
 import org.springframework.jdbc.datasource.DriverManagerDataSource
@@ -34,6 +43,8 @@ import org.testcontainers.postgresql.PostgreSQLContainer
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 import tools.jackson.databind.node.ObjectNode
+import java.nio.file.Files
+import java.nio.file.Path
 import java.time.Clock
 import java.time.Instant
 import java.time.OffsetDateTime
@@ -70,7 +81,116 @@ class HealthPersistenceIntegrationTest {
 
     @BeforeEach
     fun cleanup() {
-        owner.execute("TRUNCATE account_tombstones,inbox_events,connections,command_receipts,outbox_events,assessment_executions CASCADE")
+        owner.execute("TRUNCATE account_tombstones,inbox_events,connections,command_receipts,outbox_events CASCADE")
+    }
+
+    @Test
+    fun upgradeWaitsForOutstandingResultsAndPreservesFirstWeight() {
+        owner.execute("CREATE DATABASE health_upgrade")
+        val url = postgres.jdbcUrl.substringBeforeLast('/') + "/health_upgrade"
+        val source = DriverManagerDataSource(url, postgres.username, postgres.password)
+        val sql = JdbcTemplate(source)
+        Flyway.configure().dataSource(source).target("4").load().migrate()
+        val dbSource = DriverManagerDataSource(url, "health_app", "test-only-runtime")
+        val probe = HealthDatabase(JdbcTemplate(dbSource), TransactionTemplate(DataSourceTransactionManager(dbSource)))
+        assertThat(probe.ready()).isFalse()
+        val account = UUID.randomUUID()
+        val id = UUID.randomUUID()
+        sql.update("""INSERT INTO weight_measurements(user_id,id,source,first_weight,version,value_kg,measured_at)
+            VALUES (?,?,'MANUAL',true,1,71.25,now())""", account, id)
+        sql.update("INSERT INTO assessment_executions VALUES (?,?,?,'fixture')", account, UUID.randomUUID(), UUID.randomUUID())
+        sql.update("""INSERT INTO outbox_events(event_id,user_id,event_type,event_version,aggregate_type,
+            aggregate_id,aggregate_version,payload) VALUES (?,?,'health.goal_assessment.resolved',1,'goal_attempt',?,1,'{}')""",
+            UUID.randomUUID(), account, UUID.randomUUID().toString())
+        val flyway = Flyway.configure().dataSource(source).load()
+        assertThatThrownBy { flyway.migrate() }.hasStackTraceContaining("Drain the assessment result outbox")
+        assertThat(sql.queryForObject("SELECT count(*) FROM assessment_executions", Int::class.java)).isEqualTo(1)
+        sql.update("UPDATE outbox_events SET published_at=now()")
+        flyway.migrate()
+        sql.execute("SELECT health_apply_runtime_grants()")
+        assertThat(probe.ready()).isTrue()
+        val runtime = probe.jdbc
+        assertThat(runtime.queryForObject("SELECT to_regclass('assessment_executions') IS NULL", Boolean::class.java)).isTrue()
+        assertThat(runtime.queryForObject("SELECT id FROM weight_measurements WHERE first_weight AND value_kg=71.25",
+            UUID::class.java)).isEqualTo(id)
+        assertThatThrownBy { runtime.update("UPDATE weight_measurements SET first_weight=false") }
+            .isInstanceOf(org.springframework.dao.DataAccessException::class.java)
+    }
+
+    @Test
+    fun delayedInitialWeightIsBoundToTheAcceptedPreviewAndRecordedOnce(@TempDir dir: Path) {
+        val user = UUID.randomUUID()
+        val env = MockEnvironment().apply { setActiveProfiles("test") }
+        val props = HealthProperties()
+        val signer = AssessmentReceipts(props, env, mapper)
+        val privateKey = RSAKeyGenerator(2048).keyID("weight").generate()
+        val keyFile = dir.resolve("keys.json")
+        props.assessmentDecryptionKeys = keyFile.toString()
+        val consumer = InitialWeightConsumer(measurements, signer, props, mapper, env)
+        val issued = instant.minusSeconds(86400)
+        val date = issued.atZone(ZoneOffset.UTC).toLocalDate()
+        val input = read("""{"purpose":"INITIAL","profileVersion":1,"goalRevision":0,"timezone":"UTC",
+            "currentWeightKg":71.25,"measuredAt":"2026-11-17T11:30:00Z","measurementOffsetMinutes":-720}""")
+        val result = read("""{"outcome":"NO_CALORIE_GOAL","reason":"OUTSIDE_POLICY_SCOPE",
+            "waterMl":1500,"policyVersion":"previous-policy","assessmentDate":"$date"}""")
+        fun sign(data: JsonNode) = signer.issue(user, data, result, "previous-policy", date, issued, issued.plusSeconds(1800))
+        val signed = sign(input)
+        val accepted = issued.plusSeconds(60)
+        val claims = AssessmentWire.claims(signed, listOf(signer.publicKey), user, accepted)
+        assertThat(AssessmentWire.assessment(mapper, claims, input)).isEqualTo(result)
+        fun message(
+            id: UUID = UUID.randomUUID(), account: UUID = user, data: JsonNode = input, receipt: String = signed,
+            receiptId: String = SignedJWT.parse(receipt).jwtClaimsSet.jwtid, at: Instant = accepted,
+        ): ByteArray {
+            val encrypted = AssessmentWire.encrypt(privateKey.toPublicJWK(), AssessmentWire.initialWeight(mapper, account, receipt, at, data))
+            return mapper.writeValueAsBytes(mapOf(
+                "event_id" to id, "producer" to "user", "occurred_at" to at, "event_version" to 1,
+                "event_type" to AssessmentWire.INITIAL_WEIGHT, "aggregate_type" to "user", "aggregate_id" to account,
+                "aggregate_version" to 5, "payload" to mapOf("accountId" to account, "receiptId" to receiptId,
+                    "encryptedPayload" to encrypted),
+            ))
+        }
+        fun handle(bytes: ByteArray) = consumer.handle(InitialWeightConsumer.SUBJECT, bytes)
+        val command = message()
+        assertThatThrownBy { handle(command) }.isInstanceOf(AssessmentKeyUnavailable::class.java)
+        Files.writeString(keyFile, JWKSet(privateKey).toString(false))
+        val recalc = sign((input.deepCopy() as ObjectNode).put("purpose", "RECALC"))
+        assertThat(SignedJWT.parse(recalc).jwtClaimsSet.getClaim("initialWeightHash")).isNull()
+        for (invalid in listOf(
+            message(account = UUID.randomUUID()), message(receiptId = UUID.randomUUID().toString()),
+            message(data = (input.deepCopy() as ObjectNode).put("measurementOffsetMinutes", 0)),
+            message(receipt = recalc), message(at = issued.plusSeconds(1800)),
+        )) {
+            assertThatThrownBy { handle(invalid) }.isInstanceOf(InvalidHealthEvent::class.java)
+        }
+        db.transactions.executeWithoutResult { transaction ->
+            handle(command)
+            transaction.setRollbackOnly()
+        }
+        for (table in listOf("inbox_events", "weight_measurements", "outbox_events")) {
+            assertThat(owner.queryForObject("SELECT count(*) FROM $table", Int::class.java)).isZero()
+        }
+        // Same message and same command with a new envelope race before the first ACK.
+        val deliveries = listOf(command, command, message()).map { CompletableFuture.runAsync { handle(it) } }
+        deliveries.forEach { it.get(10, TimeUnit.SECONDS) }
+        assertThat(owner.queryForObject("SELECT count(*) FROM inbox_events", Int::class.java)).isEqualTo(2)
+        val weightId = requireNotNull(owner.queryForObject("""SELECT id FROM weight_measurements WHERE first_weight
+            AND user_id=? AND value_kg=71.25 AND measurement_local_date='2026-11-16'""", UUID::class.java, user))
+        assertThat(owner.queryForList("SELECT event_type FROM outbox_events", String::class.java))
+            .containsExactly("health.weight.changed")
+        measurements.deleteManual(user, weightId, 1, UUID.randomUUID())
+        handle(message())
+        assertThat(owner.queryForObject("SELECT deleted FROM weight_measurements", Boolean::class.java)).isTrue()
+        assertThat(owner.queryForObject("SELECT count(*) FROM outbox_events", Int::class.java)).isEqualTo(2)
+        val deletion = mapper.writeValueAsBytes(mapOf(
+            "event_id" to UUID.randomUUID(), "event_type" to HealthDeletion.TYPE, "event_version" to 1,
+            "producer" to "identity", "aggregate_type" to "account", "aggregate_id" to user, "occurred_at" to instant,
+            "payload" to mapOf("accountId" to user, "deletionRequestId" to UUID.randomUUID(), "requestedAt" to instant),
+        ))
+        HealthDeletion(db, mapper).handle(HealthDeletion.SUBJECT, deletion)
+        handle(message())
+        assertThat(owner.queryForObject("SELECT count(*) FROM weight_measurements", Int::class.java)).isZero()
+        assertThat(owner.queryForObject("SELECT count(*) FROM outbox_events", Int::class.java)).isZero()
     }
 
     @Test
@@ -338,7 +458,7 @@ class HealthPersistenceIntegrationTest {
         val host = "${nats.host}:${nats.getMappedPort(4222)}"
         Nats.connect("nats://admin:fixture-only@$host").use { admin ->
             DevelopmentJetStreamTopology.ensure(admin, HealthBroker.STREAM, HealthDeletion.CONSUMER,
-                listOf(HealthDeletion.SUBJECT, HealthDeletion.ACTIVATION, "cookie.events.user.goal_assessment.requested.v1"))
+                listOf(HealthDeletion.SUBJECT, HealthDeletion.ACTIVATION, InitialWeightConsumer.SUBJECT))
         }
         val properties = HealthProperties().apply {
             natsUrl = "nats://health:fixture-only@$host"
@@ -402,7 +522,6 @@ class HealthPersistenceIntegrationTest {
                     "cookie.events.health.weight.changed.v2",
                     "cookie.events.health.connection_summary.changed.v1",
                     "cookie.events.health.activity.changed.v2",
-                    "cookie.events.health.goal_assessment.resolved.v1",
                     "${'$'}JS.API.CONSUMER.INFO.COOKIE_EVENTS.health-lifecycle-v1",
                     "${'$'}JS.API.CONSUMER.MSG.NEXT.COOKIE_EVENTS.health-lifecycle-v1",
                     "${'$'}JS.ACK.COOKIE_EVENTS.health-lifecycle-v1.>"

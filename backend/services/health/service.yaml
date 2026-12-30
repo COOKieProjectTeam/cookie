@@ -8,8 +8,6 @@ public_openapi:
 runtime_openapi: contracts/openapi/runtime.yaml
 messaging:
   publishes:
-    - type: health.goal_assessment.resolved
-      version: 1
     - type: health.weight.changed
       version: 2
     - type: health.connection_summary.changed
@@ -17,7 +15,7 @@ messaging:
     - type: health.activity.changed
       version: 2
   consumes:
-    - type: user.goal_assessment.requested
+    - type: user.initial_weight.requested
       version: 1
     - type: account.deletion.requested
       version: 1
@@ -46,6 +44,8 @@ ci: {
     "apps/mobile/shared/src/jvmMain/**",
     "apps/mobile/shared/build.gradle.kts",
     "contracts/openapi/public/*.yaml",
+    "deploy/production/config/health-consumer.json",
+    "deploy/production/config/health-nats-permissions.json",
     "deploy/production/config/user-consumer.json",
     "deploy/production/config/user-nats-permissions.json",
     "backend/services/identity/**",

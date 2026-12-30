@@ -4,7 +4,6 @@ import com.cookie.platform.messaging.JetStreamPullConsumer
 import com.cookie.platform.messaging.ProgressSourceRequest
 import com.cookie.user.config.UserProperties
 import com.cookie.user.persistence.JdbcUserStore
-import com.cookie.user.persistence.GoalAttempts
 import com.cookie.user.persistence.LifecycleEvents
 import com.cookie.user.persistence.InvalidUserEvent
 import com.cookie.user.persistence.UserProgressEvents
@@ -16,7 +15,7 @@ import java.security.MessageDigest
 
 @Component
 class UserConsumer(broker: UserBroker, private val properties: UserProperties,
-                   events: LifecycleEvents, goals: GoalAttempts, store: JdbcUserStore, registry: MeterRegistry) {
+                   events: LifecycleEvents, store: JdbcUserStore, registry: MeterRegistry) {
     private val failures = registry.counter("cookie.user.inbox.failures")
     private val recoveryFailures = registry.counter("cookie.user.inbox.recovery.failures")
     private val processed = registry.counter("cookie.user.inbox.processed")
@@ -29,7 +28,6 @@ class UserConsumer(broker: UserBroker, private val properties: UserProperties,
         durable = LifecycleEvents.CONSUMER,
         handle = {
             when (it.subject) {
-                GoalAttempts.SUBJECT -> goals.consume(it.subject, it.data)
                 in progressSubjects -> progress.handle(it.subject, it.data)
                 else -> events.handle(it.subject, it.data)
             }

@@ -27,8 +27,9 @@ projection with a separately verified user context.
   goal makes the streak inapplicable. An unconfirmed baseline is pending.
 - The first complete goal can apply immediately within the open day,
   including to meals already present. Later accepted revisions take effect at
-  eligible openings in source-revision order. An asynchronous Health
-  assessment only becomes a goal once its result commits in User.
+  eligible openings in source-revision order. The signed Health preview
+  becomes a goal when User commits it, independently of first-weight delivery
+  ([ADR 0030](0030-synchronous-goal-acceptance.md)).
 - Hydration follows User's effective-date rule (ADR 0015). For a diary date,
   choose the latest effective date on or before that date, breaking ties by
   hydration revision. Progress uses this rule for diary reads and Notification

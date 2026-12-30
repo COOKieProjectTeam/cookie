@@ -9,7 +9,7 @@ import com.cookie.user.application.UserService
 import com.cookie.user.generated.model.CreateCheatDayInput
 import com.cookie.user.messaging.UserBroker
 import com.cookie.user.persistence.AcceptedGoalHistory
-import com.cookie.user.persistence.GoalAttempts
+import com.cookie.user.persistence.GoalAcceptanceService
 import com.cookie.user.persistence.JdbcUserStore
 import com.cookie.user.security.IdentityTokens
 import com.cookie.user.transport.ProfileController
@@ -460,10 +460,17 @@ class UserRuntimeIntegrationTest {
     }
     @Test fun `malformed HTTP parameters are client errors`() {
         val jwt = token(id())
-        for (path in listOf("goals/history?limit=abc", "cheat-days?month=2026-13", "goal-attempts/not-a-uuid", "goal-attempts/1-1-4000-8000-1")) {
+        for (path in listOf("goals/history?limit=abc", "cheat-days?month=2026-13")) {
             val result = send("GET", "/v1/me/$path", jwt)
             assertThat(result.statusCode()).describedAs(path).isEqualTo(400)
             assertThat(result.body()).contains("INVALID_REQUEST")
+        }
+    }
+
+    @Test fun `assessment status routes have been removed`() {
+        val jwt = token(id())
+        for (path in listOf("current", UUID.randomUUID().toString())) {
+            assertThat(send("GET", "/v1/me/goal-attempts/$path", jwt).statusCode()).isEqualTo(404)
         }
     }
 
@@ -524,7 +531,7 @@ class UserRuntimeIntegrationTest {
             addHeader("Idempotency-Key", key.toString())
         }
         val controller = ProfileController(UserService(store), tokens, request,
-            context.getBean(GoalAttempts::class.java), context.getBean(AcceptedGoalHistory::class.java), mapper)
+            context.getBean(GoalAcceptanceService::class.java), context.getBean(AcceptedGoalHistory::class.java), mapper)
         val call = requireNotNull(runtime.transactions.execute {
             runtime.lock(user)
             val pid = runtime.jdbc.queryForObject("SELECT pg_backend_pid()", Int::class.java)!!

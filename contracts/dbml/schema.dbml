@@ -1236,10 +1236,12 @@ Table health_weight_measurements as HealthWeights {
   source text [not null]
   connection_id uuid
   external_id text
-  first_weight boolean [not null]
+  first_weight boolean [not null, note: 'At most one per user, including deleted rows']
   version bigint [not null]
   value_kg numeric(5,2)
-  numeric_at timestamptz
+  measured_at timestamptz
+  measurement_offset_minutes integer
+  measurement_local_date date
   deleted boolean [not null]
   indexes {
     (user_id,id) [pk]
@@ -1304,17 +1306,6 @@ Table health_outbox_events as HealthOutbox {
   last_error text
 }
 
-Table health_assessment_executions as HealthAssessmentExecutions {
-  user_id uuid [not null]
-  attempt_id uuid [not null]
-  receipt_id uuid [not null]
-  encrypted_result text [not null]
-  indexes {
-    (user_id,attempt_id) [pk]
-    (user_id,receipt_id) [unique]
-  }
-}
-
 Ref: HealthPrimaryPeriods.(user_id, connection_id) > HealthConnections.(user_id, id)
 Ref: HealthSourceDays.(user_id, connection_id) > HealthConnections.(user_id, id)
 Ref: HealthDayVersions.(user_id, connection_id) > HealthConnections.(user_id, id)
@@ -1327,30 +1318,10 @@ Table user_legacy_profile_activity as UserLegacyActivity {
   activity_level text [not null]
 }
 
-Table user_goal_attempts as UserGoalAttempts {
-  id uuid [pk]
-  user_id uuid [not null]
-  purpose text [not null]
-  receipt_id uuid [not null]
-  intent_hash text [not null]
-  result_hash text [not null]
-  accepted_at timestamptz [not null]
-  effective_from date [not null]
-  status text [not null]
-  encrypted_command text
-  encrypted_input text
-  response jsonb
-  next_retry_at timestamptz [not null]
-  indexes {
-    (user_id,receipt_id) [unique]
-    (user_id,id) [unique]
-  }
-}
-
 Table user_accepted_goal_versions as UserAcceptedGoals {
   id uuid [pk]
   user_id uuid [not null]
-  attempt_id uuid [not null]
+  receipt_id uuid [not null]
   revision bigint [not null]
   effective_from date [not null]
   accepted_at timestamptz [not null]
@@ -1363,7 +1334,7 @@ Table user_accepted_goal_versions as UserAcceptedGoals {
   goal jsonb [not null]
   indexes {
     (user_id,revision) [unique]
-    (user_id,attempt_id) [unique]
+    (user_id,receipt_id) [unique]
   }
 }
 
