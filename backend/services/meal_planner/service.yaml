@@ -51,10 +51,12 @@ ci: {
     "contracts/openapi/runtime.yaml",
     "contracts/openapi/generation.yaml",
     "backend/contracts/calendar-policy/**",
+    "backend/clients/nutrition/**",
     "backend/clients/recipe/**",
     "backend/clients/user/**",
     "contracts/openapi/public/recipe.yaml",
     "contracts/openapi/public/user.yaml",
+    "contracts/openapi/internal/nutrition.yaml",
     "contracts/openapi/internal/recipe.yaml",
     "contracts/openapi/internal/user.yaml"
   ],
