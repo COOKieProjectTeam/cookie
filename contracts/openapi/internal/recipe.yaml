@@ -449,7 +449,10 @@ components:
             $ref: '../public/recipe.yaml#/components/schemas/RecipeError'
   schemas:
     RecipeResolveInput:
-      description: Exactly one source, either selection or cookingSessionId.
+      description: >
+        Exactly one source. A selection checks current publication and rights independently
+        of cooking progress. Only an owned COMPLETED session supplies a frozen batch.
+        Reading either source leaves all sessions unchanged.
       minProperties: 1
       maxProperties: 1
       type: object
@@ -489,8 +492,13 @@ components:
       - allergens
       - nutritionTotal
       properties:
+        portionPolicy:
+          $ref: '../public/recipe.yaml#/components/schemas/RecipePortionPolicy'
         snapshotVersion:
           type: integer
+          description: Version 1 has no portionPolicy. Version 2 includes the frozen variant policy.
+          minimum: 1
+          maximum: 2
         sourceType:
           type: string
           enum:
@@ -531,6 +539,10 @@ components:
         cookingSessionId:
           type: string
           format: uuid
+        plannedCookId:
+          type: string
+          format: uuid
+          description: Immutable assignment of a completed planned session, independent of delivery to Meal Planner. Omitted for catalog and unplanned sessions.
         cookingSessionVersion:
           type: integer
           format: int64
@@ -600,6 +612,8 @@ components:
       type: object
       required: [title, selection, selectionDigest, reviewDigest, profile, baseServings, serving, allocations, ingredientIds, preference, algorithm]
       properties:
+        portionPolicy:
+          $ref: '../public/recipe.yaml#/components/schemas/RecipePortionPolicy'
         title: {type: string}
         photoUrl:
           type: string
@@ -613,7 +627,8 @@ components:
         serving: {$ref: '../public/recipe.yaml#/components/schemas/RecipeOutputAmount'}
         allocations:
           type: object
-          description: Key is count of half servings, from 1 to 4. Infeasible amounts are absent.
+          description: Exact nutrition by integer half-serving key. All policy points, or feasible legacy keys 1 to 4 when absent.
+          maxProperties: 32
           additionalProperties: {$ref: '../public/recipe.yaml#/components/schemas/RecipeNutrition'}
         ingredientIds: {type: array, items: {type: string, format: uuid}}
         preference: {type: string}
@@ -659,6 +674,8 @@ components:
         composition: {$ref: '../public/recipe.yaml#/components/schemas/RecipePreview'}
         allocations:
           type: object
+          description: Exact nutrition by integer half-serving key. All policy points, or feasible legacy keys 1 to 4 when absent.
+          maxProperties: 32
           additionalProperties: {$ref: '../public/recipe.yaml#/components/schemas/RecipeNutrition'}
     RecipeBatchResult:
       type: object

@@ -16,6 +16,24 @@ Re-run the same provisioning command with a rotated certificate and password to 
 To disable editor-a replace its certificate argument with --revoke. The new epoch applies after commit.
 The application has no administrator registration or shared password.
 
+## Variant measures
+
+For each variant of a formatVersion 2 recipe, see [the planning example](../examples/planning-standard.json).
+Set `portionPolicy.version` to 1. Choose a primary unit, a default amount for one meal, and
+an input step from zero for each available measure. Supply only known equivalents per standard
+serving. For example, one PLATE and 350 ML per serving make half a plate equal to 175 ML.
+Grams require a separate equivalent. Do not assign a universal weight to a plate.
+
+For a three-piece default, use `serving` of 1 PIECE, `primaryUnit` PIECE, `defaultAmount` "3"
+and a PIECE measure with `unitsPerServing` "1" and `inputStep` "0.5". Use `planning` from
+"2" through "6" by "1". A person can record 2.5 pieces. A plan uses whole pieces and a
+cooked batch still yields whole pieces. Keep the original batch yield when defining a serving.
+
+Each of up to 32 planning points must be exactly representable in half servings and on the
+primary input grid. Adjust the serving and equivalents together if validation fails.
+Omitting the policy preserves the existing servings and allocation rules. Publish new policies
+only after Planner and Nutrition support their measures and allocation keys.
+
 ## Import and publication
 
 The CLI uses Python's TLS verifier for localhost. It prompts for a password and prints the

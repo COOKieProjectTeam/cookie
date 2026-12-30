@@ -2,6 +2,8 @@ package com.cookie.recipe.operator
 
 import com.cookie.recipe.*
 import com.cookie.recipe.config.RecipeProperties
+import com.cookie.recipe.domain.Output
+import com.cookie.recipe.domain.PortionPolicy
 import java.net.URI
 import org.springframework.stereotype.Component
 import tools.jackson.databind.JsonNode
@@ -17,6 +19,12 @@ class EditorialSchema(private val mapper: ObjectMapper, properties: RecipeProper
         if (mapper.writeValueAsBytes(document).size > 262144) throw RecipeFailure("DOCUMENT_TOO_LARGE", 413)
         require(document.path("formatVersion").asInt() == 2 || !document.has("planningProfiles"))
         checkField(document, schema, 0)
+        for (variant in document.rows("variants")) {
+            val policy = variant.get("portionPolicy") ?: continue
+            require(document.path("formatVersion").asInt() == 2)
+            mapper.treeToValue(policy, PortionPolicy::class.java)
+                .planningHalves(mapper.treeToValue(variant.path("serving"), Output::class.java))
+        }
         document.get("photoUrl")?.let {
             require(document.path("formatVersion").asInt() == 2)
             val photo = URI.create(it.asString())

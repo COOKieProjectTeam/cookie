@@ -583,11 +583,11 @@
         },
         {
           "node": "recipe",
-          "label": "Подтвердить сессию",
-          "detail": "Commit сессии, попытки и квитанции проходит в БД Recipe.",
+          "label": "Зафиксировать сессию",
+          "detail": "Recipe сохраняет сессию, квитанцию и событие вместе. Старый маршрут подтверждения не вызывается.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Cooking.kt",
-            "line": 72
+            "line": 77
           }
         },
         {
@@ -868,34 +868,25 @@
     {
       "id": "planner-commit-recovery",
       "title": "Неизвестный исход старта",
-      "description": "Решение о сессии принадлежит Recipe. Истечение таймера в Planner не освобождает резерв.",
+      "description": "Recipe хранит решение и событие в своей БД. Прежние операции Planner остаются до обновления поставщика.",
       "operationIds": [],
       "steps": [
         {
           "node": "recipe",
-          "label": "Найти попытку",
-          "detail": "Выбрать незавершённые попытки, решения без подтверждения и новые версии сессии.",
+          "label": "Проверить ключ",
+          "detail": "Повтор команды возвращает результат владельцу из Recipe.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/PlannedStarts.kt",
-            "line": 141
+            "line": 93
           }
         },
         {
           "node": "recipe",
-          "label": "Перечитать решение",
-          "detail": "Прочитать решение под блокировкой. Отправить вне транзакции. Снять повтор только после сверки последней версии сессии.",
+          "label": "Восстановить доставку",
+          "detail": "Повторно взять событие после истечения аренды и передать его с тем же event_id.",
           "source": {
-            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/PlannedStarts.kt",
-            "line": 150
-          }
-        },
-        {
-          "node": "meal_planner",
-          "label": "Принять решение",
-          "detail": "Противоречащий исход запрещён. Ранний ABORTED защищает от запоздалого резервирования.",
-          "source": {
-            "path": "contracts/openapi/internal/meal_planner.yaml",
-            "line": 86
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/messaging/CookingOutbox.kt",
+            "line": 52
           }
         }
       ]

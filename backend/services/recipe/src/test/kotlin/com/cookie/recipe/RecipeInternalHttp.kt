@@ -45,6 +45,7 @@ class ScenarioClock : java.time.Clock() {
 // Registered only by this embedded server. Neither HTTP headers nor claims select a plan.
 class ScenarioRights {
     val grants = java.util.concurrent.ConcurrentHashMap<UUID,Instant>()
+    @Primary @Bean fun plannerReader() = PlannedCookScenario()
     @Primary @Bean fun scenarioClock() = ScenarioClock()
     @Primary @Bean fun provider() = EntitlementProvider { id,_ -> RecipeEntitlements(grants[id]) }
 }
@@ -130,6 +131,7 @@ class RecipeInternalHttp {
                 check(denied.status == 403 && denied.code == "RESOLVE_DENIED" && denied.requestId != null)
                 val result = client.resolve(RecipeResolveInput(cookingSessionId=session),workload,access)
                 check(result.cookingSessionVersion==3L && result.basisYield.value=="5")
+                check(result.snapshotVersion==1 && result.portionPolicy==null && result.plannedCookId==null)
                 val metrics = context.getBean(io.micrometer.core.instrument.MeterRegistry::class.java)
                 check(metrics.get("cookie.recipe.workload.denied").counter().count()>=3)
                 check(metrics.get("cookie.recipe.search.duration").timer().count()>=2)
@@ -184,7 +186,6 @@ class RecipeInternalHttp {
         val signer = ECKeyGenerator(Curve.P_256).keyID("planning").generate()
         val planningPath = Files.createTempFile("recipe-planning-test", ".json")
         Files.writeString(planningPath, JWKSet(signer.toPublicJWK()).toString())
-        val planner=PlannerProcess(workloadJwks,WORKLOAD_ISSUER,jwks.address.port)
         val plannerCredential=Files.createTempFile("planner-workload", ".txt")
         jwks.createContext("/planned-start") { exchange ->
             val end=Instant.now().plusSeconds(30)
@@ -199,7 +200,6 @@ class RecipeInternalHttp {
             exchange.responseBody.use { it.write(bytes) }
         }
         try {
-            planner.start()
 
             SpringApplicationBuilder(RecipeApplication::class.java,ScenarioRights::class.java).profiles("test").run(
                 "--server.port=0","--spring.datasource.url=$url","--spring.datasource.username=recipe_app",
@@ -208,7 +208,7 @@ class RecipeInternalHttp {
                 "--cookie.recipe.workload-issuer=$WORKLOAD_ISSUER","--cookie.recipe.workload-jwks-path=$workloadJwks",
                 "--cookie.recipe.fixture-origin=http://127.0.0.1:"+jwks.address.port,
                 "--cookie.recipe.fixture-credential-path=$plannerCredential",
-                "--cookie.recipe.planner-origin="+planner.origin,"--cookie.recipe.planner-workload-path=$plannerCredential",
+                "--cookie.recipe.planner-origin=http://127.0.0.1:"+jwks.address.port,"--cookie.recipe.planner-workload-path=$plannerCredential",
                 "--cookie.recipe.user-origin=http://127.0.0.1:"+jwks.address.port,"--cookie.recipe.user-workload-path=$plannerCredential",
                 "--cookie.recipe.planning-issuer=https://planning.example.test","--cookie.recipe.planning-jwks-path=$planningPath",
             ).use { context ->
@@ -247,8 +247,28 @@ class RecipeInternalHttp {
                 check(entry.photoUrl == "https://photos.example.test/recipe/rice.webp")
                 check(entry.profile.activeSeconds == 600 && entry.profile.totalSeconds == 1800)
                 Files.writeString(plannerCredential,workloadToken("recipe","meal_planner"))
-                planner.checkStart(user,origin,entry,access,owner)
-                check(entry.selection.recipeId == recipe && entry.allocations.size == 4)
+                context.getBean(PlannedCookScenario::class.java).checkStart(user,origin,entry,access,owner,
+                    context.getBean(com.cookie.recipe.messaging.CookingOutbox::class.java),workloadToken("nutrition"))
+                check(entry.selection.recipeId == recipe && entry.allocations.keys == setOf("2","3","4","5","6"))
+                val policy = checkNotNull(entry.portionPolicy)
+                check(policy.primaryUnit == "PLATE" && policy.defaultAmount == "1")
+                check(policy.measures.single { it.unit == "G" }.unitsPerServing == "250")
+                val snapshot = RecipeSnapshotClient(origin,true).resolve(
+                    RecipeResolveInput(selection=entry.selection),workloadToken("nutrition"),access)
+                check(snapshot.snapshotVersion == 2 && snapshot.portionPolicy == policy && snapshot.plannedCookId == null)
+                val engine = io.ktor.client.engine.cio.CIO.create()
+                try {
+                    val mobile = com.cookie.mobile.generated.api.RecipesApi(baseUrl="$origin/v1", httpClientEngine=engine)
+                    mobile.setBearerToken(access)
+                    kotlinx.coroutines.runBlocking {
+                        val details = com.cookie.mobile.recipeCall { mobile.getRecipe(recipe.toString()) }
+                        val measures = checkNotNull(details.composition?.portionPolicy)
+                        check(measures == details.variants?.single()?.portionPolicy)
+                        check(measures.version == policy.version && measures.primaryUnit == policy.primaryUnit)
+                        check(measures.defaultAmount == policy.defaultAmount && measures.planning.step == "0.5")
+                        check(measures.measures.single { it.unit == "PLATE" }.inputStep == "0.25")
+                    }
+                } finally { engine.close() }
                 check(client.candidates(input.copy(excludedIngredientIds=entry.ingredientIds),workload,access,false).items.isEmpty())
                 val scheduled = client.candidates(input,workload,grant("candidates"),true)
                 check(scheduled.items == page.items)
@@ -259,6 +279,7 @@ class RecipeInternalHttp {
                 val result = client.resolve(batch,workload,access,false)
                 check(result.items.first().composition?.requestedServings == 4) { result.items.first().errorCode ?: "Missing exact result" }
                 check(result.items.first().allocations == entry.allocations)
+                check(result.items.first().composition?.portionPolicy == policy)
                 check(result.items.last().errorCode == "RECIPE_NOT_ELIGIBLE")
                 check(client.resolve(batch,workload,grant("resolve"),true) == result)
                 fails(400) { client.candidates(input.copy(cursor="tampered"),workload,access,false) }
@@ -347,7 +368,6 @@ class RecipeInternalHttp {
         } finally {
             jwks.stop(0)
             Files.deleteIfExists(workloadJwks)
-            planner.close()
             Files.deleteIfExists(plannerCredential)
             Files.deleteIfExists(planningPath)
         }

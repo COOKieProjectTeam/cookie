@@ -172,7 +172,7 @@ services:
     openapi_tags: [recipes]
     dbml: contracts/dbml/recipe.dbml
     consumes: [account.deletion.requested]
-    publishes: []
+    publishes: [recipe.cooking_session.changed]
     synchronous_dependencies: [identity, user, meal_planner]
     planned_synchronous_dependencies: [media]
 

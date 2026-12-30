@@ -164,6 +164,14 @@ Food Catalog получает только account.deletion.requested.v1. Nutrit
 ## Recipe Service
 
 [Recipe](../../backend/services/recipe/README.md) consumes account deletion through recipe-lifecycle-v1.
+It publishes `cookie.events.recipe.cooking_session.changed.v1` to COOKIE_EVENTS for planned sessions.
+The aggregate is `cooking_session`, keyed by the session UUID. Its version equals payload.version.
+The payload carries accountId, plannedCookId, sessionId, version and status. IN_PROGRESS is version 1.
+COMPLETED includes completedAt in UTC and, only if measured, a decimal actualYield in the pinned
+unit. Corrections keep completedAt. CANCELLED has neither field. Versions can skip local steps.
+Planner applies the latest full state to the original cook and ignores stale versions. It checks
+its own deletion tombstone even after broker redelivery. A menu replacement gets a distinct ID.
+
 Run make recipe-test for local checks. See [ADR 0021](../../docs/adr/0021-recipe-service.md).
 
 

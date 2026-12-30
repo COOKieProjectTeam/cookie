@@ -16,13 +16,33 @@
    either process. Replay deletions since the backup and reconcile retention gaps first. Confirm no rows in
    recipe_account_state for erased accounts. Never remove tombstones to recover access.
 
-The service publishes no domain events. Identity owns DELETION_PENDING and global finalization.
+Identity owns DELETION_PENDING and global finalization. Account deletion cascades to the
+cooking outbox. The receiver must ignore messages already in flight for erased accounts.
 Use secret mounts for trusted TLS, JWT and broker credentials. Local CA files and dev roles are disposable.
 
 
+## Transition to linked cooking events
+
+1. Gate new planned starts and session changes. Keep the previous workers and Planner routes
+   available until the following query returns zero. Investigate interrupted attempts with the
+   previous worker. Never synthesize confirmation or discard a pending result.
+   `SELECT count(*) FROM planned_start_attempts WHERE state='PENDING' OR confirmed_at IS NULL OR next_attempt_at IS NOT NULL`
+2. Stop old writers. Apply V011. It fails on an undrained queue, carries forward rejected keys
+   and preserves committed sessions, commands and their original request hashes. The historical
+   attempts table is read-only for Recipe. Do not mix old and new writers after migration.
+3. Provision the publisher permission in `nats-permissions.json` and Planner's durable before
+   reopening traffic. Deploy Planner's assignment GET and ordered inbox, then Recipe built with
+   the matching generated client. An older client cannot start new linked cooks. Retire the
+   temporary compatibility extension when the new client becomes the minimum supported version.
+4. Monitor unpublished `outbox_events`, oldest `occurred_at`, `available_at`, `claimed_until`,
+   `attempts`, `last_error` and the `cookie.recipe.outbox` failure and recovery counters.
+   A lease expires after 30 seconds. JetStream deduplicates by event ID within its configured
+   window. Replay the original envelope after loss, preserving its ID and version. During
+   rollback isolate writes and preserve both receipts and queued events.
+
 ## Proving delivery continuity
 
-The API has only its durable's pull and ACK permissions. Keep stream inspection on the monitoring host.
+The API can pull and ACK its deletion durable and publish only linked cooking events. Keep stream inspection on the monitoring host.
 For production, run `python3 ops/observe-retention.py /reports/recipe-retention.json` every 30 seconds
 with a dedicated TLS NATS CLI context. It needs only stream INFO for COOKIE_EVENTS, consumer INFO for
 recipe-lifecycle-v1 and its own reply inbox. Keep its credentials off the API host. Mount the directory

@@ -105,7 +105,9 @@ class RecipeHttpScenarios(
         val source = call(user,internal,body=mapOf("selection" to selected))
         check(source.text("sourceType")=="CATALOG" && source.rows("lines")==preview.rows("lines"))
         check(source.path("nutritionTotal")==preview.path("nutritionTotal"))
-        check(call(user,start,503,input+("plannedCookId" to UUID.randomUUID())).text("code")=="PLANNER_UNAVAILABLE")
+        val unavailable=call(user,start,503,input+("plannedCookId" to UUID.randomUUID()))
+        check(unavailable.text("code")=="PLANNER_UNAVAILABLE")
+        check(unavailable.path("details").text("plannedStartState")=="NOT_STARTED")
         check(call(user,start,400,input+("servings" to 1.5)).text("code")=="INVALID_SERVINGS")
         val key = UUID.randomUUID()
         val active = call(user,start,201,custom,key).id("sessionId")
@@ -167,6 +169,7 @@ class RecipeHttpScenarios(
         val cancelledReplay = call(user,cancelledStep,200,move,cancelledKey,"PATCH")
         check(cancelledReplay==confirmation && !cancelledReplay.has("composition") && cancelledReplay.text("status")=="CANCELLED")
         snapshot(user,cancelled,409)
+        check(call(user,internal,body=mapOf("selection" to selected))==source)
         snapshot(other,cancelled,404)
         call(other,"$sessions/$cancelled",404)
         check(!call(user,"$sessions/$cancelled").has("composition"))
@@ -196,6 +199,13 @@ class RecipeHttpScenarios(
         check(progress.path("version").asInt()==2 && progress.path("currentStepIndex").asInt()==1)
         check(call(tablet,step,200,forward,stepKey,"PATCH")==progress)
         call(tablet,step,409,forward+("currentStepIndex" to 0),stepKey,"PATCH")
+        check(snapshot(tablet,cooking,409).text("code")=="SESSION_NOT_COMPLETED")
+        val independent = call(tablet,internal,body=mapOf("selection" to selected))
+        check(independent==source && independent.path("snapshotVersion").asInt()==1)
+        owner.update("""UPDATE cooking_sessions SET snapshot=jsonb_set(snapshot,'{yieldPrompt}','"COUNT"')
+            WHERE id=?""",cooking)
+        check(call(tablet,"$sessions/$cooking")==progress)
+        check(call(tablet,step,200,forward,stepKey,"PATCH")==progress)
         publishFixture("STANDARD")
         check(call(tablet,"$sessions/$cooking")==progress)
         check(call(tablet,"/v1/cooking-history").rows("items").single()==progress)
@@ -246,8 +256,13 @@ class RecipeHttpScenarios(
         check(call(other,"/v1/recipes?q=$mango").rows("items").single().path("selection").id("variantId")==UUID(0,1))
         val pieces = demo.copy(variantId=UUID(0,1))
         val expected = call(other,internal,body=mapOf("selection" to pieces))
+        val policy = expected.path("portionPolicy")
+        check(expected.path("snapshotVersion").asInt()==2 && policy.text("defaultAmount")=="3")
+        val variant = call(other,path).rows("variants").single { it.id("variantId")==pieces.variantId }
+        check(variant.path("portionPolicy")==policy && variant.text("yieldPrompt")=="NONE")
         val unmeasured = call(other,quick,201,mapOf("selection" to pieces,"servings" to 27))
-        check(unmeasured.text("status")=="COMPLETED" && unmeasured.text("yieldPrompt")=="COUNT" && !unmeasured.has("actualYield"))
+        check(unmeasured.path("composition").path("portionPolicy")==policy)
+        check(unmeasured.text("status")=="COMPLETED" && unmeasured.text("yieldPrompt")=="NONE" && !unmeasured.has("actualYield"))
         val session = unmeasured.id("sessionId")
         val estimated = snapshot(other,session)
         call(other,"$sessions/$session/yield",400,mapOf("version" to 1,"actualYield" to Output("1.5","PIECE")),method="PATCH")
@@ -258,17 +273,24 @@ class RecipeHttpScenarios(
             "actualYield" to Output("24","PIECE")))
         val actualPieces = snapshot(other,cooked.id("sessionId"))
         check(energy(expected,3)==240 && energy(actualPieces,3)==270 && energy(actualPieces,2)==180)
+        check(measured.path("snapshotVersion").asInt()==2 && measured.path("portionPolicy")==policy)
+        val edited = publishFixture("STANDARD",demo=true,pieceDefault="4")
+        val current = call(other,internal,body=mapOf("selection" to pieces.copy(recipeVersion=edited.recipeVersion)))
+        check(current.path("portionPolicy").text("defaultAmount")=="4")
+        check(snapshot(other,session)==measured)
     }
 
     // Test owner uses the actual projection trigger, including a non-default variant with a lower UUID.
-    private fun publishFixture(type: String, demo: Boolean=false): Selection {
+    private fun publishFixture(type: String, demo: Boolean=false, pieceDefault: String="3"): Selection {
         val old = mapper.readValue(owner.queryForObject("""SELECT document::text FROM recipe_versions
             WHERE recipe_id=? AND version_number=2""",String::class.java,recipe),Publication::class.java)
         val version = owner.queryForObject("SELECT current_version+1 FROM recipes WHERE id=?",Long::class.java,recipe)!!
         val metadata = (old.metadata as ObjectNode).put("type",type).put("isDemo",demo)
         val first = old.variants.first()
         val second = first.variant.copy(variantId=UUID(0,1),default=false,output=Output("27","PIECE"),
-            serving=Output("1","PIECE"),yieldPrompt="COUNT",label="Манговая")
+            serving=Output("1","PIECE"),yieldPrompt="COUNT",label="Манговая",
+            portionPolicy=PortionPolicy(1,"PIECE",pieceDefault,
+                listOf(PortionMeasure("PIECE","1","0.5")),PlanningRange("2","6","1")))
         val variants = listOf(first.variant,second).map { variant ->
             val resolver = RecipeResolver(variant)
             val selection = Selection(recipe,version,variant.variantId)

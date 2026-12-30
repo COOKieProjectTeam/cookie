@@ -3,6 +3,7 @@ package com.cookie.recipe.persistence
 import com.cookie.recipe.*
 import com.cookie.recipe.domain.*
 import com.cookie.recipe.security.Cursors
+import com.cookie.recipe.messaging.enqueueCooking
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.stereotype.Component
 import tools.jackson.databind.ObjectMapper
@@ -16,9 +17,11 @@ internal fun ObjectMapper.pinnedSession(row: Map<String,Any?>): Document =
 
 /** Keep the historical yield and calculation basis. A withdrawal suppresses all cooking instructions. */
 internal fun Document.safeSession(revoked: Boolean, mapper: ObjectMapper): Document {
-    if (!revoked) return this
-    val composition = this["composition"] ?: return this + ("recipeRevoked" to true)
-    return this + mapOf("recipeRevoked" to true, "composition" to
+    // Older pinned sessions and command receipts may still contain COUNT.
+    val session = if (this["yieldPrompt"] == "COUNT") this + ("yieldPrompt" to "NONE") else this
+    if (!revoked) return session
+    val composition = session["composition"] ?: return session + ("recipeRevoked" to true)
+    return session + mapOf("recipeRevoked" to true, "composition" to
         (mapper.document(composition) + ("steps" to emptyList<String>())))
 }
 
@@ -37,10 +40,13 @@ class Cooking(
         throw RecipeFailure("ACTIVE_SESSION_EXISTS",409,mapOf("sessionId" to existing.toString(),"actions" to "RESUME,CANCEL"))
     }
 
-    internal fun requireUnusedCook(user: UUID, cook: UUID) {
-        val existing=jdbc.queryForList("SELECT id FROM cooking_sessions WHERE account_id=? AND planned_cook_id=?",
-            UUID::class.java,user,cook).singleOrNull() ?: return
-        throw RecipeFailure("PLANNED_COOK_USED",409,mapOf("sessionId" to existing.toString()))
+    internal fun linked(user: UUID, cook: UUID, selection: Selection, count: Int): Document? {
+        val row = jdbc.queryForList("""SELECT id,selection::text,requested_servings FROM cooking_sessions
+            WHERE account_id=? AND planned_cook_id=?""",user,cook).singleOrNull() ?: return null
+        if ((row["requested_servings"] as java.math.BigDecimal).intValueExact()!=count ||
+            mapper.readValue(row["selection"] as String,Selection::class.java)!=selection)
+            throw RecipeFailure("PLANNED_SELECTION_MISMATCH",409)
+        return get(user,row["id"] as UUID)
     }
 
     fun start(user: UUID, key: UUID, recipe: UUID, selection: Selection, count: Int, actual: Output?, completed: Boolean = false): Receipt {
@@ -55,8 +61,7 @@ class Cooking(
             val id = UUID.randomUUID()
             val expected = composition.basisYield
             require(actual==null || actual.unit==expected.unit)
-            val variant = card.variants.single { it.variant.variantId==selection.variantId }.variant
-            val snapshot = mapOf("algorithm" to card.algorithm,"yieldPrompt" to variant.yieldPrompt,
+            val snapshot = mapOf("algorithm" to card.algorithm,"yieldPrompt" to "NONE",
                 "title" to card.metadata.text("title"),"composition" to composition)
             jdbc.update("""INSERT INTO cooking_sessions(id,account_id,recipe_id,recipe_version,variant_id,selection,base_servings,
                 requested_servings,snapshot,expected_yield,yield_unit,serving_size,status,actual_yield,completed_at)
@@ -69,35 +74,27 @@ class Cooking(
         }
     }
 
-    internal fun startPinned(user: UUID,key: UUID,batch: VerifiedBatch,selection: Selection,count: Int,
-                             pro: ()->Boolean,stillValid: ()->Boolean): Receipt {
+    internal fun startPinned(user: UUID,batch: VerifiedBatch,selection: Selection,count: Int,
+                             pro: ()->Boolean,stillValid: ()->Boolean): Document {
         val recipe=selection.recipeId
-        val attempt=batch.reservation.attemptId
-        val cook=batch.reservation.plannedCookId
-        return commands.execute(user,key,"planned/$recipe",listOf(selection,count,cook),attempt) {
-            requireUnusedCook(user,cook)
-            requireNoActiveSession(user,recipe)
-            val card=catalog.resolveForVerifiedPlan(batch,selection)
-            if (!pro()) throw RecipeFailure("PRO_REQUIRED",403)
-            val composition=catalog.resolve(card,true,selection,count)
-            val variant=card.variants.single { it.variant.variantId==selection.variantId }.variant
-            val snapshot=mapOf("algorithm" to card.algorithm,"yieldPrompt" to variant.yieldPrompt,
-                "title" to card.metadata.text("title"),"composition" to composition,"plannedCookId" to cook)
-            val expected=composition.basisYield
-            val id=UUID.randomUUID()
-            if (!stillValid()) throw RecipeFailure("PLANNING_DENIED",403)
-            jdbc.update("""INSERT INTO cooking_sessions(id,account_id,recipe_id,recipe_version,variant_id,selection,
-                base_servings,requested_servings,snapshot,expected_yield,yield_unit,serving_size,status,planned_cook_id)
-                VALUES(?,?,?,?,?,?::jsonb,?,?,?::jsonb,?,?,?,'IN_PROGRESS',?)""",
-                id,user,recipe,card.version,selection.variantId,mapper.writeValueAsString(composition.selection),
-                composition.baseServings.toBigDecimal(),count.toBigDecimal(),mapper.writeValueAsString(snapshot),
-                expected.value.toBigDecimal(),expected.unit,composition.serving.amount(),cook)
-            if (jdbc.update("""UPDATE planned_start_attempts SET state='COMMITTED',session_id=?
-                WHERE account_id=? AND attempt_id=? AND state='PENDING'""",id,user,attempt)!=1)
-                throw RecipeFailure("ATTEMPT_CONFLICT",409)
-            changed(user,id,1,null)
-            get(user,id)
-        }
+        val cook=batch.plannedCookId
+        requireNoActiveSession(user,recipe)
+        val card=catalog.resolveForVerifiedPlan(batch,selection)
+        if (!pro()) throw RecipeFailure("PRO_REQUIRED",403)
+        val composition=catalog.resolve(card,true,selection,count)
+        val snapshot=mapOf("algorithm" to card.algorithm,"yieldPrompt" to "NONE",
+            "title" to card.metadata.text("title"),"composition" to composition,"plannedCookId" to cook)
+        val expected=composition.basisYield
+        val id=UUID.randomUUID()
+        if (!stillValid()) throw RecipeFailure("PLANNING_DENIED",403)
+        jdbc.update("""INSERT INTO cooking_sessions(id,account_id,recipe_id,recipe_version,variant_id,selection,
+            base_servings,requested_servings,snapshot,expected_yield,yield_unit,serving_size,status,planned_cook_id)
+            VALUES(?,?,?,?,?,?::jsonb,?,?,?::jsonb,?,?,?,'IN_PROGRESS',?)""",
+            id,user,recipe,card.version,selection.variantId,mapper.writeValueAsString(composition.selection),
+            composition.baseServings.toBigDecimal(),count.toBigDecimal(),mapper.writeValueAsString(snapshot),
+            expected.value.toBigDecimal(),expected.unit,composition.serving.amount(),cook)
+        changed(user,id,1,null)
+        return db.enqueueCooking(mapper,user,cook,get(user,id))
     }
 
     private fun changed(user: UUID, id: UUID, version: Long, actual: Output?) {
@@ -153,11 +150,11 @@ class Cooking(
                     completed_at=coalesce(completed_at,now()) WHERE account_id=? AND id=?""",actual?.actualAmount(),user,id)
             }
             changed(user,id,version+1,actual)
-            if (session["plannedCookId"]!=null) {
-                jdbc.update("""UPDATE planned_start_attempts SET next_attempt_at=clock_timestamp()
-                    WHERE account_id=? AND session_id=?""",user,id)
-            }
-            get(user,id)
+            val result = get(user,id)
+            val cook = session["plannedCookId"]
+            if (operation!="step" && cook!=null)
+                db.enqueueCooking(mapper,user,UUID.fromString(cook.toString()),result)
+            else result
         }
 
     fun history(user: UUID, recipe: UUID?, status: String?, cursor: String?, limit: Int): Document {

@@ -26,6 +26,46 @@ class SelectionCalculatorTest {
         check(RecipeResolver(pieces).resolve(selection).allocationNutrition().keys == setOf("2","4"))
     }
 
+    @Test fun pieceInputCanUseHalvesWhilePlanningAndCookingKeepWholePieces() {
+        val policy = PortionPolicy(1,"PIECE","3",listOf(PortionMeasure("PIECE","1","0.5")),PlanningRange("2","6","1"))
+        val recipe = variant(line("600","100")).copy(output=Output("6","PIECE"),serving=Output("1","PIECE"),portionPolicy=policy)
+        val composition = RecipeResolver(recipe).resolve(recipe.selection())
+        check(composition.portionPolicy == policy)
+        val vectors = composition.allocationNutrition()
+        check(vectors.keys == setOf("4","6","8","10","12"))
+        check(vectors.getValue("8")["calories"] == "400.000")
+        check(RecipeResolver(recipe).resolve(recipe.selection(),4).allocationNutrition() == vectors)
+        check(policy.copy(defaultAmount="2.5").planningHalves(recipe.serving) == listOf(4,6,8,10,12))
+        check(policy.copy(measures=listOf(PortionMeasure("PIECE","2","0.5")))
+            .planningHalves(Output("2","PIECE")) == listOf(2,3,4,5,6))
+        assertThrows<IllegalArgumentException> { Output("2.5","PIECE").actualAmount() }
+        assertThrows<IllegalArgumentException> { policy.copy(planning=PlanningRange("2","6","0.5")).planningHalves(recipe.serving) }
+        assertThrows<IllegalArgumentException> { policy.planningHalves(Output("2","PIECE")) }
+    }
+
+    @Test fun measuresUseTheVariantServingAndRejectLossyOrUnboundedRanges() {
+        val serving = Output("1","SERVING")
+        val plate = PortionMeasure("PLATE","1","0.25")
+        val ml = PortionMeasure("ML","350","1")
+        val policy = PortionPolicy(1,"PLATE","1",listOf(plate,ml),PlanningRange("0.5","2","0.5"))
+        val halves = policy.planningHalves(serving)
+        check(halves == listOf(1,2,3,4))
+        check(policy.copy(primaryUnit="ML",defaultAmount="350",planning=PlanningRange("175","700","175"))
+            .planningHalves(serving) == halves)
+        for (invalid in listOf(
+            policy.copy(version=2), policy.copy(primaryUnit="G"), policy.copy(measures=listOf(plate,plate)),
+            policy.copy(measures=listOf(plate,ml.copy(unitsPerServing="0"))),
+            policy.copy(measures=listOf(plate,ml.copy(inputStep="0"))),
+            policy.copy(measures=listOf(plate,ml.copy(unit="SERVING"))),
+            policy.copy(defaultAmount="0.3"), policy.copy(defaultAmount="1000001"),
+            policy.copy(planning=PlanningRange("0.25","1","0.25")),
+            policy.copy(planning=PlanningRange("1","2","0.75")),
+            policy.copy(planning=PlanningRange("2","1","1")),
+            policy.copy(planning=PlanningRange("1","33","1")),
+            policy.copy(planning=PlanningRange("10000","10000","1")),
+        )) assertThrows<IllegalArgumentException> { invalid.planningHalves(serving) }
+    }
+
     @Test fun removingAllOptionalOccurrencesRequiresAReviewedResult() {
         val fixed = line("25", "300")
         val milk = line("50", "80").copy(mode="OPTIONAL", allergens=listOf("MILK"))

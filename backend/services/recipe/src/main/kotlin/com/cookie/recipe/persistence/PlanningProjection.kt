@@ -59,9 +59,10 @@ fun Publication.projectPlanning(mapper: ObjectMapper, jdbc: JdbcTemplate) {
         selection_digest,canonical_selection,profile,compact,review_digest,ingredient_ids,algorithm)
         VALUES (?,?,?,?,?,?::jsonb,?::jsonb,?::jsonb,?,?::uuid[],?)""", entries.map { entry ->
         val composition = entry.composition
+        val policy = composition.portionPolicy?.let { mapOf("portionPolicy" to it) }.orEmpty()
         arrayOf<Any>(recipeId, version, composition.selection.variantId, entry.profile.profileKey,
             entry.selectionDigest, mapper.writeValueAsString(composition.selection),
-            mapper.writeValueAsString(entry.profile), mapper.writeValueAsString(photo + mapOf(
+            mapper.writeValueAsString(entry.profile), mapper.writeValueAsString(photo + policy + mapOf(
                 "ingredientVersions" to composition.lines.associate { it.ingredientId to versions.getValue(it.ingredientId) },
                 "title" to metadata.text("title"), "serving" to composition.serving,
                 "baseServings" to composition.baseServings, "allocations" to composition.allocationNutrition())),

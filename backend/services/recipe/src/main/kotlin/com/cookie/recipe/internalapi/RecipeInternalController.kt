@@ -77,13 +77,14 @@ class RecipeInternalController(
             val now = clock.instant()
             if (now >= delegation.workloadUntil) throw RecipeFailure("INVALID_WORKLOAD",401)
             if (now >= delegation.userUntil) throw RecipeFailure("RESOLVE_DENIED",403)
-            val result = mutableMapOf<String,Any>("snapshotVersion" to 1)
+            val result = mutableMapOf<String,Any>()
             val composition = if (sessionId!=null) {
                 val session = cooking.get(user,sessionId)
                 if (session["status"]!="COMPLETED") throw RecipeFailure("SESSION_NOT_COMPLETED",409)
                 result["sourceType"]="COOKING_SESSION"
                 result["cookingSessionId"]=sessionId
                 result["cookingSessionVersion"]=session["version"]!!
+                session["plannedCookId"]?.let { result["plannedCookId"]=it }
                 result["title"]=session["title"]!!
                 val saved = mapper.convertValue(session["composition"],Composition::class.java)
                 saved.copy(basisYield=(session["actualYield"] as? com.cookie.recipe.domain.Output) ?: saved.basisYield)
@@ -94,6 +95,7 @@ class RecipeInternalController(
                 result["title"]=card.metadata.text("title")
                 catalog.resolve(card,requireNotNull(rights)(),selection,null)
             }
+            result["snapshotVersion"] = if (composition.portionPolicy == null) 1 else 2
             result.putAll(mapper.document(composition)-"steps")
             result["ingredientScale"]=mapOf("numerator" to composition.requestedServings,"denominator" to composition.baseServings)
             val dto = mapper.convertValue(result,RecipeSnapshot::class.java)

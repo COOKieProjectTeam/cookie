@@ -40,10 +40,12 @@ data class Variant(
     val variantId: UUID, val label: String, val default: Boolean, val output: Output, val serving: Output,
     val groups: List<Group>, val choices: List<Choice>, val lines: List<Line>, val rules: List<Rule>, val steps: List<Step>,
     val yieldPrompt: String = "NONE",
+    val portionPolicy: PortionPolicy? = null,
 ) {
     fun base(): Int {
         require(yieldPrompt == "NONE" || (yieldPrompt == "COUNT" && output.unit == "PIECE"))
         require(output.unit == serving.unit && (serving.unit != "SERVING" || serving.amount().compareTo(BigDecimal.ONE)==0))
+        portionPolicy?.planningHalves(serving)
         val value = output.amount().divideAndRemainder(serving.amount())
         require(value[1].signum()==0 && value[0] <= BigDecimal("9999"))
         return value[0].intValueExact().also { require(it > 0) }
@@ -78,6 +80,7 @@ data class Composition(
     val selection: Selection, val baseServings: Int, val requestedServings: Int, val basisYield: Output, val serving: Output,
     val groups: List<Group>, val lines: List<ResolvedLine>, val steps: List<String>, val allergens: List<String>,
     val nutritionTotal: Map<String,String>,
+    val portionPolicy: PortionPolicy? = null,
 ) {
     fun purchases(availableGroups: Set<UUID>): List<ResolvedLine> {
         require(groups.map { it.groupId }.containsAll(availableGroups))
@@ -141,7 +144,7 @@ class RecipeResolver(private val variant: Variant) {
         require(steps.isNotEmpty())
         val output = Output((variant.serving.amount()*servings.toBigDecimal()).toPlainString(),variant.serving.unit)
         return Composition(canonical,base,servings,output,variant.serving,variant.groups,resolved,steps,
-            resolved.flatMap { it.allergens }.distinct().sorted(),totals)
+            resolved.flatMap { it.allergens }.distinct().sorted(),totals,variant.portionPolicy)
     }
 
     /** Extra means it can be added to the original without removing a selected ingredient. */

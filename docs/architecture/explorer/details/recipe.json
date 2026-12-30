@@ -189,7 +189,7 @@
           "detail": "Проверка структуры и версии каждого документа.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/operator/EditorialSchema.kt",
-            "line": 16
+            "line": 18
           }
         },
         {
@@ -277,10 +277,10 @@
         {
           "node": "recipe",
           "label": "Точные количества, шаги и округление нутриентов каждой строки.",
-          "detail": "Точные количества, шаги и округление нутриентов каждой строки.",
+          "detail": "Вариант закрепляет меры, количество по умолчанию и шаг ручного ввода. Проверяем точность каждого количества для планирования до публикации.",
           "source": {
             "path": "backend/services/recipe/domain/src/main/kotlin/com/cookie/recipe/domain/RecipeResolver.kt",
-            "line": 161
+            "line": 164
           }
         },
         {
@@ -388,7 +388,7 @@
           "detail": "Free видит КБЖУ, аллергены и количество ингредиентов для покупки. Доступ к шагам проверяется отдельно.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Catalog.kt",
-            "line": 114
+            "line": 113
           }
         },
         {
@@ -397,7 +397,7 @@
           "detail": "Один вариант на карточку. Явная сортировка по времени или нутриенту имеет приоритет над числом совпадений. Достаточно совпадения с одним продуктом. Две подходящие добавки могут занимать одно и то же свободное место.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Catalog.kt",
-            "line": 201
+            "line": 200
           }
         }
       ],
@@ -420,7 +420,7 @@
           "detail": "Проверка прав после канонизации выбора. Записей в БД нет.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Catalog.kt",
-            "line": 96
+            "line": 95
           }
         }
       ],
@@ -443,7 +443,7 @@
           "detail": "Одна запись на аккаунт и карточку. Повтор возвращает квитанцию после проверки удаления.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Commands.kt",
-            "line": 58
+            "line": 65
           }
         }
       ],
@@ -475,7 +475,7 @@
           "detail": "Начало или быстрая готовка. Проверка принадлежности и версии внутри транзакции. При 409 ACTIVE_SESSION_EXISTS клиент получает идентификатор своей готовки и список разрешённых действий.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Cooking.kt",
-            "line": 46
+            "line": 52
           }
         }
       ],
@@ -506,10 +506,10 @@
         {
           "node": "recipe_db",
           "label": "Завершение закреплённой сессии проверяет владельца и версию. Без замера применяется ожидаемый выход.",
-          "detail": "Завершение закреплённой сессии проверяет владельца и версию. Без замера применяется ожидаемый выход.",
+          "detail": "Проверить владельца и версию. При завершении использовать ожидаемый выход без запроса замера. Запись еды создаётся отдельно.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Cooking.kt",
-            "line": 152
+            "line": 149
           }
         }
       ],
@@ -541,7 +541,7 @@
           "detail": "Отмена активной сессии. Проверка принадлежности и версии внутри транзакции.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Cooking.kt",
-            "line": 147
+            "line": 144
           }
         }
       ],
@@ -573,7 +573,7 @@
           "detail": "Один запрос страницы по аккаунту, времени и ID возвращает закреплённые шаги и сохранённую позицию.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Cooking.kt",
-            "line": 163
+            "line": 160
           }
         }
       ],
@@ -605,7 +605,7 @@
           "detail": "Исправление выхода без изменения состава. Проверка принадлежности и версии внутри транзакции.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Cooking.kt",
-            "line": 137
+            "line": 134
           }
         }
       ],
@@ -642,10 +642,10 @@
         {
           "node": "recipe_db",
           "label": "Закреплённая завершённая сессия владельца или доступный состав текущей редакции.",
-          "detail": "Закреплённая завершённая сессия владельца или доступный состав текущей редакции. Превышение лимита тела запроса даёт 413. Превышение лимита сформированного снимка даёт 500 SNAPSHOT_TOO_LARGE.",
+          "detail": "Для готовой партии доступна только завершённая сессия владельца. Выбор из каталога проверяется отдельно и сохраняет шаг. Для плановой сессии Recipe передаёт plannedCookId до доставки события. Снимок v2 включает меры варианта, прежний v1 остаётся без них. Превышение лимита тела запроса даёт 413. Превышение лимита сформированного снимка даёт 500 SNAPSHOT_TOO_LARGE.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/internalapi/RecipeInternalController.kt",
-            "line": 88
+            "line": 87
           }
         }
       ],
@@ -673,7 +673,7 @@
         {
           "node": "recipe_db",
           "label": "Только владелец активной сессии. Индекс с нуля проверяется по закреплённым шагам. При конфликте версии перечитать сессию.",
-          "detail": "Только владелец активной сессии. Индекс с нуля проверяется по закреплённым шагам. При конфликте версии перечитать сессию.",
+          "detail": "Индекс с нуля проверяется по закреплённым шагам. Шаг меняет версию сессии только в Recipe. При конфликте версии перечитать сессию.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Cooking.kt",
             "line": 141
@@ -685,7 +685,7 @@
           "detail": "При повторе сервер сверяет аккаунт и хеш команды, восстанавливает состав из снимка сессии. После отмены состав недоступен.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Commands.kt",
-            "line": 31
+            "line": 58
           }
         }
       ],
@@ -727,7 +727,7 @@
           "detail": "Результат готовки сохраняет расчётную базу.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Cooking.kt",
-            "line": 18
+            "line": 19
           }
         }
       ],
@@ -811,7 +811,7 @@
         {
           "node": "recipe",
           "label": "Рассчитать партии и назначения",
-          "detail": "Разрешить точный состав до десяти готовок в одной согласованной выборке.",
+          "detail": "Для каждой партии вернуть закреплённые меры и КБЖУ всех допустимых назначений по ключу в половинах порции. Без правил варианта действуют прежние ключи от 1 до 4 с проверкой целых штук.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/RecipePlanningQueries.kt",
             "line": 127
@@ -831,34 +831,34 @@
     {
       "id": "recipe-linked-start",
       "title": "Запустить закреплённый рецепт",
-      "description": "Результат старта определяется локальной квитанцией Recipe.",
+      "description": "Для новой привязки прочитать назначение. Квитанция, сессия и событие сохраняются в Recipe.",
       "operationIds": [],
       "steps": [
         {
           "node": "recipe_db",
           "label": "Найти квитанцию",
-          "detail": "Проверить состояние аккаунта перед повтором.",
+          "detail": "После проверки удаления найти квитанцию по ключу и хешу. Второму устройству вернуть существующую сессию до чтения плана.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/PlannedStarts.kt",
-            "line": 77
+            "line": 93
           }
         },
         {
           "node": "meal_planner",
-          "label": "Зарезервировать",
-          "detail": "Получить проверенный выбор и объём.",
+          "label": "Прочитать назначение",
+          "detail": "Проверить владельца, назначение, версию рецепта, вариант и количество. При замене до чтения вернуть конфликт.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/PlannedStarts.kt",
-            "line": 106
+            "line": 108
           }
         },
         {
           "node": "user",
           "label": "Проверить ограничения",
-          "detail": "Загрузить действующие обязательные ограничения до транзакции.",
+          "detail": "Проверить действующие ограничения и право на период подписки вне локальной транзакции.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/PlannedStarts.kt",
-            "line": 112
+            "line": 115
           }
         },
         {
@@ -872,20 +872,20 @@
         },
         {
           "node": "recipe_db",
-          "label": "Принять решение",
-          "detail": "При потере ответа транзакции сверить решение под блокировкой. Для отказа повторить сохранённые статус, код и разрешённые детали.",
+          "label": "Сохранить сессию и событие",
+          "detail": "Повторно сверить ключ и сессию под блокировкой. При замене после чтения сохранить связь с прежней готовкой. Для сохранённого отказа вернуть plannedStartState=ABORTED.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/PlannedStarts.kt",
-            "line": 125
+            "line": 130
           }
         },
         {
-          "node": "meal_planner",
-          "label": "Доставить решение",
-          "detail": "Перезапуск повторяет то же решение и актуальный факт сессии.",
+          "node": "nats",
+          "label": "Передать состояние готовки",
+          "detail": "Событие recipe.cooking_session.changed.v1 содержит полное состояние сессии. Пропуски версий допустимы для локальных шагов. Повторять доставку с прежним event_id до ACK JetStream.",
           "source": {
-            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/PlannedStarts.kt",
-            "line": 141
+            "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/messaging/CookingOutbox.kt",
+            "line": 114
           }
         }
       ],
