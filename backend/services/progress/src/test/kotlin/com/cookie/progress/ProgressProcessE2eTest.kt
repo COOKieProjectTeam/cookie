@@ -42,13 +42,13 @@ class ProgressProcessE2eTest : ServiceProcesses() {
         postMeal(token, day, mapOf("calories" to kcal, "proteinG" to center("proteinG"), "fatG" to center("fatG"),
             "totalCarbohydrateG" to center("carbsG") + BigDecimal.ONE, "fiberG" to BigDecimal.ONE))
 
-        val accepted = call("user", "/v1/me/onboarding", token, "POST",
-            mapOf("input" to input, "receipt" to preview.path("receipt").stringValue()), keyed = true)
-        expect(accepted, 202)
-        val location = accepted.headers().firstValue("Location").orElseThrow()
-        eventually("User commits the Health result") {
-            assertThat(json(call("user", location, token)).path("status").known().stringValue()).isEqualTo("COMPLETED")
-        }
+        val accepted = json(call("user", "/v1/me/onboarding", token, "POST",
+            mapOf("input" to input, "receipt" to preview.path("receipt").stringValue()), keyed = true))
+        assertThat(accepted.path("onboardingCompleted").booleanValue()).isTrue()
+        assertThat(accepted.path("outcome").stringValue()).isEqualTo("CALCULATED")
+        assertThat(accepted.path("goalRevision").longValue()).isEqualTo(1)
+        assertThat(accepted.path("hydrationRevision").longValue()).isEqualTo(1)
+        assertThat(json(call("user", "/v1/me/profile", token)).path("onboardingCompleted").booleanValue()).isTrue()
         val dayPath = "/v1/progress/days/$day"
         eventually("Progress applies the first accepted goal to the existing meal") {
             val row = json(call("progress", dayPath, token))

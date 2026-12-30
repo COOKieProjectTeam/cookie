@@ -84,15 +84,14 @@ abstract class ServiceProcesses {
         ))
         val receipt = ECKeyGenerator(Curve.P_256).keyID("progress-test-receipt").generate()
         val healthKey = RSAKeyGenerator(2048).keyID("progress-test-health").generate()
-        val userKey = RSAKeyGenerator(2048).keyID("progress-test-user").generate()
         fun key(name: String, value: String) = Files.writeString(directory.resolve("$name.json"), value).toString()
-        val verificationKeys = mapOf(
-            "COOKIE_HEALTH_RECEIPT_VERIFICATION_KEYS" to key("receipt-public", JWKSet(receipt.toPublicJWK()).toString()),
+        val receiptKeys = key("receipt-public", JWKSet(receipt.toPublicJWK()).toString())
+        start("user", mapOf(
+            "COOKIE_HEALTH_RECEIPT_VERIFICATION_KEYS" to receiptKeys,
             "COOKIE_HEALTH_ASSESSMENT_ENCRYPTION_KEYS" to key("health-public", JWKSet(healthKey.toPublicJWK()).toString()),
-            "COOKIE_USER_ASSESSMENT_ENCRYPTION_KEYS" to key("user-public", JWKSet(userKey.toPublicJWK()).toString()),
-        )
-        start("user", verificationKeys + ("COOKIE_USER_ASSESSMENT_DECRYPTION_KEYS" to key("user-private", JWKSet(userKey).toString(false))))
-        start("health", verificationKeys + mapOf(
+        ))
+        start("health", mapOf(
+            "COOKIE_HEALTH_RECEIPT_VERIFICATION_KEYS" to receiptKeys,
             "COOKIE_HEALTH_RECEIPT_KEY_PATH" to key("receipt-private", receipt.toJSONString()),
             "COOKIE_HEALTH_ASSESSMENT_DECRYPTION_KEYS" to key("health-private", JWKSet(healthKey).toString(false)),
         ))

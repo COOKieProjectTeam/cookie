@@ -71,8 +71,8 @@ and /healthz on port 8090 inside the deployment network. Check migration and pro
 codes before enabling traffic. The publisher does not need grant material or User access.
 
 The overlay uses isolated PostgreSQL databases, Health and User WAL capture.
-Public /v1/health and /v1/me routes share the local TLS listener. Each service receives
-its own assessment decryption key. Only Health can sign a receipt. The Planner receives
+Public /v1/health and /v1/me routes share the local TLS listener. Only Health signs
+receipts and decrypts initial weight requests. The Planner receives
 only the accepted goal through User. The first run creates an
 empty manifest under .cache/meal-planner/manifest/periods.json. Use the separate
 [fixture format](../../tools/planning-fixture/README.md) with a test Identity account, completed

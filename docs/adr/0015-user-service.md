@@ -88,5 +88,5 @@ Readiness covers PostgreSQL and usable JWKS; NATS outages leave HTTP available
 and expose durable outbox backlog/failure metrics. Health integration and full
 Identity→User→Health E2E remain dependencies, not fixture-based success claims.
 
-ADR 0016 supersedes the planned synchronous onboarding call and specifies the
-transition from manual nutrition targets to asynchronously accepted assessments.
+ADR 0016 superseded the planned synchronous onboarding call. [ADR 0030](0030-synchronous-goal-acceptance.md)
+now defines local acceptance of signed assessments and asynchronous initial weight recording.

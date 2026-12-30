@@ -20,7 +20,7 @@ spring:
   task:
     scheduling:
       pool:
-        size: 3
+        size: 4
 server:
   port: ${PORT:8084}
   forward-headers-strategy: none
@@ -43,4 +43,3 @@ cookie:
     receipt-key-path: ${COOKIE_HEALTH_RECEIPT_KEY_PATH:}
     receipt-verification-keys: ${COOKIE_HEALTH_RECEIPT_VERIFICATION_KEYS:}
     assessment-decryption-keys: ${COOKIE_HEALTH_ASSESSMENT_DECRYPTION_KEYS:}
-    user-encryption-keys: ${COOKIE_USER_ASSESSMENT_ENCRYPTION_KEYS:}

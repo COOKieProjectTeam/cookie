@@ -18,6 +18,7 @@ import com.nimbusds.jwt.JWTClaimsSet
 import com.nimbusds.jwt.SignedJWT
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectMapper
+import tools.jackson.databind.node.JsonNodeFactory
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
@@ -27,9 +28,14 @@ import java.util.UUID
 
 /** Canonical wire profile shared by the producer and consumer of accepted assessments. */
 object AssessmentWire {
-    const val REQUEST = "user.goal_assessment.requested"
-    const val RESULT = "health.goal_assessment.resolved"
+    const val INITIAL_WEIGHT = "user.initial_weight.requested"
     const val TYPE = "health-receipt+jwt"
+    const val MAX_RECEIPT_LENGTH = 8192
+    const val MAX_INITIAL_WEIGHT_BYTES = 65_536
+
+    // Both protected headers contain an operator-controlled key identifier.
+    fun validKeyId(id: String?): Boolean = !id.isNullOrBlank() &&
+        id.none { it.isISOControl() } && id.toByteArray(Charsets.UTF_8).size <= 128
 
     fun validInput(node: JsonNode): Boolean {
         val text = setOf("purpose","timezone","sex","birthDate","activity","macroProfile","measuredAt")
@@ -53,8 +59,41 @@ object AssessmentWire {
         }
     }
 
-    fun calculationInput(node: JsonNode): JsonNode = (node.deepCopy() as tools.jackson.databind.node.ObjectNode)
-        .also { it.remove(listOf("foodRestrictions", "dietStyles", "allergies")) }
+    /** The measurement is signed separately so Health never needs the rest of the questionnaire. */
+    fun weightInput(input: JsonNode): JsonNode = JsonNodeFactory.instance.objectNode().apply {
+        for (name in listOf("currentWeightKg", "measuredAt", "measurementOffsetMinutes")) {
+            set(name, requireNotNull(input.get(name)))
+        }
+    }
+
+    fun initialWeight(mapper: ObjectMapper, account: UUID, receipt: String, acceptedAt: Instant, input: JsonNode): JsonNode =
+        mapper.valueToTree(mapOf(
+            "accountId" to account, "receipt" to receipt, "acceptedAt" to acceptedAt.toString(),
+            "weight" to weightInput(input),
+        ))
+
+    /** Read only after claims() verifies Health's signature. Old hash-only receipts require a new preview. */
+    fun assessment(mapper: ObjectMapper, claims: JWTClaimsSet, input: JsonNode): JsonNode {
+        val nonce = UUID.fromString(claims.jwtid)
+        if (claims.getStringClaim("purpose") == "INITIAL") {
+            require(claims.getStringClaim("initialWeightHash") == hash(mapper, weightInput(input), nonce))
+        }
+        // A JSON string preserves decimal precision across the JWT library's generic claim types.
+        val result = mapper.readTree(requireNotNull(claims.getStringClaim("assessmentJson")))
+        require(result.isObject && claims.getStringClaim("resultHash") == hash(mapper, result, nonce))
+        require(result.path("assessmentDate").stringValue() == claims.getStringClaim("assessmentDate"))
+        require(result.path("policyVersion").stringValue() == claims.getStringClaim("policyVersion"))
+        val water = result.path("waterMl")
+        require(water.isIntegralNumber && water.canConvertToInt() && water.intValue() in 1..20000)
+        val targets = listOf("calories", "proteinG", "fatG", "carbsG", "fiberG")
+        when (result.path("outcome").stringValue()) {
+            "CALCULATED" -> require(!result.hasNonNull("reason") && targets.all { result.path(it).isObject })
+            "NO_CALORIE_GOAL" -> require(targets.none(result::hasNonNull) &&
+                result.path("reason").stringValue() in setOf("OUTSIDE_POLICY_SCOPE", "BELOW_CALORIE_FLOOR"))
+            else -> throw IllegalArgumentException("Unacceptable assessment outcome")
+        }
+        return result
+    }
 
     fun hash(mapper: ObjectMapper, node: JsonNode, nonce: UUID? = null): String {
         val canonical = mapper.writeValueAsBytes(canonical(mapper, node))
@@ -77,10 +116,10 @@ object AssessmentWire {
     }
 
     fun claims(receipt: String, keys: List<ECKey>, account: UUID, acceptedAt: Instant): JWTClaimsSet {
-        require(receipt.length in 1..8192)
+        require(receipt.length in 1..MAX_RECEIPT_LENGTH)
         val jwt = SignedJWT.parse(receipt)
         require(jwt.header.algorithm == JWSAlgorithm.ES256 && jwt.header.type == JOSEObjectType(TYPE))
-        require(jwt.header.criticalParams.isNullOrEmpty())
+        require(jwt.header.criticalParams.isNullOrEmpty() && validKeyId(jwt.header.keyID))
         val key = keys.singleOrNull { it.keyID == jwt.header.keyID } ?: throw AssessmentKeyUnavailable()
         require(key.curve == Curve.P_256 && jwt.verify(ECDSAVerifier(key.toPublicJWK())))
         val value = jwt.jwtClaimsSet
@@ -116,20 +155,23 @@ object AssessmentWire {
         val path = Path.of(value)
         require(Files.isRegularFile(path) && Files.size(path) in 1..65536)
         val keys = JWKSet.parse(Files.readString(path)).keys
-        require(keys.size in 1..16 && keys.all { !it.keyID.isNullOrBlank() } && keys.map { it.keyID }.toSet().size == keys.size)
+        require(keys.size in 1..16 && keys.all { validKeyId(it.keyID) } && keys.map { it.keyID }.toSet().size == keys.size)
         return keys
     }
 
-    fun encrypt(key: RSAKey, payload: JsonNode): String =
-        JWEObject(JWEHeader.Builder(JWEAlgorithm.RSA_OAEP_256, EncryptionMethod.A256GCM)
+    fun encrypt(key: RSAKey, payload: JsonNode): String {
+        if (!validKeyId(key.keyID)) throw AssessmentKeyUnavailable()
+        return JWEObject(JWEHeader.Builder(JWEAlgorithm.RSA_OAEP_256, EncryptionMethod.A256GCM)
             .keyID(key.keyID).contentType("application/json").build(), Payload(payload.toString()))
             .apply { encrypt(RSAEncrypter(key)) }.serialize()
+    }
 
     fun decrypt(keys: List<RSAKey>, compact: String, mapper: ObjectMapper): JsonNode {
-        require(compact.length in 1..65536)
+        require(compact.length in 1..MAX_INITIAL_WEIGHT_BYTES)
         val message = JWEObject.parse(compact)
         require(message.header.algorithm == JWEAlgorithm.RSA_OAEP_256 && message.header.encryptionMethod == EncryptionMethod.A256GCM)
         require(message.header.contentType == "application/json" && message.header.criticalParams.isNullOrEmpty())
+        require(validKeyId(message.header.keyID))
         val key = keys.singleOrNull { it.keyID == message.header.keyID } ?: throw AssessmentKeyUnavailable()
         message.decrypt(RSADecrypter(key))
         return mapper.readTree(message.payload.toBytes()).also { require(it.isObject) }

@@ -1,5 +1,6 @@
 package com.cookie.health.security
 
+import com.cookie.health.HealthFailure
 import com.cookie.health.config.HealthProperties
 import com.nimbusds.jose.JOSEObjectType
 import com.nimbusds.jose.JWSAlgorithm
@@ -36,7 +37,8 @@ class AssessmentReceipts(properties: HealthProperties, environment: Environment,
     private val signer: ECDSASigner
 
     init {
-        require(key.curve == Curve.P_256 && key.isPrivate && !key.keyID.isNullOrBlank())
+        require(key.curve == Curve.P_256 && key.isPrivate && AssessmentWire.validKeyId(key.keyID))
+        if (properties.receiptVerificationKeys.isNotBlank()) AssessmentWire.signingKeys(properties.receiptVerificationKeys)
         signer = ECDSASigner(key)
     }
 
@@ -51,10 +53,16 @@ class AssessmentReceipts(properties: HealthProperties, environment: Environment,
             .claim("goalRevision", input.path("goalRevision").asLong())
             .claim("timezone", input.path("timezone").asString())
             .claim("assessmentDate", date.toString()).claim("policyVersion", version)
-            .claim("calculationHash", AssessmentWire.hash(mapper, AssessmentWire.calculationInput(input), nonce))
-            .claim("inputHash", AssessmentWire.hash(mapper, input, nonce)).claim("resultHash", AssessmentWire.hash(mapper, result, nonce)).build()
-        return SignedJWT(JWSHeader.Builder(JWSAlgorithm.ES256).type(JOSEObjectType("health-receipt+jwt"))
-            .keyID(key.keyID).build(), claims).apply { sign(signer) }.serialize()
+            .claim("inputHash", AssessmentWire.hash(mapper, input, nonce))
+            .claim("resultHash", AssessmentWire.hash(mapper, result, nonce))
+            .claim("assessmentJson", mapper.writeValueAsString(result))
+        if (input.path("purpose").asString() == "INITIAL") {
+            claims.claim("initialWeightHash", AssessmentWire.hash(mapper, AssessmentWire.weightInput(input), nonce))
+        }
+        val receipt = SignedJWT(JWSHeader.Builder(JWSAlgorithm.ES256).type(JOSEObjectType(AssessmentWire.TYPE))
+            .keyID(key.keyID).build(), claims.build()).apply { sign(signer) }.serialize()
+        if (receipt.length > AssessmentWire.MAX_RECEIPT_LENGTH) throw HealthFailure("SERVICE_UNAVAILABLE", 503)
+        return receipt
     }
 
 }

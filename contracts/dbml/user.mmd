@@ -159,26 +159,10 @@ erDiagram
     text activity_level
   }
 
-  UserGoalAttempts {
-    uuid id PK
-    uuid user_id
-    text purpose
-    uuid receipt_id
-    text intent_hash
-    text result_hash
-    timestamptz accepted_at
-    date effective_from
-    text status
-    text encrypted_command
-    text encrypted_input
-    jsonb response
-    timestamptz next_retry_at
-  }
-
   UserAcceptedGoals {
     uuid id PK
     uuid user_id
-    uuid attempt_id
+    uuid receipt_id
     bigint revision
     date effective_from
     timestamptz accepted_at
@@ -190,3 +174,4 @@ erDiagram
     integer calorie_high
     jsonb goal
   }
+  Profiles ||--o{ UserAcceptedGoals : "user_id cascade"

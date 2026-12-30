@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: COOKie User planning context
-  version: 2.0.0
+  version: 3.0.0
 servers:
 - url: /
 tags:
@@ -323,6 +323,10 @@ components:
           items: {type: string, format: uuid}
     PlanningDay:
       type: object
+      description: >-
+        For OPEN and FUTURE dates, targets override PlanningContext.goal only
+        on this date. If neither is present the date has no goal. CLOSED and
+        TRAVEL_SKIPPED dates do not use a goal. A cheat day follows the same rules.
       required: [localDate, cheatDay, overrideRevision, calendarState]
       properties:
         localDate: {type: string, format: date}
@@ -345,12 +349,17 @@ components:
         fiberG: {$ref: '../public/user.yaml#/components/schemas/HealthNutritionTarget'}
     PlanningContext:
       type: object
+      description: >-
+        The goal for the last eligible date in this window applies to all OPEN
+        and FUTURE dates without their own targets. When an eligible date has
+        no goal, the shared goal is omitted to avoid filling a gap.
       required: [accountId, profileVersion, planningRevision, goalRevision, overrideRevision, contextDigest, onboardingCompleted, calendar, safety, days, dietPreferences]
       properties:
         accountId: {type: string, format: uuid}
         profileVersion: {type: integer, format: int64}
         planningRevision: {type: integer, format: int64}
         goalRevision: {type: integer, format: int64}
+        goal: {$ref: '#/components/schemas/PlanningTargets'}
         overrideRevision: {type: integer, format: int64}
         contextDigest: {type: string}
         onboardingCompleted: {type: boolean}

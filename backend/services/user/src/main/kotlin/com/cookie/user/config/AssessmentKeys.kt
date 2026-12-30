@@ -12,15 +12,11 @@ class AssessmentKeys(private val properties: UserProperties, environment: Enviro
         if (!environment.acceptsProfiles(Profiles.of("dev", "test"))) {
             receipt()
             health()
-            own()
-            storage()
         }
     }
 
     fun receipt() = AssessmentWire.signingKeys(required(properties.healthReceiptKeys))
     fun health() = AssessmentWire.encryptionKeys(required(properties.healthEncryptionKeys), false)
-    fun own() = AssessmentWire.encryptionKeys(required(properties.assessmentDecryptionKeys), true)
-    fun storage() = own().first().toPublicJWK()
 
     private fun required(path: String): String {
         if (path.isBlank()) throw AssessmentKeyUnavailable()

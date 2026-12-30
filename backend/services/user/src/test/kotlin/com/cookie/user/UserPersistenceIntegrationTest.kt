@@ -1,9 +1,19 @@
 package com.cookie.user
 
 import com.cookie.contracts.assessment.AssessmentWire
+import com.cookie.platform.messaging.EventEnvelope
 import com.cookie.user.config.AssessmentKeys
 import com.cookie.user.config.UserProperties
+import com.nimbusds.jose.JOSEObjectType
+import com.nimbusds.jose.JWSAlgorithm
+import com.nimbusds.jose.JWSHeader
+import com.nimbusds.jose.crypto.ECDSASigner
+import com.nimbusds.jose.jwk.Curve
+import com.nimbusds.jose.jwk.gen.ECKeyGenerator
 import com.nimbusds.jose.jwk.gen.RSAKeyGenerator
+import com.nimbusds.jwt.JWTClaimsSet
+import com.nimbusds.jwt.SignedJWT
+import java.util.Date
 import com.nimbusds.jose.jwk.JWKSet
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry
 import org.springframework.mock.env.MockEnvironment
@@ -435,186 +445,234 @@ class UserPersistenceIntegrationTest {
     }
 
     private val crypto by lazy { RSAKeyGenerator(2048).keyID("test").generate() }
-    private val registry = SimpleMeterRegistry()
-    private fun attempts(target: JdbcUserStore = store): GoalAttempts {
-        val keys = AssessmentKeys(UserProperties().apply {
-            assessmentDecryptionKeys = testDirectory.resolve("fixture.json").also {
-                java.nio.file.Files.writeString(it, JWKSet(crypto).toString(false))
-            }.toString()
-        }, MockEnvironment().apply { setActiveProfiles("test") })
-        return GoalAttempts(target, keys, registry)
-    }
+    private val signer by lazy { ECKeyGenerator(Curve.P_256).keyID("signer").generate() }
     @org.junit.jupiter.api.io.TempDir lateinit var testDirectory: Path
 
-    private inner class Pending {
-        val user = activate()
-        val attempt = id()
-        val receipt = UUID.randomUUID()
-        val weight = UUID.randomUUID()
-        val assessment = mapper.readTree("""{"outcome":"NO_CALORIE_GOAL","reason":"OUTSIDE_POLICY_SCOPE","policyVersion":"test"}""")
-        val hash = AssessmentWire.hash(mapper, assessment, receipt)
-        init {
-            val input = mapper.readTree("""{"sex":"MALE","birthDate":"1990-01-01","heightCm":170,"activity":"ACTIVE",
-                "timezone":"America/New_York","macroProfile":"BALANCED","foodRestrictions":[],"allergies":["MILK"],
-                "dietStyles":[],"weeklyChangeKg":0}""")
-            owner.update("""INSERT INTO goal_attempts(id,user_id,purpose,receipt_id,intent_hash,result_hash,accepted_at,
-                effective_from,encrypted_input,encrypted_command,next_retry_at)
-                VALUES (?,?,'INITIAL',?,'test',?,now(),DATE '2026-03-09',?,'test-command',now())""",
-                attempt, user, receipt, hash, AssessmentWire.encrypt(crypto.toPublicJWK(), input))
-        }
-        fun result(weightId: Any = weight) = AssessmentWire.encrypt(crypto.toPublicJWK(), mapper.valueToTree<JsonNode>(mapOf(
-            "accountId" to user, "attemptId" to attempt, "receiptId" to receipt, "resultHash" to hash,
-            "initialWeightId" to weightId, "outcome" to "NO_CALORIE_GOAL", "assessment" to assessment,
-        )))
-        fun envelope(encrypted: String, extra: Map<String,Any> = emptyMap()) = mapper.writeValueAsBytes(mapOf(
-            "event_id" to id(), "event_type" to AssessmentWire.RESULT, "event_version" to 1,
-            "occurred_at" to clock.instant(), "producer" to "health", "aggregate_type" to "goal_attempt",
-            "aggregate_id" to attempt, "aggregate_version" to 1,
-            "payload" to mapOf("accountId" to user, "attemptId" to attempt, "encryptedPayload" to encrypted),
-        ) + extra)
-    }
-
-    @Test fun `another device can find only the signed in owners pending attempt`() {
-        val first = Pending()
-        val second = Pending()
-        val goals = attempts()
-        assertThat(goals.current(first.user)).isEqualTo(goals.read(first.user, first.attempt))
-        assertThat(goals.current(second.user).path("onboardingId").asString()).isEqualTo(second.attempt.toString())
-        assertThatThrownBy { goals.current(activate()) }.hasMessageContaining("ATTEMPT_NOT_FOUND")
-        goals.consume(GoalAttempts.SUBJECT, first.envelope(first.result()))
-        assertThatThrownBy { goals.current(first.user) }.hasMessageContaining("ATTEMPT_NOT_FOUND")
-        assertThat(goals.current(second.user).path("status").asString()).isEqualTo("PENDING")
-    }
-
-    @Test fun `invalid health results roll back inbox and allow a later valid completion`() {
-        val pending = Pending()
-        val goals = attempts()
-        val valid = pending.result()
-        val invalid = listOf(
-            pending.envelope(valid, mapOf("aggregate_version" to 0)),
-            pending.envelope(valid, mapOf("event_id" to "1-1-4000-8000-1")),
-            pending.envelope(""),
-            pending.envelope(AssessmentWire.encrypt(crypto.toPublicJWK(), mapper.createArrayNode())),
-            pending.envelope(pending.result("bad-id")),
-            pending.envelope(AssessmentWire.encrypt(crypto.toPublicJWK(), mapper.readTree("""{"attemptId":{}}"""))),
-            pending.envelope(AssessmentWire.encrypt(com.nimbusds.jose.jwk.RSAKey.Builder(crypto.toPublicJWK())
-                .keyID(null).build(), mapper.createObjectNode())),
-        )
-        Assertions.assertAll(invalid.map { bytes -> org.junit.jupiter.api.function.Executable {
-            // Isolate each case even if a broken handler commits a result.
-            store.transactions.executeWithoutResult { tx ->
-                tx.setRollbackOnly()
-                assertThatThrownBy { goals.consume(GoalAttempts.SUBJECT, bytes) }.isInstanceOf(InvalidUserEvent::class.java)
-            }
-        } })
-        assertThat(owner.queryForObject("SELECT count(*) FROM inbox_events WHERE event_type=?", Int::class.java, AssessmentWire.RESULT)).isZero()
-        val rotating = com.nimbusds.jose.jwk.RSAKey.Builder(crypto.toPublicJWK()).keyID("rotating").build()
-        assertThatThrownBy {
-            goals.consume(GoalAttempts.SUBJECT, pending.envelope(AssessmentWire.encrypt(rotating, mapper.createObjectNode())))
-        }.isInstanceOf(com.cookie.contracts.assessment.AssessmentKeyUnavailable::class.java)
-        goals.consume(GoalAttempts.SUBJECT, pending.envelope(valid))
-        assertThat(goals.read(pending.user, pending.attempt).path("status").asString()).isEqualTo("COMPLETED")
-    }
-
-    @Test fun `missing receipt key id conflicts while an unknown key can be retried`() {
-        val user = activate()
-        val signer = com.nimbusds.jose.jwk.gen.ECKeyGenerator(com.nimbusds.jose.jwk.Curve.P_256).keyID("current").generate()
+    private fun acceptance(target: JdbcUserStore = store, withEncryption: Boolean = true): GoalAcceptanceService {
         val props = UserProperties().apply {
             healthReceiptKeys = testDirectory.resolve("verify.json").also {
                 java.nio.file.Files.writeString(it, JWKSet(signer.toPublicJWK()).toString())
             }.toString()
+            if (withEncryption) healthEncryptionKeys = testDirectory.resolve("encrypt.json").also {
+                java.nio.file.Files.writeString(it, JWKSet(crypto.toPublicJWK()).toString())
+            }.toString()
         }
-        val goals = GoalAttempts(store, AssessmentKeys(props, MockEnvironment().apply { setActiveProfiles("test") }), registry)
-        for ((kid, code) in listOf("rotating" to "ASSESSMENT_KEY_UNAVAILABLE", null to "NEEDS_NEW_PREVIEW")) {
-            val receipt = com.nimbusds.jwt.SignedJWT(com.nimbusds.jose.JWSHeader.Builder(com.nimbusds.jose.JWSAlgorithm.ES256)
-                .type(com.nimbusds.jose.JOSEObjectType(AssessmentWire.TYPE)).keyID(kid).build(),
-                com.nimbusds.jwt.JWTClaimsSet.Builder().build())
-            receipt.sign(com.nimbusds.jose.crypto.ECDSASigner(signer))
-            assertThatThrownBy { goals.accept(user, UUID.randomUUID(), "INITIAL", receipt.serialize(), mapper.createObjectNode()) }
-                .hasMessage(code)
+        return GoalAcceptanceService(target, AssessmentKeys(props, MockEnvironment().apply { setActiveProfiles("test") }))
+    }
+
+    private fun questionnaire(purpose: String = "INITIAL", profile: Long = 1, revision: Long = 0) =
+        mapper.readTree("""{"sex":"MALE","birthDate":"1990-01-01","heightCm":170,"activity":"ACTIVE",
+            "timezone":"America/New_York","macroProfile":"BALANCED","foodRestrictions":[],"allergies":["MILK"],
+            "dietStyles":[],"weeklyChangeKg":0,"purpose":"$purpose","profileVersion":$profile,"goalRevision":$revision,
+            "currentWeightKg":70,"measuredAt":"2026-10-22T19:00:00Z","measurementOffsetMinutes":-240,
+            "standardAdultPolicyApplies":false}""") as tools.jackson.databind.node.ObjectNode
+
+    private fun sign(
+        user: UUID, input: JsonNode, nonce: UUID = UUID.randomUUID(), kid: String? = signer.keyID,
+        change: JWTClaimsSet.Builder.() -> Unit = {},
+    ): String {
+        val now = clock.instant()
+        val date = now.atZone(ZoneId.of(input.path("timezone").asString())).toLocalDate()
+        val result = mapper.readTree("""{"outcome":"NO_CALORIE_GOAL","reason":"OUTSIDE_POLICY_SCOPE",
+            "policyVersion":"test","assessmentDate":"$date","waterMl":1500}""")
+        val claims = JWTClaimsSet.Builder().issuer("health").audience("user-goal-acceptance")
+            .subject(user.toString()).jwtID(nonce.toString())
+            .issueTime(Date.from(now)).expirationTime(Date.from(now.plusSeconds(1800)))
+            .claim("purpose", input.path("purpose").asString())
+            .claim("profileVersion", input.path("profileVersion").longValue())
+            .claim("goalRevision", input.path("goalRevision").longValue())
+            .claim("timezone", input.path("timezone").asString())
+            .claim("assessmentDate", date.toString()).claim("policyVersion", "test")
+            .claim("inputHash", AssessmentWire.hash(mapper, input, nonce))
+            .claim("resultHash", AssessmentWire.hash(mapper, result, nonce))
+            .claim("assessmentJson", mapper.writeValueAsString(result))
+        if (input.path("purpose").asString() == "INITIAL") {
+            claims.claim("initialWeightHash", AssessmentWire.hash(mapper, AssessmentWire.weightInput(input), nonce))
+        }
+        return SignedJWT(JWSHeader.Builder(JWSAlgorithm.ES256).type(JOSEObjectType(AssessmentWire.TYPE))
+            .keyID(kid).build(), claims.apply(change).build()).apply { sign(ECDSASigner(signer)) }.serialize()
+    }
+
+    @Test fun onboardingBeforeActivationPreservesTheRegistrationLocaleUnlessExplicitlyChosen() {
+        val goals = acceptance()
+        for (explicit in listOf(false, true)) for (editTimezone in listOf(false, true)) {
+            val user = id()
+            val bootstrapped = service.profile(user)
+            if (explicit) service.update(user, UUID.randomUUID(), ProfileChange(bootstrapped.version, locale = "ru"))
+            val input = questionnaire(profile = service.profile(user).version)
+            goals.accept(user, UUID.randomUUID(), "INITIAL", sign(user, input), input)
+            if (editTimezone) service.update(user, UUID.randomUUID(),
+                ProfileChange(service.profile(user).version, timezone = "Asia/Tokyo"))
+            val activation = event(user, locale = "en-GB")
+            repeat(2) { events.handle("cookie.events.account.activated.v1", activation) }
+            val profile = service.profile(user)
+            assertThat(profile.locale).isEqualTo(if (explicit) "ru" else "en")
+            assertThat(profile.onboardingCompleted).isTrue()
+            if (editTimezone) assertThat(profile.timezone).isEqualTo("Asia/Tokyo")
+            assertThat(profile.version).isEqualTo(if (editTimezone) 4L else 3L)
         }
     }
 
-    @Test fun `one completion survives rollback redelivery DST midnight and manual hydration`() {
-        val pending = Pending()
-        val goals = attempts()
-        val user = pending.user
-        val water = service.setHydration(user, UUID.randomUUID(), 2300)
-        assertThatThrownBy { service.update(user, UUID.randomUUID(), ProfileChange(1, allergies = emptySet())) }
-            .hasMessage("ATTEMPT_IN_PROGRESS")
+    @Test fun assessmentSizeRejectsOversizedEncryptionKeyOnRotationAndKeepsTheCommandRetryable() {
+        val goals = acceptance()
+        val user = activate()
+        val input = questionnaire()
+        val receipt = sign(user, input)
+        val key = UUID.randomUUID()
+        val keys = testDirectory.resolve("encrypt.json")
+        val original = java.nio.file.Files.readString(keys)
+        val rotated = mapper.readTree(original)
+        (rotated.path("keys")[0] as tools.jackson.databind.node.ObjectNode).put("kid", "x".repeat(47_100))
+        java.nio.file.Files.writeString(keys, rotated.toString())
+        fun accept() = goals.accept(user, key, "INITIAL", receipt, input)
+        assertThatThrownBy { accept() }.isInstanceOf(UserFailure::class.java)
+            .hasMessage("ASSESSMENT_KEY_UNAVAILABLE").hasFieldOrPropertyWithValue("status", 503)
+        assertThat(service.profile(user).onboardingCompleted).isFalse()
+        for (table in listOf("accepted_goal_versions", "idempotency_commands", "hydration_goal_versions")) {
+            assertThat(owner.queryForObject("SELECT count(*) FROM $table", Int::class.java)).describedAs(table).isZero()
+        }
+        assertThat(owner.queryForList("SELECT event_type FROM outbox_events", String::class.java))
+            .containsExactly("user.profile.updated")
+        assertThat(owner.queryForList("SELECT source_seq FROM progress_source_facts", Long::class.java)).containsExactly(1L)
+        java.nio.file.Files.writeString(keys, original)
+        assertThat(accept().path("onboardingCompleted").asBoolean()).isTrue()
+    }
+
+    @Test fun assessmentSizeCountsTheWholeWeightEnvelopeBeforeCommit() {
+        val user = activate()
+        val receiptId = id()
+        fun payload(length: Int) = mapOf("accountId" to user, "receiptId" to receiptId, "encryptedPayload" to "a".repeat(length))
+        val type = AssessmentWire.INITIAL_WEIGHT
+        val empty = EventEnvelope(id(), type, 1, clock.instant(), "user", "user", user.toString(), mapper.valueToTree(payload(0)), 2L)
+        val capacity = 65_536 - mapper.writeValueAsBytes(empty).size
+        fun enqueue(length: Int) = store.transactions.executeWithoutResult { store.event(user, type, 2L, payload(length)) }
+        enqueue(capacity)
+        assertThatThrownBy { enqueue(capacity + 1) }.isInstanceOf(UserFailure::class.java).hasMessage("SERVICE_UNAVAILABLE")
+            .hasFieldOrPropertyWithValue("status", 503)
+        assertThat(owner.queryForObject("SELECT count(*) FROM outbox_events WHERE event_type=?", Int::class.java, type)).isOne()
+    }
+
+    @Test fun `missing receipt key id conflicts while an unknown key can be retried`() {
+        val goals = acceptance()
+        val user = activate()
+        val input = questionnaire()
+        for ((kid, code) in listOf("rotating" to "ASSESSMENT_KEY_UNAVAILABLE", null to "NEEDS_NEW_PREVIEW")) {
+            val receipt = sign(user, input, kid = kid)
+            assertThatThrownBy { goals.accept(user, UUID.randomUUID(), "INITIAL", receipt, input) }.hasMessage(code)
+        }
+    }
+
+    @Test fun `invalid signed preview old receipt changed inputs or stale versions cannot create effects`() {
+        val goals = acceptance()
+        val user = activate()
+        val input = questionnaire()
+        val receipt = sign(user, input)
+        fun denied(token: String, data: JsonNode = input, purpose: String = "INITIAL") {
+            assertThatThrownBy { goals.accept(user, UUID.randomUUID(), purpose, token, data) }
+                .hasMessage("NEEDS_NEW_PREVIEW")
+        }
+        denied(sign(id(), input))
+        denied(receipt, questionnaire().put("currentWeightKg", 71))
+        denied(receipt, purpose = "RECALC")
+        denied(sign(user, input) { claim("assessmentJson", null) })
+        denied(sign(user, input) { claim("resultHash", "wrong") })
+        denied(sign(user, input) { claim("initialWeightHash", "wrong") })
+        denied(sign(user, input) { expirationTime(Date.from(clock.instant())) })
+        val wrongRevision = questionnaire(revision = 2)
+        denied(sign(user, wrongRevision), wrongRevision)
+        val invalidDay = questionnaire().put("measurementOffsetMinutes", -60).put("measuredAt", "0001-01-01T00:00:00Z")
+        assertThatThrownBy { goals.accept(user, UUID.randomUUID(), "INITIAL", sign(user, invalidDay), invalidDay) }
+            .hasMessage("INVALID_REQUEST")
         service.update(user, UUID.randomUUID(), ProfileChange(1, locale = "en"))
-        val encrypted = pending.result()
-        val event = pending.envelope(encrypted)
+        denied(receipt)
+        assertThat(service.profile(user).onboardingCompleted).isFalse()
+        assertThat(owner.queryForList("SELECT event_type FROM outbox_events", String::class.java))
+            .containsExactly("user.profile.updated", "user.profile.updated")
+        assertThat(owner.queryForObject("SELECT count(*) FROM accepted_goal_versions", Int::class.java)).isZero()
+    }
+
+    @Test fun `one synchronous acceptance survives rollback retries midnight and manual hydration`() {
+        val user = activate()
+        val water = service.setHydration(user, UUID.randomUUID(), 2300)
+        service.update(user, UUID.randomUUID(), ProfileChange(1, locale = "en"))
+        val input = questionnaire(profile = 2)
+        val key = UUID.randomUUID()
+        val receipt = sign(user, input)
+        val goals = acceptance()
+        fun accept(service: GoalAcceptanceService) = service.accept(user, key, "INITIAL", receipt, input)
+        assertThatThrownBy { accept(acceptance(withEncryption = false)) }.hasMessage("ASSESSMENT_KEY_UNAVAILABLE")
         assertThatThrownBy { store.transactions.executeWithoutResult {
-            goals.consume(GoalAttempts.SUBJECT, event)
+            accept(goals)
             error("before commit")
         } }.hasMessage("before commit")
         assertThat(service.profile(user).onboardingCompleted).isFalse()
-        goals.consume(GoalAttempts.SUBJECT, event)
-        goals.consume(GoalAttempts.SUBJECT, event)
-        goals.consume(GoalAttempts.SUBJECT, pending.envelope(encrypted))
+        assertThat(owner.queryForList("SELECT event_type FROM outbox_events", String::class.java))
+            .doesNotContain(AssessmentWire.INITIAL_WEIGHT, "user.goal.changed")
+        val result = accept(goals)
+        assertThat(result.path("onboardingCompleted").asBoolean()).isTrue()
+        assertThat(result.path("outcome").asString()).isEqualTo("NO_CALORIE_GOAL")
+        assertThat(result.path("reason").asString()).isEqualTo("OUTSIDE_POLICY_SCOPE")
+        assertThat(result.path("goalRevision").longValue()).isOne()
+        assertThat(result.path("hydrationRevision").longValue()).isEqualTo(water.revision)
+        assertThat(service.profile(user).allergies).containsExactly(Allergen.MILK)
         assertThat(service.profile(user).locale).isEqualTo("en")
         assertThat(service.profile(user).version).isEqualTo(3)
+        val payload = owner.queryForObject("SELECT payload::text FROM outbox_events WHERE event_type=?",
+            String::class.java, AssessmentWire.INITIAL_WEIGHT)!!
+        assertThat(payload).doesNotContain(receipt, "currentWeightKg", "MILK")
+        val command = AssessmentWire.decrypt(listOf(crypto), mapper.readTree(payload).path("encryptedPayload").asString(), mapper)
+        assertThat(command.path("weight")).isEqualTo(AssessmentWire.weightInput(input))
+        assertThat(command.path("receipt").asString()).isEqualTo(receipt)
+        assertThat(command.has("input")).isFalse()
         // The accepted zone is still on the previous local date. The manual
         // target remains intact and becomes eligible at its own local midnight.
         assertThatThrownBy { service.hydration(user) }.hasMessage("GOAL_NOT_FOUND")
         val midnight = Clock.fixed(Instant.parse("2026-10-23T04:00:00Z"), ZoneOffset.UTC)
-        assertThat(JdbcUserStore(store.jdbc, store.transactions, mapper, midnight).hydration(user)).isEqualTo(water)
+        val later = JdbcUserStore(store.jdbc, store.transactions, mapper, midnight)
+        assertThat(later.hydration(user)).isEqualTo(water)
+        assertThat(accept(acceptance(later))).isEqualTo(mapper.readTree(result.toString()))
+        assertThatThrownBy { goals.accept(user, key, "INITIAL", receipt, questionnaire()) }
+            .hasMessage("IDEMPOTENCY_CONFLICT")
         assertThat(owner.queryForList("SELECT source_seq FROM progress_source_facts ORDER BY source_seq", Long::class.java))
             .containsExactly(1L, 2L, 3L, 4L, 5L)
-        assertThat(owner.queryForObject("""SELECT count(DISTINCT xmin::text) FROM progress_source_facts WHERE source_seq>=4""",
+        assertThat(owner.queryForObject("SELECT count(DISTINCT xmin::text) FROM progress_source_facts WHERE source_seq>=4",
             Int::class.java)).isOne()
         fun at(instant: String) = AcceptedGoalHistory(JdbcUserStore(store.jdbc, store.transactions, mapper,
             Clock.fixed(Instant.parse(instant), ZoneOffset.UTC))).current(user)
-        assertThat(at("2026-03-09T03:59:59Z").path("revision").asLong()).isZero()
-        assertThat(at("2026-03-09T04:00:00Z").path("revision").asLong()).isOne()
+        assertThat(at("2026-10-22T03:59:59Z").path("revision").asLong()).isZero()
+        assertThat(at("2026-10-22T04:00:00Z").path("revision").asLong()).isOne()
         assertThat(AcceptedGoalHistory(store).page(user, null, 10).path("items").size()).isOne()
         assertThatThrownBy { store.jdbc.update("DELETE FROM accepted_goal_versions") }
             .isInstanceOf(org.springframework.dao.DataAccessException::class.java)
         events.handle("cookie.events.account.deletion.requested.v1", event(user, "account.deletion.requested"))
-        goals.consume(GoalAttempts.SUBJECT, pending.envelope(encrypted))
-        for (table in listOf("goal_attempts", "accepted_goal_versions", "progress_source_facts", "outbox_events")) {
+        assertThatThrownBy { accept(goals) }.hasMessage("ACCOUNT_DELETED")
+        for (table in listOf("accepted_goal_versions", "idempotency_commands", "progress_source_facts", "outbox_events")) {
             assertThat(owner.queryForObject("SELECT count(*) FROM $table", Int::class.java)).describedAs(table).isZero()
         }
     }
 
-    @Test fun `retry waits for publication and isolates a failed transaction from the next attempt`() {
-        val first = Pending()
-        val second = Pending()
-        val tm = object : DataSourceTransactionManager(store.jdbc.dataSource!!) {
-            var fail = true
-            override fun doBegin(transaction: Any, definition: org.springframework.transaction.TransactionDefinition) {
-                if (fail) {
-                    fail = false
-                    throw org.springframework.transaction.CannotCreateTransactionException("synthetic outage")
-                }
-                super.doBegin(transaction, definition)
-            }
-        }
-        val goals = attempts(JdbcUserStore(store.jdbc, TransactionTemplate(tm), mapper, clock))
-        val failures = registry.counter("cookie.user.goal_attempt.retry_failures")
-        val initial = failures.count()
-        goals.retry()
-        assertThat(failures.count()).isEqualTo(initial + 1)
-        assertThat(owner.queryForList("SELECT user_id FROM outbox_events WHERE event_type=?", UUID::class.java, AssessmentWire.REQUEST))
-            .containsExactly(second.user)
-        goals.retry()
-        assertThat(owner.queryForObject("SELECT count(*) FROM outbox_events WHERE user_id=? AND event_type=?", Int::class.java,
-            first.user, AssessmentWire.REQUEST)).isOne()
-    }
-
-    @Test fun `broker outage keeps one unpublished command but lost results can be requested again`() {
-        Pending()
-        val goals = attempts()
-        fun retry(): Int {
-            owner.execute("UPDATE goal_attempts SET next_retry_at=now()")
-            goals.retry()
-            return owner.queryForObject("SELECT count(*) FROM outbox_events WHERE event_type=?", Int::class.java, AssessmentWire.REQUEST)!!
-        }
-        assertThat(retry()).isOne()
-        assertThat(retry()).isOne()
-        owner.execute("UPDATE outbox_events SET published_at=now()")
-        assertThat(retry()).isEqualTo(2)
+    @Test fun `concurrent retries commit each version once and only onboarding enqueues a weight`() {
+        val user = activate()
+        val goals = acceptance()
+        val input = questionnaire()
+        val receipt = sign(user, input)
+        val key = UUID.randomUUID()
+        val copies = List(4) { CompletableFuture.supplyAsync { goals.accept(user, key, "INITIAL", receipt, input) } }
+        assertThat(copies.map { mapper.readTree(it.get(10, TimeUnit.SECONDS).toString()) }.distinct()).hasSize(1)
+        assertThatThrownBy { goals.accept(user, UUID.randomUUID(), "INITIAL", receipt, input) }.hasMessage("NEEDS_NEW_PREVIEW")
+        assertThat(service.hydration(user).targetMl).isEqualTo(1500)
+        val recalc = questionnaire("RECALC", 2, 1)
+        val recalculations = acceptance(withEncryption = false)
+        val receipts = List(2) { sign(user, recalc) }
+        val results = receipts.map { token -> CompletableFuture.supplyAsync {
+            runCatching { recalculations.accept(user, UUID.randomUUID(), "RECALC", token, recalc) }
+        } }.map { it.get(10, TimeUnit.SECONDS) }
+        assertThat(results.single { it.isSuccess }.getOrThrow().path("goalRevision").longValue()).isEqualTo(2)
+        assertThat(results.single { it.isFailure }.exceptionOrNull()).hasMessage("NEEDS_NEW_PREVIEW")
+        assertThat(owner.queryForObject("SELECT count(*) FROM accepted_goal_versions", Int::class.java)).isEqualTo(2)
+        assertThat(owner.queryForObject("SELECT count(*) FROM hydration_goal_versions", Int::class.java)).isOne()
+        assertThat(owner.queryForObject("SELECT count(*) FROM outbox_events WHERE event_type=?", Int::class.java,
+            AssessmentWire.INITIAL_WEIGHT)).isOne()
     }
 
     @Test fun `publisher interrupt stops the batch and leaves the claim for lease recovery`() {
@@ -669,10 +727,10 @@ class UserPersistenceIntegrationTest {
 
     @Test fun `failed quarantine is observable and never acknowledges the message`() {
         val metrics = SimpleMeterRegistry()
-        val consumer = UserConsumer(mock(UserBroker::class.java), UserProperties(), events, attempts(), store, metrics)
+        val consumer = UserConsumer(mock(UserBroker::class.java), UserProperties(), events, store, metrics)
         val message = mock(io.nats.client.Message::class.java)
         val metadata = mock(io.nats.client.impl.NatsJetStreamMetaData::class.java)
-        `when`(message.subject).thenReturn(GoalAttempts.SUBJECT)
+        `when`(message.subject).thenReturn("cookie.events.account.activated.v1")
         `when`(message.data).thenReturn("broken".toByteArray())
         `when`(message.metaData()).thenReturn(metadata)
         `when`(metadata.deliveredCount()).thenReturn(2L)

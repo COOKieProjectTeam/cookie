@@ -1,0 +1,9 @@
+{
+  "durable_name": "health-initial-weight-v1",
+  "deliver_policy": "all",
+  "ack_policy": "explicit",
+  "ack_wait": 60000000000,
+  "max_ack_pending": 100,
+  "max_deliver": -1,
+  "filter_subject": "cookie.events.user.initial_weight.requested.v1"
+}

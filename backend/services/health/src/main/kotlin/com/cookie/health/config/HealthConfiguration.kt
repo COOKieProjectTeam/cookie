@@ -24,7 +24,6 @@ class HealthProperties {
     var receiptKeyPath = ""
     var receiptVerificationKeys = ""
     var assessmentDecryptionKeys = ""
-    var userEncryptionKeys = ""
     var provisionLocalBroker = true
     var natsUrl = "nats://localhost:4222"
     var natsCredentialsPath = ""

@@ -653,6 +653,45 @@ test("Health preview and account-scoped import link to owned flows", () => {
   }
 });
 
+test("User confirms signed Health previews immediately and only onboarding sends the first weight", () => {
+  const ui = harness();
+  const flows = ui.data.details.flatMap(service => service.flows);
+  const flow = id => flows.find(item => item.id === id);
+  const operationFlow = id => {
+    const op = ui.data.operations.find(item => item.id === id);
+    const owner = ui.data.details.find(item => item.serviceId === op.service);
+    const linked = flow(owner.operationNotes[id].flowId);
+    assert.ok(linked.operationIds.includes(id));
+    assert.ok(op.responses["200"]);
+    assert.ok(!op.responses["202"]);
+    return linked;
+  };
+  const preview = operationFlow("calculateNutritionAssessment");
+  const onboarding = operationFlow("completeOnboarding");
+  const recalc = operationFlow("acceptNutritionAssessment");
+  for (const acceptance of [onboarding, recalc]) {
+    assert.ok(preview.nextFlows.includes(acceptance.id));
+    assert.ok(acceptance.steps.some(step => step.node === "user_db"));
+    assert.ok(acceptance.nextFlows.includes("user-publish"));
+  }
+  assert.ok(!ui.data.operations.some(op => op.path.includes("/goal-attempts")));
+  const weight = flow("health-execute");
+  assert.ok(onboarding.nextFlows.includes(weight.id));
+  assert.ok(!recalc.nextFlows.includes(weight.id));
+  const event = ui.data.events.find(item => item.type === "user.initial_weight.requested");
+  assert.equal(event.status, "implemented");
+  assert.equal(event.producer, "user");
+  assert.deepEqual(event.implementedConsumers, ["health"]);
+  assert.deepEqual(event.payload, ["accountId", "receiptId", "encryptedPayload"]);
+  assert.ok(!ui.data.events.some(item => item.type.includes(".goal_assessment.")));
+  ui.navigate("#map?flow=" + weight.id);
+  for (const id of ["user-publish", "nats-health", "health-db", "health-publish"]) {
+    const edge = ui.markup().split(`data-edge="${id}"`)[1]?.split("</g>")[0];
+    assert.match(edge, /class="map-edge [^"]*highlighted/);
+  }
+  ui.click('[data-edge="nats-health"]');
+  assert.ok(visibleText(ui.markup()).includes(event.subject));
+});
 
 test("Media exposes a direct S3 path and a private Nutrition attachment call", () => {
   const ui = harness(undefined, "#map?item=media");

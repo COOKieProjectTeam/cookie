@@ -34,8 +34,12 @@ private class EditCatalog(private val load: (UUID?)->Pool) {
     }
 }
 
-private data class Inputs(val preferencesRevision: Long,val week: WeekInput,val catalog: EditCatalog,val digest: String,val today: LocalDate,
-                          val closes: Instant)
+private class Inputs(val context: PlannerContext, val week: WeekInput, val catalog: EditCatalog) {
+    val today = context.calendar.openDay
+    val closes = context.calendar.nextBoundary
+    val preferencesRevision = context.preferences.revision
+    val digest = context.contextDigest
+}
 private data class Proposal(val entries: List<Entry>,
                             val retry: Set<UUID> = emptySet(),val shuffles: List<Pair<Entry,UUID>> = emptyList())
 
@@ -53,7 +57,7 @@ internal class PlanChangesController(
         val ctx=sources.context(a.period,s.job.duty,a.jwt)
         val week=ctx.week().forEdit(s)
         val catalog=EditCatalog { id -> sources.candidates(a.period,s.job.duty,week,budget,a.jwt,id) }
-        return Inputs(ctx.preferences.revision,week,catalog,ctx.contextDigest,ctx.calendar.openDay,ctx.calendar.nextBoundary)
+        return Inputs(ctx,week,catalog)
     }
 
     private fun choices(s: CurrentPlan,slot: Slot,old: Entry?,input: Inputs,pool: Pool,manual: Boolean): List<Choice> {
@@ -220,7 +224,7 @@ internal class PlanChangesController(
     override fun undoMealPlanChange(planId: UUID,changeId: UUID,idempotencyKey: UUID,undoInput: UndoInput) =
         change(planId,undoInput.expectedRevision,idempotencyKey,"UNDO",listOf(changeId,undoInput),undoInput.confirmationDigest,undoId=changeId) { s,input ->
             val undo=requireNotNull(s.undo)
-            if (undo.before.any { it.started || it.status=="CANCELLED" || input.week.days[it.day].skip } ||
+            if (undo.before.any { it.started || it.status=="CANCELLED" || input.context.days[it.day].travelSkipped } ||
                 s.items.any { it.id in undo.after && it.status!="PLANNED" }) conflict("UNDO_UNAVAILABLE")
             Proposal(s.items.filterNot { it.id in undo.after }+undo.before)
         }
