@@ -126,8 +126,13 @@ class PlannedCookScenario : PlannedCookReader {
         }
         check(!facts[1].path("payload").has("actualYield"))
         check(facts[2].path("payload").text("actualYield")=="2")
-        check(facts[1].path("payload").text("completedAt")==done.text("completedAt"))
-        check(facts[2].path("payload").text("completedAt")==done.text("completedAt"))
+        // The OffsetDateTime HTTP codec may trim trailing fractional zeros from Instant's UTC text.
+        val completedAt=Instant.parse(done.text("completedAt"))
+        check(completedAt.nano%1000==0)
+        for (fact in facts.drop(1)) {
+            val recorded=Instant.parse(fact.path("payload").text("completedAt"))
+            check(recorded==completedAt) { "Completion time changed from $completedAt to $recorded" }
+        }
         val second=body+("plannedCookId" to UUID.randomUUID())
         lookup = { assignment(it) }
         val next=send(path,second,UUID.randomUUID(),201).id("sessionId")
