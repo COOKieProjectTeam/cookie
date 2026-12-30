@@ -62,7 +62,7 @@ internal fun parseSearch(root: JsonNode, query: SearchQuery): Results {
             else -> null
         } ?: return@mapNotNull null
         val n = normalize(values,"_100g",100.toBigDecimal()) ?: if (p.textValue("nutrition_data_per") == "serving" &&
-            serving != null && !values.has("energy-kcal_100g") && !values.has("energy-kj_100g"))
+            serving != null && !values.hasNonNull("energy-kcal_100g") && !values.hasNonNull("energy-kj_100g"))
             normalize(values,"_serving",serving.amount) else null
         n?.let { p.food(base,it) }
     }
