@@ -153,6 +153,16 @@ events:
     consumers: [progress]
     payload: [userId, event]
 
+  - type: recipe.cooking_session.changed
+    version: 1
+    producer: recipe
+    consumers: [meal_planner]
+    payload: [accountId, plannedCookId, sessionId, version, status, actualYield, completedAt]
+    implementation_note: >-
+      Full linked session state, aggregate_type cooking_session, aggregate_id sessionId,
+      aggregate_version version. Only COMPLETED includes completedAt and optional actualYield.
+      Step-only versions are not published.
+
   - type: nutrition.media.attached
     version: 1
     producer: nutrition
@@ -191,6 +201,17 @@ events:
     aggregate_version: strictly higher meal tombstone version
 
     aggregate_version_required: true
+
+  - type: nutrition.plan_item_fact.changed
+    version: 1
+    producer: nutrition
+    consumers: [meal_planner]
+    aggregate_type: dish
+    payload: [accountId, mealId, dishId, planItemId, plannedCookId, factVersion, eatenDate, dayVersion, active]
+    implementation_note: >-
+      Full state for the original assignment. The aggregate ID and version equal dishId and factVersion.
+      Moves also include previousDate and previousDayVersion. A deletion keeps the date and sets active=false.
+      Apply only the highest factVersion per owner and dish, even for removal before creation.
 
   - type: nutrition.day.changed
     version: 1

@@ -76,7 +76,7 @@ class MealPlannerConsumer(
     private val broker: MealPlannerBroker,
     private val properties: MealPlannerProperties,
     deletion: MealPlannerDeletion,
-    profiles: PlannerCalendarUpdates,
+    profiles: PlannerCalendarUpdates, facts: AssignmentFacts,
     private val database: MealPlannerDatabase,
     private val metrics: MeterRegistry,
 ) {
@@ -103,6 +103,20 @@ class MealPlannerConsumer(
         deletion.handle(MealPlannerDeletion.SUBJECT,it)
     }
     private val calendar = consumer(PlannerCalendarUpdates.CONSUMER, PlannerCalendarUpdates.SUBJECT, profiles::handle)
+
+    private val assignments=AssignmentFacts.Source.entries.associateWith { source ->
+        consumer(source.durable,source.subject) { facts.handle(source,it) }
+    }
+
+    @Scheduled(fixedDelay = 100)
+    fun pollCooking() {
+        if (properties.messagingEnabled) assignments.getValue(AssignmentFacts.Source.RECIPE).poll()
+    }
+
+    @Scheduled(fixedDelay = 100)
+    fun pollDiary() {
+        if (properties.messagingEnabled) assignments.getValue(AssignmentFacts.Source.NUTRITION).poll()
+    }
 
     private fun consumer(durable: String, subject: String, process: (ByteArray) -> Boolean) = JetStreamPullConsumer(
         connection = broker::connection,

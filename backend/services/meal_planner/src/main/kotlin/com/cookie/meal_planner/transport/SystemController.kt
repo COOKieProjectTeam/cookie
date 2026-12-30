@@ -9,7 +9,7 @@ import com.cookie.meal_planner.persistence.MealPlannerDatabase
 
 @Controller
 class SystemController(private val database:MealPlannerDatabase,private val tokens:IdentityTokens?,
-    private val internalAccess:com.cookie.meal_planner.internalapi.ReservationAccess?):SystemApi {
+    private val internalAccess:com.cookie.meal_planner.internalapi.AssignmentAccess?):SystemApi {
     override fun getLiveness()=ResponseEntity.ok(ProbeStatus(ProbeStatus.Status.ok))
     override fun getReadiness():ResponseEntity<ProbeStatus> {
         val ready=runCatching { database.ready() && (tokens?.ready() ?: true) && (internalAccess?.ready() ?: true) }.getOrDefault(false)

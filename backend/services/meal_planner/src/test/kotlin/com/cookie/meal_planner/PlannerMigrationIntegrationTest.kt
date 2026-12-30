@@ -59,12 +59,38 @@ class PlannerMigrationIntegrationTest {
         val admin = DriverManagerDataSource(pg.jdbcUrl,pg.username,pg.password)
         owner = JdbcTemplate(admin)
         owner.execute("CREATE ROLE meal_planner_app LOGIN PASSWORD 'test-only-runtime'")
+        Flyway.configure().dataSource(admin).target("13").load().migrate()
+        val ds = DriverManagerDataSource(pg.jdbcUrl,"meal_planner_app","test-only-runtime")
+        db = MealPlannerDatabase(JdbcTemplate(ds),TransactionTemplate(DataSourceTransactionManager(ds)))
+        owner.update("UPDATE meal_planner_delivery_guard SET checked_at=clock_timestamp()")
+        val existing=UUID.randomUUID()
+        val oldPlan=UUID.randomUUID()
+        seed(existing,oldPlan,withCook=true)
+        val old=sql.queryForMap("SELECT * FROM plan_items WHERE account_id=? LIMIT 1",existing)
+        val session=UUID.randomUUID()
+        sql.update("""INSERT INTO cook_start_reservations VALUES(?,?,?,?,?,'COMMITTED',now(),now())""",
+            existing,UUID.randomUUID(),old["planned_cook_id"],oldPlan,session)
+        sql.update("INSERT INTO cook_session_facts VALUES(?,?,3,'COMPLETED',6,now())",existing,session)
+        sql.update("UPDATE planned_cooks SET status='COMPLETED',version=version+1 WHERE account_id=?",existing)
+        sql.update("INSERT INTO diary_reservations VALUES(?,?,?,?,'RESERVED')",
+            existing,UUID.randomUUID(),oldPlan,old["plan_item_id"])
+        sql.update("INSERT INTO diary_fact_links VALUES(?,?,?,?,?,2,?,true,'{}')",
+            existing,oldPlan,old["plan_item_id"],UUID.randomUUID(),UUID.randomUUID(),start)
         val flyway = Flyway.configure().dataSource(admin).load()
         flyway.migrate()
         flyway.validate()
         check(flyway.migrate().migrationsExecuted==0)
-        val ds = DriverManagerDataSource(pg.jdbcUrl,"meal_planner_app","test-only-runtime")
-        db = MealPlannerDatabase(JdbcTemplate(ds),TransactionTemplate(DataSourceTransactionManager(ds)))
+        check(sql.queryForObject("""SELECT count(*) FROM plan_items
+            WHERE account_id=? AND skipped_at IS NULL AND serving_count=1.5 AND planned_amount=3""",Int::class.java,existing)==2)
+        check(sql.queryForObject("SELECT planned_cook_id FROM cook_session_facts WHERE session_id=? AND version=3",
+            UUID::class.java,session)==old["planned_cook_id"])
+        check(sql.queryForObject("SELECT plan_item_id FROM diary_fact_links WHERE account_id=? AND active",
+            UUID::class.java,existing)==old["plan_item_id"])
+        check(owner.queryForObject("SELECT count(*) FROM legacy_assignment_decisions",Int::class.java)==2)
+        assertThrows<DataAccessException> { sql.execute("SELECT * FROM legacy_assignment_decisions") }
+        erase(existing)
+        check(owner.queryForObject("SELECT count(*) FROM legacy_assignment_decisions",Int::class.java)==0)
+        owner.update("UPDATE meal_planner_delivery_guard SET checked_at=NULL")
         check(!db.ready())
         owner.update("UPDATE meal_planner_delivery_guard SET checked_at=clock_timestamp()")
         check(db.ready())
@@ -231,7 +257,7 @@ class PlannerMigrationIntegrationTest {
 
     @Test fun permissionsAndGuard() {
         for (statement in listOf("UPDATE account_tombstones SET deleted_at=now()","DELETE FROM account_tombstones",
-            "TRUNCATE planner_accounts","UPDATE planner_commands SET result='{}'","DROP TABLE generation_jobs",
+            "TRUNCATE planner_accounts","UPDATE plan_items SET planned_amount=1","UPDATE planner_commands SET result='{}'","DROP TABLE generation_jobs",
             "DELETE FROM flyway_schema_history")) assertThrows<DataAccessException> { sql.execute(statement) }
         owner.execute("GRANT UPDATE ON planner_commands TO meal_planner_app")
         try { check(!db.ready()) } finally { owner.execute("REVOKE UPDATE ON planner_commands FROM meal_planner_app") }
@@ -549,8 +575,15 @@ class PlannerMigrationIntegrationTest {
     }
 
     @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings=["CANCEL_REMOVE","CANCEL_RETRY","LATE_COMPLETION","PURCHASE_TODAY"])
+    @org.junit.jupiter.params.provider.ValueSource(strings=["CANCEL_REMOVE","CANCEL_RETRY","LATE_COMPLETION","STALE_COMPLETION","PURCHASE_TODAY"])
     fun sharedCookAcrossDays(checkpoint:String, @org.junit.jupiter.api.io.TempDir dir: java.nio.file.Path) {
+        owner.update("UPDATE meal_planner_delivery_guard SET checked_at=clock_timestamp()")
+        GenerationScenario(pg.jdbcUrl,sql,dir,checkpoint).run()
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings=["SKIP","GRID","SHARED_LINKS"])
+    fun assignmentAndPortions(checkpoint:String, @org.junit.jupiter.api.io.TempDir dir: java.nio.file.Path) {
         owner.update("UPDATE meal_planner_delivery_guard SET checked_at=clock_timestamp()")
         GenerationScenario(pg.jdbcUrl,sql,dir,checkpoint).run()
     }

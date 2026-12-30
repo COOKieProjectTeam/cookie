@@ -277,7 +277,7 @@ services:
     purpose: local Pro access projection, weekly scheduling, planning preferences, 7-day plans, planned cooks and per-meal allocations
     openapi_tags: [meal-plan, plan-changes, plan-recalculation, purchases, planningPreferences]
     dbml: contracts/dbml/meal-planner.dbml
-    consumes: [account.deletion.requested, user.profile.updated]
+    consumes: [account.deletion.requested, user.profile.updated, recipe.cooking_session.changed, nutrition.plan_item_fact.changed]
     publishes: [meal.plan.notification.changed]
     synchronous_dependencies: [identity, user, recipe]
     planned_synchronous_dependencies: [shopping, nutrition]

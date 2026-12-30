@@ -133,6 +133,34 @@ class MealPlannerProcessE2eTest {
                     until("invalid profile quarantined",10) { sql.queryForObject("SELECT count(*) FROM message_quarantine",
                         Long::class.java)==1L }
                     check(probe(again,"readyz")==200)
+                    val item=sql.queryForMap("SELECT * FROM plan_items LIMIT 1")
+                    val session=UUID.randomUUID()
+                    val dish=UUID.randomUUID()
+                    fun publish(cooking:Boolean,version:Int,key:UUID=UUID.randomUUID()) {
+                        val type=if(cooking) "recipe.cooking_session.changed" else "nutrition.plan_item_fact.changed"
+                        val common=mapOf("accountId" to scenario.owner,"plannedCookId" to item["planned_cook_id"])
+                        val payload=if(cooking) common+mapOf("sessionId" to session,"version" to version,
+                            "status" to if(version==1) "IN_PROGRESS" else "CANCELLED")
+                        else common+mapOf("mealId" to sharedEventId,"dishId" to dish,"planItemId" to item["plan_item_id"],
+                            "factVersion" to version,"eatenDate" to "2026-12-17","dayVersion" to version,"active" to (version==1))
+                        js.publish("cookie.events.$type.v1",json.writeValueAsBytes(mapOf("event_id" to key,
+                            "event_version" to 1,"event_type" to type,"aggregate_version" to version,
+                            "producer" to if(cooking) "recipe" else "nutrition","occurred_at" to at,
+                            "aggregate_type" to if(cooking) "cooking_session" else "dish",
+                            "aggregate_id" to if(cooking) session else dish,"payload" to payload)))
+                    }
+                    js.publish("cookie.events.recipe.cooking_session.changed.v1","{}".toByteArray())
+                    for (cooking in listOf(true,false)) {
+                        repeat(2) { publish(cooking,2,sharedEventId) }
+                        publish(cooking,1)
+                    }
+                    until("facts committed and stale deliveries acknowledged",15) {
+                        sql.queryForObject("SELECT count(*) FROM inbox_events WHERE event_type IN "+
+                            "('recipe.cooking_session.changed','nutrition.plan_item_fact.changed')",Int::class.java)==4
+                    }
+                    check(sql.queryForObject("SELECT status FROM cook_session_facts",String::class.java)=="CANCELLED")
+                    check(sql.queryForObject("SELECT active FROM diary_fact_links",Boolean::class.java)==false)
+                    check(sql.queryForObject("SELECT count(*) FROM message_quarantine",Int::class.java)==2)
                     val deletion=json.writeValueAsBytes(mapOf("event_id" to sharedEventId,"event_type" to MealPlannerDeletion.TYPE,
                         "event_version" to 1,"producer" to "identity","aggregate_id" to scenario.owner,"aggregate_type" to "account",
                         "occurred_at" to at,"payload" to mapOf("accountId" to scenario.owner,"requestedAt" to at,
@@ -142,7 +170,13 @@ class MealPlannerProcessE2eTest {
                     until("consumer drained") { connection.jetStreamManagement().getConsumerInfo("COOKIE_EVENTS",
                         MealPlannerDeletion.CONSUMER).let { it.numPending==0L && it.numAckPending==0L } }
                     scenario.status(404)
-                    for(table in listOf("plans","planner_accounts","subscription_periods","outbox_events","generation_jobs","planner_commands")) {
+                    publish(false,3)
+                    publish(true,3)
+                    until("late facts acknowledged after erasure",15) {
+                        sql.queryForObject("SELECT count(*) FROM inbox_events WHERE event_type IN "+
+                            "('recipe.cooking_session.changed','nutrition.plan_item_fact.changed')",Int::class.java)==6
+                    }
+                    for(table in listOf("diary_fact_links","cook_session_facts","plans","planner_accounts","subscription_periods","outbox_events","generation_jobs","planner_commands")) {
                         check(sql.queryForObject("SELECT count(*) FROM $table",Long::class.java)==0L)
                     }
                     check(sql.queryForObject("SELECT count(*) FROM inbox_events WHERE event_type='account.deletion.requested'",Long::class.java)==1L)

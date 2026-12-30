@@ -9,8 +9,10 @@ object PlanValidator {
         for (cook in menu.cooks) {
             val card = cook.candidate
             val parts = cook.allocations
-            if (!card.eligible(input) || parts.isEmpty() || parts.sumOf { it.halves } % 2 != 0) return false
+            if (!card.eligible(input) || parts.isEmpty()) return false
             if (parts.any { it.candidate != card || it.slot.meal !in card.meals || !card.permits(it.halves) }) return false
+            val halves=parts.sumOf { it.halves }
+            if (halves>19998 || halves%2!=0) return false
             if (parts.sumOf { card.amount(it.halves) }.compareTo(cook.expectedYield.toBigDecimal())!=0) return false
             val dates = parts.map { input.days[it.slot.day].date }
             if (dates.min()!=dates.max() && card.policy?.permits(dates.min(),dates.max(),input)!=true) return false

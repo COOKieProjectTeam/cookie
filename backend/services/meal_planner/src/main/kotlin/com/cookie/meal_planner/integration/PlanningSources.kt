@@ -4,6 +4,9 @@ import com.cookie.contracts.planning.*
 import com.cookie.platform.web.outgoingTrace
 import com.cookie.meal_planner.MealPlannerFailure
 import com.cookie.meal_planner.generated.model.PlanningPreferences
+import com.cookie.meal_planner.generated.model.PlannerPortionPolicy
+import com.cookie.recipe.client.RecipePlanningClient.PortionPolicies
+import tools.jackson.databind.ObjectMapper
 import com.cookie.meal_planner.persistence.PlannerPreferences
 import com.cookie.meal_planner.application.*
 import com.cookie.meal_planner.config.MealPlannerProperties
@@ -86,7 +89,7 @@ private fun PlannerContext.weekForGoals(range: ClosedRange<LocalDate>?): WeekInp
         open=OpenWindow(calendar.openDay,ZoneId.of(calendar.timezone),calendar.openedAt.toInstant(),calendar.closesAt.toInstant()))
 }
 
-fun RecipeCandidate.domain(): Candidate {
+internal fun RecipeCandidate.domain(grid:Set<Int>?): Candidate {
     val policy = profile.distributionPolicy
     return Candidate(selection.recipeId,selection.recipeVersion,selectionDigest,reviewDigest,
         profile.eligibleMealTypes.map(Meal::valueOf).toSet(),
@@ -98,10 +101,10 @@ fun RecipeCandidate.domain(): Candidate {
         profile.allergensReviewed && algorithm==1 && policy.reviewed && policy.policyVersion==1,
         favorite=preference=="FAVORITE",discouraged=preference=="DO_NOT_RECOMMEND",
         activeSeconds=profile.activeSeconds,totalSeconds=profile.totalSeconds,
-        difficulty=Difficulty.valueOf(profile.difficulty),styles=profile.dietStyles.toSet(),mealPrep=profile.mealPrep)
+        difficulty=Difficulty.valueOf(profile.difficulty),styles=profile.dietStyles.toSet(),mealPrep=profile.mealPrep,planningGrid=grid)
 }
 
-data class Pool(val revision: String, val cards: Map<String,RecipeCandidate>, val truncated: Boolean,
+data class Pool(val revision: String, val cards: Map<String,PlanningCard>, val truncated: Boolean,
                 val empty: Boolean, val nextCursor: String? = null)
 data class VerifiedWeek(val menu: Menu,val snapshots: Map<String,RecipePreview>)
 
@@ -120,6 +123,7 @@ class AttemptBudget {
 
 @Component
 class PlanningSources(
+    private val mapper: ObjectMapper,
     private val preferences: PlannerPreferences,
     private val settings: MealPlannerProperties, private val grants: PlanningGrantProvider,
     private val jobs: com.cookie.meal_planner.persistence.GenerationJobs,
@@ -189,7 +193,10 @@ class PlanningSources(
             input.restrictions.sorted(),input.allergies.sorted(),excluded.sorted(),explicitRecipeId=explicit)
     }
 
-    /** One signed Recipe page per search. A configuration offers at most two serving sizes. */
+    private fun PortionPolicies.policy(index:Int) =
+        get(index)?.let { mapper.readValue(it,PlannerPortionPolicy::class.java) }
+
+    /** One signed Recipe page per search. Each configuration has its own serving sizes. */
     fun search(period: PlanningPeriod, duty: Duty, input: WeekInput, budget: AttemptBudget,
                jwt: String, explicit: UUID?, titleContains: String?, cursor: String?, binding: String,
                meal: Meal? = null): Pool {
@@ -199,10 +206,11 @@ class PlanningSources(
             titleContains=titleContains, cursor=cursor, alternativeScope=binding)
         return remote {
             budget.count()
+            val policies=PortionPolicies()
             val page = (recipes ?: unavailable()).candidates(request,workload(settings.recipeWorkloadPath),
-                jwt,false,outgoingTrace())
+                jwt,false,outgoingTrace(),policies)
             require(page.items.size <= 15)
-            Pool(page.revision,page.items.associateBy { it.selectionDigest },page.nextCursor != null,
+            Pool(page.revision,page.items.mapIndexed { i,item -> PlanningCard(item,policies.policy(i)) }.associateBy { it.recipe.selectionDigest },page.nextCursor != null,
                 page.catalogEmpty,page.nextCursor)
         }
     }
@@ -211,7 +219,7 @@ class PlanningSources(
                    jwt: String?=null,explicit: UUID?=null,trace: String?=outgoingTrace()): Pool = remote {
         val token = jwt ?: grants.grant(period,duty,"recipe.planning.candidates")
         val query = query(period,duty,input,explicit)
-        val cards = linkedMapOf<String,RecipeCandidate>()
+        val cards = linkedMapOf<String,PlanningCard>()
         var cursor: String? = null
         var pages = 0
         var revision: String? = null
@@ -219,15 +227,16 @@ class PlanningSources(
         var truncated = false
         do {
             budget.count()
+            val policies=PortionPolicies()
             val page = (recipes ?: unavailable()).candidates(query.copy(cursor=cursor),
-                workload(settings.recipeWorkloadPath),token,jwt==null,trace)
+                workload(settings.recipeWorkloadPath),token,jwt==null,trace,policies)
             if (revision!=null && page.revision!=revision) changed()
             revision = page.revision
             empty = page.catalogEmpty
             require(page.items.size<=50)
-            for (item in page.items) {
+            for ((index,item) in page.items.withIndex()) {
                 if (cards.size==1500) { truncated=true; break }
-                cards.putIfAbsent(item.selectionDigest,item)
+                cards.putIfAbsent(item.selectionDigest,PlanningCard(item,policies.policy(index)))
             }
             cursor=page.nextCursor
             pages++
@@ -247,8 +256,9 @@ class PlanningSources(
                 RecipePlanningCook(card.recipeId,card.version,card.digest,card.review,cook.requestedServings)
             })
             budget.count()
+            val policies=PortionPolicies()
             val resolved = try {
-                (recipes ?: unavailable()).resolve(batch,workload(settings.recipeWorkloadPath),token,jwt==null,trace)
+                (recipes ?: unavailable()).resolve(batch,workload(settings.recipeWorkloadPath),token,jwt==null,trace,policies)
             } catch (failure: RecipeRemoteException) {
                 if (failure.status!=500 || failure.code!="SNAPSHOT_TOO_LARGE" || chunk.size==1) throw failure
                 val middle = chunk.size / 2
@@ -257,9 +267,12 @@ class PlanningSources(
                 continue
             }
             if (resolved.revision!=pool.revision || resolved.items.size!=chunk.size) changed()
-            for ((cook,row) in chunk.zip(resolved.items)) {
+            for ((index,cook) in chunk.withIndex()) {
+                val row=resolved.items[index]
                 if (row.errorCode!=null) return@remote null
-                val card=pool.cards.getValue(cook.candidate.digest)
+                val pinned=pool.cards.getValue(cook.candidate.digest)
+                if (policies.policy(index)!=pinned.portionPolicy || cook.candidate!=pinned.domain()) return@remote null
+                val card=pinned.recipe
                 val details=row.composition ?: return@remote null
                 if (row.selectionDigest!=card.selectionDigest || details.selection!=card.selection ||
                     details.requestedServings!=cook.requestedServings || details.serving!=card.serving ||

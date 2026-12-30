@@ -27,6 +27,8 @@ class MealPlannerProperties {
     var mode = "api"
     var userOrigin = ""
     var recipeOrigin = ""
+    var nutritionOrigin = ""
+    var nutritionWorkloadPath = ""
     var userWorkloadPath = ""
     var recipeWorkloadPath = ""
     var workloadIssuer = ""

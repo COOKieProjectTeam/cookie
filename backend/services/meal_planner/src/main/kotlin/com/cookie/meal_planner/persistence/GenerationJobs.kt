@@ -152,17 +152,6 @@ class GenerationJobs(
         if (row["revision"]!=expected) conflict("PLAN_VERSION_CONFLICT")
         if (row["status"]=="ARCHIVED" || (row["start_date"] as java.sql.Date).toLocalDate()<=today)
             conflict("REGENERATION_FORBIDDEN")
-        if (sql.queryForObject("""SELECT EXISTS(SELECT FROM cook_start_reservations
-            WHERE account_id=? AND plan_id=? AND state='RESERVED')""",Boolean::class.java,a,plan)==true) conflict("COOK_RESERVED")
-        if (sql.queryForObject("""SELECT EXISTS(SELECT FROM diary_reservations WHERE account_id=?
-            AND plan_id=? AND state='RESERVED')""",Boolean::class.java,a,plan)==true) conflict("DIARY_PROTECTED")
-        // A terminal use remains a fact after a cancellation or an unlinked diary entry.
-        if (sql.queryForObject("""SELECT EXISTS(
-            SELECT FROM cook_start_reservations WHERE account_id=? AND plan_id=? AND state='COMMITTED'
-            UNION ALL SELECT FROM diary_reservations WHERE account_id=? AND plan_id=? AND state='COMMITTED'
-            UNION ALL SELECT FROM planned_cooks WHERE account_id=? AND plan_id=? AND status IN ('IN_PROGRESS','COMPLETED','CANCELLED')
-            UNION ALL SELECT FROM diary_fact_links WHERE account_id=? AND plan_id=?
-        )""",Boolean::class.java,a,plan,a,plan,a,plan,a,plan)==true) conflict("REGENERATION_FORBIDDEN")
         return row
     }
 

@@ -11,8 +11,14 @@ class DayRecalculationTest {
         for((amount,yield,expected) in listOf(Triple(3,27,240),Triple(3,24,270),Triple(2,24,180)))
             assertEquals(0,DayRecalculation.energy(2160.toBigDecimal(),amount.toBigDecimal(),yield.toBigDecimal())
                 .compareTo(expected.toBigDecimal()))
-        assertEquals(listOf(4,4,2),DayRecalculation.fit(listOf(4,4,4),2,10.toBigDecimal(),setOf(0,1),true))
-        assertNull(DayRecalculation.fit(listOf(4,4,4),2,10.toBigDecimal(),setOf(0,1,2),true))
+        assertEquals(listOf(4,4,2),DayRecalculation.fit(listOf(4,4,4),2,10.toBigDecimal(),setOf(0,1),listOf(1,2,3,4)))
+        assertNull(DayRecalculation.fit(listOf(4,4,4),2,10.toBigDecimal(),setOf(0,1,2),listOf(1,2,3,4)))
+    }
+
+    @Test fun fitUsesOnlyReviewedSizesAndKeepsProtectedAmounts() {
+        val sizes=listOf(4,8,12)
+        assertEquals(listOf(8,4),DayRecalculation.fit(listOf(8,12),1,7.toBigDecimal(),setOf(0),sizes))
+        assertNull(DayRecalculation.fit(listOf(8,12),1,5.toBigDecimal(),setOf(0),sizes))
     }
 
     @Test fun cookedFirstAndUnknownMacros() {

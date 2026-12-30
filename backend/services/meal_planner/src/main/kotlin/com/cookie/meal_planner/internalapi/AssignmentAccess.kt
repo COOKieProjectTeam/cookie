@@ -16,9 +16,9 @@ import java.nio.file.Path
 import java.time.*
 import java.util.UUID
 
-@ControllerAdvice(assignableTypes=[CookingReservationsController::class,DiaryReservationsController::class])
+@ControllerAdvice(assignableTypes=[AssignmentsController::class])
 @ConditionalOnProperty(name=["cookie.meal-planner.mode"],havingValue="api",matchIfMissing=true)
-class ReservationAccess(
+class AssignmentAccess(
     private val request: HttpServletRequest,private val identity: IdentityTokens,private val db: MealPlannerDatabase,
     settings: MealPlannerProperties,private val clock: Clock,environment: org.springframework.core.env.Environment,
 ) {
@@ -42,14 +42,14 @@ class ReservationAccess(
             grants.none { it in workers || it in users }
     }.getOrDefault(false)
 
-    private data class Authority(val worker: WorkloadTokenVerifier.Principal, val user: IdentityAccessTokenVerifier.Principal?)
+    private data class Authority(val worker: WorkloadTokenVerifier.Principal, val user: IdentityAccessTokenVerifier.Principal)
 
     @ModelAttribute
     fun authenticateInternalRequest() {
         val operation=(request.getAttribute(HandlerMapping.BEST_MATCHING_HANDLER_ATTRIBUTE) as HandlerMethod).method.name
         val caller=when(operation) {
-            "reservePlannedCook","settlePlannedCook","updatePlannedCookSession" -> "recipe"
-            "reserveDiaryAssignment","settleDiaryAssignment","updateDiaryFactLink" -> "nutrition"
+            "getPlannedCookAssignment" -> "recipe"
+            "getDiaryAssignment" -> "nutrition"
             else -> denied()
         }
         val auth=request.getHeaders("Authorization").toList().singleOrNull() ?: invalid()
@@ -63,11 +63,10 @@ class ReservationAccess(
           catch (_: WorkloadKeysUnavailable) { unavailable() }
         val users=request.getHeaders("X-Cookie-User-Token").toList()
         if (request.getHeaders("X-Cookie-Planning-Grant").hasMoreElements()) denied()
-        val delegated=operation=="reservePlannedCook" || operation=="reserveDiaryAssignment"
-        if (delegated && users.singleOrNull().isNullOrBlank() || !delegated && users.isNotEmpty()) denied()
+        if (users.singleOrNull().isNullOrBlank()) denied()
         if (!ready()) unavailable()
         val user=try {
-            users.singleOrNull()?.let(identity::authenticate)
+            identity.authenticate(users.single())
         } catch (failure: MealPlannerFailure) {
             if (failure.status==401) denied()
             throw failure
@@ -77,12 +76,12 @@ class ReservationAccess(
 
     fun <T:Any> run(account: UUID,action: ()->T): T {
         val (principal,user)=request.getAttribute("planner.authority") as? Authority ?: invalid()
-        if (user!=null && user.accountId!=account) denied()
-        if (user!=null && !local) throw MealPlannerFailure("ENTITLEMENT_UNAVAILABLE",503)
-        return db.forAccount(account,true) {
+        if (user.accountId!=account || request.getParameterValues("accountId")?.size!=1) denied()
+        if (!local) throw MealPlannerFailure("ENTITLEMENT_UNAVAILABLE",503)
+        return db.forAccount(account) {
             val now=clock.instant()
             if(now>=principal.validUntil) invalid()
-            if(user!=null && now>=user.validUntil) denied()
+            if(now>=user.validUntil) denied()
             action()
         }
     }

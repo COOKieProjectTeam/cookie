@@ -6,5 +6,5 @@ import java.util.UUID
 
 /** Null means the provider cannot certify a complete snapshot. Never synthesize empty days. */
 fun interface NutritionPlanningPort {
-    fun day(account: UUID,date: LocalDate): DayFacts?
+    fun day(account: UUID,date: LocalDate,items:List<UUID>,delegatedToken:String): DayFacts?
 }

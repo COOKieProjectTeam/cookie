@@ -16,6 +16,7 @@ import java.util.UUID
 @Component
 @ConditionalOnProperty(name=["cookie.meal-planner.mode"],havingValue="api",matchIfMissing=true)
 internal class PlanAvailability(
+    private val nutrition:com.cookie.meal_planner.application.NutritionPlanningPort?,
     private val access:PlanningAccess, private val plans:PlanRepository, private val repo:PlanChangeRepository,
     private val sources:PlanningSources, private val db:MealPlannerDatabase, private val clock: Clock,
     private val mapper: ObjectMapper,
@@ -50,13 +51,38 @@ internal class PlanAvailability(
                 sources.context(a.period,snapshot.state.job.duty,a.jwt)
             } catch (failure:MealPlannerFailure) {
                 if (weeks.size>1) throw failure
-                return listOf(snapshot.menu)
+                return listOf(verified(a,listOf(snapshot)).single().menu)
             }
             if (overrideRevision!=null && context.user.overrideRevision!=overrideRevision) return null
             overrideRevision=context.user.overrideRevision
             snapshot to context
         }
-        return inputs.map { (snapshot,context) -> present(a,snapshot,context) }
+        val snapshots=verified(a,inputs.map { it.first })
+        return inputs.mapIndexed { i,(_,context) -> present(a,snapshots[i],context) }
+    }
+
+    /** Read links for the entire batch before computing shortfall suggestions, including
+     * meals outside the calendar slice. One request covers all returned weeks. */
+    private fun verified(a:Access,snapshots:List<Snapshot>):List<Snapshot> {
+        val provider=nutrition ?: return snapshots
+        val ids=snapshots.flatMap { it.state.items }.map { it.id }
+        if (ids.isEmpty()) return snapshots
+        val fresh=provider.day(a.account,snapshots.first().state.days.first().date,ids,a.jwt)
+        return snapshots.map { snapshot ->
+            val days=snapshot.menu.days.map { day -> day.copy(items=day.items.map { item ->
+                if(fresh==null) item.copy(completion="UNKNOWN",confirmedLinkCount=null)
+                else {
+                    val count=fresh.linkedCounts[item.planItemId] ?: 0
+                    val status=when {
+                        count>0 -> "EATEN"
+                        snapshot.state.find(item.planItemId).skipped -> "SKIPPED"
+                        else -> "PLANNED"
+                    }
+                    item.copy(completion=status,confirmedLinkCount=count,completionVerified=true)
+                }
+            }) }
+            snapshot.copy(menu=snapshot.menu.copy(days=days))
+        }
     }
 
     private fun load(a:Access,id:UUID):Snapshot {

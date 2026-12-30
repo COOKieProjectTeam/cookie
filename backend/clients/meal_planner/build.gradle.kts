@@ -44,3 +44,9 @@ tasks.named<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>("compileKotlin") {
     // Generator 7.24 targets the Spring 6 converter API, which Spring 7 retains as deprecated.
     compilerOptions.allWarningsAsErrors.set(false)
 }
+
+// Recipe v1 still imports removed methods on branches predating its outbox cutover.
+// Never package the source compatibility declarations with the new publisher.
+if (!rootProject.file("backend/services/recipe/service.yaml").readText().contains("recipe.cooking_session.changed")) {
+    sourceSets.main { kotlin.srcDir("src/legacy/kotlin") }
+}

@@ -47,7 +47,8 @@ internal class MealPlansController(
         return respond(access.transact(caller) {
             if (plans.calendar(caller.period,from,to)!=index) conflict("PLAN_CHANGED")
             MealPlanCalendarResult(from=from,to=to,accessUntil=caller.period.validUntil.atOffset(java.time.ZoneOffset.UTC),
-                plans=menus,missingDays=missing,jobs=index.jobs,recalculationAvailable=nutrition!=null)
+                plans=menus,missingDays=missing,jobs=index.jobs,recalculationAvailable=nutrition!=null &&
+                menus.all { menu -> menu.days.all { day -> day.items.all { it.completionVerified==true } } })
         })
     }
 

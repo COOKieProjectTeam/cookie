@@ -57,22 +57,20 @@ class PlanRepository(private val db: MealPlannerDatabase, private val mapper: to
         cooks(period.accountId,id),"REQUIRES_REVIEW",period.validUntil.atOffset(ZoneOffset.UTC))
 
     fun cooks(account: UUID,id: UUID): List<PlannedCook> {
-        return db.jdbc.query("""SELECT c.*,snapshot->>'title' AS title,r.session_id,r.state AS reservation,
+        return db.jdbc.query("""SELECT c.*,snapshot->>'title' AS title,f.session_id,
             snapshot#>>'{candidate,photoUrl}' AS photo_url,
             (snapshot#>>'{candidate,profile,activeSeconds}')::integer AS active_seconds,
             (snapshot#>>'{candidate,profile,totalSeconds}')::integer AS total_seconds,
             f.version AS session_version,f.actual_yield,f.completed_at,
             (SELECT coalesce(sum(i.planned_amount),0) FROM plan_items i
                 WHERE i.account_id=c.account_id AND i.planned_cook_id=c.planned_cook_id AND i.active) AS allocated
-            FROM planned_cooks c LEFT JOIN cook_start_reservations r
-              ON c.account_id=r.account_id AND c.planned_cook_id=r.planned_cook_id AND r.state<>'ABORTED'
-            LEFT JOIN cook_session_facts f ON r.account_id=f.account_id AND r.session_id=f.session_id
+            FROM planned_cooks c LEFT JOIN cook_session_facts f USING(account_id,plan_id,planned_cook_id)
             WHERE c.account_id=? AND c.plan_id=? AND c.status NOT IN ('SUPERSEDED','REMOVED') ORDER BY c.planned_cook_id""",
             { row,_ -> PlannedCook(row.getObject("planned_cook_id",java.util.UUID::class.java),
                 mapper.readValue(row.getString("selection"),RecipeSelection::class.java),
                 row.getBigDecimal("base_servings").intValueExact(),row.getBigDecimal("requested_servings").intValueExact(),
                 row.getBigDecimal("expected_yield").toPlainString(),row.getString("planned_unit"),
-                if(row.getString("reservation")=="RESERVED") "RESERVED" else row.getString("status"),
+                row.getString("status"),
                 row.getLong("version"),row.getString("title") ?: "",
                 photoUrl=row.getString("photo_url"),activeSeconds=row.getObject("active_seconds") as Int?,
                 totalSeconds=row.getObject("total_seconds") as Int?,
@@ -87,16 +85,23 @@ class PlanRepository(private val db: MealPlannerDatabase, private val mapper: to
     }
 
     fun days(account: UUID,id: UUID): List<MealPlanDay> {
-        val items=db.jdbc.query("""SELECT i.*,EXISTS(SELECT FROM diary_reservations d WHERE d.account_id=i.account_id
-                AND d.plan_item_id=i.plan_item_id AND d.state='RESERVED') AS pending,
+        val items=db.jdbc.query("""SELECT i.*,c.snapshot#>>'{candidate,portionPolicy}' AS portion_policy,
                 (SELECT count(*) FROM diary_fact_links f WHERE f.account_id=i.account_id AND f.plan_item_id=i.plan_item_id
-                    AND f.active) AS links FROM plan_items i WHERE i.account_id=? AND i.plan_id=? AND i.active
+                    AND f.active) AS links FROM plan_items i
+                JOIN planned_cooks c USING(account_id,plan_id,planned_cook_id) WHERE i.account_id=? AND i.plan_id=? AND i.active
             ORDER BY day_id,position""", { row,_ ->
+            val links=row.getInt("links")
+            val completion=when {
+                links>0 -> "EATEN"
+                row.getTimestamp("skipped_at")!=null -> "SKIPPED"
+                else -> "PLANNED"
+            }
             row.getObject("day_id") to MealPlanItem(row.getObject("plan_item_id",java.util.UUID::class.java),
                 row.getObject("planned_cook_id",java.util.UUID::class.java),row.getString("meal_type"),row.getInt("position"),
                 row.getBigDecimal("serving_count").toPlainString(),row.getBigDecimal("planned_amount").toPlainString(),
                 row.getString("planned_unit"),mapper.readValue(row.getString("nutrition"),RecipeNutrition::class.java),
-                if(row.getBoolean("pending")) "PENDING" else "UNKNOWN","UNKNOWN",row.getInt("links"))
+                completion,"UNKNOWN",confirmedLinkCount=links,completionVerified=false,
+                portionPolicy=row.getString("portion_policy")?.let { mapper.readValue(it,PlannerPortionPolicy::class.java) })
         },account,id).groupBy({it.first},{it.second})
         return db.jdbc.query("""SELECT d.*,p.revision FROM plan_days d JOIN plans p USING(account_id,plan_id)
                 WHERE d.account_id=? AND d.plan_id=? ORDER BY local_date""",

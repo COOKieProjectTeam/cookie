@@ -32,8 +32,11 @@ Set enabled=false with a fresh command key to withdraw consent. The latest inten
 delivery once consumed. A push accepted by the external provider cannot be recalled.
 Subsequent weeks follow the Notification category settings.
 
-Published menus are available immediately. Regeneration is limited to future, unused weeks
-without pending cooking or diary operations. Prior committed use still counts after cancellation.
+Published menus are available immediately. Only future weeks can be regenerated.
+Cooking and diary facts remain attached to the original IDs even after replacement or regeneration.
+POST /v1/meal-plans/{planId}/items/{itemId}/skip takes expectedRevision and a UUIDv4 Idempotency-Key.
+It changes completion for one assignment. It never writes a diary entry or triggers recalculation.
+Use the pinned amount/unit and portionPolicy when offering an editable amount.
 User owns up to three cheat days per month. A marker change preserves meals and portions.
 Only TRAVEL_SKIPPED dates omit automatic meals. Progress evaluates day credit independently.
 
@@ -47,8 +50,9 @@ POST /v1/meal-plan-ingredients/preview accepts from and to alone. Its planVersio
 
 ## Solver
 
-The domain uses half servings, exact per-allocation nutrition from Recipe and a single growable
-cook per recipe. A partial batch can temporarily have odd parity only if there is another compatible
+Recipe supplies exact nutrition for up to 32 allowed sizes per variant in half-serving keys.
+Legacy variants keep keys 1–4. Only whole batches of 1–9999 servings and integral PIECE outputs are valid.
+The solver grows one cook per recipe. A partial batch can temporarily have odd parity only if there is another compatible
 slot. Candidate sets use deterministic, seeded ordering. Search widens from 48 to 96 configurations
 per slot if needed. A truncated search without a validated solution reports SEARCH_BUDGET_EXHAUSTED.
 [Quality method and limitations](quality/method.md).
@@ -89,11 +93,12 @@ data into this environment. Provisioning preserves generated secrets and databas
 ## Verification
 
 Run make meal-planner-contracts, make meal-planner-test, make meal-planner-process-test and
-make meal-planner-benchmark. Recipe integration tests exercise the real linked start across two
-JVMs and databases. The Planner process suite controls upstream HTTP responses, restarts roles,
+make meal-planner-benchmark. The Planner process suite controls upstream HTTP responses, restarts roles,
 and checks real PostgreSQL and JetStream delivery. These tests are complementary. A successful
 probe alone does not demonstrate coverage of a weekly menu or delivery to a phone.
 
 See [recovery](ops/recovery.md) for role separation and replay. No production gateway is provisioned.
-The Nutrition read boundary remains planned. Exact recalculation returns 503 without that source.
+Build with the Nutrition day client and configure COOKIE_MEALPLANNER_NUTRITIONORIGIN (HTTPS)
+and COOKIE_MEALPLANNER_NUTRITIONWORKLOADPATH for fresh reads. Exact recalculation returns 503
+without a complete snapshot. Only completionVerified=true certifies fresh diary counts.
 The ingredient preview never submits a Shopping import.

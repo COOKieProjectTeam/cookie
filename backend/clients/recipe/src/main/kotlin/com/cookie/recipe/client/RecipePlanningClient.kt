@@ -39,6 +39,7 @@ class RecipePlanningClient(origin: URI, allowLocalHttp: Boolean = false) {
                 val bytes = response.body.readNBytes(limit + 1)
                 require(bytes.size <= limit) { "Recipe response exceeds the operation limit" }
                 if (response.statusCode.isError) throw remoteFailure(response, bytes)
+                (request.attributes[PORTIONS] as? PortionPolicies)?.read(bytes,request.uri.path.endsWith("/resolve"))
                 object : ClientHttpResponse by response {
                     override fun getBody() = ByteArrayInputStream(bytes)
                 }
@@ -53,20 +54,38 @@ class RecipePlanningClient(origin: URI, allowLocalHttp: Boolean = false) {
         .build()
 
 
-    fun candidates(input: RecipeCandidateQuery, workload: String, token: String, scheduled: Boolean, trace: String? = null) =
-        call(workload) { if (scheduled) it.listScheduledRecipeCandidates(token,input,trace)
+    /** Optional extension from newer Recipe producers. Read the same bounded response as the
+     * generated client so older generated models don't silently discard the variant policy. */
+    class PortionPolicies {
+        private lateinit var values: List<String?>
+        internal fun read(bytes: ByteArray, resolved: Boolean) {
+            val items=Serializer.jacksonObjectMapper.readTree(bytes).required("items")
+            require(items.isArray)
+            values=items.map { item ->
+                val source=if (resolved) item.path("composition") else item
+                source.get("portionPolicy")?.takeUnless { it.isNull }?.toString()
+            }
+        }
+        operator fun get(index: Int): String? = values[index]
+    }
+
+    fun candidates(input: RecipeCandidateQuery, workload: String, token: String, scheduled: Boolean, trace: String? = null,
+                   policies: PortionPolicies? = null) =
+        call(workload,policies) { if (scheduled) it.listScheduledRecipeCandidates(token,input,trace)
             else it.listRecipePlanningCandidates(token,input,trace) }
 
     fun pins(input: com.cookie.recipe.client.generated.model.RecipePinQuery, workload: String, token: String, trace: String? = null) =
         call(workload) { it.checkRecipePlanningPins(token,input,trace) }
 
-    fun resolve(input: RecipeBatchQuery, workload: String, token: String, scheduled: Boolean, trace: String? = null) =
-        call(workload) { if (scheduled) it.resolveScheduledRecipeBatch(token,input,trace)
+    fun resolve(input: RecipeBatchQuery, workload: String, token: String, scheduled: Boolean, trace: String? = null,
+                   policies: PortionPolicies? = null) =
+        call(workload,policies) { if (scheduled) it.resolveScheduledRecipeBatch(token,input,trace)
             else it.resolveRecipePlanningBatch(token,input,trace) }
 
-    private fun <T> call(workload: String, operation: (RecipePlanningApi) -> T): T {
+    private fun <T> call(workload: String, policies: PortionPolicies? = null, operation: (RecipePlanningApi) -> T): T {
         val call = FutureTask {
-            val client = http.mutate().defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer $workload").build()
+            val client = http.mutate().defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer $workload")
+                .defaultRequest { if (policies!=null) it.attribute(PORTIONS,policies) }.build()
             operation(RecipePlanningApi(client))
         }
         Thread.startVirtualThread(call)
@@ -80,6 +99,7 @@ class RecipePlanningClient(origin: URI, allowLocalHttp: Boolean = false) {
     }
 
     companion object {
+        private const val PORTIONS = "recipe.planning.portions"
         private val TIMEOUT = Duration.ofSeconds(5)
     }
 }
