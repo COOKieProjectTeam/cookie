@@ -461,6 +461,12 @@ components:
       properties:
         state: {type: string}
     SessionFact:
+      description: >-
+        Full cooking state. Recipe may skip session versions for local steps. A higher
+        version with unchanged status, completion instant (microseconds) and numeric
+        yield advances only the delivery version. A different fact at the same version
+        conflicts. Older versions are ignored. Detached batches retain their facts
+        without changing the week revision.
       type: object
       additionalProperties: false
       required: [accountId, sessionId, version, status]

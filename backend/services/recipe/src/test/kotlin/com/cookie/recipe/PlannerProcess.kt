@@ -13,6 +13,8 @@ import java.net.http.*
 import java.nio.file.Path
 import java.time.*
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /** Recipe runs on its integration JVM, Meal Planner in a second JVM with its own PostgreSQL. */
@@ -26,6 +28,16 @@ internal class PlannerProcess(private val keys: Path,private val issuer:String,p
     private lateinit var sql:JdbcTemplate
     private val plan=UUID.randomUUID()
     private val cook=UUID.randomUUID()
+
+    private val confirming=CountDownLatch(1)
+    private val release=CountDownLatch(1)
+
+    fun failConfirmation():Boolean {
+        if (confirming.count==0L) return false
+        confirming.countDown()
+        release.await(5,TimeUnit.SECONDS)
+        return true
+    }
 
     fun start() {
         postgres.start()
@@ -80,7 +92,8 @@ internal class PlannerProcess(private val keys: Path,private val issuer:String,p
         }
     }
 
-    fun checkStart(user:UUID,recipeApi:URI,card:RecipeCandidate,token:String,owner:JdbcTemplate) {
+    fun checkStart(user:UUID,recipeApi:URI,card:RecipeCandidate,token:String,owner:JdbcTemplate,
+                   starts:com.cookie.recipe.persistence.PlannedStarts) {
         seed(user,card)
         val key=UUID.randomUUID()
         val recipe=card.selection.recipeId
@@ -89,7 +102,8 @@ internal class PlannerProcess(private val keys: Path,private val issuer:String,p
             val req=HttpRequest.newBuilder(recipeApi.resolve(p)).header("Authorization","Bearer $token")
                 .header("Content-Type","application/json").header("Idempotency-Key",id.toString()).timeout(Duration.ofSeconds(20))
                 .apply { if(duplicate) header("Idempotency-Key",UUID.randomUUID().toString()) }
-                .POST(HttpRequest.BodyPublishers.ofByteArray(mapper.writeValueAsBytes(body))).build()
+                .method(if (p.endsWith("/step")) "PATCH" else "POST",
+                    HttpRequest.BodyPublishers.ofByteArray(mapper.writeValueAsBytes(body))).build()
             val result=http.send(req,HttpResponse.BodyHandlers.ofString())
             check(result.statusCode()==status) { "Expected $status, received "+result.statusCode()+" "+result.body().take(240) }
             return mapper.readTree(result.body())
@@ -99,6 +113,16 @@ internal class PlannerProcess(private val keys: Path,private val issuer:String,p
         send(path,body,key,400,duplicate=true)
         send(path,body+("servings" to 2),UUID.randomUUID(),409)
         check(sql.queryForObject("SELECT state FROM cook_start_reservations WHERE planned_cook_id=?",String::class.java,cook)=="ABORTED")
+        // Lose the first confirmation after reserve. A concurrent retry must wait for the owner decision.
+        val failedKey=UUID.randomUUID()
+        val failure=CompletableFuture.supplyAsync { send(path,body,failedKey,503) }
+        val pending=try {
+            check(confirming.await(10,TimeUnit.SECONDS))
+            send(path,body,failedKey,409)
+        } finally { release.countDown() }
+        val rejected=failure.get(15,TimeUnit.SECONDS)
+        val repeated=send(path,body,failedKey,503)
+        check(send(path,body+("servings" to 2),failedKey,409).text("code")=="IDEMPOTENCY_CONFLICT")
         val ordinary=send(path,body-"plannedCookId",UUID.randomUUID(),201).id("sessionId")
         val blockedKey=UUID.randomUUID()
         repeat(2) {
@@ -108,19 +132,40 @@ internal class PlannerProcess(private val keys: Path,private val issuer:String,p
             check(conflict.path("details").text("actions")=="RESUME,CANCEL")
         }
         send("/v1/cooking-sessions/$ordinary/cancel",mapOf("version" to 1),UUID.randomUUID(),200)
+        val afterCancel=send(path,body,blockedKey,409)
+        check(afterCancel.text("code")=="ACTIVE_SESSION_EXISTS" && afterCancel.path("details").id("sessionId")==ordinary)
         val started=send(path,body,key,201)
         val id=started.id("sessionId")
-        check(owner.queryForObject("""SELECT next_attempt_at IS NULL AND reported_version=1
-            FROM planned_start_attempts WHERE account_id=? AND session_id=?""",Boolean::class.java,user,id)==true)
+        fun settled()=owner.queryForObject("""SELECT next_attempt_at IS NULL AND reported_version=1
+            FROM planned_start_attempts WHERE account_id=? AND session_id=?""",Boolean::class.java,user,id)==true
+        check(settled())
         check(sql.queryForObject("SELECT status FROM plans WHERE plan_id=?",String::class.java,plan)=="PUBLISHED")
         check(send(path,body,UUID.randomUUID(),409).text("code")=="PLANNED_COOK_USED")
         val session="/v1/cooking-sessions/$id"
-        send("$session/cancel",mapOf("version" to 1),UUID.randomUUID(),200)
+        val move=mapOf("version" to 1,"currentStepIndex" to 1)
+        val stepKey=UUID.randomUUID()
+        val step=send("$session/step",move,stepKey,200)
+        check(step.path("version").longValue()==2L && send("$session/step",move,stepKey,200)==step)
+        org.junit.jupiter.api.Assertions.assertAll(
+            { check(pending.text("code")=="START_PENDING" && pending.path("details").text("plannedStartState")=="PENDING") },
+            { check(listOf(rejected,repeated).all { it.text("code")=="PLANNER_UNAVAILABLE" &&
+                it.path("details").text("plannedStartState")=="ABORTED" }) },
+            { check(afterCancel.path("details").text("plannedStartState")=="ABORTED") },
+            { check(settled()) { "Local progress scheduled delivery" } },
+        )
+        // A delivery queued by an older Recipe instance must drain without forwarding a step.
+        owner.update("UPDATE planned_start_attempts SET next_attempt_at=now() WHERE account_id=? AND session_id=?",user,id)
+        starts.recover()
+        check(settled())
+        check(sql.queryForObject("SELECT version FROM cook_session_facts WHERE session_id=?",Long::class.java,id)==1L)
+        send("$session/cancel",mapOf("version" to 2),UUID.randomUUID(),200)
         val deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(25)
         while(sql.queryForObject("SELECT status FROM planned_cooks WHERE planned_cook_id=?",String::class.java,cook)!="CANCELLED") {
             check(System.nanoTime()<deadline) { "Session cancellation was not delivered" }
             Thread.sleep(200)
         }
+        check(sql.queryForObject("SELECT version FROM cook_session_facts WHERE session_id=?",Long::class.java,id)==3L)
+        check(sql.queryForObject("SELECT revision FROM plans WHERE plan_id=?",Long::class.java,plan)==3L)
         stop()
         val replay=send(path,body,key,200)
         check(replay.id("sessionId")==id && replay.text("status")=="CANCELLED")

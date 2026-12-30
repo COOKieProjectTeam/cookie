@@ -187,6 +187,11 @@ class RecipeInternalHttp {
         val planner=PlannerProcess(workloadJwks,WORKLOAD_ISSUER,jwks.address.port)
         val plannerCredential=Files.createTempFile("planner-workload", ".txt")
         jwks.createContext("/planned-start") { exchange ->
+            if (planner.failConfirmation()) {
+                exchange.sendResponseHeaders(503,-1)
+                exchange.close()
+                return@createContext
+            }
             val end=Instant.now().plusSeconds(30)
             val bytes="""{"validUntil":"$end"}""".toByteArray()
             exchange.sendResponseHeaders(200,bytes.size.toLong())
@@ -247,7 +252,7 @@ class RecipeInternalHttp {
                 check(entry.photoUrl == "https://photos.example.test/recipe/rice.webp")
                 check(entry.profile.activeSeconds == 600 && entry.profile.totalSeconds == 1800)
                 Files.writeString(plannerCredential,workloadToken("recipe","meal_planner"))
-                planner.checkStart(user,origin,entry,access,owner)
+                planner.checkStart(user,origin,entry,access,owner,context.getBean(com.cookie.recipe.persistence.PlannedStarts::class.java))
                 check(entry.selection.recipeId == recipe && entry.allocations.size == 4)
                 check(client.candidates(input.copy(excludedIngredientIds=entry.ingredientIds),workload,access,false).items.isEmpty())
                 val scheduled = client.candidates(input,workload,grant("candidates"),true)

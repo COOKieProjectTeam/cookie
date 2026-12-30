@@ -12,6 +12,8 @@ for the base revision, verification runs and dependencies.
 - R05 Each included line contributes once, including repeated ingredients.
 - R06 Cooking and purchasing require whole standard servings in 1..9999.
 - R07 A committed account command replay never executes the mutation again.
+  A planned start with an unknown outcome is resolved with the original key and input.
+  Only a durable ABORTED decision marks a failed attempt as final, including on replay.
 - R08 One active session per account and card, including simultaneous starts.
 - R09 Correcting yield leaves the original batch and downstream facts unchanged.
 - R10 Every new use of a protected composition checks current rights.
@@ -34,6 +36,7 @@ for the base revision, verification runs and dependencies.
   Cooking, customization and diary authorization are independently enforced on the server.
 - R22 Progress addresses the filtered steps in the owner's pinned session. Completion without a measurement
   uses the expected yield and leaves actual yield unknown. Corrections never rewrite the composition.
+  Local steps advance the session version without scheduling delivery to Planner.
   A replay restores original progress from its receipt and the pinned session. Cancellation hides the snapshot.
 - R23 Explicit catalog sorting takes priority over match counts. A cursor resumes the exact same total order.
   Ingredient filtering matches any requested ingredient. Available alternatives need only fit individually.
@@ -77,8 +80,15 @@ Respect the current version for session transitions. A new cook requires the cur
 A stale catalog cursor requires restarting pagination. Send a single command key header. For a planned
 start include `plannedCookId` and the assigned selection and servings. Recipe reserves the cook through
 the [Planner API](../../../contracts/openapi/internal/meal_planner.yaml), verifies User restrictions and
-persists the owner decision. Retry transport failures with the same key. After resolving a terminal
-conflict, use a fresh key for a new attempt.
+persists the owner decision. Use `RecipeError.details.plannedStartState` (KMP `RecipeRequestException.plannedStartState`).
+
+- `NOT_STARTED` means the dependency configuration prevented an attempt. `PENDING` means the
+  owner has not decided. Keep the original key, path and payload for both.
+- `ABORTED` means the rejection was saved, including for 503 and active session conflicts.
+  Replaying the key returns that decision even after recovery or cancellation. A new attempt
+  requires resolving the cause and an explicit new user intent with a fresh key.
+- A timeout, missing detail or unrecognized response leaves the outcome unknown (`UNKNOWN`).
+  Resolve it with the original request. Never switch keys or retry automatically.
 
 Card summaries expose `isDemo`. The authenticated details response includes `purchase` for every tier.
 It contains exact ingredient inputs without supplier, product or package IDs. The server checks author

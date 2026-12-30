@@ -339,6 +339,14 @@ paths:
   /recipes/{recipeId}/cooking-sessions:
     post:
       operationId: startCookingSession
+      description: >-
+        With plannedCookId, use RecipeError.details.plannedStartState to resolve the attempt.
+        NOT_STARTED (503 PLANNER_UNAVAILABLE before reservation) and PENDING (409 START_PENDING)
+        allow replay of the exact request with its original Idempotency-Key. ABORTED is a stored
+        rejection, even for 503 PLANNER_UNAVAILABLE or 409 ACTIVE_SESSION_EXISTS. Replay returns
+        that rejection. Only a new user intent after resolving the cause uses a fresh key.
+        On timeout, unknown outcome or missing or unrecognized detail, keep the same key and
+        payload to resolve the original request. Never retry a write automatically.
       tags:
       - recipes
       security:

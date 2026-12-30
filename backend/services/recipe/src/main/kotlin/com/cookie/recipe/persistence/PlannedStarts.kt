@@ -21,7 +21,8 @@ import java.util.UUID
 internal data class VerifiedBatch(val reservation: CookReservation,val restrictions: CookingRestrictions)
 
 private data class StartRejection(val code:String,val status:Int,val details:Map<String,String>) {
-    fun failure() = RecipeFailure(code,status,details)
+    // Also annotate rejections saved before this detail existed, including recovery decisions.
+    fun failure() = RecipeFailure(code,status,details+("plannedStartState" to "ABORTED"))
 }
 
 @Component
@@ -73,27 +74,26 @@ class PlannedStarts(
             if (clock.instant()>=expires) throw RecipeFailure("INVALID_ACCESS_TOKEN",401)
             return commands.execute(a,key,operation,payload) { throw RecipeFailure("ATTEMPT_CONFLICT",409) }
         }
-        val id=UUID.randomUUID()
-        val completed=db.forAccount(a,true) {
+        // Read decisions before checking dependencies and again under the lock that creates the attempt.
+        fun existing(): Receipt? {
             if (clock.instant()>=expires) throw RecipeFailure("INVALID_ACCESS_TOKEN",401)
             if (sql.queryForObject("SELECT EXISTS(SELECT FROM recipe_commands WHERE account_id=? AND idempotency_key=?)",
-                    Boolean::class.java,a,key)==true) listOf(replay()) else emptyList()
+                    Boolean::class.java,a,key)==true) return replay()
+            val old=sql.queryForList("""SELECT request_hash,reason::text FROM planned_start_attempts
+                WHERE account_id=? AND idempotency_key=?""",a,key).singleOrNull() ?: return null
+            if (old["request_hash"]!=hash) throw RecipeFailure("IDEMPOTENCY_CONFLICT",409)
+            val reason=old["reason"] as? String
+                ?: throw RecipeFailure("START_PENDING",409,mapOf("plannedStartState" to "PENDING"))
+            throw mapper.readValue(reason,StartRejection::class.java).failure()
         }
-        if(completed.isNotEmpty()) return completed.single()
-        if(planner==null || users==null || fixture==null) unavailable()
+        db.forAccount(a,true) { listOfNotNull(existing()) }.singleOrNull()?.let { return it }
+        if(planner==null || users==null || fixture==null)
+            throw RecipeFailure("PLANNER_UNAVAILABLE",503,mapOf("plannedStartState" to "NOT_STARTED"))
         val pro=catalog.rights(a)
         if(!pro()) throw RecipeFailure("PRO_REQUIRED",403)
+        val id=UUID.randomUUID()
         val saved=db.forAccount(a,true) {
-            if (clock.instant()>=expires) throw RecipeFailure("INVALID_ACCESS_TOKEN",401)
-            if (sql.queryForObject("SELECT EXISTS(SELECT FROM recipe_commands WHERE account_id=? AND idempotency_key=?)",
-                    Boolean::class.java,a,key)==true) return@forAccount listOf(replay())
-            val old=sql.queryForList("""SELECT request_hash,reason::text FROM planned_start_attempts
-                WHERE account_id=? AND idempotency_key=?""",a,key).singleOrNull()
-            if (old!=null) {
-                if (old["request_hash"]!=hash) throw RecipeFailure("IDEMPOTENCY_CONFLICT",409)
-                val reason=old["reason"] as? String ?: throw RecipeFailure("START_PENDING",409)
-                throw mapper.readValue(reason,StartRejection::class.java).failure()
-            }
+            existing()?.let { return@forAccount listOf(it) }
             cooking.requireUnusedCook(a,cook)
             sql.update("INSERT INTO recipe_account_state(account_id) VALUES(?) ON CONFLICT DO NOTHING",a)
             sql.update("""INSERT INTO planned_start_attempts(account_id,attempt_id,idempotency_key,request_hash,planned_cook_id)
@@ -164,7 +164,8 @@ class PlannedStarts(
             val remote=planner ?: unavailable()
             val cook=row["planned_cook_id"] as UUID
             val session=row["session_id"] as UUID?
-            val version=row["version"] as Long? ?: 0L
+            // Settlement represents IN_PROGRESS v1. Later steps are local even during recovery.
+            val version=if (row["status"]=="IN_PROGRESS") 1L else row["version"] as Long? ?: 0L
             if (row["confirmed_at"]==null) {
                 val outcome=CookDecision.Outcome.valueOf(row["state"] as String)
                 val result=remote.call(plannerToken()) { it.settlePlannedCook(id,CookDecision(a,cook,outcome,session),trace) }
@@ -181,7 +182,8 @@ class PlannedStarts(
                 sql.update("""UPDATE planned_start_attempts a SET confirmed_at=coalesce(confirmed_at,clock_timestamp()),
                     reported_version=greatest(reported_version,?),
                     next_attempt_at=CASE WHEN EXISTS (SELECT FROM cooking_sessions s
-                        WHERE s.account_id=a.account_id AND s.id=a.session_id AND s.version>greatest(a.reported_version,?))
+                        WHERE s.account_id=a.account_id AND s.id=a.session_id
+                          AND s.status<>'IN_PROGRESS' AND s.version>greatest(a.reported_version,?))
                         THEN clock_timestamp() END
                     WHERE account_id=? AND attempt_id=?""",version,version,a,id)
             }

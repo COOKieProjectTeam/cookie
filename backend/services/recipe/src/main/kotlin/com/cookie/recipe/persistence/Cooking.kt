@@ -153,7 +153,7 @@ class Cooking(
                     completed_at=coalesce(completed_at,now()) WHERE account_id=? AND id=?""",actual?.actualAmount(),user,id)
             }
             changed(user,id,version+1,actual)
-            if (session["plannedCookId"]!=null) {
+            if (operation!="step" && session["plannedCookId"]!=null) {
                 jdbc.update("""UPDATE planned_start_attempts SET next_attempt_at=clock_timestamp()
                     WHERE account_id=? AND session_id=?""",user,id)
             }

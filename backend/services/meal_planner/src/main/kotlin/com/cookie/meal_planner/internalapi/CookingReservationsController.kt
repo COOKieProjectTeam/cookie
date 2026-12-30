@@ -85,7 +85,10 @@ class CookingReservationsController(
 
     override fun updatePlannedCookSession(plannedCookId:UUID,sessionFact:SessionFact,traceparent:String?) = with(sessionFact) {
         access.run(accountId) {
-            val row=sql.queryForList("""SELECT f.*,c.planned_unit,c.plan_id,p.status AS plan_status FROM cook_session_facts f
+            val row=sql.queryForList("""SELECT f.*,c.planned_unit,c.plan_id,
+                p.status<>'ARCHIVED' AND EXISTS (SELECT FROM plan_items i WHERE i.account_id=c.account_id
+                    AND i.plan_id=c.plan_id AND i.planned_cook_id=c.planned_cook_id AND i.active) AS assigned
+                FROM cook_session_facts f
                 JOIN cook_start_reservations r USING(account_id,session_id)
                 JOIN planned_cooks c ON r.account_id=c.account_id AND r.planned_cook_id=c.planned_cook_id
                 JOIN plans p ON c.account_id=p.account_id AND c.plan_id=p.plan_id
@@ -97,19 +100,24 @@ class CookingReservationsController(
             val completion=completedAt?.toInstant()?.truncatedTo(java.time.temporal.ChronoUnit.MICROS)
             require(version>0 && completed==(completedAt!=null) && (amount==null || completed && amount.signum()>0 &&
                 (row["planned_unit"]!="PIECE" || amount.stripTrailingZeros().scale()<=0)))
-            if (current>=version) {
-                if (current==version && (row["status"]!=status.value ||
-                    (row["actual_yield"] as? java.math.BigDecimal)?.stripTrailingZeros()!=amount?.stripTrailingZeros() ||
-                    (row["completed_at"] as? Timestamp)?.toInstant()!=completion)) conflict("FACT_CONFLICT")
-                return@run state(row["status"] as String)
+            if (current>version) return@run state(row["status"] as String)
+            val sameFact=row["status"]==status.value &&
+                (row["actual_yield"] as? java.math.BigDecimal)?.stripTrailingZeros()==amount?.stripTrailingZeros() &&
+                (row["completed_at"] as? Timestamp)?.toInstant()==completion
+            if (sameFact) {
+                // Older senders also report local steps. Fence stale deliveries without invalidating edits.
+                if (version>current) sql.update("UPDATE cook_session_facts SET version=? WHERE account_id=? AND session_id=?",
+                    version,accountId,sessionId)
+                return@run state(status.value)
             }
+            if (current==version) conflict("FACT_CONFLICT")
             if(row["status"]!="IN_PROGRESS" && !(row["status"]=="COMPLETED" && completed)) conflict("FACT_CONFLICT")
             sql.update("""UPDATE cook_session_facts SET status=?,version=?,actual_yield=?,completed_at=?
                 WHERE account_id=? AND session_id=?""",status.value,version,amount,completion?.let(Timestamp::from),accountId,sessionId)
             sql.update("UPDATE planned_cooks SET status=?,version=version+1 WHERE account_id=? AND planned_cook_id=?",
                 status.value,accountId,plannedCookId)
             val plan=row["plan_id"] as UUID
-            if (row["plan_status"]!="ARCHIVED") jobs.revise(accountId,plan,"PUBLISHED","COOK_FACT")
+            if (row["assigned"]==true) jobs.revise(accountId,plan,"PUBLISHED","COOK_FACT")
             state(status.value)
         }
     }

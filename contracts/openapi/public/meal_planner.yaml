@@ -793,7 +793,7 @@ components:
         version: {type: integer, format: int64}
         title: {type: string}
         sessionId: {type: string, format: uuid}
-        sessionVersion: {type: integer, format: int64}
+        sessionVersion: {type: integer, format: int64, description: "Latest session fact received from Recipe. May skip local steps or advance without a week revision. Read the session from Recipe before editing progress."}
         completedAt: {type: string, format: date-time}
         actualYield: {type: string}
         shortfall: {type: string}
