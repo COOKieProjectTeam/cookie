@@ -1067,8 +1067,9 @@ abstract class ValidateRecipeSchema : DefaultTask() {
             return result
         }
         val operator = schemas(source)
-        val selection = reachable(schemas(publicSource), "RecipeSelection")
-        for ((name, value) in selection) {
+        val publicSchemas = schemas(publicSource)
+        val shared = reachable(publicSchemas, "RecipeSelection") + reachable(publicSchemas, "RecipePortionPolicy")
+        for ((name, value) in shared) {
             require(operator[name] == value) { "Public and operator schema drift in $name" }
         }
 

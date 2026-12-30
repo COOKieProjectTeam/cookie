@@ -587,7 +587,7 @@
           "detail": "Commit сессии, попытки и квитанции проходит в БД Recipe.",
           "source": {
             "path": "backend/services/recipe/src/main/kotlin/com/cookie/recipe/persistence/Cooking.kt",
-            "line": 72
+            "line": 73
           }
         },
         {

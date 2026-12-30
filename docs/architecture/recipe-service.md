@@ -75,10 +75,23 @@ original version, status and index. After verifying account ownership and the re
 uses the pinned composition and start time, never a later index, measurement or completion time.
 Cancellation returns only the cancelled status, ID and version. Deletion removes the session and receipts.
 
-Completion can leave the measurement unknown. Catalog and
-unmeasured completed sessions use expected yield. A correction changes the denominator for future
+Completion never prompts for a measurement. Public responses suppress legacy COUNT prompts,
+including on reads and receipt replay. Catalog and unmeasured completed sessions use expected yield. A correction changes the denominator for future
 diary snapshots. Batch nutrients remain pinned. A repeat on the same algorithm and edition reuses
 the batch after access checks and calculates a serving separately with line-level rounding.
+
+## Variant measures
+
+A v2 editorial document can specify [measures and planning limits](../../backend/services/recipe/ops/README.md#variant-measures)
+per variant. The publication, review digest, planning projection, resolved composition and session
+pin the same policy. Recipe returns Nutrition snapshot v2 with that policy, v1 when absent.
+Use a verified current selection independently of any session, or the owner's completed batch.
+A session in progress or cancelled returns 409 when used as a batch. Neither lookup changes progress.
+
+Convert an amount to yield units as `amount × serving.value / unitsPerServing`. The denominator
+for a fraction of a batch is its basis yield. A fraction of a planned assignment uses that
+assignment's amount. A different unit needs its own equivalent. Manual servings can be smaller
+than the planning minimum. The input step never changes the batch or its ingredient quantities.
 
 ## Editorial choices and retention
 

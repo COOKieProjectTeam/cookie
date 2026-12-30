@@ -131,11 +131,11 @@ class Catalog(
             }
             put("purchase",purchase(repeat ?: selected.original))
             if (policy != RecipeAccessPolicy.SUMMARY) {
-                put("yieldPrompt",selected.variant.yieldPrompt)
+                put("yieldPrompt","NONE")
                 put("composition",repeat ?: selected.original)
                 for (field in listOf("equipment","storage","reheating")) card.metadata.get(field)?.let { put(field,it) }
             }
-            if (policy==RecipeAccessPolicy.FULL) put("variants",card.variants.map { it.variant })
+            if (policy==RecipeAccessPolicy.FULL) put("variants",card.variants.map { it.variant.copy(yieldPrompt="NONE") })
         }
     }
 

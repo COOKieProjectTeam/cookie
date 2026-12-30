@@ -116,6 +116,8 @@ class RecipeRevocationIntegrationTest {
         fun startOnce() = mapper.node(cooking.start(user, start, recipe, pinned, 1, null).result)
         val session = startOnce()
         check(session.path("composition").rows("steps").isNotEmpty())
+        val policy = doc.rows("variants").single().path("portionPolicy")
+        check(session.path("composition").path("portionPolicy") == policy)
         val revocations = com.cookie.recipe.operator.RecipeRevocations(editor, store)
         val revokeKey = UUID.randomUUID()
         fun revoke() = revocations.revokeRecipeVersion("published", 1, revokeKey, "\"6\"")
@@ -126,6 +128,7 @@ class RecipeRevocationIntegrationTest {
         val replay = startOnce()
         check(replay.id("sessionId") == session.id("sessionId") && replay.path("recipeRevoked").asBoolean())
         check(replay.path("composition").rows("steps").isEmpty())
+        check(replay.path("composition").path("portionPolicy") == policy)
         check(db.forAccount(user) { cooking.get(user, session.id("sessionId"))["recipeRevoked"] == true })
         Assertions.assertEquals("RECIPE_REVOKED", assertThrows<RecipeFailure> {
             db.forAccount(user) { paid.current(recipe) }

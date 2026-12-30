@@ -16,9 +16,11 @@ internal fun ObjectMapper.pinnedSession(row: Map<String,Any?>): Document =
 
 /** Keep the historical yield and calculation basis. A withdrawal suppresses all cooking instructions. */
 internal fun Document.safeSession(revoked: Boolean, mapper: ObjectMapper): Document {
-    if (!revoked) return this
-    val composition = this["composition"] ?: return this + ("recipeRevoked" to true)
-    return this + mapOf("recipeRevoked" to true, "composition" to
+    // Older pinned sessions and command receipts may still contain COUNT.
+    val session = if (this["yieldPrompt"] == "COUNT") this + ("yieldPrompt" to "NONE") else this
+    if (!revoked) return session
+    val composition = session["composition"] ?: return session + ("recipeRevoked" to true)
+    return session + mapOf("recipeRevoked" to true, "composition" to
         (mapper.document(composition) + ("steps" to emptyList<String>())))
 }
 
@@ -55,8 +57,7 @@ class Cooking(
             val id = UUID.randomUUID()
             val expected = composition.basisYield
             require(actual==null || actual.unit==expected.unit)
-            val variant = card.variants.single { it.variant.variantId==selection.variantId }.variant
-            val snapshot = mapOf("algorithm" to card.algorithm,"yieldPrompt" to variant.yieldPrompt,
+            val snapshot = mapOf("algorithm" to card.algorithm,"yieldPrompt" to "NONE",
                 "title" to card.metadata.text("title"),"composition" to composition)
             jdbc.update("""INSERT INTO cooking_sessions(id,account_id,recipe_id,recipe_version,variant_id,selection,base_servings,
                 requested_servings,snapshot,expected_yield,yield_unit,serving_size,status,actual_yield,completed_at)
@@ -80,8 +81,7 @@ class Cooking(
             val card=catalog.resolveForVerifiedPlan(batch,selection)
             if (!pro()) throw RecipeFailure("PRO_REQUIRED",403)
             val composition=catalog.resolve(card,true,selection,count)
-            val variant=card.variants.single { it.variant.variantId==selection.variantId }.variant
-            val snapshot=mapOf("algorithm" to card.algorithm,"yieldPrompt" to variant.yieldPrompt,
+            val snapshot=mapOf("algorithm" to card.algorithm,"yieldPrompt" to "NONE",
                 "title" to card.metadata.text("title"),"composition" to composition,"plannedCookId" to cook)
             val expected=composition.basisYield
             val id=UUID.randomUUID()

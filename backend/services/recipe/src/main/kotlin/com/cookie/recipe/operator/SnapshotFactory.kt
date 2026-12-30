@@ -62,7 +62,8 @@ internal class BoundVariants(private val editors: Editors) {
             mapper.treeToValue(v.path("yield"),Output::class.java),mapper.treeToValue(v.path("serving"),Output::class.java),
             groups,choices,lines,v.rows("rules").map { Rule(it.text("type"),lineId(it.text("left")),lineId(it.text("right"))) },
             v.ordered("steps").map { Step(it.text("text"),it.refs("requiresAll")) },
-            v.text("yieldPrompt").ifBlank { "NONE" })
+            v.text("yieldPrompt").ifBlank { "NONE" },
+            v.get("portionPolicy")?.let { mapper.treeToValue(it, PortionPolicy::class.java) })
     }
 
     fun load(recipe: UUID, document: JsonNode): List<Variant> {

@@ -48,6 +48,11 @@ for the base revision, verification runs and dependencies.
   version and both digests before recalculating the requested number of servings.
 - R25 A planning photo is optional and pinned to the editorial version. Only a v2 draft with
   a permanent HTTPS URL on an explicitly approved host can publish one.
+- R26 Only completed sessions supply a cooked batch to Nutrition. An authorized catalog selection
+  is independent of session state and never changes progress. Completion never prompts for yield.
+- R27 A variant pins measures, equivalents per standard serving, default amount and planning range
+  together with its composition. Input increments are independent of planning increments and whole
+  cooking output. Every planned point is exact. Missing policies retain legacy allocations and v1 snapshots.
 
 ## Local development
 
@@ -98,9 +103,11 @@ defines the supported actions.
 
 Use `PATCH /v1/cooking-sessions/{sessionId}/step` with `version` and zero-based `currentStepIndex`.
 A new device reads the same session and filtered steps. On 409, read it again before changing progress.
-The completion and quick commands accept an omitted `actualYield`. A measurement is required for a
-correction. The editor sets `yieldPrompt` to `COUNT` only for comparable pieces. Default `NONE` covers
-ordinary dishes and pieces that vary in size. Both STANDARD and BUILDER support the same rules.
+Complete and quick commands use expected yield when `actualYield` is omitted. Never ask for a
+measurement on completion. Public responses always return `NONE` when they include `yieldPrompt`,
+even on replay of an old `COUNT`. An explicit yield correction still requires a valid measurement.
+Cooking never creates a meal. A verified catalog selection can supply a diary snapshot while a
+session remains in progress. See [variant measures](ops/README.md#variant-measures).
 
 Production provides Free only. A local list in cookie.recipe.local-pro works only with explicit dev or test profiles.
 For optional planning photos, configure the operator's `cookie.recipe.photo-hosts` with exact
