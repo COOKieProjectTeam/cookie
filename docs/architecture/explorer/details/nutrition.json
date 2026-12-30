@@ -18,7 +18,7 @@
       "description": "При совместном запуске укажите PORT=8083. Порт 8082 занимает Notification. Нужны своя БД и файл публичных ключей Identity. В production Compose и ingress сервиса пока нет.",
       "source": {
         "path": "backend/services/nutrition/README.md",
-        "line": 160
+        "line": 171
       }
     },
     {
@@ -125,10 +125,10 @@
       "id": "nutrition-decimal",
       "label": "Количество и нутриенты",
       "value": "≤1 000 000 · ≤6 дробных знаков; итог HALF_UP до3",
-      "description": "Конечные неотрицательные числа; amount и serving положительные. Trailing zeros нормализуются. PIECE требует serving.baseAmount; G/ML совпадают с baseUnit. Неизвестные macros остаются null.",
+      "description": "Количество и мера положительны. При смене основы для PIECE или сохранённой меры нужны новые serving и nutritionPer100. Новый код OFF содержит от 1 до 32 цифр ASCII. Неизвестные значения остаются null.",
       "source": {
         "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/Snapshots.kt",
-        "line": 34
+        "line": 35
       }
     },
     {
@@ -148,27 +148,27 @@
       "description": "Новый meal содержит минимум1 dish; последующее удаление детей может оставить пустой meal. Saved-dish содержит1…100 items.",
       "source": {
         "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-        "line": 180
+        "line": 189
       }
     },
     {
       "id": "nutrition-versions",
       "label": "Optimistic concurrency",
       "value": "Версии meal / dish / item / water / saved-dish",
-      "description": "PATCH проверяет version, DELETE — ifMatchVersion. Child edit увеличивает version родительского meal. Stale version и изменённый idempotency payload дают409.",
+      "description": "PATCH и DELETE сверяют версию объекта. При смене даты растут версии всех блюд и позиций. Правка или удаление со старой версией возвращает 409.",
       "source": {
         "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/Snapshots.kt",
-        "line": 202
+        "line": 228
       }
     },
     {
       "id": "nutrition-idempotency",
-      "label": "Создание meal/water и consume",
-      "value": "Создание приёма, воды и добавление группы",
-      "description": "201 при создании, 200 при повторе с актуальным результатом, 409 при изменении или удалении. Ключ подтверждения ограничен приёмом.",
+      "label": "Повторы команд",
+      "value": "201 при создании, 200 при повторе, 409 при конфликте",
+      "description": "Для продукта и шаблона Idempotency-Key уникален в рамках владельца и операции. Проверяются тело и адресат. Без ключа каждое добавление независимо. У группы ключ ограничен приёмом.",
       "source": {
         "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-        "line": 163
+        "line": 239
       }
     },
     {
@@ -178,17 +178,17 @@
       "description": "Timezone фиксирован для записи. Перенос даты требует согласованного timestamp и публикует snapshots старого и нового дня.",
       "source": {
         "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/Snapshots.kt",
-        "line": 52
+        "line": 53
       }
     },
     {
       "id": "nutrition-saved",
       "label": "Saved-dish consumption",
       "value": "Независимые IDs и снимки",
-      "description": "Replay проверяется до чтения изменяемого шаблона. Изменение/удаление saved-dish не меняет уже записанный meal. CRUD шаблонов не публикует diary events. Фотография шаблона не переносится в дневник.",
+      "description": "Точный повтор возвращает записанный приём даже после удаления шаблона. Для новой записи проверяется переданная версия шаблона. Старый клиент без версии получает текущий состав. Фотография остаётся у шаблона.",
       "source": {
         "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-        "line": 101
+        "line": 107
       }
     },
     {
@@ -198,7 +198,7 @@
       "description": "Сумма за день ограничена типом Int. Превышение лимита откатывает всю транзакцию, включая outbox. Для пустого дня сохраняется версия и публикуются totalMl=0, lastConsumedAt=null и пустые массивы hourlyConsumptionTimes и hourlyConsumptionMl.",
       "source": {
         "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-        "line": 308
+        "line": 354
       }
     },
     {
@@ -208,7 +208,7 @@
       "description": "Progress получает число приёмов, признак наличия еды, итоги по нутриентам и зоны приёмов с едой. Notification получает события изменения приёмов и воды.",
       "source": {
         "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-        "line": 291
+        "line": 337
       }
     },
     {
@@ -275,10 +275,10 @@
       "id": "nutrition-deletion",
       "label": "Удаление аккаунта",
       "value": "Inbox + append-only tombstone + owned erase",
-      "description": "В одной account transaction сначала удаляются подтверждения групп, затем meals/water/saved/day versions/outbox; ACK после commit. Уже claimed event может уйти позже, поэтому downstream tombstones остаются обязательными.",
+      "description": "При вставке tombstone триггер удаляет ключи продуктов и шаблонов. В той же транзакции сервис очищает подтверждения групп, приёмы, воду, шаблоны, версии и outbox. ACK следует за commit.",
       "source": {
-        "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/Messaging.kt",
-        "line": 83
+        "path": "backend/services/nutrition/src/main/resources/db/migration/V004__creation_receipts.sql",
+        "line": 26
       }
     },
     {
@@ -298,7 +298,7 @@
       "description": "Миграции применяет schema owner; runtime-grants.sql проверяет ownership, flags, memberships и effective/default grants. Runtime не меняет schema/history и не update/delete tombstones.",
       "source": {
         "path": "backend/services/nutrition/README.md",
-        "line": 120
+        "line": 128
       }
     },
     {
@@ -338,7 +338,7 @@
       "description": "При выключенной записи команда возвращает 503. Включать после обновления всех обработчиков удаления до V003. Точный повтор возвращает 200 без изменений. При 409 с кодом VERSION_OR_IDEMPOTENCY_CONFLICT клиент показывает одинаковый локальный текст для создания приёма и добавления группы.",
       "source": {
         "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-        "line": 193
+        "line": 201
       }
     }
   ],
@@ -452,7 +452,7 @@
           "detail": "Проверить часовой пояс IANA, точность чисел, ключ владельца и хеш команды. Создание возвращает 201, точный повтор 200, конфликт тела или версии 409.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-            "line": 174
+            "line": 187
           }
         },
         {
@@ -470,7 +470,7 @@
           "detail": "Mutation публикует meal event и day snapshot, при переносе — оба дня. Delete хранит key/hash/version tombstone и публикует более новую meal.deleted version.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-            "line": 186
+            "line": 196
           }
         },
         {
@@ -521,10 +521,10 @@
         {
           "node": "mobile_client",
           "label": "Зафиксировать выбор",
-          "detail": "Повторить ту же команду с исходным UUIDv4.",
+          "detail": "Для добавления позиции сохраните AddEntry вместе с ID блюда и ключом. Для группы сохраните команду confirmFoods. Повторите исходную команду при потере ответа.",
           "source": {
             "path": "apps/mobile/shared/src/commonMain/kotlin/com/cookie/mobile/food/DishConfirmation.kt",
-            "line": 15
+            "line": 71
           }
         },
         {
@@ -533,7 +533,7 @@
           "detail": "Локальный HTTP к Nutrition с PORT=8083; в текущем production gateway маршрута Nutrition нет.",
           "source": {
             "path": "contracts/openapi/public/nutrition.yaml",
-            "line": 179
+            "line": 180
           }
         },
         {
@@ -557,10 +557,10 @@
         {
           "node": "nutrition_db",
           "label": "Найти child только в своём meal",
-          "detail": "Поиск childId выполняется с user_id. Меняются собственный snapshot, child/parent versions и meal totals; immutable source остаётся provenance.",
+          "detail": "Поиск в приёмах владельца. При добавлении продукта с Idempotency-Key сначала проверяются тело и ID блюда. Точный повтор возвращает живую позицию без изменений. После переноса между днями старая версия блюда или позиции даёт 409.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-            "line": 228
+            "line": 257
           }
         },
         {
@@ -578,7 +578,7 @@
           "detail": "Приём и снимок дня записываются вместе. Удаление последней строки еды сохраняет приём и сбрасывает hasFoodEntries.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-            "line": 272
+            "line": 317
           }
         },
         {
@@ -596,7 +596,7 @@
           "detail": "Для addDishToMeal сохранить группу, подтверждение, события и факт атомарно. Повтор с тем же ключом и теми же данными возвращает текущее блюдо без записи.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-            "line": 218
+            "line": 227
           }
         },
         {
@@ -640,7 +640,7 @@
           "detail": "Локальный HTTP к Nutrition с PORT=8083; в текущем production gateway маршрута Nutrition нет.",
           "source": {
             "path": "contracts/openapi/public/nutrition.yaml",
-            "line": 488
+            "line": 497
           }
         },
         {
@@ -673,10 +673,10 @@
         {
           "node": "nutrition_db",
           "label": "Шаблон, версия и cursor",
-          "detail": "Список: UUID cursor, limit1…100. PATCH/DELETE проверяют version. Удаление физическое; ранее consumed meals не меняются.",
+          "detail": "При создании с Idempotency-Key сохранить ключ и ID шаблона в одной транзакции. Повтор возвращает текущий шаблон без нового события привязки фото. После физического удаления повтор получает 409. Список поддерживает UUID cursor и limit от 1 до 100.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-            "line": 77
+            "line": 71
           }
         },
         {
@@ -725,7 +725,7 @@
           "detail": "Локальный HTTP к Nutrition с PORT=8083; в текущем production gateway маршрута Nutrition нет.",
           "source": {
             "path": "contracts/openapi/public/nutrition.yaml",
-            "line": 676
+            "line": 693
           }
         },
         {
@@ -748,11 +748,11 @@
         },
         {
           "node": "nutrition",
-          "label": "Проверить replay до mutable template",
-          "detail": "Hash включает savedDishId и input. Existing exact retry200; иначе клонируются snapshots с новыми child IDs.",
+          "label": "Проверить повтор до чтения шаблона",
+          "detail": "Ключ связан с ID шаблона и телом, включая expectedSavedDishVersion. Точный повтор даёт 200. Новая запись с устаревшей версией получает 409.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-            "line": 101
+            "line": 107
           }
         },
         {
@@ -761,7 +761,7 @@
           "detail": "Первый consumption201. Meal/day outbox записываются атомарно с meal.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-            "line": 187
+            "line": 195
           }
         },
         {
@@ -794,7 +794,7 @@
           "detail": "Локальный HTTP к Nutrition с PORT=8083; в текущем production gateway маршрута Nutrition нет.",
           "source": {
             "path": "contracts/openapi/public/nutrition.yaml",
-            "line": 730
+            "line": 747
           }
         },
         {
@@ -821,7 +821,7 @@
           "detail": "Идемпотентность и версии проверяются в пределах аккаунта. При переносе пересчитываются обе даты. Если сумма хотя бы за одну дату превышает 2 147 483 647 мл, операция откатывается.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-            "line": 117
+            "line": 118
           }
         },
         {
@@ -830,7 +830,7 @@
           "detail": "Сервис увеличивает версию дня и записывает nutrition.water.changed v1. В hourlyConsumptionTimes попадают первая и последняя отметки каждого часа UTC без повторов, до 120 отметок. В hourlyConsumptionMl хранится по одной сумме на каждый час с записями в том же порядке, до 60 сумм. Записи с одинаковым временем учитываются в сумме по отдельности.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionService.kt",
-            "line": 316
+            "line": 362
           }
         },
         {
@@ -941,7 +941,7 @@
         {
           "node": "nutrition_db",
           "label": "Inbox + tombstone + erase",
-          "detail": "После блокировки аккаунта сохранить inbox и tombstone, очистить подтверждения V003 под RLS перед удалением приёмов и остальных данных.",
+          "detail": "Триггер при вставке tombstone очищает creation_receipts под RLS. Обработчик удаляет подтверждения V003 перед приёмами и остальными данными.",
           "source": {
             "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/Messaging.kt",
             "line": 82
@@ -1081,6 +1081,7 @@
     "updateMeal": {
       "flowId": "nutrition-meal",
       "notes": [
+        "Перенос между датами меняет версии всех вложенных блюд и позиций.",
         "Локальный порт 8083. Маршрут через production ingress пока не подключён."
       ],
       "factIds": [
@@ -1144,12 +1145,14 @@
     "addFoodEntry": {
       "flowId": "nutrition-children",
       "notes": [
+        "Для повтора используйте прежний Idempotency-Key, блюдо и тело. Другой ключ создаст новую запись.",
         "Локальный порт 8083. Маршрут через production ingress пока не подключён."
       ]
     },
     "updateFoodEntry": {
       "flowId": "nutrition-children",
       "notes": [
+        "При смене основы для PIECE или сохранённой меры передайте serving и nutritionPer100.",
         "Локальный порт 8083. Маршрут через production ingress пока не подключён."
       ]
     },
@@ -1162,6 +1165,7 @@
     "createSavedDish": {
       "flowId": "nutrition-saved",
       "notes": [
+        "Idempotency-Key позволяет повторить создание без дубликата шаблона и события привязки.",
         "Локальный порт 8083. Маршрут через production ingress пока не подключён.",
         "Запрос с новыми вложениями требует доступного Media. При недопустимом ID сервис возвращает 400, при недоступности проверки — 503."
       ],
@@ -1232,6 +1236,7 @@
     "consumeSavedDish": {
       "flowId": "nutrition-consume",
       "notes": [
+        "Передайте expectedSavedDishVersion из открытого шаблона. Точный повтор не требует его наличия.",
         "Локальный порт 8083. Маршрут через production ingress пока не подключён.",
         "Фотография шаблона остаётся у шаблона."
       ]

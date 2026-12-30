@@ -5,6 +5,9 @@ import com.cookie.mobile.generated.model.FoodEntryInput
 import kotlin.uuid.Uuid
 import com.cookie.mobile.generated.model.DishInput
 import com.cookie.mobile.generated.model.MealInput
+import com.cookie.mobile.generated.model.ConsumeSavedDishInput
+import com.cookie.mobile.generated.model.SavedDish
+import com.cookie.mobile.generated.model.SavedDishInput
 import com.cookie.mobile.generated.api.DiaryApi
 import kotlinx.datetime.LocalDate
 import kotlin.time.Instant
@@ -44,10 +47,37 @@ private fun photoIds(ids: List<String>?): List<String>? {
     return canonical
 }
 
+/** Keep the destination and request together across retries, even when the screen reloads. */
+@kotlinx.serialization.Serializable
+class AddEntry private constructor(val dishId: String, val input: FoodEntryInput, val key: String) {
+    constructor(dishId: String, input: FoodEntryInput) : this(dishId, input, newKey())
+}
+
+@kotlinx.serialization.Serializable
+class SaveDish private constructor(val input: SavedDishInput, val key: String) {
+    constructor(input: SavedDishInput) : this(input.copy(items = input.items.toList()), newKey())
+}
+
+@OptIn(kotlin.uuid.ExperimentalUuidApi::class)
+private fun newKey() = Uuid.random().toString()
+
+@kotlinx.serialization.Serializable
+class ConsumeDish private constructor(val savedDishId: String, val input: ConsumeSavedDishInput) {
+    constructor(shown: SavedDish, date: LocalDate, time: Instant, timezone: String) : this(
+        shown.id, ConsumeSavedDishInput(newKey(), date, time, timezone, expectedSavedDishVersion = shown.version)
+    )
+}
+
 /** Pass the same immutable selection on retry. Never regenerate the UUID in the HTTP layer. */
 class FoodCommands(baseUrl: String, engine: HttpClientEngine, token: String) {
     private val diary = DiaryApi(baseUrl=baseUrl, httpClientEngine=engine, jsonSerializer=foodCommandJson)
         .apply { setBearerToken(token) }
+    suspend fun addEntry(command: AddEntry) =
+        diary.addFoodEntry(command.dishId, command.input, command.key).checkedConfirmation()
+    suspend fun save(command: SaveDish) =
+        diary.createSavedDish(command.input, command.key).checkedConfirmation(FoodProblem.SAVED_CONFLICT)
+    suspend fun consume(command: ConsumeDish) =
+        diary.consumeSavedDish(command.savedDishId, command.input).checkedConfirmation(FoodProblem.SAVED_CONFLICT)
     suspend fun add(mealId: String, command: AddDishToMealInput) = diary.addDishToMeal(mealId,command).checkedConfirmation()
     suspend fun create(command: MealInput) = diary.createMeal(command).checkedConfirmation()
 }

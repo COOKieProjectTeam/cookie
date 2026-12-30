@@ -123,3 +123,19 @@ failures per item, preserve unacknowledged durable work and restore interruption
 Provisioning requires an unprivileged non-owner role; reject unsafe effective
 schema/table/column privileges and inherited/default grants instead of assuming
 that a direct REVOKE proves isolation. No production grants are changed here.
+
+## Additional creation receipts and stale edits (V004)
+
+Extending the original creation rules, addFoodEntry and createSavedDish accept
+an optional Idempotency-Key UUID. Store only owner, operation, key, canonical
+request digest (including destination), and result ID in the account-locked
+write transaction. Physical deletion of a template or child preserves its
+receipt until account deletion. A PostgreSQL trigger erases receipts when the
+account tombstone is inserted, including by a V003 deletion worker. A retry
+returns the current live object or conflicts if deleted. Unkeyed writes remain
+independent. The addDishToMeal namespace from ADR 0022 is unchanged.
+
+Moving a meal to another local date invalidates all embedded child versions.
+A new consumption can bind the displayed saved-dish version into its request
+hash. Check that version under the account lock after replay lookup. Omission
+preserves the original request hash and latest-template semantics.

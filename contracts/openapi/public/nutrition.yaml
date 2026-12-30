@@ -108,6 +108,7 @@ paths:
       tags:
       - diary
       operationId: updateMeal
+      description: При смене localDate увеличиваются также версии всех блюд и позиций приёма.
       summary: Изменить приём пищи (optimistic locking по version)
       requestBody:
         required: true
@@ -332,6 +333,8 @@ paths:
         сохраняет собственный снапшот и не обращается к Food Catalog при записи. Поле
         source используется только как provenance и не считается доверенным источником
         нутриентов.
+      parameters:
+      - $ref: '#/components/parameters/NutritionIdempotencyKey'
       requestBody:
         required: true
         content:
@@ -339,6 +342,12 @@ paths:
             schema:
               $ref: '#/components/schemas/FoodEntryInput'
       responses:
+        '200':
+          description: Повтор возвращает текущее состояние созданного объекта без новой записи и событий
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FoodEntry'
         '201':
           description: Запись создана со снапшотом нутриентов
           content:
@@ -526,6 +535,8 @@ paths:
       - diary
       operationId: createSavedDish
       summary: Сохранить блюдо как шаблон
+      parameters:
+      - $ref: '#/components/parameters/NutritionIdempotencyKey'
       requestBody:
         required: true
         content:
@@ -533,6 +544,12 @@ paths:
             schema:
               $ref: '#/components/schemas/SavedDishInput'
       responses:
+        '200':
+          description: Повтор возвращает текущее состояние созданного объекта без новой записи и событий
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SavedDish'
         '201':
           description: Сохранённое блюдо создано
           content:
@@ -890,6 +907,17 @@ paths:
       - $ref: '#/components/parameters/IfMatchVersion'
 components:
   parameters:
+    NutritionIdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: Новый UUID для каждого намеренного добавления. При потере ответа
+        повторите тот же запрос с тем же ключом. Ключ действует до удаления аккаунта
+        в рамках владельца и операции. Иное тело, другой адресат или удалённый результат
+        дают 409. Без ключа каждый успешный запрос создаёт новый объект.
+      schema:
+        type: string
+        pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
     Cursor:
       name: cursor
       in: query
@@ -996,6 +1024,13 @@ components:
         clientGeneratedId:
           type: string
           format: uuid
+        expectedSavedDishVersion:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Версия показанного шаблона. При несовпадении первой записи
+            сервер вернёт 409. Точный повтор проверяется раньше версии и наличия
+            шаблона. Старый клиент без поля копирует текущую версию.
         localDate:
           $ref: '#/components/schemas/DiaryLocalDate'
         eatenAt:
@@ -1202,7 +1237,8 @@ components:
         Catalog, ручного ввода или AI, затем скорректировать до отправки. Nutrition
         валидирует значения, сохраняет снапшот и вычисляет nutrition для указанного
         amount без синхронного вызова Food Catalog. Для unit=PIECE нужно передать
-        serving.
+        serving. Для OPEN_FOOD_FACTS передайте barcode из 1–32 цифр ASCII, включая
+        ведущие нули. В исторических ответах возможны прежние произвольные коды.
       required:
       - source
       - name
@@ -1240,7 +1276,9 @@ components:
       type: object
       description: 'Частичное изменение сохранённого снапшота. source не меняется:
         он хранит происхождение первоначальных данных, а не их текущую редакцию. При
-        изменении amount, serving или nutritionPer100 Nutrition заново вычисляет nutrition.'
+        изменении amount, serving или nutritionPer100 Nutrition заново вычисляет nutrition.
+        При смене baseUnit для PIECE или при наличии сохранённой меры передайте
+        вместе serving и nutritionPer100.'
       required:
       - version
       minProperties: 2

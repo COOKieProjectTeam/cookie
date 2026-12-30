@@ -37,8 +37,8 @@ class DiaryController(private val service: NutritionService, private val request
         val result = execute("addDishToMeal", mapOf("mealId" to mealId), request.getAttribute("nutrition.body") as JsonNode)
         return ResponseEntity.status(result.status).body(mapper.treeToValue(publicBody(result.body), Dish::class.java))
     }
-    override fun addFoodEntry(dishId: java.util.UUID, foodEntryInput: FoodEntryInput): ResponseEntity<FoodEntry> {
-        val result = execute("addFoodEntry", mapOf("dishId" to dishId), request.getAttribute("nutrition.body") as JsonNode)
+    override fun addFoodEntry(dishId: java.util.UUID, foodEntryInput: FoodEntryInput, idempotencyKey: String?): ResponseEntity<FoodEntry> {
+        val result = execute("addFoodEntry", mapOf("dishId" to dishId, "idempotencyKey" to idempotencyKey), request.getAttribute("nutrition.body") as JsonNode)
         return ResponseEntity.status(result.status).body(mapper.treeToValue(publicBody(result.body), FoodEntry::class.java))
     }
     override fun addWaterEntry(waterEntryInput: WaterEntryInput): ResponseEntity<WaterEntry> {
@@ -53,8 +53,8 @@ class DiaryController(private val service: NutritionService, private val request
         val result = execute("createMeal", mapOf(), request.getAttribute("nutrition.body") as JsonNode)
         return ResponseEntity.status(result.status).body(mapper.treeToValue(publicBody(result.body), MealCreatedResponse::class.java))
     }
-    override fun createSavedDish(savedDishInput: SavedDishInput): ResponseEntity<SavedDish> {
-        val result = execute("createSavedDish", mapOf(), request.getAttribute("nutrition.body") as JsonNode)
+    override fun createSavedDish(savedDishInput: SavedDishInput, idempotencyKey: String?): ResponseEntity<SavedDish> {
+        val result = execute("createSavedDish", mapOf("idempotencyKey" to idempotencyKey), request.getAttribute("nutrition.body") as JsonNode)
         return ResponseEntity.status(result.status).body(mapper.treeToValue(publicBody(result.body), SavedDish::class.java))
     }
     override fun deleteDish(dishId: java.util.UUID, ifMatchVersion: kotlin.Long): ResponseEntity<Unit> {

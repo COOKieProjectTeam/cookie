@@ -14,10 +14,18 @@ Recipe import remains planned.
    deletion; no broker/network request occurs under that lock.
 3. Meal/water client IDs are account-scoped. Exact retries return the current
    record, changed requests conflict, and deleted keys cannot resurrect data.
+   For addFoodEntry and createSavedDish an optional Idempotency-Key UUID
+   identifies one intent per owner and operation. Body and target must match.
+   A retry returns the same live object without advancing versions or emitting
+   events. A different key deliberately creates another object.
 4. Updates/deletes require the current version. Child edits increment the meal
-   version; meal deletion publishes a strictly newer tombstone.
+   version. Moving a meal across dates also advances every dish and item
+   version. Meal deletion publishes a strictly newer tombstone.
 5. Quantities/nutrients are finite, bounded and nonnegative (amounts positive).
    PIECE uses a positive serving base amount, G/ML must match the base unit.
+   Changing the base for a piece requires explicit serving and nutritionPer100.
+   New Open Food Facts input uses 1–32 ASCII digits, preserving leading zeros.
+   Historical provenance remains readable and exact retries stay valid.
    Raw JSON and JSONB reads use exact decimals; trailing zeros do not consume
    the six-place input limit. Totals round half-up to three places. Public
    nutrient values are decimal strings; unknown macros stay null. Source is immutable provenance, not authority.
@@ -32,7 +40,9 @@ Recipe import remains planned.
    Every affected day is capped at 2147483647 ml for Notification compatibility;
    overflow rejects and rolls back the entire mutation.
 7. Saved-dish consumption creates independent item/dish IDs and snapshots;
-   later template changes never mutate diary history.
+   later template changes never mutate diary history. For a new operation,
+   expectedSavedDishVersion must match when supplied. A committed retry wins
+   even if the template has since changed or disappeared.
 8. Outbox leases fence stale workers. Broker ACK precedes published state;
    recovery may redeliver with the same event ID. Consumers must deduplicate and
    reject older aggregate versions. Independent events continue after failure,
@@ -245,3 +255,35 @@ KMP возвращает успешный ответ 201 или 200 для creat
 ключ заблокирует удаление meals и откатит tombstone вместе с inbox.
 Обработчик V003 сначала ставит tombstone, удаляет подтверждения под RLS,
 затем приёмы. Повтор события безопасен. Проверка — DishConfirmationMigrationTest.
+
+### Повторы записи и обновление V004
+
+Для одного действия сохраните команду KMP (`AddEntry`, `SaveDish` или
+`ConsumeDish`) до известного результата. Храните её в пределах аккаунта.
+Новое намеренное добавление получает новый UUID. После потери ответа повторите
+прежнюю команду. Для `addFoodEntry` и `createSavedDish` ключ идёт в заголовке
+`Idempotency-Key`. Тело, включая mediaId, и адресат входят в проверку. Порядок
+ключей JSON и незначащие нули числа не влияют на результат. Создание даёт 201,
+повтор возвращает актуальную версию того же объекта с 200. Иная команда или
+удалённый результат дают 409. Без заголовка каждое добавление независимо.
+
+Для `consumeSavedDish` передайте `expectedSavedDishVersion` из показанного
+шаблона вместе с прежним `clientGeneratedId` команды. При конфликте перечитайте
+шаблон и предложите пользователю заново проверить состав. Старые клиенты без
+версии по-прежнему копируют текущий шаблон. Перенос между датами меняет версии
+всех вложенных блюд и позиций для любых клиентов. После 409 перечитайте день.
+Операции добавления без версии родителя не проверяют дату открытого экрана.
+
+1. Приостановите запись и обработку удаления на время миграции. Примените V004
+   и повторно выполните `ops/runtime-grants.sql` от владельца. Триггер удаления
+   по tombstone работает с правами вызывающей роли, в том числе у обработчика V003.
+2. Обновите проверку удаления в БД Nutrition по инструкции
+   [Identity](../identity/ops/README.md) с `owner-sql --owner nutrition`.
+   Для уже установленной функции замените в проверенном SQL только
+   `CREATE FUNCTION erasure_evidence_v2.nutrition_check` на
+   `CREATE OR REPLACE FUNCTION erasure_evidence_v2.nutrition_check`.
+   Выполните всю транзакцию от владельца функции и таблиц.
+3. Обновите все экземпляры HTTP до возобновления записи и выпуска клиента.
+   Старый сервер игнорирует заголовок. После первого подтверждения при откате
+   сохраните V004, права, обработку ключей и проверку версий. Закройте изменённые
+   маршруты для старого сервера, пока совместимый обработчик недоступен.

@@ -22,6 +22,7 @@ enum class FoodProblem(val text: String) {
     EXPIRED("Обновите результаты поиска."),
     LIMITED("Слишком много запросов. Попробуйте позже."),
     UNAVAILABLE("Каталог временно недоступен."),
+    SAVED_CONFLICT("Обновите список сохранённых блюд и проверьте состав перед повтором."),
     CONFLICT("Приём пищи изменился. Обновите дневник перед повтором."),
     OTHER("Не удалось выполнить запрос. Попробуйте снова."),
 }
@@ -81,8 +82,8 @@ suspend fun FoodApi.card(barcode: String): CatalogProduct = catalogCall { getFoo
 
 class FoodConfirmationFailure(val status: Int, val problem: FoodProblem) : Exception(problem.text)
 
-internal suspend fun <T : Any> HttpResponse<T>.checkedConfirmation(): HttpResponse<T> {
+internal suspend fun <T : Any> HttpResponse<T>.checkedConfirmation(conflictProblem: FoodProblem = FoodProblem.CONFLICT): HttpResponse<T> {
     if (success) return this
     val conflict = status == 409 && response.errorOrNull<DiaryError>()?.code == "VERSION_OR_IDEMPOTENCY_CONFLICT"
-    throw FoodConfirmationFailure(status, if (conflict) FoodProblem.CONFLICT else FoodProblem.OTHER)
+    throw FoodConfirmationFailure(status, if (conflict) conflictProblem else FoodProblem.OTHER)
 }

@@ -2,6 +2,14 @@ package com.cookie.nutrition
 
 import com.cookie.media.client.generated.model.ResolveMediaRequest.Purpose
 import com.cookie.media.client.generated.model.ResolvedMedia
+import com.cookie.mobile.food.AddEntry
+import com.cookie.mobile.food.ConsumeDish
+import com.cookie.mobile.food.FoodCommands
+import com.cookie.mobile.food.FoodConfirmationFailure
+import com.cookie.mobile.food.FoodProblem
+import com.cookie.mobile.food.SaveDish
+import com.cookie.mobile.food.foodCommandJson
+import com.cookie.mobile.generated.model.SavedDishInput
 import com.cookie.platform.postgres.CommitMarkerReader
 import com.nimbusds.jose.JOSEObjectType
 import com.nimbusds.jose.JWSAlgorithm
@@ -62,6 +70,226 @@ class NutritionIntegrationTest {
     @Autowired lateinit var consumer: DeletionConsumer
     @LocalServerPort var port: Int=0
     @org.junit.jupiter.api.BeforeEach fun isolateOutbox() { service.jdbc.update("DELETE FROM outbox_events") }
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = ["addFoodEntry", "createSavedDish"])
+    fun keyedCreatesAreAtomic(operation: String) {
+        val u = user()
+        val key = UUID.randomUUID().toString()
+        val input = meal()
+        val dish = input.at("/dishes/0")
+        val item = operation == "addFoodEntry"
+        val body = if (item) dish.at("/items/0") else dish
+        fun target(owner: UUID): String {
+            if (!item) return "/v1/saved-dishes"
+            val id = call(owner,"createMeal",meal()).body!!.at("/meal/dishes/0/id").asString()
+            return "/v1/diary/dishes/$id/items"
+        }
+        val path = target(u)
+        val start = CyclicBarrier(3)
+        val replies = Executors.newFixedThreadPool(3).use { pool ->
+            List(3) { pool.submit<HttpResponse<String>> {
+                start.await()
+                http(u,"POST",path,body,key=key)
+            } }.map { it.get() }
+        }
+        assertThat(replies.map { it.statusCode() }.sorted()).containsExactly(200,200,201)
+        val id = replies.map { json(it.body()).path("id").asString() }.distinct().single()
+        assertThat(http(u,"POST",path,raw=body.toString().replace("150","150.000"),key=key).statusCode()).isEqualTo(200)
+        assertThat(http(u,"POST",path,(body.deepCopy() as ObjectNode).put("name","Changed"),key=key).statusCode()).isEqualTo(409)
+        assertThat(http(u,"POST",path,body,key="invalid").statusCode()).isEqualTo(400)
+        val other = user()
+        assertThat(http(other,"POST",target(other),body,key=key).statusCode()).isEqualTo(201)
+        if (item) {
+            assertThat(http(other,"POST",path,body,key=UUID.randomUUID().toString()).statusCode()).isEqualTo(404)
+            assertThat(events(u)).hasSize(4)
+            assertThat(count(u,"progress_source_facts")).isEqualTo(2)
+            val day = call(u,"getDiaryDay",null,"date" to "2026-10-21").body!!
+            assertThat(day.at("/total/calories").decimalValue()).isEqualByComparingTo("300")
+            assertThat(http(u,"POST",target(u),body,key=key).statusCode()).isEqualTo(409)
+            assertThat(http(u,"POST","/v1/saved-dishes",dish,key=key).statusCode()).isEqualTo(201)
+        } else {
+            assertThat(count(u,"saved_dishes")).isOne()
+        }
+        val second = http(u,"POST",path,body,key=UUID.randomUUID().toString())
+        assertThat(second.statusCode()).isEqualTo(201)
+        assertThat(json(second.body()).path("id").asString()).isNotEqualTo(id)
+        val resource = if (item) "/v1/diary/items/$id" else "$path/$id"
+        assertThat(http(u,"PATCH",resource,json("""{"version":1,"name":"Edited"}""")).statusCode()).isEqualTo(200)
+        assertThat(json(http(u,"POST",path,body,key=key).body()).path("name").asString()).isEqualTo("Edited")
+        assertThat(http(u,"DELETE",resource,version=2).statusCode()).isEqualTo(204)
+        assertThat(http(u,"POST",path,body,key=key).statusCode()).isEqualTo(409)
+    }
+
+    @Test fun movedMealRejectsStaleChildWrites() {
+        val u = user()
+        val created = call(u,"createMeal",meal()).body!!.path("meal")
+        val dish = "/v1/diary/dishes/" + created.at("/dishes/0/id").asString()
+        val item = "/v1/diary/items/" + created.at("/dishes/0/items/0/id").asString()
+        val move = json("""{"version":1,"eatenAt":"2026-10-22T12:00:00Z","localDate":"2026-10-22"}""")
+        call(u,"updateMeal",move,"mealId" to created.path("id").asString())
+        for (path in listOf(item,dish)) {
+            assertThat(http(u,"DELETE",path,version=1).statusCode()).isEqualTo(409)
+            assertThat(http(u,"PATCH",path,json("""{"version":1,"name":"Changed"}""")).statusCode()).isEqualTo(409)
+        }
+        val day = call(u,"getDiaryDay",null,"date" to "2026-10-22").body!!
+        assertThat(day.at("/total/calories").decimalValue()).isEqualByComparingTo("150")
+        assertThat(day.at("/meals/0/dishes/0/version").asInt()).isEqualTo(2)
+        assertThat(events(u)).hasSize(5)
+        assertThat(http(u,"DELETE",item,version=2).statusCode()).isEqualTo(204)
+    }
+
+    @Test fun consumeChecksSeenVersionAfterReplay() {
+        val u = user()
+        val input = meal() as ObjectNode
+        val dish = input.at("/dishes/0") as ObjectNode
+        val id = call(u,"createSavedDish",dish).body!!.path("id").asString()
+        val path = "/v1/saved-dishes/$id"
+        input.remove("dishes")
+        input.put("expectedSavedDishVersion",1)
+        (dish.at("/items/0/amount") as ObjectNode).put("value",300)
+        call(u,"updateSavedDish",dish.put("version",1),"savedDishId" to id)
+        fun consume() = http(u,"POST","$path/consume",input)
+        assertThat(consume().statusCode()).isEqualTo(409)
+        assertThat(count(u,"meals")).isZero()
+        input.put("expectedSavedDishVersion",2)
+        val first = consume()
+        assertThat(first.statusCode()).isEqualTo(201)
+        assertThat(json(first.body()).at("/nutrition/calories").asString().toBigDecimal()).isEqualByComparingTo("300")
+        assertThat(http(u,"PATCH",path,json("""{"version":2,"name":"Other"}""")).statusCode()).isEqualTo(200)
+        assertThat(consume().statusCode()).isEqualTo(200)
+        assertThat(http(u,"DELETE",path,version=3).statusCode()).isEqualTo(204)
+        assertThat(json(consume().body()).path("id")).isEqualTo(json(first.body()).path("id"))
+        input.put("expectedSavedDishVersion",3)
+        assertThat(consume().statusCode()).isEqualTo(409)
+        assertThat(events(u)).hasSize(2)
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = ["G","ML"])
+    fun pieceBaseChangeNeedsBothInputs(base: String) {
+        val u = user()
+        val input = meal()
+        val item = input.at("/dishes/0/items/0") as ObjectNode
+        item.put("baseUnit",base)
+        item.set("serving",json("""{"name":"cup","baseAmount":150}"""))
+        item.set("amount",json("""{"value":1,"unit":"PIECE"}"""))
+        val id = call(u,"createMeal",input).body!!.at("/meal/dishes/0/items/0/id").asString()
+        val path = "/v1/diary/items/$id"
+        val patch = service.snapshots.obj("version" to 1, "baseUnit" to if (base=="G") "ML" else "G")
+        val serving = json("""{"name":"cup","baseAmount":200}""")
+        val per100 = json("""{"calories":60}""")
+        for (partial in listOf(patch,patch.deepCopy().set("serving",serving),patch.deepCopy().set("nutritionPer100",per100))) {
+            assertThat(http(u,"PATCH",path,partial).statusCode()).isEqualTo(400)
+        }
+        patch.set("serving",serving)
+        patch.set("nutritionPer100",per100)
+        val result = http(u,"PATCH",path,patch)
+        assertThat(result.statusCode()).isEqualTo(200)
+        assertThat(json(result.body()).at("/nutrition/calories").asString().toBigDecimal()).isEqualByComparingTo("120")
+    }
+
+    @Test fun pieceServingCannotSurviveIntermediateUnitSwitch() {
+        val u = user()
+        val food = meal()
+        val item = food.at("/dishes/0/items/0") as ObjectNode
+        item.set("serving",json("""{"name":"cup","baseAmount":150}"""))
+        val id = call(u,"createMeal",food).body!!.at("/meal/dishes/0/items/0/id").asString()
+        val patch = json("""{"version":1,"baseUnit":"ML","amount":{"value":100,"unit":"ML"}}""")
+        assertThat(http(u,"PATCH","/v1/diary/items/$id",patch).statusCode()).isEqualTo(400)
+    }
+
+    @Test fun offInputRequiresCatalogDigits() {
+        val u = user()
+        val input = meal()
+        val source = input.at("/dishes/0/items/0/source") as ObjectNode
+        source.put("type","OPEN_FOOD_FACTS")
+        for (bad in listOf("1a","１２","1 ","0".repeat(33))) {
+            source.put("barcode",bad)
+            assertThat(http(u,"POST","/v1/diary/meals",input).statusCode()).isEqualTo(400)
+            assertThat(http(u,"POST","/v1/saved-dishes",input.at("/dishes/0")).statusCode()).isEqualTo(400)
+        }
+        assertThat(events(u)).isEmpty()
+        source.put("barcode","000123")
+        val created = call(u,"createMeal",input).body!!
+        assertThat(created.at("/meal/dishes/0/items/0/source/barcode").asString()).isEqualTo("000123")
+    }
+
+    @Test fun existingOffSourcesSurviveReadEditConsumeAndExactReplay() {
+        val u = user()
+        val input = meal() as ObjectNode
+        val source = input.at("/dishes/0/items/0/source") as ObjectNode
+        source.put("type","OPEN_FOOD_FACTS").put("barcode","123")
+        val created = call(u,"createMeal",input).body!!
+        val savedId = call(u,"createSavedDish",input.at("/dishes/0")).body!!.path("id").asString()
+        // V003 allowed any nonblank barcode. Seed its document and canonical request hash.
+        source.put("barcode","OLD")
+        val canonical = """{"clientGeneratedId":"${input.path("clientGeneratedId").asString()}","dishes":[{"items":[{"amount":{"unit":"G","value":1.5E+2},"baseUnit":"G","name":"Food","nutritionPer100":{"calories":1E+2,"proteinG":1E+1},"source":{"barcode":"OLD","type":"OPEN_FOOD_FACTS"}}],"name":"Lunch"}],"eatenAt":"2026-10-21T12:00:00Z","localDate":"2026-10-21","timezone":"Europe/Moscow"}"""
+        service.jdbc.update("""UPDATE meals SET document=jsonb_set(document,'{dishes,0,items,0,source,barcode}','"OLD"'),
+            request_hash=encode(sha256(convert_to(?, 'UTF8')), 'hex') WHERE user_id=?""",canonical,u)
+        service.jdbc.update("""UPDATE saved_dishes SET document=jsonb_set(document,'{items,0,source,barcode}','"OLD"')
+            WHERE user_id=?""",u)
+        assertThat(http(u,"POST","/v1/diary/meals",input).statusCode()).isEqualTo(200)
+        assertThat(events(u)).hasSize(2)
+        val iid = created.at("/meal/dishes/0/items/0/id").asString()
+        val updated = call(u,"updateFoodEntry",json("""{"version":1,"name":"Edited"}"""),"itemId" to iid)
+        assertThat(updated.body!!.at("/source/barcode").asString()).isEqualTo("OLD")
+        input.remove("dishes")
+        input.put("clientGeneratedId",UUID.randomUUID().toString())
+        val copy = call(u,"consumeSavedDish",input,"savedDishId" to savedId).body!!
+        assertThat(copy.at("/dishes/0/items/0/source/barcode").asString()).isEqualTo("OLD")
+    }
+
+    @Test fun receiptAndMealRollbackTogether() {
+        val u = user()
+        val dish = call(u,"createMeal",meal()).body!!.at("/meal/dishes/0/id").asString()
+        val key = UUID.randomUUID()
+        fun add() = call(u,"addFoodEntry",meal().at("/dishes/0/items/0"),"dishId" to dish,"idempotencyKey" to key)
+        service.tx.executeWithoutResult { status ->
+            assertThat(add().status).isEqualTo(201)
+            assertThat(count(u,"creation_receipts")).isOne()
+            status.setRollbackOnly()
+        }
+        assertThat(count(u,"creation_receipts")).isZero()
+        assertThat(count(u,"progress_source_facts")).isOne()
+        assertThat(events(u)).hasSize(2)
+        assertThat(add().status).isEqualTo(201)
+        assertThat(add().status).isEqualTo(200)
+    }
+
+    @Test fun mobileCommandsKeepIntentAndSeenVersion() = kotlinx.coroutines.runBlocking<Unit> {
+        val u = user()
+        val engine = io.ktor.client.engine.cio.CIO.create()
+        try {
+            val client = FoodCommands("http://127.0.0.1:$port/v1",engine,token(u))
+            val input = foodCommandJson.decodeFromString(SavedDishInput.serializer(),meal().at("/dishes/0").toString())
+            val save = SaveDish(input)
+            val shown = client.save(save).body()
+            assertThat(client.save(foodCommandJson.decodeFromString<SaveDish>(foodCommandJson.encodeToString(save))).status).isEqualTo(200)
+            fun consume() = ConsumeDish(shown,kotlinx.datetime.LocalDate.parse("2026-10-21"),
+                kotlin.time.Instant.parse("2026-10-21T12:00:00Z"),"UTC")
+            val command = consume()
+            val recorded = client.consume(command).body()
+            val add = AddEntry(recorded.dishes.first().id,input.items.first())
+            assertThat(client.addEntry(add).status).isEqualTo(201)
+            assertThat(client.addEntry(add).status).isEqualTo(200)
+            call(u,"updateSavedDish",json("""{"version":1,"name":"Other"}"""),"savedDishId" to shown.id)
+            assertThat(client.consume(command).status).isEqualTo(200)
+            try {
+                client.consume(consume())
+                fail("A new intent must check the version the user saw")
+            } catch (e: FoodConfirmationFailure) {
+                assertThat(e.problem).isEqualTo(FoodProblem.SAVED_CONFLICT)
+            }
+            call(u,"deleteSavedDish",null,"savedDishId" to shown.id,"ifMatchVersion" to 2)
+            try {
+                client.save(save)
+                fail("A retry must not restore a deleted template")
+            } catch (e: FoodConfirmationFailure) {
+                assertThat(e.problem).isEqualTo(FoodProblem.SAVED_CONFLICT)
+            }
+        } finally { engine.close() }
+    }
+
     @Test fun recentUuidCaseAndLegacyCarbs() {
         val user = user()
         val template = meal()
@@ -381,12 +609,18 @@ class NutritionIntegrationTest {
         val saved = input.path("dishes")[0].deepCopy() as ObjectNode
         saved.remove("mediaIds")
         saved.put("mediaId", id.toString())
-        val template = service.execute(u, "createSavedDish", emptyMap(), saved, resolver = MediaResolver {
+        val createArgs = mapOf("idempotencyKey" to UUID.randomUUID())
+        val template = service.execute(u, "createSavedDish", createArgs, saved, resolver = MediaResolver {
             assertThat(it.purpose).isEqualTo(Purpose.SAVED_DISH_PHOTO)
             assertThat(it.attach).isTrue()
             resolver.resolve(it)
         }).body!!
         assertThat(template.path("media").path("id").stringValue()).isEqualTo(id.toString())
+        val retry = service.execute(u, "createSavedDish", createArgs, saved, resolver = MediaResolver {
+            assertThat(it.attach).isFalse()
+            resolver.resolve(it)
+        })
+        assertThat(retry.status).isEqualTo(200)
         val updated = service.execute(u, "updateSavedDish", mapOf("savedDishId" to template.path("id").stringValue()),
             json("""{"version":1,"mediaId":null}""")).body!!
         assertThat(updated.hasNonNull("mediaId")).isFalse()
@@ -714,12 +948,15 @@ class NutritionIntegrationTest {
         val mealId=call(u,"createMeal",meal()).body!!.path("meal").path("id").asString()
         call(u,"addDishToMeal",confirmation(meal().path("dishes")[0]),"mealId" to mealId)
         call(u,"addWaterEntry",water())
+        call(u,"createSavedDish",meal().at("/dishes/0"),"idempotencyKey" to UUID.randomUUID())
+        assertThat(count(u,"creation_receipts")).isOne()
         val event=service.snapshots.obj("event_id" to UUID.randomUUID(),"event_type" to "account.deletion.requested","event_version" to 1,"producer" to "identity","occurred_at" to Instant.now(),"aggregate_type" to "account","aggregate_id" to u,
             "payload" to mapOf("accountId" to u,"deletionRequestId" to UUID.randomUUID(),"requestedAt" to Instant.now()))
         natsConnection.jetStream().publish(DeletionConsumer.SUBJECT,mapper.writeValueAsBytes(event))
         repeat(10) { consumer.poll() }
         deletion.handle(DeletionConsumer.SUBJECT,mapper.writeValueAsBytes(event))
         assertThat(count(u,"meal_dish_confirmations")).isZero()
+        assertThat(count(u,"creation_receipts")).isZero()
         assertThat(count(u,"meals")).isZero();assertThat(count(u,"water_entries")).isZero();assertThat(count(u,"outbox_events")).isZero()
         assertThat(count(u,"account_tombstones")).isEqualTo(1)
         failure(403) { call(u,"createMeal",meal()) }
@@ -1197,9 +1434,10 @@ class NutritionIntegrationTest {
         assertThat(http(u,"DELETE","/v1/diary/dishes/${dish.path("id").stringValue()}",version=2).statusCode()).isEqualTo(204)
     }
 
-    private fun http(u: UUID,method: String,path: String,body: JsonNode?=null,version: Int?=null,token: String=token(u),raw: String?=null,requestId: String?=null): HttpResponse<String> {
+    private fun http(u: UUID,method: String,path: String,body: JsonNode?=null,version: Int?=null,token: String=token(u),raw: String?=null,requestId: String?=null,key: String?=null): HttpResponse<String> {
         val builder=HttpRequest.newBuilder(URI("http://127.0.0.1:$port$path")).header("Authorization","Bearer $token").header("Content-Type","application/json")
         version?.let { builder.header("If-Match-Version",it.toString()) }
+        key?.let { builder.header("Idempotency-Key",it) }
         requestId?.let { builder.header("X-Request-Id",it) }
         return HttpClient.newHttpClient().send(builder.method(method,(raw ?: body?.toString())?.let { HttpRequest.BodyPublishers.ofString(it) }?:HttpRequest.BodyPublishers.noBody()).build(),HttpResponse.BodyHandlers.ofString())
     }

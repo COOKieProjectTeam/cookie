@@ -18,7 +18,7 @@ GRANT USAGE ON SCHEMA public TO nutrition_runtime;
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM nutrition_runtime;
 GRANT SELECT, INSERT, UPDATE, DELETE ON meals, saved_dishes, water_entries, day_versions, outbox_events TO nutrition_runtime;
 GRANT SELECT, INSERT ON account_tombstones, inbox_events, rejected_events TO nutrition_runtime;
-GRANT SELECT, INSERT, DELETE ON meal_dish_confirmations TO nutrition_runtime;
+GRANT SELECT, INSERT, DELETE ON meal_dish_confirmations, creation_receipts TO nutrition_runtime;
 GRANT SELECT, DELETE ON progress_source_accounts TO nutrition_runtime;
 GRANT INSERT(user_id,latest_seq) ON progress_source_accounts TO nutrition_runtime;
 GRANT UPDATE(latest_seq,admission_boundary) ON progress_source_accounts TO nutrition_runtime;
@@ -60,7 +60,7 @@ BEGIN
           THEN has_any_column_privilege('nutrition_runtime',relation.oid,permission) ELSE false END)
        AND NOT (relation.relname IN ('meals','saved_dishes','water_entries','day_versions','outbox_events') AND permission IN ('SELECT','INSERT','UPDATE','DELETE'))
        AND NOT (relation.relname IN ('account_tombstones','inbox_events','rejected_events') AND permission IN ('SELECT','INSERT')) THEN
-       IF relation.relname = 'meal_dish_confirmations' AND permission IN ('SELECT','INSERT','DELETE') THEN CONTINUE; END IF;
+       IF relation.relname IN ('meal_dish_confirmations','creation_receipts') AND permission IN ('SELECT','INSERT','DELETE') THEN CONTINUE; END IF;
        IF relation.relname = 'progress_source_accounts' AND permission IN ('SELECT','INSERT','UPDATE','DELETE') THEN
          IF permission IN ('SELECT','DELETE') OR (
             NOT has_table_privilege('nutrition_runtime',relation.oid,permission)
