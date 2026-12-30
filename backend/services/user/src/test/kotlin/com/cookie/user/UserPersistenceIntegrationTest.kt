@@ -1,6 +1,7 @@
 package com.cookie.user
 
 import com.cookie.contracts.assessment.AssessmentWire
+import com.cookie.platform.messaging.EventEnvelope
 import com.cookie.user.config.AssessmentKeys
 import com.cookie.user.config.UserProperties
 import com.nimbusds.jose.JOSEObjectType
@@ -510,6 +511,45 @@ class UserPersistenceIntegrationTest {
             if (editTimezone) assertThat(profile.timezone).isEqualTo("Asia/Tokyo")
             assertThat(profile.version).isEqualTo(if (editTimezone) 4L else 3L)
         }
+    }
+
+    @Test fun assessmentSizeRejectsOversizedEncryptionKeyOnRotationAndKeepsTheCommandRetryable() {
+        val goals = acceptance()
+        val user = activate()
+        val input = questionnaire()
+        val receipt = sign(user, input)
+        val key = UUID.randomUUID()
+        val keys = testDirectory.resolve("encrypt.json")
+        val original = java.nio.file.Files.readString(keys)
+        val rotated = mapper.readTree(original)
+        (rotated.path("keys")[0] as tools.jackson.databind.node.ObjectNode).put("kid", "x".repeat(47_100))
+        java.nio.file.Files.writeString(keys, rotated.toString())
+        fun accept() = goals.accept(user, key, "INITIAL", receipt, input)
+        assertThatThrownBy { accept() }.isInstanceOf(UserFailure::class.java)
+            .hasMessage("ASSESSMENT_KEY_UNAVAILABLE").hasFieldOrPropertyWithValue("status", 503)
+        assertThat(service.profile(user).onboardingCompleted).isFalse()
+        for (table in listOf("accepted_goal_versions", "idempotency_commands", "hydration_goal_versions")) {
+            assertThat(owner.queryForObject("SELECT count(*) FROM $table", Int::class.java)).describedAs(table).isZero()
+        }
+        assertThat(owner.queryForList("SELECT event_type FROM outbox_events", String::class.java))
+            .containsExactly("user.profile.updated")
+        assertThat(owner.queryForList("SELECT source_seq FROM progress_source_facts", Long::class.java)).containsExactly(1L)
+        java.nio.file.Files.writeString(keys, original)
+        assertThat(accept().path("onboardingCompleted").asBoolean()).isTrue()
+    }
+
+    @Test fun assessmentSizeCountsTheWholeWeightEnvelopeBeforeCommit() {
+        val user = activate()
+        val receiptId = id()
+        fun payload(length: Int) = mapOf("accountId" to user, "receiptId" to receiptId, "encryptedPayload" to "a".repeat(length))
+        val type = AssessmentWire.INITIAL_WEIGHT
+        val empty = EventEnvelope(id(), type, 1, clock.instant(), "user", "user", user.toString(), mapper.valueToTree(payload(0)), 2L)
+        val capacity = 65_536 - mapper.writeValueAsBytes(empty).size
+        fun enqueue(length: Int) = store.transactions.executeWithoutResult { store.event(user, type, 2L, payload(length)) }
+        enqueue(capacity)
+        assertThatThrownBy { enqueue(capacity + 1) }.isInstanceOf(UserFailure::class.java).hasMessage("SERVICE_UNAVAILABLE")
+            .hasFieldOrPropertyWithValue("status", 503)
+        assertThat(owner.queryForObject("SELECT count(*) FROM outbox_events WHERE event_type=?", Int::class.java, type)).isOne()
     }
 
     @Test fun `missing receipt key id conflicts while an unknown key can be retried`() {

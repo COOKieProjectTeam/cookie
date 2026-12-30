@@ -4,7 +4,6 @@ import com.cookie.contracts.assessment.AssessmentKeyUnavailable
 import com.cookie.contracts.assessment.AssessmentWire
 import com.cookie.user.config.AssessmentKeys
 import com.cookie.user.domain.UserFailure
-import com.nimbusds.jwt.SignedJWT
 import org.springframework.stereotype.Component
 import tools.jackson.databind.JsonNode
 import java.time.Instant
@@ -64,9 +63,6 @@ class GoalAcceptanceService(private val store: JdbcUserStore, private val keys: 
             val assessment = AssessmentWire.assessment(mapper, claims, input)
             return Preview(receiptId, date, claims.getLongClaim("profileVersion"), claims.getLongClaim("goalRevision"), assessment)
         } catch (_: AssessmentKeyUnavailable) {
-            // Rotation can resolve an unknown key, but never a missing key ID.
-            val header = runCatching { SignedJWT.parse(receipt).header }.getOrNull()
-            if (header != null && header.keyID.isNullOrBlank()) stale()
             throw UserFailure("ASSESSMENT_KEY_UNAVAILABLE", 503)
         } catch (_: Exception) {
             stale()

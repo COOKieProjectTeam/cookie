@@ -44,10 +44,18 @@ and can attest to the exact result the user saw.
    first weight and `health.weight.changed.v2` together before broker ACK.
    A first weight already present, edited or soft-deleted is never replaced.
    Account tombstones prevent resurrection. No reply to User is needed.
+5. Health pulls initial weights independently of account activation and deletion.
+   The two subscriptions have separate pending ACK limits. A missing decryption
+   key can delay weights without blocking lifecycle delivery. Both handlers
+   still serialize writes for the same account under the database lock.
+6. Bound each key ID to 128 UTF-8 bytes, with no blank IDs or control characters.
+   Health checks the signed receipt against 8192 characters. User checks the
+   full serialized command against 65536 bytes before committing. If an output
+   exceeds its limit the request returns 503 and no partial acceptance survives.
 
 The client can see the profile before the weight appears in history. User can
 accept a valid receipt during a broker or Health outage using local keys.
-Monitor unpublished outbox rows, the Health durable and quarantine. Preserve
+Monitor unpublished outbox rows, both Health durables and quarantine. Preserve
 verification and decryption keys across the full recovery horizon. After
 stream retention expires, reconcile outstanding published requests using
 authorized operator evidence before resuming consumption. Never synthesize a
@@ -59,8 +67,10 @@ This breaks the former HTTP 202 and Location contract. Release compatible
 clients with the new User API. A hash-only receipt requires a fresh preview.
 For an existing deployment use a coordinated maintenance window.
 
-1. Block new confirmations and pause preview issuance. Keep the previous
-   consumers and publishers running. Drain both assessment subjects, including
+1. Block new confirmations and pause preview issuance. Check all active and
+   retained key IDs. Keep the previous consumers and publishers running until
+   all work needing incompatible IDs has finished. Replace incompatible keys
+   before starting the new services. Drain both assessment subjects, including
    unacknowledged deliveries, pending User rows and unpublished requests and
    results. Resolve quarantined messages before proceeding. Stop old writers
    and take a coordinated restore point including broker and capture state.
@@ -70,15 +80,24 @@ For an existing deployment use a coordinated maintenance window.
    obsolete executions. If a guard fails, keep traffic closed and resolve the
    backlog on the previous stack. Restore the coordinated checkpoint first if
    either database has already advanced.
-3. Update the existing consumers in place to preserve their cursors. Use the
+3. Update existing consumers in place to preserve their cursors. Use the
    [User](../../deploy/production/config/user-consumer.json) and
-   [Health](../../deploy/production/config/health-consumer.json) filters and
+   [Health lifecycle](../../deploy/production/config/health-consumer.json) filters.
+   Create the separate [initial weight consumer](../../deploy/production/config/health-initial-weight-consumer.json)
+   with delivery from the start of retained history. Apply the
    corresponding [User](../../deploy/production/config/user-nats-permissions.json)
    and [Health](../../deploy/production/config/health-nats-permissions.json)
    permissions. Install verification keys in both services, the signing and
    decryption keys only in Health and its public encryption key in User.
-4. Start Health and verify the durable before enabling User and updated clients.
+4. Start Health and verify both subscriptions before enabling User and updated clients.
    Both services refuse readiness on the previous schema.
    Confirm the committed response and one weight per initial acceptance.
    After new writes prefer a forward repair. Old binaries require restoring
    both databases, clients, broker state, keys and capture position together.
+
+If upgrading a test environment that already used the combined Health
+subscription for initial weights, pause writes and drain its outstanding
+deliveries before narrowing its filter. Keep the existing lifecycle cursor
+and inbox. The new weight consumer replays retained commands and checks
+the previous inbox before decryption. Confirm both queues drain before
+reopening confirmations. Reconcile any gaps beyond stream retention first.

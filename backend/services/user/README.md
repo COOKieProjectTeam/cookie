@@ -184,8 +184,13 @@ are checked against the time after discovery completes.
 Every read checks deletion under a shared account lock. Existing profiles need
 no bootstrap insert. Missing profiles are initialized under the exclusive lock
 from the authenticated JWT, so activation stream retention cannot strand old
-active accounts. An activation event then becomes a no-op. Default
-UTC/ru are explicit for lazy bootstrap. Notification owns its scheduling timezone.
+active accounts. Lazy bootstrap defaults to UTC and ru. A late activation
+with an English registration locale (for example en-GB) can still change
+ru to en and advance the profile version, even after onboarding or a timezone
+edit. An explicit language choice, including ru, is preserved. If the version
+changes between preview and confirmation, request a fresh assessment with
+the updated profile after 409 NEEDS_NEW_PREVIEW. Notification owns its
+scheduling timezone.
 Both acceptance calls return the committed result directly. Retry an ambiguous
 response with the same body and Idempotency-Key. A new command with a stale
 or already accepted preview returns 409 NEEDS_NEW_PREVIEW. An unavailable

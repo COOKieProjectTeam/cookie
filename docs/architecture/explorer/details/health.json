@@ -84,10 +84,10 @@
         {
           "node": "health",
           "label": "Подписать результат",
-          "detail": "В receipt входят результат расчёта в assessmentJson, хеш анкеты, назначение и версии профиля и цели. Для INITIAL подпись также связывает значение веса, время измерения и смещение часового пояса.",
+          "detail": "Health подписывает результат, хеш анкеты, назначение и версии профиля и цели. Для INITIAL подпись также связывает вес, время измерения и смещение часового пояса. Если готовый receipt длиннее 8192 символов, Health возвращает 503.",
           "source": {
             "path": "backend/services/health/src/main/kotlin/com/cookie/health/security/AssessmentReceipts.kt",
-            "line": 56
+            "line": 64
           }
         }
       ]
@@ -161,10 +161,10 @@
         {
           "node": "nats",
           "label": "Доставить в Health",
-          "detail": "JetStream доставляет команду подписчику Health. В открытой части сообщения передаются accountId и receiptId. Значение веса, время, смещение и receipt зашифрованы для Health.",
+          "detail": "JetStream доставляет команду через health-initial-weight-v1. У этой подписки свои 100 мест для неподтверждённых сообщений. Повторы записи веса не занимают очередь активаций и удалений. Вес, время, смещение и receipt зашифрованы для Health.",
           "source": {
             "path": "backend/services/health/src/main/kotlin/com/cookie/health/messaging/HealthDeletion.kt",
-            "line": 106
+            "line": 103
           }
         },
         {
@@ -191,7 +191,7 @@
           "detail": "В одной транзакции Health фиксирует inbox, вес и событие health.weight.changed v2 в outbox. Повтор с другим идентификатором события не создаёт второе измерение и не восстанавливает удалённое.",
           "source": {
             "path": "backend/services/health/src/main/kotlin/com/cookie/health/messaging/InitialWeightConsumer.kt",
-            "line": 47
+            "line": 53
           }
         },
         {

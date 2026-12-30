@@ -30,6 +30,12 @@ import java.util.UUID
 object AssessmentWire {
     const val INITIAL_WEIGHT = "user.initial_weight.requested"
     const val TYPE = "health-receipt+jwt"
+    const val MAX_RECEIPT_LENGTH = 8192
+    const val MAX_INITIAL_WEIGHT_BYTES = 65_536
+
+    // Both protected headers contain an operator-controlled key identifier.
+    fun validKeyId(id: String?): Boolean = !id.isNullOrBlank() &&
+        id.none { it.isISOControl() } && id.toByteArray(Charsets.UTF_8).size <= 128
 
     fun validInput(node: JsonNode): Boolean {
         val text = setOf("purpose","timezone","sex","birthDate","activity","macroProfile","measuredAt")
@@ -110,10 +116,10 @@ object AssessmentWire {
     }
 
     fun claims(receipt: String, keys: List<ECKey>, account: UUID, acceptedAt: Instant): JWTClaimsSet {
-        require(receipt.length in 1..8192)
+        require(receipt.length in 1..MAX_RECEIPT_LENGTH)
         val jwt = SignedJWT.parse(receipt)
         require(jwt.header.algorithm == JWSAlgorithm.ES256 && jwt.header.type == JOSEObjectType(TYPE))
-        require(jwt.header.criticalParams.isNullOrEmpty())
+        require(jwt.header.criticalParams.isNullOrEmpty() && validKeyId(jwt.header.keyID))
         val key = keys.singleOrNull { it.keyID == jwt.header.keyID } ?: throw AssessmentKeyUnavailable()
         require(key.curve == Curve.P_256 && jwt.verify(ECDSAVerifier(key.toPublicJWK())))
         val value = jwt.jwtClaimsSet
@@ -149,20 +155,23 @@ object AssessmentWire {
         val path = Path.of(value)
         require(Files.isRegularFile(path) && Files.size(path) in 1..65536)
         val keys = JWKSet.parse(Files.readString(path)).keys
-        require(keys.size in 1..16 && keys.all { !it.keyID.isNullOrBlank() } && keys.map { it.keyID }.toSet().size == keys.size)
+        require(keys.size in 1..16 && keys.all { validKeyId(it.keyID) } && keys.map { it.keyID }.toSet().size == keys.size)
         return keys
     }
 
-    fun encrypt(key: RSAKey, payload: JsonNode): String =
-        JWEObject(JWEHeader.Builder(JWEAlgorithm.RSA_OAEP_256, EncryptionMethod.A256GCM)
+    fun encrypt(key: RSAKey, payload: JsonNode): String {
+        if (!validKeyId(key.keyID)) throw AssessmentKeyUnavailable()
+        return JWEObject(JWEHeader.Builder(JWEAlgorithm.RSA_OAEP_256, EncryptionMethod.A256GCM)
             .keyID(key.keyID).contentType("application/json").build(), Payload(payload.toString()))
             .apply { encrypt(RSAEncrypter(key)) }.serialize()
+    }
 
     fun decrypt(keys: List<RSAKey>, compact: String, mapper: ObjectMapper): JsonNode {
-        require(compact.length in 1..65536)
+        require(compact.length in 1..MAX_INITIAL_WEIGHT_BYTES)
         val message = JWEObject.parse(compact)
         require(message.header.algorithm == JWEAlgorithm.RSA_OAEP_256 && message.header.encryptionMethod == EncryptionMethod.A256GCM)
         require(message.header.contentType == "application/json" && message.header.criticalParams.isNullOrEmpty())
+        require(validKeyId(message.header.keyID))
         val key = keys.singleOrNull { it.keyID == message.header.keyID } ?: throw AssessmentKeyUnavailable()
         message.decrypt(RSADecrypter(key))
         return mapper.readTree(message.payload.toBytes()).also { require(it.isObject) }

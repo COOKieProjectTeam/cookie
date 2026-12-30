@@ -48,6 +48,7 @@ import com.nimbusds.jose.jwk.gen.ECKeyGenerator
 import com.nimbusds.jose.jwk.gen.RSAKeyGenerator
 import com.nimbusds.jwt.SignedJWT
 import tools.jackson.databind.JsonNode
+import tools.jackson.databind.node.ObjectNode
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 
@@ -273,11 +274,77 @@ class GoalAcceptanceIntegrationTest {
         assertThat(get(healthPort,"/v1/health/weight",otherToken).statusCode()).isEqualTo(200)
     }
 
-    private fun deleteAccount(accountToken: String) {
+    @Test
+    fun saturatedInitialWeightsDoNotBlockLifecycleOrReviveDeletedAccounts() {
+        val token = createAccount()
+        val data = input(token, "INITIAL", 0L, true)
+        val receipt = preview(token, data).path("receipt").asString()
+        val receiptId = SignedJWT.parse(receipt).jwtClaimsSet.jwtid
+        val keyFile = Path.of(healthEnvironment.getValue("COOKIE_HEALTH_ASSESSMENT_DECRYPTION_KEYS"))
+        val original = Files.readString(keyFile)
+        val stream = "COOKIE_EVENTS"
+        val subject = "cookie.events.user.initial_weight.requested.v1"
+        Nats.connect(brokerUrl("admin")).use { connection ->
+            val manager = connection.jetStreamManagement()
+            val weights = manager.getConsumers(stream).single {
+                it.name.startsWith("health-") && subject in it.consumerConfiguration.filterSubjects.orEmpty()
+            }
+            val capacity = weights.consumerConfiguration.maxAckPending.toInt()
+            assertThat(capacity).isEqualTo(100)
+            fun pending() = manager.getConsumerInfo(stream, weights.name).numAckPending
+            try {
+                // Simulate a rotation in which Health has not received User's active key yet.
+                val alternate = RSAKeyGenerator(2048).keyID("other-key").generate()
+                Files.writeString(keyFile, JWKSet(alternate).toString(false))
+                val accepted = request(userPort, "POST", "/v1/me/onboarding",
+                    mapper.writeValueAsString(mapOf("receipt" to receipt, "input" to data)), token, keyed(UUID.randomUUID()))
+                assertThat(accepted.statusCode()).isEqualTo(200)
+                await().atMost(Duration.ofSeconds(20)).until {
+                    runCatching { mapper.readTree(manager.getLastMessage(stream, subject).data)
+                        .path("payload").path("receiptId").asString() == receiptId }.getOrDefault(false)
+                }
+                val event = mapper.readTree(manager.getLastMessage(stream, subject).data) as ObjectNode
+                val publisher = connection.jetStream()
+                repeat(capacity - 1) {
+                    event.put("event_id", UUID.randomUUID().toString())
+                    publisher.publish(subject, mapper.writeValueAsBytes(event))
+                }
+                await().atMost(Duration.ofSeconds(25)).until { pending() == capacity.toLong() }
+
+                val other = createAccount()
+                val activation = mapper.readTree(manager.getLastMessage(stream, "cookie.events.account.activated.v1").data)
+                assertThat(activation.path("aggregate_id").asString()).isEqualTo(SignedJWT.parse(other).jwtClaimsSet.subject)
+                requestDeletion(other)
+                DriverManager.getConnection(database("health"), postgres.username, postgres.password).use { db ->
+                    db.prepareStatement("SELECT 1 FROM inbox_events WHERE event_id=? AND event_type='account.activated'").use { query ->
+                        query.setObject(1, UUID.fromString(activation.path("event_id").asString()))
+                        assertThat(query.executeQuery().use { it.next() }).isTrue()
+                    }
+                }
+                assertThat(pending()).isEqualTo(capacity.toLong())
+                deleteAccount(token)
+            } finally {
+                Files.writeString(keyFile, original)
+            }
+            await().atMost(Duration.ofSeconds(45)).until {
+                manager.getConsumerInfo(stream, weights.name).let { it.numPending == 0L && it.numAckPending == 0L }
+            }
+            assertThat(count("health", "weight_measurements")).isZero()
+            assertThat(count("health", "message_quarantine")).isZero()
+        }
+    }
+
+    private fun requestDeletion(accountToken: String) {
         val deletion = request(identityPort,"POST","/v1/auth/account-deletion-requests",
             mapper.writeValueAsString(mapOf("currentPassword" to PASSWORD)),accountToken,keyed(UUID.randomUUID()))
         assertThat(deletion.statusCode()).isEqualTo(202)
-        await().atMost(Duration.ofSeconds(20)).until { get(healthPort,"/v1/health/weight",accountToken).statusCode()==404 }
+        await().alias("Health account deletion").atMost(Duration.ofSeconds(20)).until {
+            get(healthPort, "/v1/health/weight", accountToken).statusCode() == 404
+        }
+    }
+
+    private fun deleteAccount(accountToken: String) {
+        requestDeletion(accountToken)
         assertThat(count("health","weight_measurements")).isZero()
         await().atMost(Duration.ofSeconds(20)).until { count("user_service","accepted_goal_versions")==0 }
     }
@@ -406,7 +473,8 @@ class GoalAcceptanceIntegrationTest {
                 val health = ConsumerConfiguration.builder().json(operatorConfig("health-consumer.json")).build()
                 DevelopmentJetStreamTopology.ensure(admin, "COOKIE_EVENTS",
                     requireNotNull(health.durable), requireNotNull(health.filterSubjects))
-                for (consumer in listOf(health, ConsumerConfiguration.builder().json(operatorConfig("user-consumer.json")).build())) {
+                val weights = ConsumerConfiguration.builder().json(operatorConfig("health-initial-weight-consumer.json")).build()
+                for (consumer in listOf(health, weights, ConsumerConfiguration.builder().json(operatorConfig("user-consumer.json")).build())) {
                     admin.jetStreamManagement().addOrUpdateConsumer("COOKIE_EVENTS", consumer)
                 }
             }

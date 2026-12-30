@@ -39,7 +39,7 @@ paths:
         '404':
           description: Account unavailable
         '503':
-          description: Authentication or service temporarily unavailable
+          description: Authentication or service unavailable, including a signed result exceeding the receipt size limit
   /health/weight:
     post:
       tags: ["health"]

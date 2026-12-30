@@ -46,7 +46,7 @@ class UserBodyAdvice(mapper:ObjectMapper):RequestBodyAdviceAdapter() {
                 "excludedIngredientIds" -> v.isArray && v.size()<=256 && v.all { it.isString &&
                     runCatching { java.util.UUID.fromString(it.stringValue()).toString()==it.stringValue() }.getOrDefault(false)
                 } && v.toList().distinct().size==v.size()
-                "receipt" -> v.isString && v.stringValue().length in 1..8192
+                "receipt" -> v.isString && v.stringValue().length in 1..AssessmentWire.MAX_RECEIPT_LENGTH
                 "input" -> AssessmentWire.validInput(v)
                 "version","expectedRevision","targetMl" -> v.isIntegralNumber && v.canConvertToLong()
                 "heightCm" -> v.isNumber && ProfileChange.validHeight(v.decimalValue())

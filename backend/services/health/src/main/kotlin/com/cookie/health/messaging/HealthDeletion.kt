@@ -5,6 +5,7 @@ import com.cookie.health.persistence.HealthMeasurements
 import com.cookie.platform.messaging.JetStreamPullConsumer
 import com.cookie.health.config.HealthProperties
 import io.micrometer.core.instrument.MeterRegistry
+import io.nats.client.Message
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Component
 import tools.jackson.databind.ObjectMapper
@@ -87,27 +88,27 @@ class HealthDeletion(private val database: HealthDatabase, private val mapper: O
 
 @Component
 class HealthConsumer(
-    broker: HealthBroker,
+    private val broker: HealthBroker,
     private val properties: HealthProperties,
     deletion: HealthDeletion,
     initialWeight: InitialWeightConsumer,
     measurements: HealthMeasurements,
-    database: HealthDatabase,
-    metrics: MeterRegistry,
+    private val database: HealthDatabase,
+    private val metrics: MeterRegistry,
 ) {
-    private val failures = metrics.counter("cookie.health.inbox.failures")
-    private val quarantined = metrics.counter("cookie.health.inbox.quarantined")
-    private val runner = JetStreamPullConsumer(
+    private val lifecycle = consumer(HealthDeletion.CONSUMER) {
+        if (it.subject == HealthDeletion.ACTIVATION) deletion.activate(it.data, measurements)
+        else deletion.handle(it.subject, it.data)
+    }
+    private val weights = consumer(InitialWeightConsumer.CONSUMER) {
+        initialWeight.handle(it.subject, it.data)
+    }
+
+    private fun consumer(durable: String, handle: (Message) -> Unit) = JetStreamPullConsumer(
         connection = broker::connection,
         stream = HealthBroker.STREAM,
-        durable = HealthDeletion.CONSUMER,
-        handle = {
-            when (it.subject) {
-                InitialWeightConsumer.SUBJECT -> initialWeight.handle(it.subject, it.data)
-                HealthDeletion.ACTIVATION -> deletion.activate(it.data, measurements)
-                else -> deletion.handle(it.subject, it.data)
-            }
-        },
+        durable = durable,
+        handle = handle,
         invalidReason = { (it as? InvalidHealthEvent)?.reason },
         quarantine = { message, reason ->
             val digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(message.data))
@@ -116,13 +117,18 @@ class HealthConsumer(
                 digest, message.subject.take(255), reason, message.metaData().streamSequence(),
             )
         },
-        processed = { metrics.counter("cookie.health.inbox.processed").increment() },
-        quarantined = { quarantined.increment() },
-        failed = { failures.increment() },
+        processed = { metrics.counter("cookie.health.inbox.processed", "consumer", durable).increment() },
+        quarantined = { metrics.counter("cookie.health.inbox.quarantined", "consumer", durable).increment() },
+        failed = { metrics.counter("cookie.health.inbox.failures", "consumer", durable).increment() },
     )
 
     @Scheduled(fixedDelay = 100)
-    fun poll() {
-        if (properties.messagingEnabled) runner.poll()
+    fun pollLifecycle() {
+        if (properties.messagingEnabled) lifecycle.poll()
+    }
+
+    @Scheduled(fixedDelay = 100)
+    fun pollInitialWeights() {
+        if (properties.messagingEnabled) weights.poll()
     }
 }

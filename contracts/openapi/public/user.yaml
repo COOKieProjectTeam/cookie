@@ -740,7 +740,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/UserError'}
         '503':
-          description: Dependency unavailable
+          description: Service unavailable, including an initial weight command exceeding the delivery size limit
           headers:
             Retry-After:
               schema: {type: integer, minimum: 1}

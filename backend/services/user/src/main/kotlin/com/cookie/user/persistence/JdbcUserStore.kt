@@ -1,5 +1,6 @@
 package com.cookie.user.persistence
 
+import com.cookie.contracts.assessment.AssessmentWire
 import com.cookie.platform.messaging.EventEnvelope
 import com.cookie.platform.postgres.ProgressSourceJournal
 import com.cookie.user.application.UserStore
@@ -146,13 +147,23 @@ class JdbcUserStore(val jdbc: JdbcTemplate, val transactions: TransactionTemplat
         if (type in progressFactTypes) {
             progress.append(userId, id) { seq ->
                 (node as ObjectNode).put("sourceSeq", seq)
-                mapper.writeValueAsString(EventEnvelope(id, type, wireVersion, occurredAt, "user", "user", userId.toString(), node, version))
+                mapper.writeValueAsString(envelope(id, userId, type, version, wireVersion, occurredAt, node))
             }
         }
         insertOutbox(id, userId, type, version, wireVersion, occurredAt, node)
     }
 
+    internal fun envelope(id: UUID, userId: UUID, type: String, version: Long, wireVersion: Int, occurred: Instant, payload: JsonNode) =
+        EventEnvelope(id, type, wireVersion, occurred, "user", "user", userId.toString(), payload, version)
+
     internal fun insertOutbox(id: UUID, userId: UUID, type: String, version: Long, wireVersion: Int, occurred: Instant, payload: JsonNode) {
+        // Check the bytes UserPublisher sends, including metadata, while acceptance can still roll back.
+        if (type == AssessmentWire.INITIAL_WEIGHT) {
+            val message = envelope(id, userId, type, version, wireVersion, occurred, payload)
+            if (mapper.writeValueAsBytes(message).size > AssessmentWire.MAX_INITIAL_WEIGHT_BYTES) {
+                throw UserFailure("SERVICE_UNAVAILABLE", 503)
+            }
+        }
         jdbc.update("""INSERT INTO outbox_events(event_id,user_id,event_type,aggregate_version,event_version,occurred_at,payload)
              VALUES (?,?,?,?,?,?,?::jsonb)""", id, userId, type, version, wireVersion,
             occurred.atOffset(ZoneOffset.UTC), mapper.writeValueAsString(payload))

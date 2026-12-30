@@ -329,6 +329,8 @@ events:
     payload: [accountId, receiptId, encryptedPayload]
     implementation_note: >-
       User queues the encrypted measurement only when committing INITIAL onboarding,
-      including NO_CALORIE_GOAL. Health verifies the receipt at the time of acceptance
-      and records the first weight at most once per account. RECALC sends no command.
+      including NO_CALORIE_GOAL. The serialized envelope is at most 65536 bytes.
+      Health pulls weights separately from account lifecycle events, verifies the
+      receipt at the time of acceptance and records the first weight at most once
+      per account. RECALC sends no command.
     aggregate_version_required: true

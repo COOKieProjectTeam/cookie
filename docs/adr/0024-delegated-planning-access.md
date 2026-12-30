@@ -27,7 +27,8 @@ Production still requires durable duty authorization against the effective User 
 No public Planner ingress is authorized by this decision. See ADR 0025 for Pro event delivery.
 
 A shared account lock and a separate tombstone read guard each provider snapshot.
-User reads accepted goals by effective date even during a pending assessment. Missing, legacy or
+User reads committed goals by effective date. A preview has no effect until
+[synchronous acceptance](0030-synchronous-goal-acceptance.md) commits. Missing, legacy or
 NO_CALORIE_GOAL targets do not authorize generation. User rejects an incomplete commit prefix.
 A version digest detects changes between reads. It cannot provide a transaction across services.
 Recheck safety at each new use and refuse when it cannot be verified.

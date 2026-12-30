@@ -20,7 +20,7 @@ spring:
   task:
     scheduling:
       pool:
-        size: 3
+        size: 4
 server:
   port: ${PORT:8084}
   forward-headers-strategy: none

@@ -45,6 +45,7 @@ ci: {
     "apps/mobile/shared/build.gradle.kts",
     "contracts/openapi/public/*.yaml",
     "deploy/production/config/health-consumer.json",
+    "deploy/production/config/health-initial-weight-consumer.json",
     "deploy/production/config/health-nats-permissions.json",
     "deploy/production/config/user-consumer.json",
     "deploy/production/config/user-nats-permissions.json",

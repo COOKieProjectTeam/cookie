@@ -12,7 +12,9 @@ import com.cookie.health.persistence.HealthDatabase
 import com.cookie.health.persistence.HealthImports
 import com.cookie.health.persistence.HealthMeasurements
 import com.cookie.health.security.AssessmentReceipts
+import com.nimbusds.jose.jwk.Curve
 import com.nimbusds.jose.jwk.JWKSet
+import com.nimbusds.jose.jwk.gen.ECKeyGenerator
 import com.nimbusds.jose.jwk.gen.RSAKeyGenerator
 import com.nimbusds.jwt.SignedJWT
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry
@@ -118,6 +120,47 @@ class HealthPersistenceIntegrationTest {
     }
 
     @Test
+    fun assessmentSizeBoundsSigningAndVerificationKeyIdsInUtf8(@TempDir dir: Path) {
+        val env = MockEnvironment().apply { setActiveProfiles("test") }
+        val file = dir.resolve("signing.json")
+        val props = HealthProperties().apply { receiptKeyPath = file.toString() }
+        val valid = "я".repeat(64)
+        for (kid in listOf(valid, valid + "a", "x".repeat(5100), "key\n")) {
+            val key = ECKeyGenerator(Curve.P_256).keyID(kid).generate()
+            Files.writeString(file, key.toJSONString())
+            if (kid == valid) assertThat(AssessmentReceipts(props, env, mapper).publicKey.keyID).isEqualTo(valid)
+            else assertThatThrownBy { AssessmentReceipts(props, env, mapper) }.isInstanceOf(IllegalArgumentException::class.java)
+            Files.writeString(file, JWKSet(key.toPublicJWK()).toString())
+            if (kid == valid) assertThat(AssessmentWire.signingKeys(file.toString()).single().keyID).isEqualTo(valid)
+            else assertThatThrownBy { AssessmentWire.signingKeys(file.toString()) }.isInstanceOf(AssessmentKeyUnavailable::class.java)
+        }
+    }
+
+    @Test
+    fun assessmentSizePreventsHandingOutAnUnusableSignedReceipt() {
+        val env = MockEnvironment().apply { setActiveProfiles("test") }
+        val signer = AssessmentReceipts(HealthProperties(), env, mapper)
+        val input = read("""{"purpose":"INITIAL","profileVersion":1,"goalRevision":0,"timezone":"UTC",
+            "currentWeightKg":71.25,"measuredAt":"2026-11-18T11:30:00Z","measurementOffsetMinutes":0}""")
+        val result = read("""{"outcome":"NO_CALORIE_GOAL","reason":"OUTSIDE_POLICY_SCOPE",
+            "waterMl":1500,"policyVersion":"test","assessmentDate":"2026-11-18"}""") as ObjectNode
+        val user = UUID.randomUUID()
+        fun issue() = signer.issue(user, input, result, "test", instant.atZone(ZoneOffset.UTC).toLocalDate(),
+            instant, instant.plusSeconds(1800))
+        // Every three extra ASCII bytes add four base64url characters to the compact receipt.
+        result.put("extra", "")
+        val padding = (8192 - issue().length) / 4 * 3
+        result.put("extra", "a".repeat(padding))
+        val nearLimit = issue()
+        assertThat(nearLimit.length).isBetween(8189, 8192)
+        val claims = AssessmentWire.claims(nearLimit, listOf(signer.publicKey), user, instant)
+        assertThat(AssessmentWire.assessment(mapper, claims, input)).isEqualTo(result)
+        result.put("extra", "a".repeat(padding + 3))
+        assertThatThrownBy { issue() }.isInstanceOf(HealthFailure::class.java)
+            .hasMessage("SERVICE_UNAVAILABLE").hasFieldOrPropertyWithValue("status", 503)
+    }
+
+    @Test
     fun delayedInitialWeightIsBoundToTheAcceptedPreviewAndRecordedOnce(@TempDir dir: Path) {
         val user = UUID.randomUUID()
         val env = MockEnvironment().apply { setActiveProfiles("test") }
@@ -151,6 +194,16 @@ class HealthPersistenceIntegrationTest {
             ))
         }
         fun handle(bytes: ByteArray) = consumer.handle(InitialWeightConsumer.SUBJECT, bytes)
+        // A retained delivery committed under the previous durable must not require a retired key.
+        db.transactions.executeWithoutResult { tx ->
+            val previous = UUID.randomUUID()
+            db.jdbc.update("INSERT INTO inbox_events(consumer_name,event_id,event_type) VALUES (?,?,?)",
+                HealthDeletion.CONSUMER, previous, AssessmentWire.INITIAL_WEIGHT)
+            handle(message(id = previous))
+            assertThat(db.jdbc.queryForObject("SELECT count(event_id) FROM inbox_events", Int::class.java)).isOne()
+            assertThat(db.jdbc.queryForObject("SELECT count(*) FROM weight_measurements", Int::class.java)).isZero()
+            tx.setRollbackOnly()
+        }
         val command = message()
         assertThatThrownBy { handle(command) }.isInstanceOf(AssessmentKeyUnavailable::class.java)
         Files.writeString(keyFile, JWKSet(privateKey).toString(false))
@@ -456,20 +509,27 @@ class HealthPersistenceIntegrationTest {
     @Test
     fun restrictedBrokerRoleCanBindAndPublishOwnedSubjectsOnly() {
         val host = "${nats.host}:${nats.getMappedPort(4222)}"
+        // Upgrade a local broker with the original combined filter in place.
         Nats.connect("nats://admin:fixture-only@$host").use { admin ->
             DevelopmentJetStreamTopology.ensure(admin, HealthBroker.STREAM, HealthDeletion.CONSUMER,
                 listOf(HealthDeletion.SUBJECT, HealthDeletion.ACTIVATION, InitialWeightConsumer.SUBJECT))
         }
+        val env = MockEnvironment().apply { setActiveProfiles("test") }
+        val local = HealthBroker(HealthProperties().apply { natsUrl = "nats://admin:fixture-only@$host" }, env)
+        try { local.connection() } finally { local.close() }
         val properties = HealthProperties().apply {
             natsUrl = "nats://health:fixture-only@$host"
             provisionLocalBroker = false
         }
-        val broker = HealthBroker(properties, MockEnvironment().withProperty("spring.profiles.active", "test"))
+        val broker = HealthBroker(properties, env)
         try {
             val connection = broker.connection()
             val options = JetStreamOptions.builder().requestTimeout(Duration.ofSeconds(2)).build()
             val admin = connection.jetStreamManagement(options)
-            assertThat(admin.getConsumerInfo(HealthBroker.STREAM, HealthDeletion.CONSUMER).name).isEqualTo(HealthDeletion.CONSUMER)
+            assertThat(admin.getConsumerInfo(HealthBroker.STREAM, HealthDeletion.CONSUMER).consumerConfiguration.filterSubjects)
+                .containsExactlyInAnyOrder(HealthDeletion.SUBJECT, HealthDeletion.ACTIVATION)
+            assertThat(admin.getConsumerInfo(HealthBroker.STREAM, InitialWeightConsumer.CONSUMER).consumerConfiguration.filterSubjects)
+                .containsExactly(InitialWeightConsumer.SUBJECT)
             val js = connection.jetStream(options)
             val account = UUID.randomUUID()
             val deletion = mapper.writeValueAsBytes(mapOf(
@@ -495,6 +555,8 @@ class HealthPersistenceIntegrationTest {
             assertThat(js.publish("cookie.events.health.connection_summary.changed.v1", "{}".toByteArray()).seqno).isPositive()
             assertThatThrownBy { js.publish("cookie.events.account.activated.v1", "{}".toByteArray()) }
                 .isInstanceOf(Exception::class.java)
+            assertThatThrownBy { js.publish(InitialWeightConsumer.SUBJECT, "{}".toByteArray()) }
+                .isInstanceOf(Exception::class.java)
             assertThatThrownBy { admin.getLastMessage(HealthBroker.STREAM, "cookie.events.health.weight.changed.v2") }
                 .isInstanceOf(Exception::class.java)
         } finally { broker.close() }
@@ -517,17 +579,9 @@ class HealthPersistenceIntegrationTest {
             authorization {
               users = [
                 {user: admin, password: fixture-only},
-                {user: health, password: fixture-only, permissions: {
-                  publish: {allow: [
-                    "cookie.events.health.weight.changed.v2",
-                    "cookie.events.health.connection_summary.changed.v1",
-                    "cookie.events.health.activity.changed.v2",
-                    "${'$'}JS.API.CONSUMER.INFO.COOKIE_EVENTS.health-lifecycle-v1",
-                    "${'$'}JS.API.CONSUMER.MSG.NEXT.COOKIE_EVENTS.health-lifecycle-v1",
-                    "${'$'}JS.ACK.COOKIE_EVENTS.health-lifecycle-v1.>"
-                  ]},
-                  subscribe: {allow: ["_INBOX.cookie.health.>"]}
-                }}
+                {user: health, password: fixture-only, permissions: ${Files.readString(
+                    Path.of(requireNotNull(System.getProperty("cookie.test.broker-config")), "health-nats-permissions.json")
+                )}}
               ]
             }
         """.trimIndent()

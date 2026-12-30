@@ -6,8 +6,6 @@ import com.cookie.health.config.HealthProperties
 import com.cookie.health.domain.AssessmentPolicy
 import com.cookie.health.persistence.HealthMeasurements
 import com.cookie.health.security.AssessmentReceipts
-import com.nimbusds.jose.JWEObject
-import com.nimbusds.jwt.SignedJWT
 import org.springframework.core.env.Environment
 import org.springframework.core.env.Profiles
 import org.springframework.stereotype.Component
@@ -37,9 +35,13 @@ class InitialWeightConsumer(
         val request = parse(subject, data)
         store.db.transactions.executeWithoutResult {
             store.db.lock(request.account)
+            // DeliverAll can replay weights already committed by the old combined consumer.
             val inserted = store.jdbc.update(
-                "INSERT INTO inbox_events(consumer_name,event_id,event_type) VALUES (?,?,?) ON CONFLICT DO NOTHING",
-                HealthDeletion.CONSUMER, request.event, AssessmentWire.INITIAL_WEIGHT,
+                """INSERT INTO inbox_events(consumer_name,event_id,event_type)
+                    SELECT ?,?,? WHERE NOT EXISTS (
+                        SELECT FROM inbox_events WHERE consumer_name=? AND event_id=?
+                    ) ON CONFLICT DO NOTHING""",
+                CONSUMER, request.event, AssessmentWire.INITIAL_WEIGHT, HealthDeletion.CONSUMER, request.event,
             )
             if (inserted == 0 || store.db.deleted(request.account)) return@executeWithoutResult
             val weight = verify(request)
@@ -57,9 +59,6 @@ class InitialWeightConsumer(
         val decrypted = try {
             AssessmentWire.decrypt(own, request.encrypted, mapper)
         } catch (e: AssessmentKeyUnavailable) {
-            if (JWEObject.parse(request.encrypted).header.keyID.isNullOrBlank()) {
-                throw InvalidHealthEvent("invalid_initial_weight_ciphertext")
-            }
             throw e
         } catch (_: Exception) {
             throw InvalidHealthEvent("invalid_initial_weight_ciphertext")
@@ -88,7 +87,6 @@ class InitialWeightConsumer(
                 offset.intValue(), store.measurementDate(time, offset.intValue()),
             )
         } catch (e: AssessmentKeyUnavailable) {
-            if (SignedJWT.parse(receipt).header.keyID.isNullOrBlank()) throw InvalidHealthEvent("invalid_initial_weight_receipt")
             throw e
         } catch (_: Exception) {
             throw InvalidHealthEvent("invalid_initial_weight_receipt")
@@ -98,7 +96,7 @@ class InitialWeightConsumer(
     private data class Request(val event: UUID, val account: UUID, val receiptId: UUID, val encrypted: String)
 
     private fun parse(subject: String, data: ByteArray): Request = try {
-        require(subject == SUBJECT && data.size <= 65536)
+        require(subject == SUBJECT && data.size <= AssessmentWire.MAX_INITIAL_WEIGHT_BYTES)
         val event = mapper.readTree(data)
         require(event.path("producer").asString() == "user" && event.path("event_type").asString() == AssessmentWire.INITIAL_WEIGHT)
         val version = event.path("event_version")
@@ -122,5 +120,8 @@ class InitialWeightConsumer(
         return UUID.fromString(text).also { require(it.toString().equals(text, ignoreCase = true)) }
     }
 
-    companion object { const val SUBJECT = "cookie.events." + AssessmentWire.INITIAL_WEIGHT + ".v1" }
+    companion object {
+        const val CONSUMER = "health-initial-weight-v1"
+        const val SUBJECT = "cookie.events." + AssessmentWire.INITIAL_WEIGHT + ".v1"
+    }
 }

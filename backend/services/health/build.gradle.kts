@@ -135,6 +135,7 @@ val integrationTest = tasks.register<Test>("integrationTest") {
     inputs.file(gatewayConfig)
     systemProperty("cookie.test.health-gateway", gatewayConfig.asFile.absolutePath)
     val brokerConfig = rootProject.layout.projectDirectory.dir("deploy/production/config")
+    inputs.file(brokerConfig.file("health-initial-weight-consumer.json"))
     for (service in listOf("user", "health")) {
         inputs.files(brokerConfig.file("$service-consumer.json"), brokerConfig.file("$service-nats-permissions.json"))
     }
