@@ -9,7 +9,15 @@
       "$JS.API.CONSUMER.MSG.NEXT.COOKIE_EVENTS.meal-planner-calendar-v1",
       "$JS.ACK.COOKIE_EVENTS.meal-planner-calendar-v1.>",
       "$JS.ACK.*.*.COOKIE_EVENTS.meal-planner-calendar-v1.>",
-      "cookie.events.meal.plan.notification.changed.v1"
+      "cookie.events.meal.plan.notification.changed.v1",
+      "$JS.API.CONSUMER.INFO.COOKIE_EVENTS.meal-planner-cooks-v1",
+      "$JS.API.CONSUMER.MSG.NEXT.COOKIE_EVENTS.meal-planner-cooks-v1",
+      "$JS.ACK.COOKIE_EVENTS.meal-planner-cooks-v1.>",
+      "$JS.ACK.*.*.COOKIE_EVENTS.meal-planner-cooks-v1.>",
+      "$JS.API.CONSUMER.INFO.COOKIE_EVENTS.meal-planner-diary-v1",
+      "$JS.API.CONSUMER.MSG.NEXT.COOKIE_EVENTS.meal-planner-diary-v1",
+      "$JS.ACK.COOKIE_EVENTS.meal-planner-diary-v1.>",
+      "$JS.ACK.*.*.COOKIE_EVENTS.meal-planner-diary-v1.>"
     ]
   },
   "subscribe": {

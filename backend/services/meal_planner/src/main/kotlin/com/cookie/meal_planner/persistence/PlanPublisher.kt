@@ -30,7 +30,7 @@ class PlanPublisher(
         // Keep version-one snapshots readable across a rollback. The compact goal is HTTP-only.
         val publishedDays=context.days.map { it.copy(targets=context.targetsFor(it)) }
         val snapshot=context.copy(user=context.user.copy(goal=null,days=publishedDays))
-        val inputs=json(pool.cards.values)
+        val inputs=json(pool.cards.values.map { it.snapshot(mapper) })
         return db.forAccount(a,true) {
             jobs.checkCurrent(period)
             if (db.calendarSignal(a)!=signal) conflict("INPUT_CHANGED")

@@ -13,8 +13,9 @@ import java.util.UUID
 
 internal data class Entry(
     val id: UUID, val day: Int, val position: Int, val meal: Meal, val halves: Int,
-    val cook: UUID, val family: UUID, val status: String, val ordered: Int, val raw: RecipeCandidate,
+    val cook: UUID, val family: UUID, val status: String, val ordered: Int, val raw: PlanningCard,
     val actual: java.math.BigDecimal?=null, val completed: java.time.Instant?=null, val total: RecipeNutrition?=null,
+    val skipped: Boolean=false,
 ) {
     val card get()=raw.domain()
     val serving get()=ServingChange(id,Slot(day,meal),card,halves)
@@ -70,19 +71,21 @@ internal class PlanChangeRepository(
             CASE WHEN f.actual_yield IS NOT NULL THEN c.snapshot#>>'{composition,nutritionTotal}' END AS batch_total,c.status,c.purchase_family_id,c.requested_servings,f.actual_yield,f.completed_at
             FROM plan_items i JOIN planned_cooks c USING(account_id,plan_id,planned_cook_id)
             JOIN plan_days d USING(account_id,plan_id,day_id)
-            LEFT JOIN cook_start_reservations r ON r.account_id=c.account_id AND r.planned_cook_id=c.planned_cook_id
-                AND r.state='COMMITTED'
-            LEFT JOIN cook_session_facts f ON r.account_id=f.account_id AND r.session_id=f.session_id
+            LEFT JOIN cook_session_facts f USING(account_id,plan_id,planned_cook_id)
             WHERE i.account_id=? AND i.plan_id=? AND ((?::uuid IS NULL AND i.active) OR
                 i.plan_item_id IN (SELECT h.before_id FROM plan_item_history h WHERE h.account_id=i.account_id
                 AND h.plan_id=i.plan_id AND h.change_id=?)) ORDER BY d.day_index,i.position""", { rs,_ ->
+            val card=mapper.readTree(rs.getString("card")) as tools.jackson.databind.node.ObjectNode
+            val policy=card.remove("portionPolicy")
+            val raw=PlanningCard(mapper.treeToValue(card,RecipeCandidate::class.java),
+                policy?.takeUnless { it.isNull }?.let { mapper.treeToValue(it,PlannerPortionPolicy::class.java) })
             Entry(rs.getObject("plan_item_id",UUID::class.java),rs.getInt("day_index"),rs.getInt("position"),
-                Meal.valueOf(rs.getString("meal_type")),PlanChanges.halves(rs.getBigDecimal("serving_count").toPlainString()),
+                Meal.valueOf(rs.getString("meal_type")),PlanChanges.halves(rs.getBigDecimal("serving_count").toPlainString(),19998),
                 rs.getObject("planned_cook_id",UUID::class.java),rs.getObject("purchase_family_id",UUID::class.java),
                 rs.getString("status"),rs.getBigDecimal("requested_servings").intValueExact(),
-                mapper.readValue(rs.getString("card"),RecipeCandidate::class.java),
+                raw,
                 rs.getBigDecimal("actual_yield"),rs.getTimestamp("completed_at")?.toInstant(),
-                rs.getString("batch_total")?.let { mapper.readValue(it,RecipeNutrition::class.java) })
+                rs.getString("batch_total")?.let { mapper.readValue(it,RecipeNutrition::class.java) },rs.getTimestamp("skipped_at")!=null)
         },a,plan,prior,prior)
 
     fun load(caller: Access,plan: UUID,expected: Long,undoId: UUID?=null): CurrentPlan {
@@ -112,14 +115,14 @@ internal class PlanChangeRepository(
         return CurrentPlan(plan,expected,status,job,days,entries(a,plan),template,recent,undo)
     }
 
-    fun checkProtection(a: UUID,plan: UUID,edit: Edit) {
-        val busy=sql.queryForList("""SELECT planned_cook_id FROM cook_start_reservations WHERE account_id=?
-            AND plan_id=? AND state='RESERVED'""",UUID::class.java,a,plan)
-        if (edit.cooks.any(busy::contains)) conflict("COOK_RESERVED")
-        val protected=sql.queryForList("""SELECT plan_item_id FROM diary_reservations WHERE account_id=?
-            AND plan_id=? AND state='RESERVED' UNION SELECT plan_item_id FROM diary_fact_links
-            WHERE account_id=? AND plan_id=? AND active""",UUID::class.java,a,plan,a,plan)
-        if (edit.before.any { it.id in protected }) conflict("DIARY_PROTECTED")
+    fun skip(a: UUID, state: CurrentPlan, item: Entry): PlanItemSkipResult {
+        val status=version(a,state.plan,state.revision)
+        if (item.skipped) return PlanItemSkipResult(state.plan,item.id,state.revision,"SKIPPED")
+        if (sql.update("""UPDATE plan_items SET skipped_at=clock_timestamp(),version=version+1
+            WHERE account_id=? AND plan_id=? AND plan_item_id=? AND active AND skipped_at IS NULL""",
+            a,state.plan,item.id)!=1) conflict("PLAN_CHANGED")
+        val revision=jobs.revise(a,state.plan,status,"SKIP")
+        return PlanItemSkipResult(state.plan,item.id,revision,"SKIPPED")
     }
 
     /** Build the receipt under the same account lock as the write, using only live slot and cook IDs. */
@@ -128,7 +131,6 @@ internal class PlanChangeRepository(
         val change=UUID.randomUUID()
         val plan=state.plan
         val status=version(a,plan,state.revision)
-        checkProtection(a,plan,edit)
         val next=jobs.revise(a,plan,status,kind)
         sql.update("""INSERT INTO plan_changes(account_id,plan_id,change_id,revision,operation)
             VALUES(?,?,?,?,?)""",a,plan,change,next,kind)
@@ -143,6 +145,14 @@ internal class PlanChangeRepository(
             if(sql.update("""UPDATE planned_cooks SET status=?,version=version+1 WHERE account_id=? AND plan_id=?
                 AND planned_cook_id=? AND status='PLANNED'""",end,a,plan,old.cook)!=1) conflict("COOK_CHANGED")
         }
+        // Preserve the reviewed scale and identities of surviving shared assignments.
+        for (old in state.items.distinctBy { it.cook }.filter { it.status=="PLANNED" && it.cook in edit.cooks && it.cook in kept }) {
+            val assigned=current.filter { it.cook==old.cook }.sumOf { it.card.amount(it.halves) }
+            val released=old.ordered.toBigDecimal()*old.card.servingSize.toBigDecimal()-assigned
+            sql.update("""UPDATE planned_cooks SET released_amount=?,version=version+1
+                WHERE account_id=? AND planned_cook_id=? AND status='PLANNED' AND released_amount<>?""",
+                released,a,old.cook,released)
+        }
         for ((cook,details) in exact) {
             val row=edit.after.first { it.cook==cook }
             require(details.requestedServings==row.ordered)
@@ -152,7 +162,7 @@ internal class PlanChangeRepository(
             }
         }
         edit.after.forEach { row ->
-            allocations.item(a,plan,state.days[row.day].id,row.id,row.cook,row.raw,row.meal,row.position,row.halves)
+            allocations.item(a,plan,state.days[row.day].id,row.id,row.cook,row.raw,row.meal,row.position,row.halves,row.skipped)
         }
         var index=0
         fun history(before: UUID?,successor: UUID?) {

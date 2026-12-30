@@ -1,6 +1,7 @@
 package com.cookie.meal_planner
 
 import com.cookie.meal_planner.messaging.MealPlannerBroker
+import com.cookie.meal_planner.messaging.AssignmentFacts.Source
 import com.cookie.meal_planner.messaging.MealPlannerDeletion
 import com.cookie.meal_planner.messaging.PlannerCalendarUpdates
 import io.nats.client.Connection
@@ -36,6 +37,8 @@ class PlannerBrokerPermissionsTest {
         val host = "${broker.host}:${broker.getMappedPort(4222)}"
         val consumers = listOf(
             Triple("jetstream.json", MealPlannerDeletion.CONSUMER, MealPlannerDeletion.SUBJECT),
+            Triple("cooks-jetstream.json", Source.RECIPE.durable, Source.RECIPE.subject),
+            Triple("diary-jetstream.json", Source.NUTRITION.durable, Source.NUTRITION.subject),
             Triple("calendar-jetstream.json", PlannerCalendarUpdates.CONSUMER, PlannerCalendarUpdates.SUBJECT),
         )
         assertThat(PlannerCalendarUpdates.CONSUMER).isNotEqualTo(MealPlannerDeletion.CONSUMER)

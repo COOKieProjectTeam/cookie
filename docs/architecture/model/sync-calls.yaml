@@ -59,18 +59,18 @@ calls:
     purpose: resolve immutable catalog selection or owned completed cook for diary import
   - caller: nutrition
     callee: meal_planner
-    purpose: reserve linked diary assignments and settle Nutrition decisions
+    purpose: read the pinned assignment before creating a linked diary entry
     implementation: provider_ready
-    provider_operations: [reserveDiaryAssignment, settleDiaryAssignment, updateDiaryFactLink]
+    provider_operations: [getDiaryAssignment]
   - caller: meal_planner
     callee: nutrition
     implementation: planned
     purpose: read versioned diary facts by actual date for remaining-day recalculation
   - caller: recipe
     callee: meal_planner
-    purpose: reserve the pinned batch, confirm the local decision and project session corrections
+    purpose: read the pinned planned cook before creating a local session
     implementation: implemented
-    operations: [reservePlannedCook, settlePlannedCook, updatePlannedCookSession]
+    operations: [getPlannedCookAssignment]
   - caller: nutrition
     callee: media
     implementation: implemented

@@ -131,7 +131,7 @@ paths:
   /meal-plans/{planId}/regenerate:
     post:
       operationId: regenerateMealPlan
-      description: Replace a future unused week after explicit consent to discard edits. Active reservations and prior cooking or diary use prevent regeneration. The current menu remains visible until publication succeeds.
+      description: Replace a future week after explicit consent to discard edits. Existing diary and cooking facts remain linked to the archived plan. The current menu remains visible until publication succeeds.
       tags: [meal-plan]
       security:
         - accessToken: []
@@ -354,6 +354,56 @@ paths:
           $ref: '#/components/responses/Planner500'
         '503':
           $ref: '#/components/responses/Planner503'
+  /meal-plans/{planId}/items/{itemId}/skip:
+    post:
+      operationId: skipMealPlanItem
+      description: |
+        Mark one active assignment skipped without modifying portions, cooking, shopping or diary.
+        Closed or travel-skipped dates and active diary links prevent skipping. Requires a fresh Nutrition read.
+        Repeat with the original key for the same receipt. A confirmed diary link supersedes the skip.
+      tags: [plan-changes]
+      security:
+        - accessToken: []
+      parameters:
+        - name: planId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - name: itemId
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PlanItemSkipInput'}
+      responses:
+        '200':
+          description: Successful result.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PlanItemSkipResult'}
+        '400':
+          $ref: '#/components/responses/Planner400'
+        '401':
+          $ref: '#/components/responses/Planner401'
+        '403':
+          $ref: '#/components/responses/Planner403'
+        '404':
+          $ref: '#/components/responses/Planner404'
+        '409':
+          $ref: '#/components/responses/Planner409'
+        '413':
+          $ref: '#/components/responses/Planner413'
+        '500':
+          $ref: '#/components/responses/Planner500'
+        '503':
+          $ref: '#/components/responses/Planner503'
   /meal-plans/{planId}/changes:
     post:
       operationId: changeMealPlanAllocations
@@ -404,7 +454,7 @@ paths:
   /meal-plans/{planId}/changes/{changeId}/undo:
     post:
       operationId: undoMealPlanChange
-      description: Undo only the last applied edit at its returned revision. A newer revision or a protected assignment prevents undo.
+      description: Undo only the last applied edit at its returned revision. A newer revision prevents undo.
       tags: [plan-changes]
       security:
         - accessToken: []
@@ -761,6 +811,48 @@ components:
         resultPlanId: {type: string, format: uuid}
         resultRevision: {type: integer, format: int64}
         errorCode: {type: string}
+    PlanItemSkipInput:
+      type: object
+      additionalProperties: false
+      required: [expectedRevision]
+      properties:
+        expectedRevision: {type: integer, format: int64, minimum: 1}
+    PlanItemSkipResult:
+      type: object
+      additionalProperties: false
+      required: [planId, planItemId, revision, completion]
+      properties:
+        planId: {type: string, format: uuid}
+        planItemId: {type: string, format: uuid}
+        revision: {type: integer, format: int64}
+        completion: {type: string, description: SKIPPED at the time of this command.}
+    PlannerPortionPolicy:
+      description: Pinned Recipe measures. Planning bounds use primaryUnit. For this assignment multiply unitsPerServing by servingCount. Do not infer missing conversions.
+      type: object
+      additionalProperties: false
+      required: [version, primaryUnit, defaultAmount, measures, planning]
+      properties:
+        version: {type: integer}
+        primaryUnit: {type: string}
+        defaultAmount: {type: string, description: Recipe default for an independent meal. Use the actual plan amount for diary entry from a plan.}
+        measures: {type: array, minItems: 1, maxItems: 9, items: {$ref: '#/components/schemas/PlannerPortionMeasure'}}
+        planning: {$ref: '#/components/schemas/PlannerPlanningRange'}
+    PlannerPortionMeasure:
+      type: object
+      additionalProperties: false
+      required: [unit, unitsPerServing, inputStep]
+      properties:
+        unit: {type: string}
+        unitsPerServing: {type: string}
+        inputStep: {type: string, description: Step for manual diary entry only.}
+    PlannerPlanningRange:
+      type: object
+      additionalProperties: false
+      required: [min, max, step]
+      properties:
+        min: {type: string}
+        max: {type: string}
+        step: {type: string}
     MealPlanItem:
       type: object
       additionalProperties: false
@@ -774,8 +866,15 @@ components:
         amount: {type: string, pattern: '^[0-9]+([.][0-9]+)?$'}
         unit: {type: string}
         nutrition: {$ref: './recipe.yaml#/components/schemas/RecipeNutrition'}
-        completion: {type: string}
+        completion:
+          type: string
+          description: |
+            Local assignment status, independent of cooking. EATEN for any active confirmed link.
+            SKIPPED after an explicit skip, PLANNED when no active links are known.
+            UNKNOWN if the provider cannot verify completion. Historical receipts are point-in-time results.
         availability: {type: string}
+        portionPolicy: {$ref: '#/components/schemas/PlannerPortionPolicy'}
+        completionVerified: {type: boolean, description: True only for a fresh Nutrition read. Otherwise the event projection can lag and a zero count cannot prove absence.}
         confirmedLinkCount: {type: integer, minimum: 0}
         suggestedServingCount: {type: string, description: Proposed reduction after a confirmed yield shortfall. Requires explicit RESIZE.}
     PlannedCook:
@@ -855,6 +954,9 @@ components:
         selectionDigest: {type: string}
         servingCount: {type: string, pattern: '^[0-9]+([.][0-9]+)?$'}
         requestedCookServings: {type: integer}
+        amount: {type: string}
+        unit: {type: string}
+        portionPolicy: {$ref: '#/components/schemas/PlannerPortionPolicy'}
         nutritionDelta: {$ref: '#/components/schemas/PlanNutritionDelta'}
         resultingDayTotals: {$ref: './recipe.yaml#/components/schemas/RecipeNutrition'}
         withinTargets: {type: boolean}
@@ -868,7 +970,7 @@ components:
       required: [personal, search, truncated, revision]
       properties:
         personal: {type: array, items: {$ref: '#/components/schemas/MealPlanAlternative'}}
-        search: {type: array, maxItems: 30, items: {$ref: '#/components/schemas/MealPlanAlternative'}}
+        search: {type: array, maxItems: 480, items: {$ref: '#/components/schemas/MealPlanAlternative'}}
         nextCursor: {type: string, description: Omitted at the end of the search.}
         truncated: {type: boolean, description: True when another search page is available.}
         revision: {type: integer, format: int64}
@@ -879,6 +981,8 @@ components:
         REPLACE takes itemId, selection and servingCount. SHUFFLE takes itemId.
         RESIZE takes itemId and servingCount. MOVE takes itemId, date and mealType.
         REMOVE and RETRY_COOK take itemId.
+        servingCount is in standard Recipe servings. Use the variant planning grid and its exact conversions.
+        Without an explicit grid the legacy half servings from 0.5 to 2 apply. Whole batches and pieces are required.
       additionalProperties: false
       required: [action]
       properties:

@@ -9,10 +9,11 @@ data class DayOption(
     val item:UUID,val recipe:UUID,val cook:UUID?,val digest:String,val halves:Int,val amount:BigDecimal,
     val nutrition:Nutrition,val newCook:Boolean,val replacement:Boolean,val preference:Double,
 ) {
-    init { require(halves in 1..4 && amount.signum()>0) }
+    init { require(halves in 1..19998 && amount.signum()>0) }
 }
 
-data class DayFacts(val revision:Long,val consumed:Nutrition?,val protected:Set<UUID>,val digest:String)
+data class DayFacts(val revision:Long,val consumed:Nutrition?,val protected:Set<UUID>,val digest:String,
+                    val linkedCounts:Map<UUID,Int> = protected.associateWith { 1 })
 data class RemainingResult(val selected:List<DayOption>,val exhausted:Boolean)
 object DayRecalculation {
     fun energy(total:BigDecimal,quantity:BigDecimal,yield:BigDecimal):BigDecimal {
@@ -21,17 +22,17 @@ object DayRecalculation {
     }
 
     /** Offer the latest changes first. Null means no permitted step fits this shortfall. */
-    fun fit(halves:List<Int>,size:Int,actual:BigDecimal,protected:Set<Int>,pieces:Boolean):List<Int>? {
-        require(size>0 && halves.all { it in 1..4 } && actual.signum()>0)
+    fun fit(halves:List<Int>,size:Int,actual:BigDecimal,protected:Set<Int>,sizes:List<Int>):List<Int>? {
+        require(size>0 && halves.all { it in sizes } && actual.signum()>0)
         val result=halves.toMutableList()
-        var available=actual*BigDecimal.TWO
-        for (i in result.indices) available-=result[i].toBigDecimal()*size.toBigDecimal()
+        var available=actual*BigDecimal.TWO-result.sumOf { it.toLong()*size }.toBigDecimal()
         for(i in result.indices.reversed()) {
-            if(i in protected) continue
-            val step=if(pieces && size%2!=0) 2 else 1
-            while(available.signum()<0 && result[i]>step) {
-                result[i]-=step
-                available+=(step*size).toBigDecimal()
+            if(i in protected || available.signum()>=0) continue
+            for (next in sizes.sortedDescending()) {
+                if (next>=result[i]) continue
+                available+=((result[i]-next).toLong()*size).toBigDecimal()
+                result[i]=next
+                if (available.signum()>=0) break
             }
         }
         return result.takeIf { available.signum()>=0 }

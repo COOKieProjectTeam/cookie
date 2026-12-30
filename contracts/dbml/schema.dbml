@@ -1883,6 +1883,7 @@ Table meal_planner_planned_cooks {
   expected_yield numeric [not null, check: `expected_yield=requested_servings*serving_size`]
   status text [not null]
   version bigint [not null]
+  released_amount numeric [not null, default: 0]
   indexes {
     (account_id,plan_id,planned_cook_id) [unique]
     (account_id,plan_id,planned_cook_id,serving_size,planned_unit) [unique]
@@ -1899,11 +1900,12 @@ Table meal_planner_plan_items {
   position integer [not null]
   serving_size numeric [not null]
   planned_unit text [not null]
-  serving_count numeric [not null, check: `serving_count IN (0.5,1,1.5,2)`]
+  serving_count numeric [not null, check: `serving_count BETWEEN 0.5 AND 9999 AND serving_count*2=trunc(serving_count*2)`]
   planned_amount numeric [not null, check: `planned_amount=serving_size*serving_count AND planned_amount>0`]
   nutrition jsonb [not null]
   active boolean [not null]
   version bigint [not null]
+  skipped_at timestamptz
   indexes {
     (account_id,plan_id,plan_item_id) [unique]
   }
@@ -2054,18 +2056,13 @@ Table meal_planner_alternative_history {
   }
 }
 
-Table meal_planner_cook_start_reservations {
+Table meal_planner_legacy_assignment_decisions {
   account_id uuid [not null]
+  source text [not null]
   attempt_id uuid [not null]
-  planned_cook_id uuid [not null]
-  plan_id uuid
-  session_id uuid
-  state text [not null]
-  created_at timestamptz [not null]
-  decided_at timestamptz
+  snapshot jsonb [not null]
   indexes {
-    (account_id,attempt_id) [pk]
-    (account_id,session_id) [unique]
+    (account_id,source,attempt_id) [pk]
   }
 }
 
@@ -2076,22 +2073,11 @@ Table meal_planner_cook_session_facts {
   status text [not null]
   actual_yield numeric [check: `actual_yield>0 AND actual_yield<10000000000`]
   completed_at timestamptz
+  plan_id uuid [not null]
+  planned_cook_id uuid [not null]
   indexes {
     (account_id,session_id) [pk]
-  }
-}
-
-Table meal_planner_diary_reservations {
-  account_id uuid [not null]
-  attempt_id uuid [not null]
-  plan_id uuid
-  plan_item_id uuid [not null]
-  state text [not null]
-  created_at timestamptz [not null]
-  decision jsonb
-  reserved_session_id uuid
-  indexes {
-    (account_id,attempt_id) [pk]
+    (account_id,planned_cook_id) [unique]
   }
 }
 
@@ -2170,12 +2156,9 @@ Ref: meal_planner_planned_cook_lineage.(account_id,plan_id,predecessor) > meal_p
 Ref: meal_planner_planned_cook_lineage.(account_id,plan_id,successor) > meal_planner_planned_cooks.(account_id,plan_id,planned_cook_id)
 Ref: meal_planner_alternative_history.account_id > meal_planner_planner_accounts.account_id
 Ref: meal_planner_alternative_history.(account_id,plan_id,day_id) > meal_planner_plan_days.(account_id,plan_id,day_id)
-Ref: meal_planner_cook_start_reservations.account_id > meal_planner_planner_accounts.account_id
-Ref: meal_planner_cook_start_reservations.(account_id,plan_id,planned_cook_id) > meal_planner_planned_cooks.(account_id,plan_id,planned_cook_id)
+Ref: meal_planner_legacy_assignment_decisions.account_id > meal_planner_planner_accounts.account_id
 Ref: meal_planner_cook_session_facts.account_id > meal_planner_planner_accounts.account_id
-Ref: meal_planner_cook_session_facts.(account_id,session_id) > meal_planner_cook_start_reservations.(account_id,session_id)
-Ref: meal_planner_diary_reservations.account_id > meal_planner_planner_accounts.account_id
-Ref: meal_planner_diary_reservations.(account_id,plan_id,plan_item_id) > meal_planner_plan_items.(account_id,plan_id,plan_item_id)
+Ref: meal_planner_cook_session_facts.(account_id,plan_id,planned_cook_id) > meal_planner_planned_cooks.(account_id,plan_id,planned_cook_id)
 Ref: meal_planner_diary_fact_links.account_id > meal_planner_planner_accounts.account_id
 Ref: meal_planner_diary_fact_links.(account_id,plan_id,plan_item_id) > meal_planner_plan_items.(account_id,plan_id,plan_item_id)
 Ref: meal_planner_diary_day_versions.account_id > meal_planner_planner_accounts.account_id

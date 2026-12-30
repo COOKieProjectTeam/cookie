@@ -45,7 +45,7 @@ internal class DayRecalculationController(
         val state=access.transact(a) { repo.load(a,plan,revision) }
         val index=state.days.indexOfFirst { it.date==date }
         if(index<0) missing()
-        val facts=provider?.day(a.account,date) ?: unavailable()
+        val facts=provider?.day(a.account,date,state.items.map { it.id },a.jwt) ?: unavailable()
         if(facts.consumed==null || facts.digest.isBlank()) unavailable()
         val context=sources.context(a.period,state.job.duty,a.jwt)
         val week=context.week().forEdit(state)
@@ -53,7 +53,7 @@ internal class DayRecalculationController(
             context.days[index].calendarState.value!="OPEN" || week.days[index].skip) conflict("DAY_UNAVAILABLE")
         val budget=AttemptBudget()
         val pool=sources.candidates(a.period,state.job.duty,week,budget,a.jwt)
-        val remaining=state.items.filter { it.day==index && it.id !in facts.protected }
+        val remaining=state.items.filter { it.day==index && !it.skipped && it.id !in facts.protected }
         if(remaining.isEmpty()) conflict("NO_REMAINING_MEALS")
         val exact=mutableMapOf<UUID,Composition>()
         val available=mutableMapOf<UUID,BigDecimal>()
@@ -68,8 +68,9 @@ internal class DayRecalculationController(
             available[old.cook]=minOf(old.actual ?: expected,expected)-used
             val validStorage=old.completed?.let { week.usableAt(it,date,pinned.policy) } ?: true
             if (old.status!="CANCELLED" && validStorage && pinned.eligible(week,true) &&
-                pool.cards[pinned.digest]?.reviewDigest==pinned.review) {
-                val sizes=if(old.status=="COMPLETED") (1..4).toList() else listOf(old.halves)
+                pool.cards[pinned.digest]?.let { it.reviewDigest==pinned.review && it.portionPolicy==old.raw.portionPolicy &&
+                    it.domain().nutrition==pinned.nutrition && it.recipe.serving==old.raw.recipe.serving }==true) {
+                val sizes=if(old.status=="COMPLETED") pinned.sizes else listOf(old.halves)
                 for(h in sizes.filter(pinned::permits)) {
                     val portion=pinned.amount(h)
                     val nutrition=old.estimate(h)
@@ -77,11 +78,11 @@ internal class DayRecalculationController(
                         false,false,if(h==old.halves) 0.0 else 1.0)
                 }
             }
-            // Never resize an unstarted shared cook used outside the recalculation.
-            if (old.started || same.size==1) for(raw in pool.cards.values) {
+            // A replacement may detach one meal. Never resize the pinned batch for its neighbours.
+            for(raw in pool.cards.values) {
                 val card=raw.domain()
                 if(old.meal !in card.meals || !card.eligible(week)) continue
-                for(h in listOf(2,4).filter(card::permits)) {
+                for(h in card.wholeSizes) {
                     val row=Allocation(Slot(index,old.meal),card,h)
                     candidates+=DayOption(old.id,card.recipeId,null,card.digest,h,card.amount(h),row.nutrition,
                         true,card.digest!=pinned.digest,CandidateRanking.priority(week,row))
@@ -109,7 +110,7 @@ internal class DayRecalculationController(
                 val checked=sources.exact(a.period,state.job.duty,pool,Menu(listOf(pattern)),budget,a.jwt)
                     ?: conflict("RECIPE_UNAVAILABLE")
                 exact[cook]=checked.snapshots.getValue(choice.digest)
-                if(!choice.replacement && !old.started) lineage[cook]=old.cook
+                if(!choice.replacement && !old.started && batches.getValue(old.cook).size==1) lineage[cook]=old.cook
             }
             val family=if(choice.newCook && cook !in lineage) cook else old.family
             val updated=old.copy(id=UUID.randomUUID(),halves=choice.halves,cook=cook,family=family,raw=raw,ordered=count)
@@ -132,7 +133,6 @@ internal class DayRecalculationController(
             ok(access.transact(a,true) {
                 val p=value.preview
                 checkVersion(a.account,planId,date,p.revision,p.factsRevision)
-                repo.checkProtection(a.account,planId,value.edit)
                 sql.update("""INSERT INTO recalculation_previews VALUES(?,?,?,?,?,?,?,?,?::jsonb)""",
                     a.account,planId,p.revision,p.previewId,date,p.factsRevision,p.digest,p.expiresAt,mapper.writeValueAsString(p))
                 p
@@ -149,7 +149,7 @@ internal class DayRecalculationController(
         val value=calculate(a,planId,date,input.expectedRevision,input.previewId)
         if(value.preview.digest!=input.digest) conflict("FACTS_CHANGED")
         val presentation=sources.forChange(a,value.plan,value.edit,value.context.contextDigest)
-        val facts=provider?.day(a.account,date) ?: unavailable()
+        val facts=provider?.day(a.account,date,value.plan.items.map { it.id },a.jwt) ?: unavailable()
         if(facts.digest!=value.factsDigest || facts.revision!=value.preview.factsRevision || facts.consumed==null) conflict("FACTS_CHANGED")
         return ok(access.transact(a,true) {
             commands.replay(cmd,ChangeResult::class.java)?.let { return@transact it }

@@ -44,7 +44,7 @@ class WeeklySolver(private val nanoTime: () -> Long = System::nanoTime) {
         // Keep only the best portion cost per card for domain truncation. All valid sizes remain searchable.
         val ranked = slots.map { slot ->
             cards.asSequence().filter { slot.meal in it.meals }.mapNotNull { card ->
-                val sizes = (1..4).filter(card::permits).map { Allocation(slot,card,it) }
+                val sizes = card.sizes.map { Allocation(slot,card,it) }
                     .map { it to CandidateRanking.priority(input,it) }.sortedBy { it.second }
                 if (sizes.isEmpty()) null else Ranked(sizes.map { it.first },sizes.first().second,
                     java.util.Random(seed xor card.recipeId.mostSignificantBits xor card.recipeId.leastSignificantBits).nextLong())
@@ -82,7 +82,7 @@ class WeeklySolver(private val nanoTime: () -> Long = System::nanoTime) {
             fun compatible(row: Allocation): Boolean {
                 val card = row.candidate
                 val pattern = groups[card.recipeId] ?: return true
-                if (pattern.first().candidate.digest != card.digest) return false
+                if (pattern.first().candidate.digest != card.digest || pattern.sumOf { it.halves } + row.halves > 19998) return false
                 val first = minOf(row.slot.day,pattern.minOf { it.slot.day })
                 val last = maxOf(row.slot.day,pattern.maxOf { it.slot.day })
                 return first==last || card.policy?.permits(input.days[first].date,input.days[last].date,input)==true

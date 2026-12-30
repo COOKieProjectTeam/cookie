@@ -8,13 +8,19 @@ data class ServingChange(val previous: UUID?,val slot: Slot,val card: Candidate,
 data class BatchChange(val ordered: Int,val releasedHalves: Int,val replaceCook: Boolean)
 
 object PlanChanges {
-    fun halves(count: String) = try {
-        require(count.matches(Regex("[0-9]{1,2}([.][0-9]{1,8})?")))
-        (count.toBigDecimal()*BigDecimal.TWO).intValueExact().also { require(it in 1..4) }
+    fun halves(count: String, maximum: Int = 4) = try {
+        require(count.matches(Regex("[0-9]{1,4}([.][0-9]{1,8})?")))
+        (count.toBigDecimal()*BigDecimal.TWO).intValueExact().also { require(it in 1..maximum) }
     } catch (e: ArithmeticException) { throw IllegalArgumentException("Invalid serving count") }
 
+    fun batchCorrection(started:Boolean, portions:List<Int>) = when {
+        started -> "YIELD_EXCEEDED"
+        portions.sum()>19998 -> "BATCH_SIZE_EXCEEDED"
+        else -> "FRACTIONAL_REMAINDER"
+    }
+
     fun batch(original: Int, started: Boolean, portions: List<Int>): BatchChange? {
-        require(original in 1..9999 && portions.all { it in 1..4 })
+        require(original in 1..9999 && portions.all { it in 1..19998 })
         val sum=portions.sum()
         if (started) return if (sum<=original*2) BatchChange(original,original*2-sum,false) else null
         if (sum%2!=0 || sum>19998) return null

@@ -10,47 +10,19 @@ internal_openapi:
   source: contracts/openapi/internal/meal_planner.yaml
 access:
   http:
-  - id: cooking-reserve
+  - id: cooking-read
     contract: internal
-    operations: [reservePlannedCook]
-    permission: meal_planner.cooking.reserve
+    operations: [getPlannedCookAssignment]
+    permission: meal_planner.cooking.read
     exposure: internal
     authentication: {workload_identity: required, user_context: required}
     callers: [{service: recipe}]
-  - id: cooking-settle
+  - id: diary-read
     contract: internal
-    operations: [settlePlannedCook]
-    permission: meal_planner.cooking.settle
-    exposure: internal
-    authentication: {workload_identity: required, user_context: forbidden}
-    callers: [{service: recipe}]
-  - id: cooking-session
-    contract: internal
-    operations: [updatePlannedCookSession]
-    permission: meal_planner.cooking.session
-    exposure: internal
-    authentication: {workload_identity: required, user_context: forbidden}
-    callers: [{service: recipe}]
-  - id: diary-reserve
-    contract: internal
-    operations: [reserveDiaryAssignment]
-    permission: meal_planner.diary.reserve
+    operations: [getDiaryAssignment]
+    permission: meal_planner.diary.read
     exposure: internal
     authentication: {workload_identity: required, user_context: required}
-    callers: [{service: nutrition}]
-  - id: diary-settle
-    contract: internal
-    operations: [settleDiaryAssignment]
-    permission: meal_planner.diary.settle
-    exposure: internal
-    authentication: {workload_identity: required, user_context: forbidden}
-    callers: [{service: nutrition}]
-  - id: diary-link
-    contract: internal
-    operations: [updateDiaryFactLink]
-    permission: meal_planner.diary.link
-    exposure: internal
-    authentication: {workload_identity: required, user_context: forbidden}
     callers: [{service: nutrition}]
 messaging:
   publishes:
@@ -58,6 +30,8 @@ messaging:
   consumes:
     - {type: account.deletion.requested, version: 1}
     - {type: user.profile.updated, version: 1}
+    - {type: recipe.cooking_session.changed, version: 1}
+    - {type: nutrition.plan_item_fact.changed, version: 1}
 synchronous_dependencies: [identity, user, recipe]
 infrastructure_dependencies: [postgresql, nats_jetstream, identity_jwks]
 probes:
@@ -77,10 +51,12 @@ ci: {
     "contracts/openapi/runtime.yaml",
     "contracts/openapi/generation.yaml",
     "backend/contracts/calendar-policy/**",
+    "backend/clients/nutrition/**",
     "backend/clients/recipe/**",
     "backend/clients/user/**",
     "contracts/openapi/public/recipe.yaml",
     "contracts/openapi/public/user.yaml",
+    "contracts/openapi/internal/nutrition.yaml",
     "contracts/openapi/internal/recipe.yaml",
     "contracts/openapi/internal/user.yaml"
   ],

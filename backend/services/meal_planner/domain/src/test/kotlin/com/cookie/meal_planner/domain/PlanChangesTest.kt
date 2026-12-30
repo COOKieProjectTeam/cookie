@@ -10,6 +10,14 @@ class PlanChangesTest {
         assertEquals(BatchChange(4,2,false), PlanChanges.batch(4,true,listOf(2,4)))
         assertNull(PlanChanges.batch(4,true,listOf(4,4,1)))
     }
+    @Test fun wholeBatchLimitIsNotAFractionalRemainder() {
+        assertEquals(9999,PlanChanges.batch(9999,false,listOf(9998,10000))!!.ordered)
+        val over=listOf(10000,10000)
+        assertNull(PlanChanges.batch(9999,false,over))
+        assertEquals("BATCH_SIZE_EXCEEDED",PlanChanges.batchCorrection(false,over))
+        assertEquals("YIELD_EXCEEDED",PlanChanges.batchCorrection(true,over))
+    }
+
     @Test fun fractionalRemainderProposal() {
         assertEquals(3,PlanChanges.halves("1.50"))
         assertNull(PlanChanges.batch(3,false,listOf(3)))

@@ -73,12 +73,6 @@ internal class PurchasePreviewController(
         }
     }
 
-    private fun checkReservations(account:UUID,selected:Set<UUID>) {
-        if(selected.isNotEmpty() && sql.queryForObject("""SELECT EXISTS(SELECT FROM cook_start_reservations
-            WHERE account_id=? AND state='RESERVED' AND planned_cook_id=ANY(?::uuid[]))""",Boolean::class.java,
-            account,selected.joinToString(",","{","}"))==true) conflict("COOK_RESERVED")
-    }
-
     override fun getMealPlanIngredients(purchasePreviewInput:PurchasePreviewInput):ResponseEntity<PurchasePreview> {
         val caller=access.authenticate()
         val input=purchasePreviewInput
@@ -101,7 +95,7 @@ internal class PurchasePreviewController(
             // Week digests contain different dates. The underlying safety snapshot must agree.
             if (profile!=null && profile!=context.safety) conflict("INPUT_CHANGED")
             profile=context.safety
-            val safety=context.week()
+            val safety=context.purchaseWeek(input.from,input.to)
             if(rows.any { !it.card.eligible(safety,true) }) conflict("RESTRICTIONS_CHANGED")
             if(PinChecks(sources).check(caller,state,rows).values.any { !it }) conflict("RECIPE_REVOKED")
             for(row in rows) {
@@ -125,7 +119,6 @@ internal class PurchasePreviewController(
             refreshed.period.subscriptionPeriodId!=caller.period.subscriptionPeriodId) conflict("INPUT_CHANGED")
         val response=access.transact(refreshed) {
             weeks.forEach { repo.version(caller.account,it.state.plan,it.state.revision) }
-            checkReservations(caller.account,selected)
             val until=refreshed.period.validUntil
             val covered=weeks.all { w ->
                 until>=minOf(input.to,w.state.days.last().date).plusDays(1).atStartOfDay(w.zone).toInstant()

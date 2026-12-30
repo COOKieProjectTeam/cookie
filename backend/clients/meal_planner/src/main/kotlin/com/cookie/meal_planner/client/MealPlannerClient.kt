@@ -1,6 +1,7 @@
 package com.cookie.meal_planner.client
 
-import com.cookie.meal_planner.client.generated.api.CookingReservationsApi
+import com.cookie.meal_planner.client.generated.api.PlanAssignmentsApi
+import java.util.UUID
 import com.cookie.meal_planner.client.generated.infrastructure.Serializer
 import com.cookie.meal_planner.client.generated.model.MealPlannerError
 import org.springframework.http.HttpHeaders
@@ -56,11 +57,15 @@ class MealPlannerClient(origin: URI, allowLocalHttp: Boolean = false) {
         .build()
 
 
-    fun <T> diary(workloadToken:String, operation:(com.cookie.meal_planner.client.generated.api.DiaryReservationsApi)->T):T =
-        execute(workloadToken) { operation(com.cookie.meal_planner.client.generated.api.DiaryReservationsApi(it)) }
+    fun getDiaryAssignment(planItemId: UUID, accountId: UUID, workloadToken: String, delegatedToken: String,
+                           traceparent: String?) = execute(workloadToken) {
+        PlanAssignmentsApi(it).getDiaryAssignment(planItemId,accountId,delegatedToken,traceparent)
+    }
 
-    fun <T> call(workloadToken: String, request: (CookingReservationsApi) -> T): T =
-        execute(workloadToken) { request(CookingReservationsApi(it)) }
+    fun getPlannedCookAssignment(plannedCookId: UUID, accountId: UUID, workloadToken: String, delegatedToken: String,
+                                 traceparent: String?) = execute(workloadToken) {
+        PlanAssignmentsApi(it).getPlannedCookAssignment(plannedCookId,accountId,delegatedToken,traceparent)
+    }
 
     private fun <T> execute(workloadToken: String, request: (RestClient) -> T): T {
         val call = FutureTask {

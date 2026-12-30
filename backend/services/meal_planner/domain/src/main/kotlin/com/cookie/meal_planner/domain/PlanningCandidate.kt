@@ -74,17 +74,20 @@ data class Candidate(
     val favorite: Boolean = false, val discouraged: Boolean = false, val available: Boolean = true,
     val activeSeconds: Int = 0, val totalSeconds: Int = 0, val difficulty: Difficulty = Difficulty.EASY,
     val styles: Set<String> = emptySet(), val group: String = recipeId.toString(), val mealPrep: Boolean = false,
+    val planningGrid: Set<Int>? = null,
 ) {
     init {
         require(version>0 && digest.isNotBlank() && review.isNotBlank() && meals.isNotEmpty())
         require(baseServings in 1..9999 && servingSize in 1..1000000 && (unit!=OutputUnit.SERVING || servingSize==1))
         require(activeSeconds in 0..totalSeconds)
     }
-    fun permits(halves: Int) = halves in 1..4 && halves in nutrition &&
-        (unit != OutputUnit.PIECE || halves * servingSize % 2 == 0)
+    val sizes = nutrition.keys.filter(::permits).sorted()
+    val wholeSizes = sizes.filter { it%2==0 }
+    fun permits(halves: Int) = halves in 1..19998 && (planningGrid?.contains(halves) ?: (halves in 1..4)) &&
+        halves in nutrition && (unit != OutputUnit.PIECE || halves%2==0 || servingSize%2==0)
     fun amount(halves: Int): BigDecimal {
         require(permits(halves))
-        return (halves * servingSize).toBigDecimal().divide(BigDecimal.TWO)
+        return (halves.toLong() * servingSize).toBigDecimal().divide(BigDecimal.TWO)
     }
     fun eligible(input: WeekInput, explicit: Boolean = false) =
         verified && available && (explicit || (!discouraged && ingredients.none(input.avoided::contains))) && restrictions.containsAll(input.restrictions) &&

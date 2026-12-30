@@ -117,6 +117,7 @@ erDiagram
         numeric expected_yield
         text status
         bigint version
+        numeric released_amount
     }
     plan_items {
         uuid account_id
@@ -133,6 +134,7 @@ erDiagram
         jsonb nutrition
         boolean active
         bigint version
+        timestamptz skipped_at
     }
     generation_jobs {
         uuid account_id
@@ -240,15 +242,11 @@ erDiagram
         integer position
         uuid_array recipes
     }
-    cook_start_reservations {
+    legacy_assignment_decisions {
         uuid account_id
+        text source
         uuid attempt_id
-        uuid planned_cook_id
-        uuid plan_id
-        uuid session_id
-        text state
-        timestamptz created_at
-        timestamptz decided_at
+        jsonb snapshot
     }
     cook_session_facts {
         uuid account_id
@@ -257,16 +255,8 @@ erDiagram
         text status
         numeric actual_yield
         timestamptz completed_at
-    }
-    diary_reservations {
-        uuid account_id
-        uuid attempt_id
         uuid plan_id
-        uuid plan_item_id
-        text state
-        timestamptz created_at
-        jsonb decision
-        uuid reserved_session_id
+        uuid planned_cook_id
     }
     diary_fact_links {
         uuid account_id
@@ -333,12 +323,9 @@ erDiagram
     planned_cooks ||--o{ planned_cook_lineage : "account_id,plan_id,successor"
     planner_accounts ||--o{ alternative_history : "account_id"
     plan_days ||--o{ alternative_history : "account_id,plan_id,day_id"
-    planner_accounts ||--o{ cook_start_reservations : "account_id"
-    planned_cooks ||--o{ cook_start_reservations : "account_id,plan_id,planned_cook_id"
+    planner_accounts ||--o{ legacy_assignment_decisions : "account_id"
     planner_accounts ||--o{ cook_session_facts : "account_id"
-    cook_start_reservations ||--o{ cook_session_facts : "account_id,session_id"
-    planner_accounts ||--o{ diary_reservations : "account_id"
-    plan_items ||--o{ diary_reservations : "account_id,plan_id,plan_item_id"
+    planned_cooks ||--o{ cook_session_facts : "account_id,plan_id,planned_cook_id"
     planner_accounts ||--o{ diary_fact_links : "account_id"
     plan_items ||--o{ diary_fact_links : "account_id,plan_id,plan_item_id"
     planner_accounts ||--o{ diary_day_versions : "account_id"

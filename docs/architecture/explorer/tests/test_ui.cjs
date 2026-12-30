@@ -816,11 +816,12 @@ test("Planner separates live operations, diary provider and future imports", () 
   const planner = ui.data.operations.filter(op => op.service === "meal_planner");
   const active = planner.filter(op => op.visibility === "public").map(op => op.originalOperationId).sort();
   assert.deepEqual(Array.from(active), [
-    "listMealPlans", "regenerateMealPlan", "getMealPlanGenerationStatus", "setMealPlanGenerationNotification",
+    "skipMealPlanItem", "listMealPlans", "regenerateMealPlan", "getMealPlanGenerationStatus", "setMealPlanGenerationNotification",
     "listMealPlanAlternatives", "listEmptyMealSlotAlternatives", "changeMealPlanAllocations", "undoMealPlanChange",
     "getPlanningPreferences", "updatePlanningPreferences", "previewMealPlanDayRecalculation", "confirmMealPlanDayRecalculation", "getMealPlanIngredients"
   ].sort());
-  assert.equal(planner.filter(op => op.visibility === "workload").length, 6);
+  assert.deepEqual(Array.from(planner.filter(op => op.visibility === "workload").map(op => op.originalOperationId).sort()),
+    ["getDiaryAssignment", "getPlannedCookAssignment"]);
   assert.ok(!planner.some(op => op.originalOperationId === "addMealPlanToCart" && op.visibility === "public"));
   const calls = ui.data.calls;
   assert.equal(calls.find(edge => edge.caller === "nutrition" && edge.callee === "meal_planner").status, "provider_ready");

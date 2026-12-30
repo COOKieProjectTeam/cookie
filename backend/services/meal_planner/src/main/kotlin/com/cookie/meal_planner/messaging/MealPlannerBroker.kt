@@ -26,6 +26,8 @@ class MealPlannerBroker(properties: MealPlannerProperties, environment: Environm
             if (local && properties.provisionLocalBroker && properties.mode=="api") {
                 DevelopmentJetStreamTopology.ensure(connection, STREAM, MealPlannerDeletion.CONSUMER,
                     listOf(MealPlannerDeletion.SUBJECT))
+                for (source in AssignmentFacts.Source.entries)
+                    DevelopmentJetStreamTopology.ensure(connection,STREAM,source.durable,listOf(source.subject))
                 DevelopmentJetStreamTopology.ensure(connection, STREAM, PlannerCalendarUpdates.CONSUMER,
                     listOf(PlannerCalendarUpdates.SUBJECT))
             }

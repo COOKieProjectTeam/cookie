@@ -8,6 +8,12 @@ plugins {
     alias(libs.plugins.openapi.generator)
 }
 
+// The Nutrition owner publishes the generated day reader independently.
+if (findProject(":backend:clients:nutrition")!=null) {
+    sourceSets.main { kotlin.srcDir("src/nutrition/kotlin") }
+    dependencies { implementation(project(":backend:clients:nutrition")) }
+}
+
 dependencies {
     implementation(project(":backend:services:meal_planner:domain"))
     implementation(project(":backend:services:meal_planner:application"))

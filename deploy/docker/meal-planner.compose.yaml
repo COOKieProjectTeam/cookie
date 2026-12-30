@@ -42,6 +42,8 @@ x-planner-app: &app
   COOKIE_MEALPLANNER_RECIPEORIGIN: https://planning-tls:8445
   COOKIE_MEALPLANNER_USERWORKLOADPATH: /tokens/user
   COOKIE_MEALPLANNER_RECIPEWORKLOADPATH: /tokens/recipe
+  COOKIE_MEALPLANNER_NUTRITIONORIGIN: ${COOKIE_MEALPLANNER_NUTRITIONORIGIN:-false}
+  COOKIE_MEALPLANNER_NUTRITIONWORKLOADPATH: /tokens/nutrition
 
 services:
   meal-planner-postgres:
@@ -263,6 +265,7 @@ services:
       - ../../.cache/meal-planner/workers.jwk:/workers.jwk:ro
       - ../../.cache/meal-planner/planner-tokens:/tokens/meal_planner
       - ../../.cache/meal-planner/recipe-tokens:/tokens/recipe
+      - ../../.cache/meal-planner/nutrition-tokens:/tokens/nutrition
     environment:
       SPRING_PROFILES_ACTIVE: dev
       FIXTURE_MODE: workloads

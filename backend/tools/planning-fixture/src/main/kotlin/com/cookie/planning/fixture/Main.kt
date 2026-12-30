@@ -128,7 +128,11 @@ fun main() {
         check(key.isPrivate && !key.keyID.isNullOrBlank())
         val root=path("FIXTURE_OUTPUT")
         while(true) {
-            for ((subject,targets) in mapOf("meal_planner" to listOf("user","recipe"),"recipe" to listOf("user","meal_planner"))) {
+            for ((subject,targets) in mapOf(
+                "meal_planner" to listOf("user","recipe","nutrition"),
+                "recipe" to listOf("user","meal_planner"),
+                "nutrition" to listOf("meal_planner","recipe"),
+            )) {
                 val dir=root.resolve(subject)
                 val now=Instant.now()
                 for(target in targets) {

@@ -1,7 +1,6 @@
 package com.cookie.meal_planner.persistence
 
 import com.cookie.meal_planner.domain.DayRecalculation
-import com.cookie.meal_planner.domain.OutputUnit
 import com.cookie.meal_planner.generated.model.MealPlanDay
 import com.cookie.meal_planner.generated.model.MealPlanItem
 import com.cookie.meal_planner.generated.model.PlannedCook
@@ -53,10 +52,10 @@ internal class PlanPresentation(private val context:PlannerContext, private val 
             if (cook.plannedCookId !in unsafeCooks && cook.shortfall?.toBigDecimal()?.signum()==1 && pins[cook.plannedCookId]==true && card.eligible(week,true)) {
                 val protected=rows.indices.filter { i ->
                     val item=slots.getValue(rows[i].id)
-                    week.days[rows[i].day].date<today || item.completion=="PENDING" || (item.confirmedLinkCount ?: 0)>0
+                    week.days[rows[i].day].date<today || item.completion!="PLANNED"
                 }.toSet()
                 val sizes=DayRecalculation.fit(rows.map { it.halves },card.servingSize,
-                    requireNotNull(cook.actualYield).toBigDecimal(),protected,card.unit==OutputUnit.PIECE)
+                    requireNotNull(cook.actualYield).toBigDecimal(),protected,card.sizes)
                 sizes?.forEachIndexed { i,h ->
                     if(h!=rows[i].halves && card.permits(h))
                         suggestions[rows[i].id]=h.toBigDecimal().divide(java.math.BigDecimal.TWO).toPlainString()
