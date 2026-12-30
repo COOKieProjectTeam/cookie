@@ -185,10 +185,10 @@
         {
           "node": "progress",
           "label": "Взять объём воды из Nutrition",
-          "detail": "Для расчёта цели используется totalMl из последнего снимка дня. Пока есть пробелы в событиях или зона дня не согласуется с данными, consumedMl остаётся null. Почасовые отметки Notification получает напрямую из Nutrition.",
+          "detail": "Пока Progress ждёт подтверждения новой группы событий, он сохраняет последний подтверждённый объём воды за открытый день. Без снимка воды или при несовпадении часового пояса consumedMl равен null. После подтверждения удаления последней записи объём равен нулю.",
           "source": {
             "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/ProgressNotificationSnapshots.kt",
-            "line": 23
+            "line": 24
           }
         },
         {
@@ -197,7 +197,7 @@
           "detail": "При известных объёме и цели Progress складывает суммы по часам UTC. В water.reminderSuppressionFrom попадает первая отметка первого часа, к концу которого набрана цель. Двухчасовая пауза после первой записи уже покрывает остаток этого часа. Если цель ещё не достигнута или почасовых сумм нет, поле отсутствует.",
           "source": {
             "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/ProgressNotificationSnapshots.kt",
-            "line": 50
+            "line": 51
           }
         },
         {
@@ -206,7 +206,7 @@
           "detail": "Снимок выбирает цель по воде на ту же дату и среди тех же подтверждённых ревизий User, что и дневник. Версия увеличивается только при изменении содержимого.",
           "source": {
             "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/ProgressNotificationSnapshots.kt",
-            "line": 42
+            "line": 43
           }
         },
         {

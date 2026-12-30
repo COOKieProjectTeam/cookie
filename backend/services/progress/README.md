@@ -17,6 +17,10 @@ for commit evidence, ownership and calendar semantics.
 - Food coverage and calorie reminders require at least one recorded food item.
   Removing the last item retracts intake evidence. A logged zero-calorie item
   still contributes a known zero when its timezone matches the open day.
+- An incomplete User or Nutrition group can hide calorie intake but cannot
+  clear the last confirmed water total for the open date and zone. The snapshot
+  uses the latest confirmed water and effective target from their respective
+  sources. Confirmed corrections and deletions replace that day's water.
 - Progress keeps the full water total. When hourly volumes are available and a
   goal is met, the Notification snapshot includes `water.reminderSuppressionFrom`.
   The first drink of the hour that reaches the goal starts a two-hour quiet
