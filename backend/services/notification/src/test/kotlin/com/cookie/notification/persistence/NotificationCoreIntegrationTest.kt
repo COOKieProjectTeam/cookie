@@ -159,6 +159,40 @@ class NotificationCoreIntegrationTest {
         assertThat(eligible(future)).isTrue()
     }
 
+    @Test fun `unknown calories do not reopen water planning or a queued push after reaching the goal`() {
+        val user = readyUser()
+        val noon = Instant.parse("2026-09-17T12:00:00Z")
+        val morning = noon.minusSeconds(4 * 3600)
+        val started = Timestamp.from(morning)
+        jdbc.update("UPDATE settings SET scheduling_started_at=?,water_started_at=? WHERE user_id=?", started, started, user)
+        val occurrence = UUID.randomUUID()
+        jdbc.update("""INSERT INTO reminder_occurrences(id,user_id,kind,cycle_key,scheduled_at)
+            VALUES (?,?,'WATER','queued',?)""", occurrence, user, Timestamp.from(noon))
+        val loader = JdbcReminderStateLoader(jdbc, repository, mapper)
+        val goalId = UUID.randomUUID()
+        fun snapshot(version: Long, calories: Int?, consumed: Int?, target: Int = 2000, allowed: Boolean) {
+            val water = mutableMapOf<String, Any?>("consumedMl" to consumed, "targetMl" to target)
+            if (consumed != null && consumed >= target) water["reminderSuppressionFrom"] = morning.toString()
+            send("progress.day.updated", mapOf(
+                "userId" to user, "localDate" to "2026-09-17", "timezone" to "UTC",
+                "calories" to mapOf("consumed" to calories, "low" to 1800, "high" to 2200,
+                    "goalId" to goalId, "goalRevision" to 1, "goalState" to "RANGE", "cheatDay" to false),
+                "water" to water,
+            ), version, wireVersion = 2)
+            val plan = ReminderPlanner.plan(requireNotNull(loader.load(user)), noon)
+            assertThat(plan.due.any { it.kind == ReminderKind.WATER }).isEqualTo(allowed)
+            assertThat(eligibility.isEligible(user, "WATER", occurrence, noon)).isEqualTo(allowed)
+        }
+        send("nutrition.water.changed", mapOf("userId" to user, "localDate" to "2026-09-17",
+            "totalMl" to 2000, "lastConsumedAt" to morning.toString()), version = 1)
+        snapshot(1, null, null, allowed = true)
+        snapshot(2, 550, 2000, allowed = false)
+        snapshot(3, null, 2000, allowed = false)
+        snapshot(4, 550, 2000, allowed = false)
+        snapshot(5, 550, 2000, target = 2500, allowed = true)
+        snapshot(6, 550, 0, allowed = true)
+    }
+
     @Test fun `future water completing the Progress goal only suppresses reminders from its effective hour`() {
         val user = readyUser()
         val noon = Instant.parse("2026-09-17T12:00:00Z")

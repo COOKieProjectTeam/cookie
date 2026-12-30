@@ -247,6 +247,66 @@ class ProgressPersistenceTest {
     }
 
     @Test
+    fun `pending groups keep confirmed water while calories are unknown until reconciliation`() {
+        val user = UUID.randomUUID()
+        val date = "2026-11-18"
+        val morning = "${date}T08:00:00Z"
+        val clock = Clock.fixed(Instant.parse("${date}T12:00:00Z"), java.time.ZoneOffset.UTC)
+        val snapshots = ProgressNotificationSnapshots(store, mapper)
+        val calendar = ProgressCalendar(store, mapper, clock, snapshots::emit)
+        fun snapshot(): tools.jackson.databind.JsonNode {
+            calendar.run(user)
+            val payload = store.jdbc.queryForObject(
+                """SELECT (envelope->'payload')::text FROM outbox_events WHERE user_id=?
+                   AND subject='cookie.events.progress.day.updated.v2' ORDER BY (envelope->>'aggregate_version')::bigint DESC LIMIT 1""",
+                String::class.java, user,
+            )
+            return mapper.readTree(requireNotNull(payload))
+        }
+        fun goal(seq: Long, ml: Int) = receive(user, "user.hydration_goal.changed", "user", revision = seq, data = mapOf(
+            "sourceSeq" to seq, "revision" to seq - 2, "id" to UUID.randomUUID(), "effectiveFrom" to date, "targetMl" to ml,
+        ))
+        fun water(seq: Long, ml: Int) = receive(user, "nutrition.water.changed", "nutrition", revision = seq, data = mapOf(
+            "localDate" to date, "sourceSeq" to seq, "totalMl" to ml, "lastConsumedAt" to morning,
+            "hourlyConsumptionTimes" to listOf(morning), "hourlyConsumptionMl" to listOf(ml),
+            "zoneProvenance" to mapOf("state" to "SINGLE", "timezone" to "Europe/Moscow"),
+        ))
+
+        userBaseline(user)
+        goal(3, 2000)
+        group(user, "user", 1, 3, "${date}T09:00:00Z", "0/C100")
+        food(user, date, 1, 1, calories = "550")
+        group(user, "nutrition", 1, 1, "${date}T09:30:00Z", "0/C101")
+        water(2, 2000)
+        assertTrue(snapshot().path("water").path("consumedMl").isNull)
+        group(user, "nutrition", 2, 2, "${date}T10:00:00Z", "0/C102")
+        val confirmed = snapshot()
+        val reached = confirmed.path("water")
+        assertEquals(2000L, reached.count("consumedMl"))
+        assertEquals(2000L, reached.count("targetMl"))
+        assertEquals(morning, reached.path("reminderSuppressionFrom").stringValue())
+        assertTrue(confirmed.path("calories").path("consumed").isNumber)
+
+        food(user, "2026-11-17", 3, 1, calories = "400")
+        val pending = snapshot()
+        assertTrue(pending.path("calories").path("consumed").isNull)
+        assertEquals(reached, pending.path("water"))
+        group(user, "nutrition", 3, 3, "${date}T11:00:00Z", "0/C103")
+        assertEquals(confirmed, snapshot())
+
+        goal(4, 2500)
+        assertEquals(reached, snapshot().path("water"))
+        group(user, "user", 4, 4, "${date}T11:15:00Z", "0/C104")
+        val higherTarget = snapshot().path("water")
+        assertEquals(2500L, higherTarget.count("targetMl"))
+        assertFalse(higherTarget.has("reminderSuppressionFrom"))
+        water(4, 1000)
+        assertEquals(higherTarget, snapshot().path("water"))
+        group(user, "nutrition", 4, 4, "${date}T11:30:00Z", "0/C105")
+        assertEquals(1000L, snapshot().path("water").count("consumedMl"))
+    }
+
+    @Test
     fun `hourly water moves reminder suppression without changing diary totals`() {
         val user = UUID.randomUUID()
         val date = "2026-11-18"

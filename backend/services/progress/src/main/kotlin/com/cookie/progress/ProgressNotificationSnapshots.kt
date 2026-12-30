@@ -20,7 +20,8 @@ internal class ProgressNotificationSnapshots(private val store: ProgressStore, p
         val calories = goal?.nutrition?.calories
         val pending = listOf("nutrition", "user").any { store.cursor(user, it) < store.highEvidence(user, it) }
         val caloriesKnown = !pending && food != null && food.bool("hasFoodEntries") && food.belongsTo(zone)
-        val waterKnown = !pending && water != null && water.belongsTo(zone)
+        // latest() already stops at complete groups. A gap must not undo a confirmed water goal.
+        val waterKnown = water != null && water.belongsTo(zone)
         val payload = mapper.valueToTree<JsonNode>(mapOf(
             "userId" to user, "localDate" to date, "timezone" to zone,
             "calories" to mapOf(
