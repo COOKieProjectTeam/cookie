@@ -22,7 +22,7 @@ PLANNED = {"shopping"}
 # Food Catalog has a shared product cache and no account-specific rows.
 ROOTS = {
     "food_catalog": (),
-    "health": ("outbox_events", "assessment_executions", "command_receipts", "import_batches",
+    "health": ("outbox_events", "command_receipts", "import_batches",
                "purge_jobs", "weight_measurements", "activity_source_days", "activity_day_versions",
                "primary_connection_periods", "connections", "connection_summaries"),
     # All planner data including preferences, inputs and unpublished notifications

@@ -9,7 +9,27 @@ of active connections, independent of the presence of measurements.
 
 Health owns weight, daily activity and nutrition assessments. See the
 [accepted policy and invariants](../../../docs/adr/0016-health-data-service.md).
-User owns accepted goals. Its acceptance returns 202 and an attempt URI.
+User accepts the signed result synchronously. See [ADR 0030](../../../docs/adr/0030-synchronous-goal-acceptance.md).
+
+## Assessment guarantees
+
+1. A preview calculates once and writes no measurement. Health signs the
+   exact recommendation, input hash, owner, purpose, versions and local date.
+   The receipt expires within 30 minutes or at local midnight, whichever is
+   earlier. A maintenance suggestion requires a separate preview.
+2. Only INITIAL binds a first measurement. Health verifies the encrypted
+   command and signed measurement at the time User accepted it, including
+   its offset. Broker delay and later policy releases do not change the goal.
+3. Health commits the inbox, the first weight and its v2 change event together.
+   A duplicate never overwrites a corrected weight or restores a deleted one.
+   Account deletion prevents late delivery from restoring any measurements.
+   RECALC creates no measurement, even when the submitted weight changes.
+4. Account activation and deletion keep their own JetStream delivery capacity.
+   Missing decryption keys can delay initial weights without consuming any
+   lifecycle ACK slots. Restoring the keys must not revive erased data.
+5. A successful preview fits User's 8192-character receipt limit. Before
+   committing onboarding User checks the complete serialized weight event
+   against Health's 65536-byte limit. Oversize output fails with HTTP 503.
 
 ## Local operation
 
@@ -26,11 +46,9 @@ Run the same JAR without the mode flag as `health_app`. Configure
 point `COOKIE_IDENTITY_JWKS_URL` at the local Identity instance and set
 `COOKIE_NATS_URL` to a JetStream broker. Set `COOKIE_NATS_PROVISION_LOCAL=false` in Health and
 User when an administrator provisions streams and durables separately. The
-Health role may publish its three descriptor subjects and use only
-`$JS.API.CONSUMER.INFO.COOKIE_EVENTS.health-lifecycle-v1`,
-`$JS.API.CONSUMER.MSG.NEXT.COOKIE_EVENTS.health-lifecycle-v1`,
-`$JS.ACK.COOKIE_EVENTS.health-lifecycle-v1.>` and its subscription inbox
-`_INBOX.cookie.health.>`. User uses its own durable and inbox. Infrastructure
+Health role may publish its three descriptor subjects. It can inspect, pull
+and acknowledge only `health-lifecycle-v1` and `health-initial-weight-v1` and
+subscribe to `_INBOX.cookie.health.>`. User uses its own durable and inbox. Infrastructure
 provisions exact publish subjects from service descriptors. Health listens on 8084 by default.
 Readiness requires migrated PostgreSQL and a usable Identity key set. Only
 the direct operator listener exposes `/healthz` and `/readyz`.
@@ -48,14 +66,25 @@ curl --fail http://localhost:8085/v1/health/weight -H "Authorization: Bearer $CO
 
 Health uses an ES256 private JWK with a `kid` at `COOKIE_HEALTH_RECEIPT_KEY_PATH`.
 User and Health use the corresponding public JWKS at
-`COOKIE_HEALTH_RECEIPT_VERIFICATION_KEYS`. For each service, configure its
-distinct RSA-OAEP-256 private JWKS at `COOKIE_HEALTH_ASSESSMENT_DECRYPTION_KEYS`
-or `COOKIE_USER_ASSESSMENT_DECRYPTION_KEYS`. Mount the corresponding public
-JWKS in the other service via `COOKIE_HEALTH_ASSESSMENT_ENCRYPTION_KEYS` and
-`COOKIE_USER_ASSESSMENT_ENCRYPTION_KEYS`. Order the active encryption key first.
-Retain old verification and decryption keys while attempts or broker messages
-still reference them. Development can use an ephemeral signing key for
-preview-only smoke tests.
+`COOKIE_HEALTH_RECEIPT_VERIFICATION_KEYS`. Mount the RSA-OAEP-256 private JWKS
+only in Health at `COOKIE_HEALTH_ASSESSMENT_DECRYPTION_KEYS`. User encrypts
+first weights using the corresponding `COOKIE_HEALTH_ASSESSMENT_ENCRYPTION_KEYS`
+public JWKS. Every signing, verification, encryption and decryption key needs
+a nonblank `kid` of at most 128 UTF-8 bytes without control characters.
+Validate the new key set before rotation. Order the active encryption key
+first. Keep verification and
+decryption keys until receipts expire and all related outbox, broker and
+recovery messages have drained. Development can use an ephemeral signing
+key for preview-only smoke tests.
+
+Provision the [lifecycle durable](../../../deploy/production/config/health-consumer.json),
+[initial weight durable](../../../deploy/production/config/health-initial-weight-consumer.json)
+and [runtime permissions](../../../deploy/production/config/health-nats-permissions.json)
+before enabling onboarding. Each consumer has a separate pull loop and 100
+pending ACK slots. Monitor delivery lag and unacknowledged messages per durable.
+If weights stall during rotation, restore the required keys and allow retries.
+For existing environments follow the
+[coordinated cutover](../../../docs/adr/0030-synchronous-goal-acceptance.md#cutover-and-recovery).
 
 ## Imports
 

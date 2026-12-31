@@ -14,7 +14,7 @@ import java.math.BigDecimal
 import java.net.URI
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectMapper
-import com.cookie.user.persistence.GoalAttempts
+import com.cookie.user.persistence.GoalAcceptanceService
 import com.cookie.user.persistence.AcceptedGoalHistory
 import java.time.YearMonth
 import java.util.UUID
@@ -25,7 +25,7 @@ import com.cookie.user.generated.model.GoalHistoryPage as HistoryDto
 
 @Controller
 class ProfileController(private val service:UserService,private val tokens:IdentityTokens,private val request:HttpServletRequest,
-    private val attempts: GoalAttempts, private val goals: AcceptedGoalHistory, private val mapper: ObjectMapper):ProfileApi {
+    private val acceptance: GoalAcceptanceService, private val goals: AcceptedGoalHistory, private val mapper: ObjectMapper):ProfileApi {
     private fun principal(): com.cookie.platform.web.security.IdentityAccessTokenVerifier.Principal {
         val headers=request.getHeaders("Authorization").toList()
         if(headers.size!=1 || !headers.single().startsWith("Bearer ",true)) throw UserFailure("INVALID_ACCESS_TOKEN",401)
@@ -51,26 +51,17 @@ class ProfileController(private val service:UserService,private val tokens:Ident
     override fun getGoalHistory(cursor: String?, limit: Int): ResponseEntity<HistoryDto> =
         ok(mapper.treeToValue(goals.page(account(), cursor, limit), HistoryDto::class.java))
 
-    override fun completeOnboarding(idempotencyKey: UUID, goalAcceptance: GoalAcceptance): ResponseEntity<GoalAttempt> =
+    override fun completeOnboarding(idempotencyKey: UUID, goalAcceptance: GoalAcceptance): ResponseEntity<GoalAcceptanceResult> =
         accept(idempotencyKey, goalAcceptance, "INITIAL")
 
-    override fun acceptNutritionAssessment(idempotencyKey: UUID, goalAcceptance: GoalAcceptance): ResponseEntity<GoalAttempt> =
+    override fun acceptNutritionAssessment(idempotencyKey: UUID, goalAcceptance: GoalAcceptance): ResponseEntity<GoalAcceptanceResult> =
         accept(idempotencyKey, goalAcceptance, "RECALC")
 
-    private fun accept(key: UUID, request: GoalAcceptance, purpose: String): ResponseEntity<GoalAttempt> {
-        val value = attempts.accept(account(), commandKey(key), purpose, request.receipt, mapper.valueToTree<JsonNode>(request.input))
-        val response = mapper.treeToValue(value, GoalAttempt::class.java)
-        return ResponseEntity.accepted().location(URI.create(response.statusUrl)).cacheControl(CacheControl.noStore()).body(response)
-    }
-
-    override fun getCurrentGoalAttempt(): ResponseEntity<GoalAttempt> =
-        ok(mapper.treeToValue(attempts.current(account()), GoalAttempt::class.java))
-
-    override fun getGoalAttempt(onboardingId: UUID): ResponseEntity<GoalAttempt> {
-        val user = account()
-        val path = request.getAttribute(HandlerMapping.URI_TEMPLATE_VARIABLES_ATTRIBUTE) as? Map<*, *>
-        ensure(onboardingId.toString().equals(path?.get("onboardingId") as? String, ignoreCase = true))
-        return ok(mapper.treeToValue(attempts.read(user, onboardingId), GoalAttempt::class.java))
+    private fun accept(key: UUID, request: GoalAcceptance, purpose: String): ResponseEntity<GoalAcceptanceResult> {
+        val user = principal()
+        val value = acceptance.accept(user.accountId, commandKey(key), purpose, request.receipt,
+            mapper.valueToTree<JsonNode>(request.input), user.validUntil)
+        return ok(mapper.treeToValue(value, GoalAcceptanceResult::class.java))
     }
 
     override fun getHydrationGoal()=ok(service.hydration(account()).dto())

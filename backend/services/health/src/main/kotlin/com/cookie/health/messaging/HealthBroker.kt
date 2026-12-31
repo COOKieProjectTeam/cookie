@@ -4,7 +4,6 @@ import com.cookie.platform.messaging.DevelopmentJetStreamTopology
 import com.cookie.platform.messaging.NatsConnectionLifecycle
 import com.cookie.platform.messaging.NatsConnectionSettings
 import com.cookie.health.config.HealthProperties
-import com.cookie.health.messaging.HealthDeletion
 import io.nats.client.Connection
 import jakarta.annotation.PreDestroy
 import org.springframework.core.env.Environment
@@ -25,8 +24,12 @@ class HealthBroker(properties: HealthProperties, environment: Environment) {
     private val lifecycle = NatsConnectionLifecycle(
         options = { settings.options("cookie-health", "_INBOX.cookie.health") },
         initialize = { connection ->
-            if (local && properties.provisionLocalBroker) DevelopmentJetStreamTopology.ensure(connection, STREAM, HealthDeletion.CONSUMER,
-                listOf(HealthDeletion.SUBJECT, HealthDeletion.ACTIVATION, HealthAssessmentExecution.SUBJECT))
+            if (local && properties.provisionLocalBroker) {
+                DevelopmentJetStreamTopology.ensure(connection, STREAM, HealthDeletion.CONSUMER,
+                    listOf(HealthDeletion.SUBJECT, HealthDeletion.ACTIVATION))
+                DevelopmentJetStreamTopology.ensure(connection, STREAM, InitialWeightConsumer.CONSUMER,
+                    listOf(InitialWeightConsumer.SUBJECT))
+            }
         },
     )
 

@@ -1,6 +1,6 @@
 schema_version: 1
 model_status: target
-updated_at: 2026-12-25
+updated_at: 2026-12-30
 source:
   miro_board: https://miro.com/app/board/uXjVGuhJKXc=/
   authority: docs/architecture/README.md
@@ -135,11 +135,11 @@ services:
       - user.goal.changed
       - user.goal_override.changed
       - user.hydration_goal.changed
-      - user.goal_assessment.requested
+      - user.initial_weight.requested
       - user.progress_commit.recorded
       - user.progress_cut.confirmed
       - user.progress_fact.replayed
-    consumes: [account.activated, account.deletion.requested, health.goal_assessment.resolved, progress.user_cut.requested, progress.user_replay.requested]
+    consumes: [account.activated, account.deletion.requested, progress.user_cut.requested, progress.user_replay.requested]
 
   - id: food_catalog
     name: Food Catalog Service
@@ -219,8 +219,7 @@ services:
       - health.activity.changed
       - health.weight.changed
       - health.connection_summary.changed
-      - health.goal_assessment.resolved
-    consumes: [account.activated, account.deletion.requested, user.goal_assessment.requested]
+    consumes: [account.activated, account.deletion.requested, user.initial_weight.requested]
     external_dependencies: [apple_healthkit, android_health_connect]
 
   - id: progress

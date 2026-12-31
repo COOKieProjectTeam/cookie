@@ -25,5 +25,9 @@ class HealthDatabase(val jdbc: JdbcTemplate, val transactions: TransactionTempla
         })
 
     fun ready(): Boolean =
-        jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM account_tombstones,assessment_executions,weight_measurements WHERE false)", Boolean::class.java) == false
+        jdbc.queryForObject(
+            """SELECT to_regclass('assessment_executions') IS NULL AND NOT EXISTS
+                (SELECT measurement_local_date FROM account_tombstones, weight_measurements WHERE false)""",
+            Boolean::class.java,
+        ) == true
 }

@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: COOKie Health API
-  version: 2.0.0
+  version: 3.0.0
 servers:
   - url: /v1
 tags:
@@ -15,6 +15,10 @@ paths:
         - accessToken: []
       operationId: calculateNutritionAssessment
       summary: Preview recommendations without recording measurements or goals
+      description: >-
+        Return the signed assessment for synchronous acceptance by User.
+        For INITIAL, Health records the first weight asynchronously after User
+        accepts the assessment. RECALC never records a weight.
       requestBody:
         required: true
         content:
@@ -35,7 +39,7 @@ paths:
         '404':
           description: Account unavailable
         '503':
-          description: Authentication or service temporarily unavailable
+          description: Authentication or service unavailable, including a signed result exceeding the receipt size limit
   /health/weight:
     post:
       tags: ["health"]
@@ -162,7 +166,7 @@ components:
         activity: {type: string, enum: [INACTIVE, LOW_ACTIVE, ACTIVE, VERY_ACTIVE]}
         macroProfile: {type: string, enum: [BALANCED, HIGH_PROTEIN, LOW_CARB, KETO]}
         standardAdultPolicyApplies: {type: boolean}
-        measuredAt: {type: string, format: date-time}
+        measuredAt: {type: string, format: date-time, description: Measurement instant with at most microsecond precision. Send the same value as in the preview.}
         measurementOffsetMinutes: {type: integer, minimum: -1080, maximum: 1080}
         foodRestrictions:
           type: array
@@ -193,7 +197,14 @@ components:
         fatG: {$ref: '#/components/schemas/HealthNutritionTarget'}
         carbsG: {$ref: '#/components/schemas/HealthNutritionTarget'}
         fiberG: {$ref: '#/components/schemas/HealthNutritionTarget'}
-        receipt: {type: string}
+        receipt:
+          type: string
+          maxLength: 8192
+          description: >-
+            Pass this signed preview and the original input unchanged to User.
+            It binds the account, input, revisions, purpose and result.
+            It expires within 30 minutes or at local midnight, whichever is earlier.
+            MAINTENANCE_PREVIEW_AVAILABLE has no receipt.
         expiresAt: {type: string, format: date-time}
     HealthNutritionTarget:
       type: object

@@ -14,7 +14,7 @@ in an isolated PostgreSQL instance.
 Progress requests cut and replay through the subjects in `service.yaml`.
 Apply the full allowlist to the owner-managed consumer and publisher.
 Journal entries cover the confirmed goals, profile/timezone, hydration and
-cheat-day overrides. The asynchronous assessment request itself does
+cheat-day overrides. The asynchronous initial weight request itself does
 not change these Progress projections. See [ADR 0017](../../../docs/adr/0017-progress-day-boundaries.md).
 
 User owns profile, dietary preferences,
@@ -32,8 +32,8 @@ Identity owns accounts and credentials; Health owns weight measurements.
    reads release it before exclusive bootstrap, which rechecks deletion.
 3. Profile updates compare the supplied version under lock. Concurrent updates
    cannot silently overwrite each other. `Profile.version` reflects only profile
-   changes, including the profile written by an accepted assessment. Pending attempts,
-   hydration and overrides preserve it. Each successful mutation and its outbox
+   changes, including the profile written by an accepted assessment. Hydration
+   and overrides preserve it. Each successful mutation and its outbox
    events commit together; rollback produces neither state nor events.
 4. Nutrition and hydration histories are immutable. Use the profile's IANA zone
    to exclude future dates. Among eligible accepted nutrition goals choose the
@@ -67,17 +67,23 @@ Identity owns accounts and credentials; Health owns weight measurements.
    explicitly chosen timezone/locale retain their existing ownership.
 10. Runtime grants cannot rewrite/delete lifecycle tombstones or change schema,
     migrations or immutable event payloads. No cross-service database access.
-11. One pending assessment per account. The accepted receipt binds the account,
-    input, profile version, goal revision and local day. The first weight must
-    have a representable measurement date after applying its offset. Until
-    resolution, locale can change, while assessment inputs are locked. One
-    matching result commits the inbox, attempt, profile, goal, optional initial
-    water, outbox and contiguous Progress facts. Redelivery cannot repeat it.
+11. A signed Health receipt binds the account, input, result, profile version,
+    goal revision and local day. Under the account lock User commits the profile,
+    goal, optional initial water, command result, outbox and Progress facts once.
+    Only onboarding queues an encrypted first weight with a valid local date.
+    HTTP 200 confirms the User commit. Health may record the weight later.
+    Replaying the original command returns its result without another write.
+12. Both planning calls return the same effective goals for the authorized window.
+    User sends the common goal once, preserving ranges, caps and minimums.
+    A date can carry a different goal, for example when a new assessment
+    takes effect after the open day. Closed and skipped dates expose no goals.
+    A cheat day does not change the goal. The digest covers the complete response
+    except the digest itself.
 
-Health issues a signed preview. User accepts it asynchronously at
-`POST /v1/me/onboarding` or `POST /v1/me/goals/acceptances`. See ADR 0016
-and the Health README for local key setup. Current and historical responses
-differentiate accepted ranges, no-goal outcomes and archived point goals.
+Health signs the preview. User verifies it locally at `POST /v1/me/onboarding`
+or `POST /v1/me/goals/acceptances`. See [ADR 0030](../../../docs/adr/0030-synchronous-goal-acceptance.md)
+and the [Health README](../health/README.md#assessment-keys) for key setup.
+Accepted ranges, no-goal outcomes and archived point goals remain distinct.
 
 ## Run and migrate
 
@@ -97,6 +103,7 @@ exists. If the role is created later, the owner runs
 `SELECT user_apply_runtime_grants();`. Runtime has Flyway disabled and must not
 receive the owner credential. A failed migration blocks runtime rollout.
 Production deployment/ingress is intentionally not activated by this release.
+Readiness checks that the runtime can read the migrated receipt ID column.
 
 ### Operator-managed JetStream
 
@@ -115,11 +122,11 @@ nats consumer edit COOKIE_EVENTS user-lifecycle-v1 --config deploy/production/co
 nats consumer info COOKIE_EVENTS user-lifecycle-v1
 ```
 
-The durable receives Identity activation and deletion requests, Health goal
-assessment results, and Progress cut and replay requests. Apply the
+The durable receives Identity activation and deletion requests, plus Progress
+cut and replay requests. Apply the
 [User runtime permissions](../../../deploy/production/config/user-nats-permissions.json)
 when issuing the workload credential. They cover every publish subject in
-[service.yaml](service.yaml), including the assessment request and v2 goal
+[service.yaml](service.yaml), including the initial weight request and v2 goal
 events, plus INFO, NEXT and ACK for the User durable and the User reply inbox.
 Use `COOKIE_NATS_PROVISION_LOCAL=false` in User and Health when testing
 operator-managed topology. Production always binds to pre-provisioned durables.
@@ -156,12 +163,11 @@ Do not fabricate commit times, reset sequences or rewrite historical payloads.
 Check the replication slot and cursor against the recovery point. See
 [Progress recovery](../progress/ops/recovery.md).
 
-For rollback to the previous V005 binary, retain V006 and stop new writers
-before switching. The old binary still has the replay and validation defects.
-Keep affected routes closed until repaired. After a cross-version cutover,
-prefer forward repair or a coordinated restore of data and capture state.
-Review already pending attempts with impossible measurement dates separately.
-Do not expunge inbox, receipts or deletion tombstones to force a retry.
+V009 requires a coordinated writer cutover with Health. Block both acceptance
+routes and drain the old protocol before migration. Pending work or unpublished
+assessment requests block V009. The migration keeps goal history and upgrades
+stored command replies. See the [cutover and recovery procedure](../../../docs/adr/0030-synchronous-goal-acceptance.md#cutover-and-recovery).
+Keep inbox evidence, command receipts and deletion tombstones intact.
 
 ## Operational limits
 
@@ -178,12 +184,17 @@ are checked against the time after discovery completes.
 Every read checks deletion under a shared account lock. Existing profiles need
 no bootstrap insert. Missing profiles are initialized under the exclusive lock
 from the authenticated JWT, so activation stream retention cannot strand old
-active accounts. An activation event then becomes a no-op. Default
-UTC/ru are explicit for lazy bootstrap. Notification owns its scheduling timezone.
-An accepted command returns 202 and Location. Read that URL for the final result.
-Every 30 seconds the worker selects up to 50 due attempts. A five-minute retry
-reissues only a published command with no result. During an outage the existing
-unpublished row retains its delivery lease and retry schedule.
+active accounts. Lazy bootstrap defaults to UTC and ru. A late activation
+with an English registration locale (for example en-GB) can still change
+ru to en and advance the profile version, even after onboarding or a timezone
+edit. An explicit language choice, including ru, is preserved. If the version
+changes between preview and confirmation, request a fresh assessment with
+the updated profile after 409 NEEDS_NEW_PREVIEW. Notification owns its
+scheduling timezone.
+Both acceptance calls return the committed result directly. Retry an ambiguous
+response with the same body and Idempotency-Key. A new command with a stale
+or already accepted preview returns 409 NEEDS_NEW_PREVIEW. An unavailable
+verification or required encryption key returns 503 and leaves no partial writes.
 Goal/hydration date lookup selects only the timezone, without loading diet or
 allergy rows. Bootstrap is immediate; `PROFILE_NOT_READY` is not an API state.
 
@@ -208,7 +219,7 @@ and must never remove tombstones. No retention claim implies unlimited broker re
 User domain events use aggregate_type=user, aggregate_id=userId and positive
 monotonic aggregate_version. Progress commit, cut and replay envelopes carry
 protocol cursors or a placeholder version. They do not advance the profile. Accepted goals publish v2 events and cheat-day changes publish v3 events. The
-assessment command, profile and water use v1. `user.profile.updated` contains only userId,
+initial weight command, profile and water use v1. `user.profile.updated` contains only userId,
 changedFields, timezone, locale, onboardingCompleted, baseline, goalRevision,
 hasAcceptedGoal and sourceSeq. Birth date, diet and allergies stay off this event.
 Goal changes carry the immutable outcome, inclusive ranges, effective date,
@@ -240,8 +251,9 @@ Identity E2E. `IdentityTokensTest` verifies token profile/cache failures;
 request/response schemas with the domain, including redundant trailing zeros.
 
 `GoalAcceptanceIntegrationTest` runs separate Identity, Notification, User and
-Health processes. The Progress process test covers the independent downstream
-path. See ADRs 0015 through 0017 for the ownership and delivery rules.
+Health processes, including confirmations during a Health outage and a
+mobile client round trip. The Progress process test covers the independent
+downstream path. See ADRs 0015 through 0017 and 0030 for the delivery rules.
 
 ## Обязательные исключения ингредиентов
 

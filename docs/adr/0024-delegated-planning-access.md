@@ -27,7 +27,23 @@ Production still requires durable duty authorization against the effective User 
 No public Planner ingress is authorized by this decision. See ADR 0025 for Pro event delivery.
 
 A shared account lock and a separate tombstone read guard each provider snapshot.
-User reads accepted goals by effective date even during a pending assessment. Missing, legacy or
+User reads committed goals by effective date. A preview has no effect until
+[synchronous acceptance](0030-synchronous-goal-acceptance.md) commits. Missing, legacy or
 NO_CALORIE_GOAL targets do not authorize generation. User rejects an incomplete commit prefix.
 A version digest detects changes between reads. It cannot provide a transaction across services.
 Recheck safety at each new use and refuse when it cannot be verified.
+
+## Planning goals in the internal User contract, version 3
+
+User selects the effective goal for each requested date using the same calendar policy
+as Progress. It sends the last eligible date's goal once in `PlanningContext.goal`.
+For an open or future date, `days[].targets` takes precedence when present. This
+preserves an earlier goal until the next eligible opening, including across timezone
+changes. If any eligible date lacks a goal, User omits the shared goal and supplies
+only the known date targets. Closed and skipped dates need neither. Only User
+interprets commit times and effective dates. The two authorization paths are unchanged.
+
+Deploy the Planner API and workers before User. They read both formats and keep
+the expanded version-one database snapshots. Roll back User first. An old Planner
+cannot generate from a compact response. A request spanning the transition may
+need to refresh its inputs because the context digest includes the response shape.

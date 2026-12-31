@@ -35,7 +35,6 @@ class UserProperties {
     var messagingEnabled=true
     var healthReceiptKeys = ""
     var healthEncryptionKeys = ""
-    var assessmentDecryptionKeys = ""
 }
 @Configuration
 @EnableScheduling

@@ -112,6 +112,8 @@ services:
       SPRING_FLYWAY_USER: health_owner
     depends_on:
       planning-health-db: {condition: service_healthy}
+      # User V009 must clear its pending-attempt check before Health retires the old protocol.
+      planning-user-migrate: {condition: service_completed_successfully}
 
   planning-health:
     build: {context: ../.., dockerfile: deploy/docker/planning-health.Dockerfile}
@@ -128,7 +130,6 @@ services:
       COOKIE_HEALTH_RECEIPT_KEY_PATH: /receipts.jwk
       COOKIE_HEALTH_RECEIPT_VERIFICATION_KEYS: /public/receipts.json
       COOKIE_HEALTH_ASSESSMENT_DECRYPTION_KEYS: /health-assessment.jwks
-      COOKIE_USER_ASSESSMENT_ENCRYPTION_KEYS: /public/user-assessment.json
     depends_on:
       planning-health-migrate: {condition: service_completed_successfully}
       planning-tls: {condition: service_started}
@@ -180,7 +181,6 @@ services:
     env_file: [{path: ../../.cache/meal-planner/user.env, required: false}]
     volumes:
       - ../../.cache/meal-planner/public:/public:ro
-      - ../../.cache/meal-planner/user-assessment.jwks:/user-assessment.jwks:ro
     restart: on-failure:5
     environment:
       <<: *local
@@ -188,7 +188,6 @@ services:
       COOKIE_USER_DATABASE_USER: user_app
       COOKIE_HEALTH_RECEIPT_VERIFICATION_KEYS: /public/receipts.json
       COOKIE_HEALTH_ASSESSMENT_ENCRYPTION_KEYS: /public/health-assessment.json
-      COOKIE_USER_ASSESSMENT_DECRYPTION_KEYS: /user-assessment.jwks
       COOKIE_WORKLOAD_ISSUER: https://workloads.fixture.test
       COOKIE_WORKLOAD_JWKS_PATH: /public/workers.json
       COOKIE_PLANNING_ISSUER: https://planning.fixture.test

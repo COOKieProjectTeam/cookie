@@ -27,13 +27,17 @@ class LifecycleEvents(private val store: JdbcUserStore) {
                 if (created == 1) {
                     store.profileEvent(store.loadProfile(event.userId), listOf("created"))
                 } else if (event.locale == "en") {
-                    // A first authorized GET may have bootstrapped the default ru
-                    // before activation arrived. Preserve all explicit profile edits,
-                    // including a deliberate choice of the default language.
+                    // Acceptance and timezone edits advance the version without
+                    // choosing a locale. Immutable events record even a deliberate
+                    // choice of the default language and survive until erasure.
                     val initialized = store.jdbc.update(
                         """UPDATE profiles SET locale = 'en', profile_version = profile_version + 1,
                             aggregate_version = aggregate_version + 1, updated_at = now()
-                            WHERE user_id = ? AND locale = 'ru' AND profile_version = 1""", event.userId,
+                            WHERE user_id = ? AND locale = 'ru' AND NOT EXISTS (
+                                SELECT FROM outbox_events e
+                                WHERE e.user_id = profiles.user_id AND e.event_type = 'user.profile.updated'
+                                AND e.payload @> '{"changedFields":["locale"]}'::jsonb
+                            )""", event.userId,
                     )
                     if (initialized == 1) store.profileEvent(store.loadProfile(event.userId), listOf("locale"))
                 }

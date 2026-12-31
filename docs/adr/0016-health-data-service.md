@@ -1,19 +1,17 @@
 # ADR 0016 — Health data, nutrition assessment and goal acceptance
 
-Status: accepted for the Health implementation.
+Status: accepted. [ADR 0030](0030-synchronous-goal-acceptance.md) supersedes
+the acceptance protocol and its rollout. The assessment policy remains in effect.
 
 Health owns weight, daily activity and recommendation policy. User owns profile,
 onboarding, immutable accepted nutrition and drinking-water targets, and monthly
 cheat days. Nutrition owns diary facts. Progress will project those facts and
 effective goals. Notification consumes versioned snapshots.
 
-This supersedes the synchronous User → Health dependency in ADR 0015. User
-locally commits an attempt and an outbox command, then returns HTTP 202. Health
-verifies the preview receipt and writes its execution, first weight (initial
-attempts only), inbox and result together. User commits the result, profile,
-accepted goal and inbox together. Broker ACK follows commit with at-least-once
-delivery. A pending attempt leaves the previous goal active. A valid attempt
-can complete without a calorie goal. Only User can write its goal history.
+This replaced the planned synchronous User → Health call in ADR 0015 with
+an asynchronous request and reply. ADR 0030 removes that round trip.
+User commits an accepted preview locally and can complete onboarding
+without a calorie goal. Only User can write its goal history.
 
 ## Assessment policy
 
@@ -44,7 +42,7 @@ acceptance does not replace an existing water goal.
 - A preview always uses the authenticated account and creates no measurement,
   goal or business message. The signed receipt binds account, purpose, input,
   result, revision, policy and date. Expiry is at most 30 minutes and no later
-  than local midnight. Clients cannot supply accepted nutrition numbers.
+  than local midnight. Only the result signed by Health can become a goal.
 - Repeated initial execution creates one first weight. Recalculation never
   creates a first weight. User serializes concurrent acceptances per account.
 - The import writer must present the current generation and the next sequential
@@ -59,7 +57,7 @@ acceptance does not replace an existing water goal.
 - Only CHEAT_DAY overrides a date. ADR 0023 supersedes the initial limit with up to three per calendar month.
   Notification uses inclusive calorie bounds. It suppresses calorie warnings
   for unknown consumption, a missing goal or CHEAT_DAY.
-- Addressed assessment messages use recipient-specific encryption. Logs,
+- Initial weight requests use recipient-specific encryption. Logs,
   traces, metrics and quarantine exclude health inputs and message bodies.
 
 ## Compatibility

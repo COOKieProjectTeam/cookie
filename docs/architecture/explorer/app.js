@@ -207,6 +207,7 @@
     {id:"local-progress",from:"progress_gateway",to:"progress",kind:"http",label:"/v1/progress",path:"M194 1077H278",lx:196,ly:1060},
     {id:"progress-db",from:"progress",to:"progress_db",kind:"store",label:"Факты / календарь",path:"M484 1077H516",lx:477,ly:1129},
     {id:"local-health",from:"health_gateway",to:"health",kind:"http",label:"/v1/health/*",path:"M194 878H240V915H278",lx:198,ly:867},
+    {id:"nats-health",from:"nats",to:"health",kind:"event",label:"Первый вес и аккаунт",path:"M665 494V570H713V844H440V880",lx:508,ly:835},
     {id:"health-publish",from:"health",to:"nats",kind:"event",label:"Health events",path:"M458 894H740V494H700",lx:639,ly:882},
     {id:"health-db",from:"health",to:"health_db",kind:"store",label:"Weight / outbox / inbox",path:"M458 912H743V967H766",lx:509,ly:907},
     {id:"user-db",from:"user",to:"user_db",kind:"store",label:"State + outbox / inbox",path:"M458 619H516",lx:516,ly:676},

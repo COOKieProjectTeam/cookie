@@ -71,6 +71,8 @@ erDiagram
     bigint version
     numeric value_kg
     timestamptz measured_at
+    integer measurement_offset_minutes
+    date measurement_local_date
     boolean deleted
   }
 
@@ -118,11 +120,4 @@ erDiagram
     integer attempt_count
     timestamptz published_at
     text last_error
-  }
-
-  HealthAssessmentExecutions {
-    uuid user_id
-    uuid attempt_id
-    uuid receipt_id
-    text encrypted_result
   }

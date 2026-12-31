@@ -12,13 +12,13 @@ class AssessmentKeys {
         return Base64.getUrlEncoder().withoutPadding().encodeToString(raw);
     }
 
-    static void generate(String owner) throws Exception {
-        String kid = owner + "-assessment";
+    public static void main(String[] args) throws Exception {
+        String kid = "health-assessment";
         var secret = Path.of(kid + ".jwks");
         var published = Path.of("public", kid + ".json");
         if (Files.isRegularFile(secret) && Files.isRegularFile(published)) return;
         if (Files.exists(secret) || Files.exists(published))
-            throw new IllegalStateException("Restore both original assessment key files for " + owner);
+            throw new IllegalStateException("Restore both original Health assessment key files");
         var generator = KeyPairGenerator.getInstance("RSA");
         generator.initialize(3072);
         var key = (RSAPrivateCrtKey) generator.generateKeyPair().getPrivate();
@@ -29,10 +29,5 @@ class AssessmentKeys {
             StandardOpenOption.CREATE_NEW);
         Files.writeString(published, jwks.formatted(fields), StandardOpenOption.CREATE_NEW);
         if (!published.toFile().setReadable(true, false)) throw new IllegalStateException("Cannot share public key");
-    }
-
-    public static void main(String[] args) throws Exception {
-        generate("health");
-        generate("user");
     }
 }

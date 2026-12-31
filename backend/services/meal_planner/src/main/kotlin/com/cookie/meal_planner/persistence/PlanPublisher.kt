@@ -27,6 +27,9 @@ class PlanPublisher(
         val menu = exact.menu
         require(context.accountId==a && period.accountId==a && context.days.first().localDate==start &&
             context.days.last().localDate==claim.duty.weekEnd && PlanValidator.valid(week,menu))
+        // Keep version-one snapshots readable across a rollback. The compact goal is HTTP-only.
+        val publishedDays=context.days.map { it.copy(targets=context.targetsFor(it)) }
+        val snapshot=context.copy(user=context.user.copy(goal=null,days=publishedDays))
         val inputs=json(pool.cards.values)
         return db.forAccount(a,true) {
             jobs.checkCurrent(period)
@@ -49,12 +52,12 @@ class PlanPublisher(
             }
             val plan = UUID.randomUUID()
             sql.update("""INSERT INTO generation_inputs VALUES(?,?,?,?,?,1,?::jsonb,?::jsonb)""",
-                a,claim.id,claim.fence,context.contextDigest,pool.revision,json(context),inputs)
+                a,claim.id,claim.fence,context.contextDigest,pool.revision,json(snapshot),inputs)
             sql.update("""INSERT INTO plans(account_id,plan_id,cycle_id,week_index,start_date,end_date,status,revision,
                     context_digest,recipe_revision) VALUES(?,?,?,?,?,?,'PUBLISHED',1,?,?)""",
                 a,plan,claim.duty.cycleId,claim.week,start,claim.duty.weekEnd,context.contextDigest,pool.revision)
             sql.update("INSERT INTO plan_revisions VALUES(?,?,1,?,?)",a,plan,claim.kind,WeeklySolver.VERSION)
-            val days = context.days.mapIndexed { i, day ->
+            val days = publishedDays.mapIndexed { i, day ->
                 val id=UUID.randomUUID()
                 val kind=if (day.travelSkipped) "TRAVEL_SKIPPED" else "ORDINARY"
                 sql.update("INSERT INTO plan_days VALUES(?,?,?,?,?,?,?,?::jsonb)",a,plan,id,start,day.localDate,i,kind,

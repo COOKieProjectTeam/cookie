@@ -40,7 +40,7 @@ access:
     callers: [{service: recipe}]
 messaging:
   publishes:
-    - type: user.goal_assessment.requested
+    - type: user.initial_weight.requested
       version: 1
     - type: user.profile.updated
       version: 1
@@ -59,8 +59,6 @@ messaging:
     - type: user.progress_fact.replayed
       version: 1
   consumes:
-    - type: health.goal_assessment.resolved
-      version: 1
     - type: account.activated
       version: 1
     - type: account.deletion.requested

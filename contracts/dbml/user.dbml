@@ -212,32 +212,10 @@ Table legacy_profile_activity as UserLegacyActivity {
   activity_level text [not null]
 }
 
-Table goal_attempts as UserGoalAttempts {
-  id uuid [pk]
-  user_id uuid [not null]
-  purpose text [not null]
-  receipt_id uuid [not null]
-  intent_hash text [not null]
-  result_hash text [not null]
-  accepted_at timestamptz [not null]
-  effective_from date [not null]
-  status text [not null]
-  encrypted_command text
-  encrypted_input text
-  response jsonb
-  next_retry_at timestamptz [not null]
-  indexes {
-    (user_id,receipt_id) [unique]
-    user_id [name: 'user_one_goal_attempt', unique, note: 'Only PENDING']
-    (next_retry_at,id) [name: 'user_due_goal_attempts', note: 'Only PENDING']
-    (user_id,id) [unique]
-  }
-}
-
 Table accepted_goal_versions as UserAcceptedGoals {
   id uuid [pk]
   user_id uuid [not null]
-  attempt_id uuid [not null]
+  receipt_id uuid [not null]
   revision bigint [not null]
   effective_from date [not null]
   accepted_at timestamptz [not null]
@@ -250,13 +228,10 @@ Table accepted_goal_versions as UserAcceptedGoals {
   goal jsonb [not null]
   indexes {
     (user_id,revision) [unique]
-    (user_id,attempt_id) [unique]
+    (user_id,receipt_id) [unique]
     (user_id,effective_from,revision) [name: 'user_accepted_goal_current']
   }
 }
-
-Ref: UserAcceptedGoals.(user_id, attempt_id) > UserGoalAttempts.(user_id, id)
-Ref: UserGoalAttempts.user_id > Profiles.user_id
 
 Ref: UserAcceptedGoals.user_id > Profiles.user_id
 
