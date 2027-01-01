@@ -1,0 +1,13 @@
+{
+  "extends": "./tsconfig.client.json",
+  "compilerOptions": {
+    "composite": true,
+    "noEmit": false,
+    "emitDeclarationOnly": true,
+    "rootDir": "../../build/generated/openapi/browser",
+    "outDir": "../../build/browser-types",
+    "tsBuildInfoFile": "../../build/browser-types/client.tsbuildinfo"
+  },
+  "files": [],
+  "include": ["../../build/generated/openapi/browser/**/*.ts"]
+}

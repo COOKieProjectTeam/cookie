@@ -7,6 +7,7 @@
     "node": "24.x"
   },
   "scripts": {
+    "prepare:browser": "node tools/frontend/generate-browser.mjs && tsc -b tools/frontend/tsconfig.browser-types.json",
     "dev:web": "pnpm --filter @ritoma/web dev",
     "dev:admin": "pnpm --filter @ritoma/admin dev",
     "storybook": "pnpm --filter @ritoma/ui storybook",
@@ -18,6 +19,7 @@
     "test:architecture": "node --test tools/frontend/architecture.test.mjs",
     "test:e2e": "playwright test --config tools/frontend/playwright.config.ts",
     "test:web-bff": "node tools/frontend/browser/tabs.mjs",
+    "test:web-auth-live": "node tools/frontend/browser/auth-live.mjs",
     "check:client": "tsc -p tools/frontend/tsconfig.client.json",
     "check:browser-client": "tsc -p tools/frontend/tsconfig.browser-client.json && vitest run tools/frontend/browser/client.test.ts",
     "check": "pnpm format:check && pnpm typecheck && pnpm lint && pnpm test:architecture && pnpm test"

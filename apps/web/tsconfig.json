@@ -1,5 +1,8 @@
 {
   "extends": "../../tsconfig.base.json",
+  "references": [
+    { "path": "../../tools/frontend/tsconfig.browser-types.json" }
+  ],
   "compilerOptions": {
     "types": ["vite/client", "node"],
     "paths": {

@@ -1,5 +1,15 @@
-import { Links, Meta, Outlet, Scripts, ScrollRestoration } from "react-router";
-import type { ReactNode } from "react";
+import {
+  Link,
+  Links,
+  Meta,
+  Outlet,
+  Scripts,
+  ScrollRestoration,
+  useLocation,
+} from "react-router";
+import { useContext, useEffect, type ReactNode } from "react";
+import { SessionContext } from "@/entities/session";
+import { MailContext } from "@/features/auth";
 import { QueryCacheProvider } from "./query-cache";
 import "./styles.css";
 
@@ -9,7 +19,7 @@ export function Layout({ children }: { children: ReactNode }) {
       <head>
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
-        <title>Ritoma</title>
+        <meta name="referrer" content="no-referrer" />
         <Meta />
         <Links />
       </head>
@@ -23,8 +33,19 @@ export function Layout({ children }: { children: ReactNode }) {
 }
 
 export default function Root() {
+  const store = useContext(SessionContext);
+  const mailbox = useContext(MailContext);
+  const { pathname } = useLocation();
+  useEffect(() => {
+    if (pathname !== "/verify-email") mailbox?.discard();
+  }, [mailbox, pathname]);
   return (
-    <QueryCacheProvider>
+    <QueryCacheProvider cache={store?.cache}>
+      {pathname !== "/" && (
+        <header>
+          <Link to="/">Ritoma</Link>
+        </header>
+      )}
       <Outlet />
     </QueryCacheProvider>
   );

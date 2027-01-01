@@ -9,6 +9,21 @@ import { build, normalizePath } from "vite";
 const lint = new ESLint();
 for (const [filePath, code, rule] of [
   [
+    "apps/web/src/shared/api/session.ts",
+    'export * from "../../../../../tools/frontend/browser/session";',
+    null,
+  ],
+  [
+    "apps/web/src/app/root.tsx",
+    'import "../../../../tools/frontend/browser/session";',
+    "ritoma/workspace-imports",
+  ],
+  [
+    "apps/web/src/shared/api/session.ts",
+    'import "../../../../../build/generated/openapi/browser";',
+    "ritoma/workspace-imports",
+  ],
+  [
     "apps/admin/src/app/main.tsx",
     'export const entries = import.meta.glob("/src/app/query-cache.tsx");',
     null,

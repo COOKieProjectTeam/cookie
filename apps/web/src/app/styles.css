@@ -1,2 +1,103 @@
 @import "tailwindcss" source("..");
 @import "@ritoma/ui/styles.css";
+
+body {
+  margin: 0 auto;
+  padding: clamp(1.25rem, 5vw, 3rem);
+  max-width: 35rem;
+  font:
+    1rem/1.5 system-ui,
+    sans-serif;
+  color: #20232b;
+  overflow-wrap: anywhere;
+}
+
+header {
+  margin-bottom: 2rem;
+  font-weight: 650;
+}
+
+h1 {
+  font-size: clamp(1.75rem, 5vw, 2.25rem);
+  font-weight: 700;
+  line-height: 1.2;
+  margin-bottom: 1.5rem;
+}
+
+h2,
+dd {
+  font-weight: 600;
+  font-size: 1.2rem;
+}
+
+fieldset {
+  min-width: 0;
+  display: grid;
+  gap: 1rem;
+}
+
+form,
+p,
+dl,
+h2 {
+  margin-block: 1rem;
+}
+
+input,
+button {
+  min-height: 2.875rem;
+  border-radius: 0.5rem;
+  padding: 0.6rem 0.85rem;
+}
+
+input {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  margin-top: 0.35rem;
+  border: 1px solid #737882;
+}
+
+button {
+  background-color: #203d34;
+  color: white;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+a,
+button.link {
+  display: block;
+  width: fit-content;
+  text-align: left;
+  padding: 0.55rem 0;
+  color: #125544;
+  background: none;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+button:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+
+:focus-visible {
+  outline: 3px solid #225ac4;
+  outline-offset: 3px;
+}
+
+.hint,
+[role="alert"] {
+  margin: 0.4rem 0;
+  font-size: 0.95rem;
+  color: #474e58;
+}
+
+[aria-invalid="true"] {
+  border-color: #a01819;
+}
+
+[role="alert"] {
+  color: #a01819;
+}

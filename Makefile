@@ -101,6 +101,7 @@ web-bff-live:
 	$(PYTHON) backend/services/web_bff/ops/dev-credentials.py
 	node backend/services/web_bff/ops/live.mjs --prepare
 	$(GRADLEW) :backend:services:web_bff:bootJar :backend:services:identity:bootJar :backend:services:notification:bootJar :backend:services:user:bootJar generateTypeScriptBrowserClient
+	pnpm --filter @ritoma/web build
 	$(WEB_BFF_LIVE) config --quiet
 	$(WEB_BFF_LIVE) up -d --force-recreate
 	node backend/services/web_bff/ops/live.mjs

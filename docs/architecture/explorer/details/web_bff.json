@@ -436,7 +436,7 @@
           "detail": "Локальный Caddy принимает только GET для пути проверки сессии и направляет запрос в экземпляр своего хоста.",
           "source": {
             "path": "deploy/docker/web-bff.Caddyfile",
-            "line": 36
+            "line": 38
           }
         },
         {
@@ -521,7 +521,7 @@
           "detail": "Caddy направляет разрешённый запрос для site.localhost во внутренний HTTP-сервис site.",
           "source": {
             "path": "deploy/docker/web-bff.Caddyfile",
-            "line": 53
+            "line": 74
           }
         },
         {
@@ -628,7 +628,7 @@
           "detail": "Хост admin.localhost связан со своим экземпляром Web BFF.",
           "source": {
             "path": "deploy/docker/web-bff.Caddyfile",
-            "line": 65
+            "line": 86
           }
         },
         {
@@ -737,7 +737,7 @@
           "detail": "В локальной конфигурации Caddy разрешает выход для обоих хостов по POST.",
           "source": {
             "path": "deploy/docker/web-bff.Caddyfile",
-            "line": 40
+            "line": 42
           }
         },
         {
@@ -1017,7 +1017,7 @@
           "detail": "Caddy принимает операции регистрации и восстановления пароля только на site.localhost.",
           "source": {
             "path": "deploy/docker/web-bff.Caddyfile",
-            "line": 41
+            "line": 43
           }
         },
         {
