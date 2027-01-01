@@ -475,6 +475,29 @@ test("a paused read still allows explicit logout with the last active proof", as
   expect(api.logout).toHaveBeenCalledExactlyOnceWith(active);
 });
 
+test.each([true, false])(
+  "leaving during a paused logout clears the previous cooldown (discard %s)",
+  async (discard) => {
+    const { api, session, notify } = fixture("/login", active);
+    await screen.findByRole("button", { name: "Выйти" });
+    api.read.mockRejectedValueOnce(new SessionUnavailableError(120));
+    await act(async () => session.refresh());
+    api.logout.mockImplementationOnce(async () => {
+      session.hide(discard);
+      notify(guest);
+      return guest;
+    });
+    await act(async () => {
+      send("Выйти");
+    });
+    expect(session.getState().snapshot?.authenticated).not.toBe(true);
+    await act(async () => session.refresh());
+    expect(screen.getByRole("button", { name: "Войти" })).toBeTruthy();
+    expect(api.logout).toHaveBeenCalledExactlyOnceWith(active);
+    expect(api.read).toHaveBeenCalledTimes(3);
+  },
+);
+
 test("unavailable session hides active access and respects the read cooldown", async () => {
   const { api, session } = fixture("/login", active);
   await screen.findByRole("button", { name: "Выйти" });

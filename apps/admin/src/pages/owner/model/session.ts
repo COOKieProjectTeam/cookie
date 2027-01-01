@@ -139,6 +139,9 @@ export function createOwnerSession(
     update({ phase: "saving", conflict: false });
     try {
       const value = await send(client);
+      // Acknowledged logout retires the old proof and its read cooldown,
+      // even when a hidden or discarded page must defer its next read.
+      if (logout) update({ snapshot: null, failure: null });
       if (!closed && state.formKey === key) confirmed = success(value);
     } catch (reason) {
       if (closed) return;
