@@ -237,6 +237,7 @@ test("manual reset can include TOTP immediately, even for an unrestricted domain
   fill("Код из письма", "000012");
   fill("Новый пароль", password);
   press("Ввести второй фактор");
+  expect(document.activeElement).toBe(field("Код из приложения"));
   fill("Код из приложения", "1234");
   press("Сбросить пароль");
   expect(post).toHaveBeenCalledTimes(1);
@@ -542,6 +543,19 @@ test("a paused session read still permits a single explicit logout with the orig
   press("Выйти");
   await screen.findByLabelText("Пароль");
   expect(post.mock.calls).toEqual([["/api/logout", null]]);
+});
+
+test("a paused preflight before a reset permits logout without replaying the reset", async () => {
+  const { read, post } = open("/forgot-password", active);
+  await screen.findByLabelText("Электронная почта");
+  fill("Электронная почта", email);
+  read.mockImplementationOnce(() => denied(503, "SERVICE_UNAVAILABLE", 30));
+  press("Получить код");
+  await screen.findByRole("button", { name: /Проверить сессию через/ });
+  expect(post).not.toHaveBeenCalled();
+  read.mockImplementation(() => Response.json(guest));
+  press("Выйти");
+  await waitFor(() => expect(post.mock.calls).toEqual([["/api/logout", null]]));
 });
 
 test("a 503 on logout does not offer a second attempt during its cooldown", async () => {

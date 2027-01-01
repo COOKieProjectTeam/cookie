@@ -4,7 +4,7 @@ import { failureOf, type Failure, type Snapshot } from "@/shared/api";
 import { useSecondsLeft } from "@/shared/lib/countdown";
 import type { Issue } from "./validate";
 
-export function useCommand({ store, snapshot }: Session) {
+export function useCommand({ store, snapshot }: Session, operation?: "logout") {
   const { status } = useSession();
   const active = useRef(false);
   const lock = useRef(false);
@@ -46,9 +46,14 @@ export function useCommand({ store, snapshot }: Session) {
     setBusy(true);
     setIssue(undefined);
     try {
-      await store.execute(snapshot, send, (value) => {
-        if (active.current) return done(value);
-      });
+      await store.execute(
+        snapshot,
+        send,
+        (value) => {
+          if (active.current) return done(value);
+        },
+        operation,
+      );
     } catch (reason) {
       if (!active.current) return;
       const error = failureOf(reason);

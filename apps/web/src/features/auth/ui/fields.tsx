@@ -63,10 +63,8 @@ export function FactorField({
 }) {
   const recovery = mode === "recovery";
   const field = useRef<HTMLInputElement>(null);
-  const previous = useRef(mode);
   useLayoutEffect(() => {
-    if (previous.current !== mode) field.current?.focus();
-    previous.current = mode;
+    field.current?.focus();
   }, [mode]);
   return (
     <>

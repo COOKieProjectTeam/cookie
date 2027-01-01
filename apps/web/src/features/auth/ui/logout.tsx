@@ -12,7 +12,7 @@ export function LogoutForm({
   onLogout?: () => void;
 }) {
   const navigate = useNavigate();
-  const command = useCommand(session);
+  const command = useCommand(session, "logout");
   return (
     <div ref={command.container}>
       <form

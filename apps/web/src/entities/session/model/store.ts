@@ -125,6 +125,7 @@ export function createSessionStore(
       await run(
         () => client.logout(original),
         (current) => current,
+        "logout",
       );
     } catch (reason) {
       if (state.generation === generation) {
@@ -137,6 +138,7 @@ export function createSessionStore(
     original: Snapshot,
     send: () => Promise<T>,
     complete: (result: T) => Snapshot | void,
+    operation?: "logout",
   ) {
     if (
       closed ||
@@ -145,7 +147,7 @@ export function createSessionStore(
       state.snapshot !== original
     )
       throw new SessionChangedError();
-    return run(send, complete);
+    return run(send, complete, operation);
   }
 
   // The coordinator signals invalidation before settling its promise, even
@@ -153,18 +155,17 @@ export function createSessionStore(
   async function run<T>(
     send: () => Promise<T>,
     complete: (result: T) => Snapshot | void,
+    operation?: "logout",
   ) {
     writing = true;
     const generation = state.generation;
     let signedOut = false;
-    let failed = false;
     let confirmed: Snapshot | void = undefined;
     try {
       update({ conflict: false });
       const value = await send();
       confirmed = complete(value);
     } catch (error) {
-      failed = true;
       if (error instanceof SessionReadAfterLogoutError) {
         signedOut = true;
         hide();
@@ -189,7 +190,7 @@ export function createSessionStore(
       writing = false;
       if (state.generation !== generation && !signedOut) {
         if (confirmed && state.generation === generation + 1) accept(confirmed);
-        else void check(!failed);
+        else void check(operation !== "logout");
       }
     }
   }
