@@ -2,17 +2,26 @@ import { QueryClient } from "@tanstack/react-query";
 import { createOwnerSession } from "@/pages/owner";
 import { createBrowserSessionClient } from "@/shared/api";
 
+function connect() {
+  const cache = new QueryClient();
+  try {
+    if (
+      location.protocol === "https:" &&
+      typeof BroadcastChannel === "function" &&
+      typeof navigator.locks?.request === "function" &&
+      typeof AbortSignal !== "undefined" &&
+      typeof AbortSignal.timeout === "function"
+    )
+      return createOwnerSession(cache, createBrowserSessionClient);
+  } catch (reason) {
+    // Storage restrictions can block even a present browser API.
+    if (!(reason instanceof DOMException)) throw reason;
+  }
+  return createOwnerSession(cache, null);
+}
+
 export function startAdmin() {
-  const supported =
-    location.protocol === "https:" &&
-    typeof BroadcastChannel === "function" &&
-    typeof navigator.locks?.request === "function" &&
-    typeof AbortSignal !== "undefined" &&
-    typeof AbortSignal.timeout === "function";
-  const session = createOwnerSession(
-    new QueryClient(),
-    supported ? createBrowserSessionClient : null,
-  );
+  const session = connect();
   const events = new AbortController();
   const options = { signal: events.signal };
   function close() {
