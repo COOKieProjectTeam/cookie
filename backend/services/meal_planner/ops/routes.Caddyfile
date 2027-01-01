@@ -1,0 +1,24 @@
+# Exercise the mounted Planner listener against loopback-only stand-ins.
+import /etc/caddy/Caddyfile
+
+http://:8088 {
+    bind 127.0.0.1
+    @anonymous not header Authorization *
+    respond @anonymous "recipe" 401
+    respond "recipe {method} {uri} {http.request.header.Authorization}"
+}
+
+http://:8090 {
+    bind 127.0.0.1
+    respond "planner"
+}
+
+http://:8084 {
+    bind 127.0.0.1
+    respond "health"
+}
+
+http://:8080 {
+    bind 127.0.0.1
+    respond "user"
+}

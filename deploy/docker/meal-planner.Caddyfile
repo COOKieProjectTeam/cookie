@@ -49,6 +49,13 @@ https://localhost:8091 {
     handle @recipes {
         reverse_proxy recipe-api:8088
     }
+    @recipeReads {
+        method GET
+        path /v1/cooking-history /v1/ingredients/search
+    }
+    handle @recipeReads {
+        reverse_proxy recipe-api:8088
+    }
     handle {
         respond 404
     }

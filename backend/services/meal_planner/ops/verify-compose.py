@@ -3,6 +3,8 @@ import json
 from pathlib import Path
 import subprocess
 
+from verify_routes import verify_routes
+
 files = ["compose", "recipe.compose", "progress.compose", "meal-planner.compose"]
 args = [item for name in files for item in ("-f", "deploy/docker/"+name+".yaml")]
 result = subprocess.run(["docker", "compose", "-p", "planner-validation", *args, "config", "--format", "json"],
@@ -41,8 +43,10 @@ assert not any(v["source"].endswith((".jwk", ".jwks")) for v in user["volumes"])
 assert "COOKIE_HEALTH_ASSESSMENT_DECRYPTION_KEYS" not in user["environment"]
 assert "COOKIE_HEALTH_RECEIPT_KEY_PATH" not in user["environment"]
 ports = services["planning-tls"]["ports"]
-assert len(ports)==1 and ports[0]["host_ip"]=="127.0.0.1" and ports[0]["target"]==8091
+assert len(ports) == 1 and ports[0]["host_ip"] == "127.0.0.1"
+assert ports[0]["target"] == 8091 and int(ports[0]["published"]) == 8091
 public = Path("deploy/docker/meal-planner.Caddyfile").read_text().split("https://localhost:8091 {", 1)[1]
 assert "respond 404" in public and "meal-planner-api:8090" in public
 assert all(path not in public for path in ("/internal", "/operator", "/healthz", "/readyz", "/grant", "/changes", "/planned-start"))
+verify_routes(services["planning-tls"])
 print("Planner overlay roles, credential mounts, origins and public listener verified")
