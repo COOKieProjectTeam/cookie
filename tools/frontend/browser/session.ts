@@ -549,6 +549,7 @@ export function createBrowserSessionClient(onInvalidate?: () => void) {
     requestDeletion(
       previous: BrowserSession,
       browserAccountDeletionRequest: BrowserAccountDeletionRequest,
+      onRequestStart?: () => void,
     ) {
       return operation(
         previous,
@@ -560,6 +561,9 @@ export function createBrowserSessionClient(onInvalidate?: () => void) {
           // request. The server owns the per-account idempotency key and secret.
           await api.prepareBrowserDeletion({ xCSRFToken });
           ensureOpen();
+          // A failed session read or marker preparation cannot submit a deletion.
+          // After this point, even a failed reconciliation may hide a lost reply.
+          onRequestStart?.();
           return api.requestBrowserDeletion({
             xCSRFToken,
             browserAccountDeletionRequest,

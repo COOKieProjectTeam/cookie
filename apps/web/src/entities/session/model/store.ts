@@ -14,6 +14,8 @@ type State = {
   status: Status;
   snapshot: Snapshot | null;
   generation: number;
+  externalChanges: number;
+  writing: boolean;
   formKey: number;
   error: Failure | null;
   allowPausedLogout: boolean;
@@ -24,6 +26,8 @@ export const initialState: State = {
   status: "checking",
   snapshot: null,
   generation: 0,
+  externalChanges: 0,
+  writing: false,
   formKey: 0,
   error: null,
   allowPausedLogout: false,
@@ -36,9 +40,15 @@ export function createSessionStore(
 ) {
   let state = initialState;
   let closed = false;
-  let writing = false;
+  let notificationsWhileWriting = 0;
   const listeners = new Set<() => void>();
-  const client = connect(invalidate);
+  const client = connect(() => {
+    // A coordinator signal can supersede an issued secret without changing
+    // the session proof. A plain focus check must not discard that secret.
+    if (state.writing) notificationsWhileWriting++;
+    else update({ externalChanges: state.externalChanges + 1 });
+    invalidate();
+  });
 
   function update(patch: Partial<State>) {
     if (closed) return;
@@ -73,7 +83,7 @@ export function createSessionStore(
   }
 
   async function check(allowLogout = true) {
-    if (closed || writing) return;
+    if (closed || state.writing) return;
     if (!client) {
       update({ status: "unsupported" });
       return;
@@ -113,7 +123,7 @@ export function createSessionStore(
     if (
       !client ||
       closed ||
-      writing ||
+      state.writing ||
       state.status !== "unavailable" ||
       !state.allowPausedLogout ||
       state.snapshot !== original
@@ -139,15 +149,16 @@ export function createSessionStore(
     send: () => Promise<T>,
     complete: (result: T) => Snapshot | void,
     operation?: "logout",
+    keepOnConflict = false,
   ) {
     if (
       closed ||
-      writing ||
+      state.writing ||
       state.status !== "ready" ||
       state.snapshot !== original
     )
       throw new SessionChangedError();
-    return run(send, complete, operation);
+    return run(send, complete, operation, keepOnConflict);
   }
 
   // The coordinator signals invalidation before settling its promise, even
@@ -156,16 +167,22 @@ export function createSessionStore(
     send: () => Promise<T>,
     complete: (result: T) => Snapshot | void,
     operation?: "logout",
+    keepOnConflict = false,
   ) {
-    writing = true;
+    notificationsWhileWriting = 0;
     const generation = state.generation;
     let signedOut = false;
     let confirmed: Snapshot | void = undefined;
     try {
-      update({ conflict: false });
+      update({ conflict: false, writing: true });
       const value = await send();
       confirmed = complete(value);
     } catch (error) {
+      // A refused write signals once. Another notification while waiting
+      // for the lock may have superseded the old setup. A successful write
+      // instead delivers fresh material through complete() above.
+      if (notificationsWhileWriting > 1)
+        update({ externalChanges: state.externalChanges + 1 });
       if (error instanceof SessionReadAfterLogoutError) {
         signedOut = true;
         hide();
@@ -177,7 +194,8 @@ export function createSessionStore(
         });
       } else {
         const { status } = failureOf(error);
-        if (status === 409)
+        // Keep the section only if revalidation confirms the same proof.
+        if (status === 409 && !keepOnConflict)
           update({ formKey: state.formKey + 1, conflict: true });
         if (
           (status === 409 || status === 403 || !status || status >= 500) &&
@@ -187,7 +205,7 @@ export function createSessionStore(
       }
       throw error;
     } finally {
-      writing = false;
+      update({ writing: false });
       if (state.generation !== generation && !signedOut) {
         if (confirmed && state.generation === generation + 1) accept(confirmed);
         else void check(operation !== "logout");

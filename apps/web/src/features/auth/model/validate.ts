@@ -5,7 +5,13 @@ export { domainHint, emailIssue, passwordIssue } from "@/entities/account";
 export type Factor = "totp" | "recovery";
 export type Issue = {
   message: string;
-  field?: "email" | "password" | "newPassword" | "code" | "secondFactor";
+  field?:
+    | "email"
+    | "password"
+    | "currentPassword"
+    | "newPassword"
+    | "code"
+    | "secondFactor";
 };
 
 export function factorIssue(

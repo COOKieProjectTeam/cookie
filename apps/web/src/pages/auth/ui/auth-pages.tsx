@@ -1,5 +1,6 @@
 import { Link, Navigate, useLocation } from "react-router";
 import {
+  DeletionStatus,
   LoginForm,
   RequestLetter,
   SignupWhileActive,
@@ -43,7 +44,26 @@ export function LoginPage() {
                   приложения или другой резервный код.
                 </p>
               )}
+              {state?.completed === "email" && (
+                <p role="status">Почта изменена. Войдите с новым адресом.</p>
+              )}
+              {state?.completed === "password" && (
+                <p role="status">Пароль изменён. Войдите с новым паролем.</p>
+              )}
+              {state?.completed === "password-unknown" && (
+                <p role="alert">
+                  Результат смены пароля неизвестен. Попробуйте войти с новым
+                  паролем.
+                </p>
+              )}
+              {state?.completed === "email-unknown" && (
+                <p role="alert">
+                  Результат смены почты неизвестен. Попробуйте войти с новым
+                  адресом.
+                </p>
+              )}
               <LoginForm session={session} />
+              <DeletionStatus session={session} />
             </>
           )
         }

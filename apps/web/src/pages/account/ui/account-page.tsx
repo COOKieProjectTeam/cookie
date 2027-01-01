@@ -1,6 +1,11 @@
-import { useEffect, useRef } from "react";
-import { useLocation, useNavigate } from "react-router";
-import { LogoutForm } from "@/features/auth";
+import { useState } from "react";
+import { Link, Navigate, useLocation } from "react-router";
+import {
+  AccountSettings,
+  DeletionStatus,
+  LogoutForm,
+  type AccountResult,
+} from "@/features/auth";
 import { AccountEmail } from "@/entities/account";
 import {
   ReadError,
@@ -10,7 +15,17 @@ import {
   type Session,
 } from "@/entities/session";
 
-function Profile({ session }: { session: Session }) {
+function Profile({
+  session,
+  onLogout,
+  unresolved,
+  report,
+}: {
+  session: Session;
+  onLogout: () => void;
+  unresolved: boolean;
+  report: (result: AccountResult) => void;
+}) {
   const { data, error, retry } = useSessionQuery(
     session,
     "account",
@@ -32,34 +47,64 @@ function Profile({ session }: { session: Session }) {
       ) : (
         <p role="status">Загружаем аккаунт…</p>
       )}
+      <LogoutForm session={session} onLogout={onLogout} />
+      <AccountSettings
+        session={session}
+        account={data}
+        unresolved={unresolved}
+        report={report}
+      />
     </>
   );
 }
 
 export function AccountPage() {
-  const { status, snapshot } = useSession();
-  const navigate = useNavigate();
-  const leaving = useRef(false);
-  useEffect(() => {
-    // Explicit logout already navigates home. Only redirect other guests.
-    if (status === "ready" && !snapshot?.authenticated && !leaving.current)
-      void navigate("/login", { replace: true });
-  }, [status, snapshot, navigate]);
+  const { status, formKey, writing, snapshot } = useSession();
+  // Only the immediate transition to a guest may display the acceptance.
+  // The marker retained by the BFF supports subsequent checks after reload.
+  const [handoff, setHandoff] = useState<{
+    key: number;
+    result: AccountResult;
+  }>();
+  const [leaving, setLeaving] = useState(false);
+  const [unresolvedKey, setUnresolvedKey] = useState<number>();
+  if (
+    handoff &&
+    !writing &&
+    status === "ready" &&
+    (snapshot?.authenticated || handoff.key !== formKey)
+  )
+    setHandoff(undefined);
+  const result = handoff?.key === formKey ? handoff.result : undefined;
   return (
     <main>
       <h1>Мой аккаунт</h1>
       <SessionGate>
         {(session) =>
-          session.snapshot.authenticated && (
+          session.snapshot.authenticated ? (
+            <Profile
+              session={session}
+              onLogout={() => setLeaving(true)}
+              unresolved={unresolvedKey === formKey}
+              report={(result) => {
+                if (result === "unknown") setUnresolvedKey(formKey);
+                setHandoff({ key: formKey + 1, result });
+              }}
+            />
+          ) : result === "unknown" || typeof result === "object" ? (
             <>
-              <Profile session={session} />
-              <LogoutForm
-                session={session}
-                onLogout={() => {
-                  leaving.current = true;
-                }}
-              />
+              <DeletionStatus session={session} result={result} />
+              <Link to="/login">Войти</Link>
             </>
+          ) : (
+            !leaving &&
+            status === "ready" && (
+              <Navigate
+                to="/login"
+                replace
+                state={result ? { completed: result } : null}
+              />
+            )
           )
         }
       </SessionGate>
