@@ -7,13 +7,35 @@ import { ProtectedForm, type SettingsProps } from "./protected-form";
 type Setup = Awaited<ReturnType<SessionClient["setupTwoFactor"]>>;
 type Codes = Awaited<ReturnType<SessionClient["confirmTwoFactor"]>>;
 
-export function FactorSettings({ session, factor }: SettingsProps) {
+export function FactorSettings(props: SettingsProps) {
+  const { externalChanges } = useSession();
+  // Keep the outcome across a concurrent write, but discard all secrets and
+  // form inputs. SessionGate still resets this notice on a new proof.
+  const [missingCodes, setMissingCodes] = useState(false);
+  return (
+    <FactorForm
+      key={externalChanges}
+      {...props}
+      missingCodes={missingCodes}
+      setMissingCodes={setMissingCodes}
+    />
+  );
+}
+
+function FactorForm({
+  session,
+  factor,
+  missingCodes,
+  setMissingCodes,
+}: SettingsProps & {
+  missingCodes: boolean;
+  setMissingCodes: (missing: boolean) => void;
+}) {
   const { client, snapshot } = session;
   const { writing } = useSession();
   const [setup, setSetup] = useState<Setup>();
   const [codes, setCodes] = useState<Codes>();
   const [action, choose] = useState<"disable" | "rotate">();
-  const [missingCodes, setMissingCodes] = useState(false);
   const section = useRef<HTMLDivElement>(null);
   const previous = useRef(action);
   useLayoutEffect(() => {
@@ -66,7 +88,7 @@ export function FactorSettings({ session, factor }: SettingsProps) {
     return (
       <div ref={section}>
         <p role="status">Двухфакторная аутентификация включена.</p>
-        {missingCodes && (
+        {missingCodes && !action && (
           <p role="alert">Если коды не получены, запросите новый набор.</p>
         )}
         {!action ? (
@@ -104,7 +126,16 @@ export function FactorSettings({ session, factor }: SettingsProps) {
                 await client.disableTwoFactor(snapshot, proof);
                 return undefined;
               }}
-              done={(result) => (result ? issued(result) : choose(undefined))}
+              done={(result) => {
+                if (result) issued(result);
+                else {
+                  setMissingCodes(false);
+                  choose(undefined);
+                }
+              }}
+              onUnknown={() => {
+                if (rotate) setMissingCodes(true);
+              }}
               unknown={
                 rotate
                   ? "Новый набор не получен. Старые коды могли перестать работать. Проверьте доступ через приложение перед новой заменой."

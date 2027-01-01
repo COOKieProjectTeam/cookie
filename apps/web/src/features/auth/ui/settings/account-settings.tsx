@@ -31,7 +31,7 @@ export function AccountSettings({
   report: (result: AccountResult) => void;
 }) {
   const props = { session, factor: account?.twoFactorEnabled };
-  const { writing, externalChanges } = useSession();
+  const { writing } = useSession();
   const [active, select] = useState<keyof typeof sections>();
   return (
     <div hidden={!account}>
@@ -76,9 +76,7 @@ export function AccountSettings({
             />
           )}
           {active === "sessions" && <SessionSettings {...props} />}
-          {active === "factor" && (
-            <FactorSettings key={externalChanges} {...props} />
-          )}
+          {active === "factor" && <FactorSettings {...props} />}
           {active === "delete" && (
             <DeletionSettings
               {...props}

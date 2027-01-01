@@ -259,26 +259,30 @@ test("own invalidation and a focus check keep codes, a later cross-tab write dis
   expect(screen.queryByText("old-code")).toBeNull();
 });
 
-test("lost enrollment response preserves instructions when 2FA was enabled", async () => {
-  const { handlers, state, writes } = await mount();
-  handlers.set("POST " + factor + "setup", () =>
-    Response.json({ secret: "secret", provisioningUri: "unused", expiresAt }),
-  );
-  handlers.set("POST " + factor + "confirm", () => {
-    state.user.twoFactorEnabled = true;
-    throw new Error("offline");
-  });
-  await click("Двухфакторная аутентификация");
-  fill("Текущий пароль", password);
-  await click("Настроить 2FA");
-  await screen.findByText("secret");
-  fill("Текущий пароль", password);
-  fill("Код из приложения", "123456");
-  await click("Подключить 2FA");
-  await button("Заменить резервные коды");
-  expect(screen.queryByText(/запросите новый набор/)).not.toBeNull();
-  expect(writes).toHaveLength(2);
-});
+test.each([true, false])(
+  "lost enrollment response preserves instructions when 2FA was enabled (concurrent write: %s)",
+  async (concurrent) => {
+    const { handlers, state, writes, broadcast } = await mount();
+    handlers.set("POST " + factor + "setup", () =>
+      Response.json({ secret: "secret", provisioningUri: "unused", expiresAt }),
+    );
+    handlers.set("POST " + factor + "confirm", () => {
+      state.user.twoFactorEnabled = true;
+      if (concurrent) broadcast();
+      throw new Error("offline");
+    });
+    await click("Двухфакторная аутентификация");
+    fill("Текущий пароль", password);
+    await click("Настроить 2FA");
+    await screen.findByText("secret");
+    fill("Текущий пароль", password);
+    fill("Код из приложения", "123456");
+    await click("Подключить 2FA");
+    await button("Заменить резервные коды");
+    expect(screen.queryByText(/запросите новый набор/)).not.toBeNull();
+    expect(writes).toHaveLength(2);
+  },
+);
 
 test("focus retains edits only for an unchanged version and existing session target", async () => {
   const { handlers, store } = await mount();
