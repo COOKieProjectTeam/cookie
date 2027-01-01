@@ -24,7 +24,34 @@ class AcceptedGoalHistory(private val store: JdbcUserStore) {
         json(fields + targets.mapValues { (_, column) -> mapOf("kind" to "LEGACY_POINT", "center" to row.getBigDecimal(column)) })
     }
 
+    // Called inside the authenticated Health profile snapshot under the same account lock.
+    internal fun frozenPage(user: UUID, after: Long): Map<String, Any> {
+        val revisions = db.queryForList("""SELECT revision FROM (
+            SELECT revision FROM nutrition_goal_versions WHERE user_id=? AND revision>?
+            UNION SELECT revision FROM accepted_goal_versions WHERE user_id=? AND revision>?
+            UNION SELECT revision FROM hydration_goal_versions WHERE user_id=? AND revision>?
+            ) AS archived ORDER BY revision LIMIT 101""", Long::class.java, user, after, user, after, user, after)
+        val next = if (revisions.size > 100) requireNotNull(revisions[99]) else null
+        val through = next ?: Long.MAX_VALUE
+        val points = db.query("""SELECT * FROM nutrition_goal_versions WHERE user_id=?
+            AND revision>? AND revision<=? ORDER BY revision""", legacy, user, after, through)
+        // V004 did not require all metadata to be duplicated inside the goal document.
+        val accepted = db.queryForList("""SELECT (goal || jsonb_build_object('effectiveFrom',effective_from,
+            'policyVersion',policy_version))::text FROM accepted_goal_versions WHERE user_id=?
+            AND revision>? AND revision<=? ORDER BY revision""", String::class.java, user, after, through).requireNoNulls()
+        val water = db.queryForList(
+            """SELECT jsonb_build_object('id',id,'revision',revision,'effectiveFrom',effective_from,
+                'targetMl',target_ml,'source',source)::text FROM hydration_goal_versions WHERE user_id=?
+                AND revision>? AND revision<=? ORDER BY revision""", String::class.java, user, after, through).requireNoNulls()
+        return buildMap {
+            put("legacyGoals", points.map { mapper.writeValueAsString(it) } + accepted)
+            put("legacyHydration", water)
+            if (next != null) put("nextRevision", next)
+        }
+    }
+
     fun current(user: UUID): JsonNode = store.read(user) {
+        store.requireArchiveCurrent(user)
         val date = LocalDate.now(store.clock.withZone(ZoneId.of(db.queryForObject("SELECT timezone FROM profiles WHERE user_id=?", String::class.java, user)!!)))
         val latest = db.queryForObject("SELECT goal_revision FROM profiles WHERE user_id=?", Long::class.java, user)!!
         val current = db.query(

@@ -126,9 +126,10 @@ Provisioning и deployment выполняются раздельно по
 User Service is implemented under [`backend/services/user`](backend/services/user/README.md)
 with an isolated PostgreSQL schema/database, Identity JWT verification, transactional
 outbox/inbox and generated public client operations. It is not deployed by the
-current production topology. User commits signed Health previews immediately and
-records the confirmed goals for Progress. Health records the first weight
-asynchronously ([ADR 0030](docs/adr/0030-synchronous-goal-acceptance.md)).
+current production topology. User owns profile and dietary restrictions.
+[Health](backend/services/health/README.md) commits goals, optional water and
+the first weight together. User projects onboarding and calendar events for
+Progress ([ADR 0031](docs/adr/0031-health-goals.md)).
 
 [Media Service](backend/services/media/README.md) supports direct S3 transfers, photo processing and private diary attachments. See [ADR 0018](docs/adr/0018-media-service.md) for access, quotas and deletion.
 

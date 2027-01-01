@@ -77,7 +77,7 @@ class HealthDeletion(private val database: HealthDatabase, private val mapper: O
     }
 
     companion object {
-        private val ERASE_IN_ORDER = listOf("outbox_events", "command_receipts", "import_batches", "purge_jobs",
+        private val ERASE_IN_ORDER = listOf("goal_versions", "goal_reviews", "outbox_events", "command_receipts", "import_batches", "purge_jobs",
             "weight_measurements", "activity_source_days", "activity_day_versions", "primary_connection_periods", "connections", "connection_summaries")
         const val CONSUMER = "health-lifecycle-v1"
         const val TYPE = "account.deletion.requested"
@@ -97,12 +97,39 @@ class HealthConsumer(
     private val metrics: MeterRegistry,
 ) {
     private val lifecycle = consumer(HealthDeletion.CONSUMER) {
-        if (it.subject == HealthDeletion.ACTIVATION) deletion.activate(it.data, measurements)
+        if (it.subject == PROFILE) profile(it.data, measurements)
+        else if (it.subject == HealthDeletion.ACTIVATION) deletion.activate(it.data, measurements)
         else deletion.handle(it.subject, it.data)
     }
     private val weights = consumer(InitialWeightConsumer.CONSUMER) {
         initialWeight.handle(it.subject, it.data)
     }
+
+    // No HTTP in the delivery loop. Mark the account for a fresh read, never trust event fields as profile data.
+    private fun profile(body: ByteArray, measurements: HealthMeasurements) {
+        val (event, account) = try {
+            require(body.size <= 65536)
+            val node = measurements.mapper.readTree(body)
+            require(node.path("producer").asString() == "user" && node.path("event_type").asString() == "user.profile.updated")
+            require(node.path("event_version").asInt() == 1 && node.path("aggregate_type").asString() == "user")
+            val user = UUID.fromString(node.path("payload").path("userId").asString())
+            require(node.path("aggregate_id").asString() == user.toString())
+            UUID.fromString(node.path("event_id").asString()) to user
+        } catch (_: Exception) {
+            throw InvalidHealthEvent("invalid_profile_envelope")
+        }
+        database.transactions.executeWithoutResult {
+            database.lock(account)
+            if (database.jdbc.update(
+                "INSERT INTO inbox_events(consumer_name,event_id,event_type) VALUES (?,?,'user.profile.updated') ON CONFLICT DO NOTHING",
+                HealthDeletion.CONSUMER, event,
+            ) != 0 && !database.deleted(account)) {
+                database.jdbc.update("UPDATE goal_reviews SET due_at=now() WHERE user_id=?", account)
+            }
+        }
+    }
+
+    companion object { const val PROFILE = "cookie.events.user.profile.updated.v1" }
 
     private fun consumer(durable: String, handle: (Message) -> Unit) = JetStreamPullConsumer(
         connection = broker::connection,

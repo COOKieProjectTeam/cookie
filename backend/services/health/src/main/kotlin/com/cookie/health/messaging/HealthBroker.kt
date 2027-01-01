@@ -26,7 +26,7 @@ class HealthBroker(properties: HealthProperties, environment: Environment) {
         initialize = { connection ->
             if (local && properties.provisionLocalBroker) {
                 DevelopmentJetStreamTopology.ensure(connection, STREAM, HealthDeletion.CONSUMER,
-                    listOf(HealthDeletion.SUBJECT, HealthDeletion.ACTIVATION))
+                    listOf(HealthDeletion.SUBJECT, HealthDeletion.ACTIVATION, HealthConsumer.PROFILE))
                 DevelopmentJetStreamTopology.ensure(connection, STREAM, InitialWeightConsumer.CONSUMER,
                     listOf(InitialWeightConsumer.SUBJECT))
             }

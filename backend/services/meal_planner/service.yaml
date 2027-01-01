@@ -58,7 +58,7 @@ messaging:
   consumes:
     - {type: account.deletion.requested, version: 1}
     - {type: user.profile.updated, version: 1}
-synchronous_dependencies: [identity, user, recipe]
+synchronous_dependencies: [identity, user, health, recipe]
 infrastructure_dependencies: [postgresql, nats_jetstream, identity_jwks]
 probes:
   liveness: /healthz
@@ -79,6 +79,9 @@ ci: {
     "backend/contracts/calendar-policy/**",
     "backend/clients/recipe/**",
     "backend/clients/user/**",
+    "backend/clients/health/**",
+    "contracts/openapi/public/health.yaml",
+    "contracts/openapi/internal/health.yaml",
     "contracts/openapi/public/recipe.yaml",
     "contracts/openapi/public/user.yaml",
     "contracts/openapi/internal/recipe.yaml",

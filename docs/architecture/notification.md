@@ -47,7 +47,9 @@ platforms through FCM HTTP v1; Firebase delivers the iOS message through APNs.
 
 ## Reminder rules
 
-Defaults enable each type, with food inactivity 240 minutes, water inactivity
+New accounts must enable water reminders explicitly. Existing choices survive
+migration V011. The other reminder types start enabled. Food inactivity is
+240 minutes, water inactivity
 120 minutes, weigh time 08:00, and quiet hours `[23:00,08:00)`. Equal quiet start/end
 disables the quiet interval. First timezone configuration records a scheduling
 baseline; existing historical records never trigger an immediate catch-up burst.
@@ -68,7 +70,7 @@ baseline; existing historical records never trigger an immediate catch-up burst.
   and outages coalesce missed reminders into one current occurrence. A matching
   Progress snapshot with consumed water at or above the positive target suppresses
   reminders from `water.reminderSuppressionFrom` when supplied. An unknown target
-  leaves generic water reminders enabled.
+  leaves any opted-in generic recording reminders enabled.
   Queue reservation and actual provider submission have separate timestamps:
   delayed delivery moves the next reminder at least two hours forward. Fanout
   to other devices of the same occurrence is allowed.
@@ -78,7 +80,9 @@ baseline; existing historical records never trigger an immediate catch-up burst.
   effective upper bound and the date is eligible for goal warnings.
 - Calories under target: independently once per date from 20:00 when known
   consumption falls below the effective lower bound. Unknown consumption,
-  no goal, mixed-zone diary data and cheat days suppress warnings.
+  missing or paused goals, personal references, points, mixed-zone diary data
+  and cheat days suppress warnings. A later snapshot also invalidates a
+  pending warning before delivery.
 
 Food/water use elapsed UTC durations; daily schedules and quiet hours use the
 chosen IANA zone. A DST gap uses the first valid instant after the gap, an overlap

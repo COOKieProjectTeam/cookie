@@ -1,8 +1,6 @@
 package com.cookie.user
 
 import com.cookie.contracts.assessment.AssessmentWire
-import com.cookie.platform.messaging.EventEnvelope
-import com.cookie.user.config.AssessmentKeys
 import com.cookie.user.config.UserProperties
 import com.nimbusds.jose.JOSEObjectType
 import com.nimbusds.jose.JWSAlgorithm
@@ -10,13 +8,10 @@ import com.nimbusds.jose.JWSHeader
 import com.nimbusds.jose.crypto.ECDSASigner
 import com.nimbusds.jose.jwk.Curve
 import com.nimbusds.jose.jwk.gen.ECKeyGenerator
-import com.nimbusds.jose.jwk.gen.RSAKeyGenerator
 import com.nimbusds.jwt.JWTClaimsSet
 import com.nimbusds.jwt.SignedJWT
 import java.util.Date
-import com.nimbusds.jose.jwk.JWKSet
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry
-import org.springframework.mock.env.MockEnvironment
 import tools.jackson.databind.JsonNode
 
 import com.cookie.user.messaging.UserBroker
@@ -119,23 +114,38 @@ class UserPersistenceIntegrationTest {
         assertThat(calls.count { it.join().isSuccess }).isEqualTo(1)
         assertThat(calls.mapNotNull { it.join().exceptionOrNull()?.message }).containsExactly("VERSION_CONFLICT")
     }
-    @Test fun `water goal follows the effective date before and after New York midnight`() {
-        fun serviceAt(instant: String): UserService {
-            val fixed = Clock.fixed(Instant.parse(instant), ZoneOffset.UTC)
-            return UserService(JdbcUserStore(store.jdbc, store.transactions, mapper, fixed))
-        }
-        val user = activate()
-        val before = serviceAt("2026-12-07T01:00:00Z")
-        val first = before.setHydration(user, UUID.randomUUID(), 2000)
-        val sameDate = before.setHydration(user, UUID.randomUUID(), 2100)
-        before.update(user, UUID.randomUUID(), ProfileChange(before.profile(user).version, timezone = "America/New_York"))
-        val previousDate = before.setHydration(user, UUID.randomUUID(), 2200)
+    private fun legacyWater(user: UUID, key: UUID = UUID.randomUUID(), targetMl: Int = 2000): HydrationGoal {
+        val goal = HydrationGoal(id(), LocalDate.parse("2026-10-22"), 1L, targetMl)
+        owner.update("""INSERT INTO hydration_goal_versions(id,user_id,revision,effective_from,target_ml,source)
+            VALUES (?,?,1,?,?,'MANUAL')""", goal.id, user, goal.effectiveFrom, targetMl)
+        owner.update("UPDATE profiles SET hydration_revision=1 WHERE user_id=?", user)
+        return store.command(user, key, "hydration", targetMl, HydrationGoal::class.java) { goal }
+    }
 
-        assertThat(first.effectiveFrom).isEqualTo(LocalDate.parse("2026-12-07"))
-        assertThat(sameDate.effectiveFrom).isEqualTo(first.effectiveFrom)
-        assertThat(previousDate.effectiveFrom).isEqualTo(LocalDate.parse("2026-12-06"))
-        assertThat(serviceAt("2026-12-07T04:59:59Z").hydration(user)).isEqualTo(previousDate)
-        assertThat(serviceAt("2026-12-07T05:00:00Z").hydration(user)).isEqualTo(sameDate)
+    private fun healthChange(user: UUID, seq: Long, revision: Long? = null, water: HydrationGoal? = null,
+                             outcome: String = "NO_CALORIE_GOAL"): ByteArray = mapper.writeValueAsBytes(mapOf(
+        "event_id" to id(), "event_type" to "health.goal.changed", "event_version" to 1,
+        "aggregate_type" to "health_goal", "aggregate_id" to user, "aggregate_version" to seq,
+        "producer" to "health", "occurred_at" to clock.instant(),
+        "payload" to mapOf("userId" to user, "nutritionGoalVersion" to revision?.let {
+            mapOf("id" to id(), "revision" to it, "effectiveFrom" to "2026-10-22", "outcome" to outcome,
+                "reason" to "OUTSIDE_POLICY_SCOPE")
+        }, "hydrationGoalVersion" to water).filterValues { it != null },
+    ))
+
+    @Test fun `archive water is immutable and old keys remain replayable`() {
+        val user = activate()
+        val key = UUID.randomUUID()
+        val water = legacyWater(user, key)
+        assertThat(service.setHydration(user, key, 2000)).isEqualTo(water)
+        assertThatThrownBy { service.setHydration(user, UUID.randomUUID(), 2100) }.hasMessage("GOAL_MOVED_TO_HEALTH")
+        assertThat(service.hydration(user)).isEqualTo(water)
+        for (table in listOf("accepted_goal_versions", "hydration_goal_versions", "nutrition_goal_versions")) {
+            assertThat(store.jdbc.queryForObject("SELECT has_table_privilege(?, 'INSERT')", Boolean::class.java, table)).isFalse()
+        }
+        val snapshot = PlanningContextRepository(store).healthProfile(user, true, Instant.MAX)
+        val hydration = snapshot.getValue("legacyHydration") as List<*>
+        assertThat(mapper.readTree(hydration.single().toString()).path("targetMl").intValue()).isEqualTo(2000)
     }
 
     @Test fun `User confirms profile hydration and override in source commit groups`() {
@@ -146,7 +156,8 @@ class UserPersistenceIntegrationTest {
         val capture = JdbcUserStore(JdbcTemplate(captureSource), TransactionTemplate(DataSourceTransactionManager(captureSource)), mapper, clock)
         val user = activate()
         val hydration = requireNotNull(store.transactions.execute {
-            val target = service.setHydration(user, UUID.randomUUID(), 1800)
+            val target = HydrationGoal(id(), LocalDate.parse("2026-10-22"), 1L, 1800)
+            HealthGoalEvents(store).handle(healthChange(user, 1, water = target))
             store.event(user, "user.goal_override.changed", store.bump(user), mapOf(
                 "userId" to user, "localDate" to "2026-10-23", "override" to "CHEAT_DAY"), 2)
             target
@@ -269,7 +280,7 @@ class UserPersistenceIntegrationTest {
         assertThat(owner.queryForObject("SELECT count(*) FROM outbox_events WHERE user_id=?",Int::class.java,user)).isEqualTo(1)
     }
     @Test fun `goal and hydration reads need timezone but not diet or allergies`() {
-        val user=activate();service.setHydration(user,UUID.randomUUID(),2000)
+        val user=activate();legacyWater(user)
         owner.execute("REVOKE SELECT ON diet_preferences,allergies FROM user_app")
         try {
             assertThat(AcceptedGoalHistory(store).current(user).path("outcome").asString()).isEqualTo("NO_CALORIE_GOAL")
@@ -288,15 +299,71 @@ class UserPersistenceIntegrationTest {
         assertThat(history.page(a,"2",1).path("items")[0].path("revision").asLong()).isEqualTo(1)
         assertThat(history.page(b,null,100).path("items").size()).isZero()
     }
-    @Test fun `competing same-key commands converge without duplicate events`() {
-        val a=activate();val key=UUID.randomUUID()
-        val results=(1..8).map { CompletableFuture.supplyAsync { service.setHydration(a,key,2000) } }.map { it.join() }
-        assertThat(results.distinct()).hasSize(1)
-        assertThat(service.hydration(a).revision).isEqualTo(1)
-        assertThat(owner.queryForObject("SELECT count(*) FROM outbox_events WHERE event_type='user.hydration_goal.changed'",Int::class.java)).isEqualTo(1)
+    @Test fun archivedHistoryPagesKeepBothKindsAtTheBoundary() {
+        val user = activate()
+        owner.update("""INSERT INTO hydration_goal_versions(id,user_id,revision,effective_from,target_ml,source)
+            SELECT gen_random_uuid(),?,n,CURRENT_DATE,1800,'MANUAL' FROM generate_series(1,101) n""", user)
+        owner.update("""INSERT INTO nutrition_goal_versions(id,user_id,revision,effective_from,calorie_target,
+            protein_g,fat_g,carbs_g,fiber_g,source) VALUES (?,?,100,CURRENT_DATE,2100,100,70,230,25,'MANUAL')""", id(), user)
+        val repository = PlanningContextRepository(store)
+        val first = repository.healthProfile(user, true, Instant.MAX)
+        val last = repository.healthProfile(user, true, Instant.MAX, first["nextRevision"] as Long)
+        assertThat(first["legacyGoals"] as List<*>).hasSize(1)
+        assertThat(first["legacyHydration"] as List<*>).hasSize(100)
+        assertThat(last["legacyGoals"] as List<*>).isEmpty()
+        assertThat(last["legacyHydration"] as List<*>).hasSize(1)
+        assertThat(last.containsKey("nextRevision")).isFalse()
     }
+
+    @Test fun healthBacklogDrainRespectsProgressReplayGroupLimit() {
+        val user = activate()
+        val consumer = HealthGoalEvents(store)
+        for (seq in 33L downTo 1L) consumer.handle(healthChange(user, seq, seq,
+            HydrationGoal(id(), LocalDate.parse("2026-10-22"), seq, 1800)))
+        val groups = owner.queryForList("""SELECT count(*) FROM progress_source_facts
+            WHERE user_id=? GROUP BY xmin::text ORDER BY count(*)""", Long::class.java, user)
+        assertThat(groups).containsExactly(1L, 6L, 61L)
+    }
+
+    @Test fun `health changes are buffered by sequence and completion survives crash and duplicate delivery`() {
+        val user = activate()
+        val consumer = HealthGoalEvents(store)
+        val water = HydrationGoal(id(), LocalDate.parse("2026-10-22"), 1L, 1800)
+        val initial = healthChange(user, 1, 1, water)
+        val paused = healthChange(user, 2, 2, outcome = "PAUSED")
+        consumer.handle(paused)
+        assertThatThrownBy { AcceptedGoalHistory(store).current(user) }.hasMessage("GOAL_MOVED_TO_HEALTH")
+        assertThat(service.profile(user).onboardingCompleted).isFalse()
+        assertThatThrownBy { store.transactions.executeWithoutResult {
+            consumer.handle(initial)
+            error("before commit")
+        } }.hasMessage("before commit")
+        assertThat(service.profile(user).onboardingCompleted).isFalse()
+        List(4) { CompletableFuture.runAsync { consumer.handle(initial) } }.forEach { it.join() }
+        consumer.handle(paused)
+        consumer.handle(healthChange(user, 1, 1))
+        assertThat(service.profile(user).onboardingCompleted).isTrue()
+        assertThatThrownBy { service.hydration(user) }.hasMessage("GOAL_MOVED_TO_HEALTH")
+        assertThatThrownBy { AcceptedGoalHistory(store).current(user) }.hasMessage("GOAL_MOVED_TO_HEALTH")
+        assertThat(service.profile(user).version).isOne()
+        assertThat(owner.queryForList("""SELECT (envelope->'payload'->'nutritionGoalVersion'->>'revision')::bigint
+            FROM progress_source_facts WHERE envelope->>'event_type'='user.goal.changed' ORDER BY source_seq""",
+            Long::class.java)).containsExactly(1L, 2L)
+        assertThat(owner.queryForObject("SELECT count(*) FROM outbox_events WHERE event_type='user.hydration_goal.changed'",
+            Int::class.java)).isOne()
+        assertThat(owner.queryForObject("SELECT count(*) FROM outbox_events WHERE event_type='user.profile.updated'",
+            Int::class.java)).isEqualTo(2)
+        assertThat(owner.queryForObject("SELECT count(*) FROM pending_health_changes", Int::class.java)).isZero()
+        consumer.handle(healthChange(user, 4, 4))
+        events.handle("cookie.events.account.deletion.requested.v1", event(user, "account.deletion.requested"))
+        consumer.handle(healthChange(user, 3, 3))
+        for (table in listOf("profiles", "pending_health_changes", "progress_source_facts", "outbox_events")) {
+            assertThat(owner.queryForObject("SELECT count(*) FROM $table", Int::class.java)).isZero()
+        }
+    }
+
     @Test fun `deletion erases owned data and late activation cannot resurrect`() {
-        val a=activate();service.setHydration(a,UUID.randomUUID(),2000)
+        val a=activate();legacyWater(a)
         events.handle("cookie.events.account.deletion.requested.v1",event(a,"account.deletion.requested"))
         events.handle("cookie.events.account.activated.v1",event(a))
         assertThatThrownBy { service.profile(a) }.hasMessage("ACCOUNT_DELETED")
@@ -310,7 +377,7 @@ class UserPersistenceIntegrationTest {
         assertThatThrownBy { service.profile(a) }.hasMessage("ACCOUNT_DELETED")
         val b=activate();val barrier=CyclicBarrier(2)
         val deletion=CompletableFuture.runAsync { barrier.await();events.handle("cookie.events.account.deletion.requested.v1",event(b,"account.deletion.requested")) }
-        val update=CompletableFuture.runAsync { barrier.await();runCatching { service.setHydration(b,UUID.randomUUID(),2000) } }
+        val update=CompletableFuture.runAsync { barrier.await();runCatching { HealthGoalEvents(store).handle(healthChange(b, 1, 1)) } }
         deletion.join();update.join()
         assertThatThrownBy { service.hydration(b) }.hasMessage("ACCOUNT_DELETED")
         assertThat(owner.queryForObject("SELECT count(*) FROM nutrition_goal_versions",Int::class.java)).isZero()
@@ -332,7 +399,7 @@ class UserPersistenceIntegrationTest {
         assertThat(owner.queryForObject("SELECT count(*) FROM profiles",Int::class.java)).isZero()
     }
     @Test fun `review regression runtime cannot erase immutable evidence or revisions`() {
-        val a=activate();service.setHydration(a,UUID.randomUUID(),2000)
+        val a=activate();legacyWater(a)
         listOf("nutrition_goal_versions","hydration_goal_versions","idempotency_commands","inbox_events","outbox_events").forEach { table ->
             val before=owner.queryForObject("SELECT count(*) FROM $table",Int::class.java)
             runCatching { store.jdbc.update("DELETE FROM $table") }
@@ -348,7 +415,7 @@ class UserPersistenceIntegrationTest {
         assertThatThrownBy { store.jdbc.execute("DELETE FROM flyway_schema_history") }.isInstanceOf(org.springframework.dao.DataAccessException::class.java)
     }
     @Test fun `review regression runtime cannot erase immutable revisions through profile cascade`() {
-        val user=activate();service.setHydration(user,UUID.randomUUID(),2000)
+        val user=activate();legacyWater(user)
         val version=service.profile(user).version
         runCatching { store.jdbc.update("DELETE FROM profiles WHERE user_id=?",user) }
         assertThat(service.profile(user).version).isEqualTo(version)
@@ -440,25 +507,11 @@ class UserPersistenceIntegrationTest {
         assertThat(owner.update(insert, id(), account, day, 3)).isOne()
         assertThat(owner.update(insert, id(), activate(), LocalDate.parse("2026-03-08"), 3)).isOne()
         val key = UUID.randomUUID()
-        service.setHydration(account, key, 1800)
+        legacyWater(account, key, 1800)
         assertThatThrownBy { service.setHydration(account, key, 1900) }.hasMessage("IDEMPOTENCY_CONFLICT")
     }
 
-    private val crypto by lazy { RSAKeyGenerator(2048).keyID("test").generate() }
     private val signer by lazy { ECKeyGenerator(Curve.P_256).keyID("signer").generate() }
-    @org.junit.jupiter.api.io.TempDir lateinit var testDirectory: Path
-
-    private fun acceptance(target: JdbcUserStore = store, withEncryption: Boolean = true): GoalAcceptanceService {
-        val props = UserProperties().apply {
-            healthReceiptKeys = testDirectory.resolve("verify.json").also {
-                java.nio.file.Files.writeString(it, JWKSet(signer.toPublicJWK()).toString())
-            }.toString()
-            if (withEncryption) healthEncryptionKeys = testDirectory.resolve("encrypt.json").also {
-                java.nio.file.Files.writeString(it, JWKSet(crypto.toPublicJWK()).toString())
-            }.toString()
-        }
-        return GoalAcceptanceService(target, AssessmentKeys(props, MockEnvironment().apply { setActiveProfiles("test") }))
-    }
 
     private fun questionnaire(purpose: String = "INITIAL", profile: Long = 1, revision: Long = 0) =
         mapper.readTree("""{"sex":"MALE","birthDate":"1990-01-01","heightCm":170,"activity":"ACTIVE",
@@ -493,14 +546,51 @@ class UserPersistenceIntegrationTest {
             .keyID(kid).build(), claims.apply(change).build()).apply { sign(ECDSASigner(signer)) }.serialize()
     }
 
+    @Test fun staleFormCannotDropGlutenFree() {
+        val user = activate()
+        val goals = GoalAcceptanceService(store)
+        val consumer = HealthGoalEvents(store)
+        val saved = service.update(user, UUID.randomUUID(), ProfileChange(1, sex = Sex.MALE,
+            birthDate = LocalDate.parse("1990-01-01"), heightCm = 170.toBigDecimal(),
+            activityLevel = ActivityLevel.ACTIVE, allergies = setOf(Allergen.MILK)))
+        assertThat(saved.nextStep()).isEqualTo("HEALTH_GOAL")
+        consumer.handle(healthChange(user, 1, 1))
+        val profile = service.update(user, UUID.randomUUID(), ProfileChange(2, dietPreferences=setOf(DietType.GLUTEN_FREE)))
+        val repository = PlanningContextRepository(store)
+        val ingredient = id()
+        val rev = repository.exclusions(user, Instant.MAX).planningRevision
+        repository.replaceExclusions(user, UUID.randomUUID(), rev, setOf(ingredient), Instant.MAX)
+        val recalc = questionnaire("RECALC", profile.version, 1)
+        assertThatThrownBy { goals.accept(user, UUID.randomUUID(), "RECALC", sign(user, recalc), recalc) }
+            .hasMessage("GOAL_MOVED_TO_HEALTH")
+        consumer.handle(healthChange(user, 2, 2))
+        assertThat(service.profile(user).dietPreferences).contains(DietType.GLUTEN_FREE)
+        assertThat(service.profile(user)).isEqualTo(profile)
+        assertThat(profile.nextStep()).isEqualTo("DONE")
+        val cooking = repository.restrictions(user, Instant.MAX)
+        assertThat(cooking["restrictions"]).isEqualTo(listOf("GLUTEN_FREE"))
+        assertThat(cooking["allergies"]).isEqualTo(listOf("MILK"))
+        assertThat(cooking["excludedIngredientIds"]).isEqualTo(listOf(ingredient))
+    }
+
+    @Test fun `age is checked on the date in the submitted timezone and on profile corrections`() {
+        val user = activate()
+        val birth = LocalDate.parse("2012-10-23")
+        fun patch(version: Long, zone: String, date: LocalDate = birth) = service.update(user, UUID.randomUUID(),
+            ProfileChange(version, birthDate = date, timezone = zone))
+        assertThatThrownBy { patch(1, "America/New_York") }.hasMessage("MINIMUM_AGE")
+        assertThat(patch(1, "UTC").birthDate).isEqualTo(birth)
+        assertThatThrownBy { patch(2, "UTC", birth.plusDays(1)) }.hasMessage("MINIMUM_AGE")
+        assertThatThrownBy { patch(2, "UTC", birth.plusYears(20)) }.hasMessage("INVALID_REQUEST")
+        assertThat(service.profile(user).version).isEqualTo(2)
+    }
+
     @Test fun onboardingBeforeActivationPreservesTheRegistrationLocaleUnlessExplicitlyChosen() {
-        val goals = acceptance()
         for (explicit in listOf(false, true)) for (editTimezone in listOf(false, true)) {
             val user = id()
             val bootstrapped = service.profile(user)
             if (explicit) service.update(user, UUID.randomUUID(), ProfileChange(bootstrapped.version, locale = "ru"))
-            val input = questionnaire(profile = service.profile(user).version)
-            goals.accept(user, UUID.randomUUID(), "INITIAL", sign(user, input), input)
+            HealthGoalEvents(store).handle(healthChange(user, 1, 1))
             if (editTimezone) service.update(user, UUID.randomUUID(),
                 ProfileChange(service.profile(user).version, timezone = "Asia/Tokyo"))
             val activation = event(user, locale = "en-GB")
@@ -509,170 +599,8 @@ class UserPersistenceIntegrationTest {
             assertThat(profile.locale).isEqualTo(if (explicit) "ru" else "en")
             assertThat(profile.onboardingCompleted).isTrue()
             if (editTimezone) assertThat(profile.timezone).isEqualTo("Asia/Tokyo")
-            assertThat(profile.version).isEqualTo(if (editTimezone) 4L else 3L)
+            assertThat(profile.version).isEqualTo(if (editTimezone) 3L else 2L)
         }
-    }
-
-    @Test fun assessmentSizeRejectsOversizedEncryptionKeyOnRotationAndKeepsTheCommandRetryable() {
-        val goals = acceptance()
-        val user = activate()
-        val input = questionnaire()
-        val receipt = sign(user, input)
-        val key = UUID.randomUUID()
-        val keys = testDirectory.resolve("encrypt.json")
-        val original = java.nio.file.Files.readString(keys)
-        val rotated = mapper.readTree(original)
-        (rotated.path("keys")[0] as tools.jackson.databind.node.ObjectNode).put("kid", "x".repeat(47_100))
-        java.nio.file.Files.writeString(keys, rotated.toString())
-        fun accept() = goals.accept(user, key, "INITIAL", receipt, input)
-        assertThatThrownBy { accept() }.isInstanceOf(UserFailure::class.java)
-            .hasMessage("ASSESSMENT_KEY_UNAVAILABLE").hasFieldOrPropertyWithValue("status", 503)
-        assertThat(service.profile(user).onboardingCompleted).isFalse()
-        for (table in listOf("accepted_goal_versions", "idempotency_commands", "hydration_goal_versions")) {
-            assertThat(owner.queryForObject("SELECT count(*) FROM $table", Int::class.java)).describedAs(table).isZero()
-        }
-        assertThat(owner.queryForList("SELECT event_type FROM outbox_events", String::class.java))
-            .containsExactly("user.profile.updated")
-        assertThat(owner.queryForList("SELECT source_seq FROM progress_source_facts", Long::class.java)).containsExactly(1L)
-        java.nio.file.Files.writeString(keys, original)
-        assertThat(accept().path("onboardingCompleted").asBoolean()).isTrue()
-    }
-
-    @Test fun assessmentSizeCountsTheWholeWeightEnvelopeBeforeCommit() {
-        val user = activate()
-        val receiptId = id()
-        fun payload(length: Int) = mapOf("accountId" to user, "receiptId" to receiptId, "encryptedPayload" to "a".repeat(length))
-        val type = AssessmentWire.INITIAL_WEIGHT
-        val empty = EventEnvelope(id(), type, 1, clock.instant(), "user", "user", user.toString(), mapper.valueToTree(payload(0)), 2L)
-        val capacity = 65_536 - mapper.writeValueAsBytes(empty).size
-        fun enqueue(length: Int) = store.transactions.executeWithoutResult { store.event(user, type, 2L, payload(length)) }
-        enqueue(capacity)
-        assertThatThrownBy { enqueue(capacity + 1) }.isInstanceOf(UserFailure::class.java).hasMessage("SERVICE_UNAVAILABLE")
-            .hasFieldOrPropertyWithValue("status", 503)
-        assertThat(owner.queryForObject("SELECT count(*) FROM outbox_events WHERE event_type=?", Int::class.java, type)).isOne()
-    }
-
-    @Test fun `missing receipt key id conflicts while an unknown key can be retried`() {
-        val goals = acceptance()
-        val user = activate()
-        val input = questionnaire()
-        for ((kid, code) in listOf("rotating" to "ASSESSMENT_KEY_UNAVAILABLE", null to "NEEDS_NEW_PREVIEW")) {
-            val receipt = sign(user, input, kid = kid)
-            assertThatThrownBy { goals.accept(user, UUID.randomUUID(), "INITIAL", receipt, input) }.hasMessage(code)
-        }
-    }
-
-    @Test fun `invalid signed preview old receipt changed inputs or stale versions cannot create effects`() {
-        val goals = acceptance()
-        val user = activate()
-        val input = questionnaire()
-        val receipt = sign(user, input)
-        fun denied(token: String, data: JsonNode = input, purpose: String = "INITIAL") {
-            assertThatThrownBy { goals.accept(user, UUID.randomUUID(), purpose, token, data) }
-                .hasMessage("NEEDS_NEW_PREVIEW")
-        }
-        denied(sign(id(), input))
-        denied(receipt, questionnaire().put("currentWeightKg", 71))
-        denied(receipt, purpose = "RECALC")
-        denied(sign(user, input) { claim("assessmentJson", null) })
-        denied(sign(user, input) { claim("resultHash", "wrong") })
-        denied(sign(user, input) { claim("initialWeightHash", "wrong") })
-        denied(sign(user, input) { expirationTime(Date.from(clock.instant())) })
-        val wrongRevision = questionnaire(revision = 2)
-        denied(sign(user, wrongRevision), wrongRevision)
-        val invalidDay = questionnaire().put("measurementOffsetMinutes", -60).put("measuredAt", "0001-01-01T00:00:00Z")
-        assertThatThrownBy { goals.accept(user, UUID.randomUUID(), "INITIAL", sign(user, invalidDay), invalidDay) }
-            .hasMessage("INVALID_REQUEST")
-        service.update(user, UUID.randomUUID(), ProfileChange(1, locale = "en"))
-        denied(receipt)
-        assertThat(service.profile(user).onboardingCompleted).isFalse()
-        assertThat(owner.queryForList("SELECT event_type FROM outbox_events", String::class.java))
-            .containsExactly("user.profile.updated", "user.profile.updated")
-        assertThat(owner.queryForObject("SELECT count(*) FROM accepted_goal_versions", Int::class.java)).isZero()
-    }
-
-    @Test fun `one synchronous acceptance survives rollback retries midnight and manual hydration`() {
-        val user = activate()
-        val water = service.setHydration(user, UUID.randomUUID(), 2300)
-        service.update(user, UUID.randomUUID(), ProfileChange(1, locale = "en"))
-        val input = questionnaire(profile = 2)
-        val key = UUID.randomUUID()
-        val receipt = sign(user, input)
-        val goals = acceptance()
-        fun accept(service: GoalAcceptanceService) = service.accept(user, key, "INITIAL", receipt, input)
-        assertThatThrownBy { accept(acceptance(withEncryption = false)) }.hasMessage("ASSESSMENT_KEY_UNAVAILABLE")
-        assertThatThrownBy { store.transactions.executeWithoutResult {
-            accept(goals)
-            error("before commit")
-        } }.hasMessage("before commit")
-        assertThat(service.profile(user).onboardingCompleted).isFalse()
-        assertThat(owner.queryForList("SELECT event_type FROM outbox_events", String::class.java))
-            .doesNotContain(AssessmentWire.INITIAL_WEIGHT, "user.goal.changed")
-        val result = accept(goals)
-        assertThat(result.path("onboardingCompleted").asBoolean()).isTrue()
-        assertThat(result.path("outcome").asString()).isEqualTo("NO_CALORIE_GOAL")
-        assertThat(result.path("reason").asString()).isEqualTo("OUTSIDE_POLICY_SCOPE")
-        assertThat(result.path("goalRevision").longValue()).isOne()
-        assertThat(result.path("hydrationRevision").longValue()).isEqualTo(water.revision)
-        assertThat(service.profile(user).allergies).containsExactly(Allergen.MILK)
-        assertThat(service.profile(user).locale).isEqualTo("en")
-        assertThat(service.profile(user).version).isEqualTo(3)
-        val payload = owner.queryForObject("SELECT payload::text FROM outbox_events WHERE event_type=?",
-            String::class.java, AssessmentWire.INITIAL_WEIGHT)!!
-        assertThat(payload).doesNotContain(receipt, "currentWeightKg", "MILK")
-        val command = AssessmentWire.decrypt(listOf(crypto), mapper.readTree(payload).path("encryptedPayload").asString(), mapper)
-        assertThat(command.path("weight")).isEqualTo(AssessmentWire.weightInput(input))
-        assertThat(command.path("receipt").asString()).isEqualTo(receipt)
-        assertThat(command.has("input")).isFalse()
-        // The accepted zone is still on the previous local date. The manual
-        // target remains intact and becomes eligible at its own local midnight.
-        assertThatThrownBy { service.hydration(user) }.hasMessage("GOAL_NOT_FOUND")
-        val midnight = Clock.fixed(Instant.parse("2026-10-23T04:00:00Z"), ZoneOffset.UTC)
-        val later = JdbcUserStore(store.jdbc, store.transactions, mapper, midnight)
-        assertThat(later.hydration(user)).isEqualTo(water)
-        assertThat(accept(acceptance(later))).isEqualTo(mapper.readTree(result.toString()))
-        assertThatThrownBy { goals.accept(user, key, "INITIAL", receipt, questionnaire()) }
-            .hasMessage("IDEMPOTENCY_CONFLICT")
-        assertThat(owner.queryForList("SELECT source_seq FROM progress_source_facts ORDER BY source_seq", Long::class.java))
-            .containsExactly(1L, 2L, 3L, 4L, 5L)
-        assertThat(owner.queryForObject("SELECT count(DISTINCT xmin::text) FROM progress_source_facts WHERE source_seq>=4",
-            Int::class.java)).isOne()
-        fun at(instant: String) = AcceptedGoalHistory(JdbcUserStore(store.jdbc, store.transactions, mapper,
-            Clock.fixed(Instant.parse(instant), ZoneOffset.UTC))).current(user)
-        assertThat(at("2026-10-22T03:59:59Z").path("revision").asLong()).isZero()
-        assertThat(at("2026-10-22T04:00:00Z").path("revision").asLong()).isOne()
-        assertThat(AcceptedGoalHistory(store).page(user, null, 10).path("items").size()).isOne()
-        assertThatThrownBy { store.jdbc.update("DELETE FROM accepted_goal_versions") }
-            .isInstanceOf(org.springframework.dao.DataAccessException::class.java)
-        events.handle("cookie.events.account.deletion.requested.v1", event(user, "account.deletion.requested"))
-        assertThatThrownBy { accept(goals) }.hasMessage("ACCOUNT_DELETED")
-        for (table in listOf("accepted_goal_versions", "idempotency_commands", "progress_source_facts", "outbox_events")) {
-            assertThat(owner.queryForObject("SELECT count(*) FROM $table", Int::class.java)).describedAs(table).isZero()
-        }
-    }
-
-    @Test fun `concurrent retries commit each version once and only onboarding enqueues a weight`() {
-        val user = activate()
-        val goals = acceptance()
-        val input = questionnaire()
-        val receipt = sign(user, input)
-        val key = UUID.randomUUID()
-        val copies = List(4) { CompletableFuture.supplyAsync { goals.accept(user, key, "INITIAL", receipt, input) } }
-        assertThat(copies.map { mapper.readTree(it.get(10, TimeUnit.SECONDS).toString()) }.distinct()).hasSize(1)
-        assertThatThrownBy { goals.accept(user, UUID.randomUUID(), "INITIAL", receipt, input) }.hasMessage("NEEDS_NEW_PREVIEW")
-        assertThat(service.hydration(user).targetMl).isEqualTo(1500)
-        val recalc = questionnaire("RECALC", 2, 1)
-        val recalculations = acceptance(withEncryption = false)
-        val receipts = List(2) { sign(user, recalc) }
-        val results = receipts.map { token -> CompletableFuture.supplyAsync {
-            runCatching { recalculations.accept(user, UUID.randomUUID(), "RECALC", token, recalc) }
-        } }.map { it.get(10, TimeUnit.SECONDS) }
-        assertThat(results.single { it.isSuccess }.getOrThrow().path("goalRevision").longValue()).isEqualTo(2)
-        assertThat(results.single { it.isFailure }.exceptionOrNull()).hasMessage("NEEDS_NEW_PREVIEW")
-        assertThat(owner.queryForObject("SELECT count(*) FROM accepted_goal_versions", Int::class.java)).isEqualTo(2)
-        assertThat(owner.queryForObject("SELECT count(*) FROM hydration_goal_versions", Int::class.java)).isOne()
-        assertThat(owner.queryForObject("SELECT count(*) FROM outbox_events WHERE event_type=?", Int::class.java,
-            AssessmentWire.INITIAL_WEIGHT)).isOne()
     }
 
     @Test fun `publisher interrupt stops the batch and leaves the claim for lease recovery`() {

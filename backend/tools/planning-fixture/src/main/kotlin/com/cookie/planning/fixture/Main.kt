@@ -23,6 +23,7 @@ class Fixture(private val manifest: Path, private val key: ECKey, private val cl
     private val audiences = mapOf(
         "user.planning.calendar" to "user", "user.planning.scheduled" to "user",
         "recipe.planning.candidates" to "recipe", "recipe.planning.resolve" to "recipe",
+        "health.planning.scheduled" to "health",
         "meal_planner.publish" to "meal_planner",
     )
 
@@ -128,7 +129,11 @@ fun main() {
         check(key.isPrivate && !key.keyID.isNullOrBlank())
         val root=path("FIXTURE_OUTPUT")
         while(true) {
-            for ((subject,targets) in mapOf("meal_planner" to listOf("user","recipe"),"recipe" to listOf("user","meal_planner"))) {
+            for ((subject,targets) in mapOf(
+                "meal_planner" to listOf("user","health","recipe"),
+                "recipe" to listOf("user","meal_planner"),
+                "health" to listOf("user")
+            )) {
                 val dir=root.resolve(subject)
                 val now=Instant.now()
                 for(target in targets) {

@@ -233,7 +233,7 @@ class UserRuntimeIntegrationTest {
         assertThat(cooking).isEqualTo(manual.safety)
     }
 
-    @Test fun planningClientsReceiveOneGoalWithIntactBounds() {
+    @Test fun planningClientsNeverUseOldGoalsFromTheUserJournal() {
         val user = id()
         activate(user)
         val store = context.getBean(JdbcUserStore::class.java)
@@ -264,16 +264,44 @@ class UserRuntimeIntegrationTest {
         val manual = client.call(caller) { it.getUserPlanningContext(token(user), PlanningWindow(user, window.weekStart, window.weekEnd)) }
         assertThat(manual).isEqualTo(scheduled)
         assertThat(manual.days).hasSize(7).allMatch { it.targets == null }
-        val shared = requireNotNull(manual.goal)
-        assertThat(shared.calories?.low).isEqualByComparingTo("2100")
-        assertThat(shared.calories?.center).isEqualByComparingTo("2200")
-        assertThat(shared.calories?.high).isEqualByComparingTo("2300")
-        assertThat(shared.fatG?.low).isEqualByComparingTo("173.33")
-        assertThat(shared.proteinG?.high).isEqualByComparingTo("115")
-        assertThat(shared.carbsG?.kind?.value).isEqualTo("UPPER_LIMIT")
-        assertThat(shared.carbsG?.high).isEqualByComparingTo("30")
-        assertThat(shared.fiberG?.kind?.value).isEqualTo("AT_LEAST")
-        assertThat(shared.fiberG?.low).isEqualByComparingTo("31")
+        assertThat(manual.goal).isNull()
+        assertThat(manual.goalRevision).isZero()
+    }
+
+    @Test fun healthWorkloadReadsVersionedProfileWithoutDietAndCannotWriteThroughLegacyCommands() {
+        val user = id()
+        val jwt = token(user)
+        val client = UserPlanningClient(URI.create("http://127.0.0.1:$port"), allowLocalHttp = true)
+        val query = com.cookie.user.client.generated.model.HealthProfileQuery(user, true)
+        val caller = workload("health")
+        assertThat(assertThrows<UserPlanningFailure> { client.call(caller) { it.getHealthProfile(query) } }.status).isEqualTo(409)
+        val body = """{"version":1,"sex":"MALE","birthDate":"1990-01-01","heightCm":180,"activityLevel":"ACTIVE",
+            "dietPreferences":["GLUTEN_FREE"],"allergies":["MILK"]}"""
+        val minor = body.replace("1990-01-01", LocalDate.now(ZoneOffset.UTC).minusYears(13).toString())
+        val denied = send("PATCH", "/v1/me/profile", jwt, minor, UUID.randomUUID())
+        assertThat(denied.statusCode()).isEqualTo(403)
+        assertThat(denied.body()).contains("MINIMUM_AGE")
+        val saved = send("PATCH", "/v1/me/profile", jwt, body, UUID.randomUUID())
+        assertThat(saved.statusCode()).withFailMessage(saved.body()).isEqualTo(200)
+        assertThat(mapper.readTree(saved.body()).path("nextStep").asString()).isEqualTo("HEALTH_GOAL")
+        val snapshot = client.call(caller) { it.getHealthProfile(query) }
+        assertThat(snapshot.accountId).isEqualTo(user)
+        assertThat(snapshot.profileVersion).isEqualTo(2L)
+        assertThat(snapshot.activity).isEqualTo("ACTIVE")
+        assertThat(snapshot.birthDate).isEqualTo(LocalDate.parse("1990-01-01"))
+        assertThat(snapshot.heightCm).isEqualTo(180.0)
+        assertThat(mapper.writeValueAsString(snapshot)).doesNotContain("MILK", "GLUTEN_FREE")
+        val cooking = client.call(workload("recipe")) { it.getCookingRestrictions(jwt) }
+        assertThat(cooking.allergies).containsExactly("MILK")
+        assertThat(cooking.restrictions).containsExactly("GLUTEN_FREE")
+        for (workload in listOf("recipe", "meal_planner")) {
+            assertThat(assertThrows<UserPlanningFailure> {
+                client.call(workload(workload)) { it.getHealthProfile(query) }
+            }.status).isEqualTo(403)
+        }
+        val rejected = send("PUT", "/v1/me/goals/hydration", jwt, """{"targetMl":1500}""", UUID.randomUUID())
+        assertThat(rejected.statusCode()).isEqualTo(409)
+        assertThat(rejected.body()).contains("GOAL_MOVED_TO_HEALTH")
     }
 
     private fun activate(user:UUID) {

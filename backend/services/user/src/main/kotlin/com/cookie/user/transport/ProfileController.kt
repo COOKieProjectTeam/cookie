@@ -45,15 +45,20 @@ class ProfileController(private val service:UserService,private val tokens:Ident
         return ok(service.update(account(),commandKey(idempotencyKey),ProfileChange(p.version,p.heightCm?.let(BigDecimal::valueOf),
             p.activityLevel?.value?.let(com.cookie.user.domain.ActivityLevel::valueOf),p.timezone,p.locale?.value,
             p.dietPreferences?.map { com.cookie.user.domain.DietType.valueOf(it.value) }?.sortedBy { it.name }?.toSet(),
-            p.allergies?.map { com.cookie.user.domain.Allergen.valueOf(it.value) }?.sortedBy { it.name }?.toSet())).dto())
+            p.allergies?.map { com.cookie.user.domain.Allergen.valueOf(it.value) }?.sortedBy { it.name }?.toSet(),
+            p.sex?.value?.let(com.cookie.user.domain.Sex::valueOf), p.birthDate)).dto())
     }
+    @Deprecated("Use Health for new goals")
     override fun getCurrentGoal(): ResponseEntity<GoalDto> = ok(mapper.treeToValue(goals.current(account()), GoalDto::class.java))
+    @Deprecated("Use Health for new goals")
     override fun getGoalHistory(cursor: String?, limit: Int): ResponseEntity<HistoryDto> =
         ok(mapper.treeToValue(goals.page(account(), cursor, limit), HistoryDto::class.java))
 
+    @Deprecated("Use Health for new goals")
     override fun completeOnboarding(idempotencyKey: UUID, goalAcceptance: GoalAcceptance): ResponseEntity<GoalAcceptanceResult> =
         accept(idempotencyKey, goalAcceptance, "INITIAL")
 
+    @Deprecated("Use Health for new goals")
     override fun acceptNutritionAssessment(idempotencyKey: UUID, goalAcceptance: GoalAcceptance): ResponseEntity<GoalAcceptanceResult> =
         accept(idempotencyKey, goalAcceptance, "RECALC")
 
@@ -64,7 +69,9 @@ class ProfileController(private val service:UserService,private val tokens:Ident
         return ok(mapper.treeToValue(value, GoalAcceptanceResult::class.java))
     }
 
+    @Deprecated("Use Health for new goals")
     override fun getHydrationGoal()=ok(service.hydration(account()).dto())
+    @Deprecated("Use Health for new goals")
     override fun setHydrationGoal(idempotencyKey:UUID,hydrationGoalInput:HydrationGoalInput)=ok(service.setHydration(account(),commandKey(idempotencyKey),hydrationGoalInput.targetMl).dto())
 
     override fun listCheatDays(month: String): ResponseEntity<CheatDayMonth> {
@@ -101,6 +108,6 @@ class ProfileController(private val service:UserService,private val tokens:Ident
 }
 fun com.cookie.user.domain.Profile.dto()=ProfileDto(sex?.name?.let(com.cookie.user.generated.model.Sex::forValue),birthDate,heightCm?.toDouble(),
     activityLevel?.name?.let(com.cookie.user.generated.model.ActivityLevel::forValue),timezone,ProfileDto.Locale.forValue(locale),
-    dietPreferences.map { com.cookie.user.generated.model.DietType.forValue(it.name) }.toSet(),allergies.map { com.cookie.user.generated.model.Allergen.forValue(it.name) }.toSet(),onboardingCompleted,version,userId)
+    dietPreferences.map { com.cookie.user.generated.model.DietType.forValue(it.name) }.toSet(),allergies.map { com.cookie.user.generated.model.Allergen.forValue(it.name) }.toSet(),onboardingCompleted,version,userId,ProfileDto.NextStep.forValue(nextStep()))
 fun com.cookie.user.domain.HydrationGoal.dto()=WaterDto(id,effectiveFrom,revision,targetMl)
 private fun CheatDayRecord.dto() = CheatDay(id, localDate, revision)

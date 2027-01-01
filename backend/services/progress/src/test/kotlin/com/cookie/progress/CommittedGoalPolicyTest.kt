@@ -21,6 +21,18 @@ class CommittedGoalPolicyTest {
             (0L..6L).map { result.getValue(date.plusDays(it)).goal })
     }
 
+    @Test fun aStopWithdrawsEvenAlreadyScheduledTargetsAndDoesNotRegradeYesterday() {
+        val goals = listOf(
+            CertifiedGoal("active", 1, date, true, midnight, date),
+            CertifiedGoal("scheduled", 2, date.plusDays(2), true, midnight.plusSeconds(10), date),
+            CertifiedGoal("paused", 3, date.plusDays(1), false, midnight.plusSeconds(90000), date.plusDays(1)),
+            CertifiedGoal("resumed", 4, date.plusDays(3), true, midnight.plusSeconds(180000), date.plusDays(2)),
+        )
+        val result = GoalPolicy.week(zones, goals, date)
+        assertEquals(listOf("active", "paused", "paused", "resumed"),
+            (0L..3L).map { result.getValue(date.plusDays(it)).goal })
+    }
+
     @Test fun remembersSkippedDateAfterTravel() {
         val west = ZoneRevision(ZoneId.of("Etc/GMT+12"), 1, midnight.plusSeconds(43200))
         val east = ZoneRevision(ZoneId.of("Pacific/Kiritimati"), 2, west.at.plusSeconds(3600))

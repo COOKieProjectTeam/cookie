@@ -20,6 +20,7 @@ data class SearchResult(
 class WeeklySolver(private val nanoTime: () -> Long = System::nanoTime) {
     fun solve(input: WeekInput, pool: List<Candidate>, seed: Long,
               budget: SearchBudget = SearchBudget(), truncated: Boolean = false): SearchResult {
+        if (input.days.any { it.manualOnly }) return SearchResult(emptyList(), "NO_CALORIE_GOAL", 0, false, emptyMap())
         val started = nanoTime()
         val cards = pool.filter { it.eligible(input) }.sortedWith(compareBy({ it.recipeId },{ it.digest }))
             .distinctBy { it.digest }

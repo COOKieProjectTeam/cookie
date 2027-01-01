@@ -19,11 +19,18 @@ data class Profile(
     val activityLevel: ActivityLevel?, val timezone: String, val locale: String,
     val dietPreferences: Set<DietType>, val allergies: Set<Allergen>,
     val onboardingCompleted: Boolean, val version: Long,
-)
+) {
+    fun nextStep() = when {
+        sex == null || birthDate == null || heightCm == null || activityLevel == null -> "PROFILE"
+        onboardingCompleted -> "DONE"
+        else -> "HEALTH_GOAL"
+    }
+}
 data class ProfileChange(
     val version: Long, val heightCm: BigDecimal? = null, val activityLevel: ActivityLevel? = null,
     val timezone: String? = null, val locale: String? = null,
     val dietPreferences: Set<DietType>? = null, val allergies: Set<Allergen>? = null,
+    val sex: Sex? = null, val birthDate: LocalDate? = null,
 ) {
     companion object {
         fun validHeight(value: BigDecimal) = value >= BigDecimal("30") && value <= BigDecimal("300") &&
@@ -40,7 +47,7 @@ data class ProfileChange(
         heightCm?.let { ensure(validHeight(it)) }
         timezone?.let { ensure(it in ZoneId.getAvailableZoneIds()) }
         locale?.let { ensure(it in setOf("ru", "en")) }
-        ensure(heightCm != null || activityLevel != null || timezone != null || locale != null || dietPreferences != null || allergies != null)
+        ensure(sex != null || birthDate != null || heightCm != null || activityLevel != null || timezone != null || locale != null || dietPreferences != null || allergies != null)
     }
 }
 data class Nutrients(val calories: BigDecimal, val proteinG: BigDecimal, val fatG: BigDecimal,

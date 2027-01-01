@@ -44,7 +44,7 @@ object DayRecalculation {
     fun solve(goal:GoalDay,facts:DayFacts,options:List<List<DayOption>>,available:Map<UUID,BigDecimal>,
               budget:Int=100000):RemainingResult? {
         val fixed=facts.consumed ?: return null
-        if(goal.skip || options.isEmpty() || options.size>4 || options.any { it.isEmpty() }) return null
+        if(goal.skip || goal.manualOnly || options.isEmpty() || options.size>4 || options.any { it.isEmpty() }) return null
         require(budget>0 && options.all { rows -> rows.map { it.item }.distinct().size==1 } &&
             options.map { it.first().item }.distinct().size==options.size)
         val ordered=options.map { rows -> rows.filter { it.item !in facts.protected }

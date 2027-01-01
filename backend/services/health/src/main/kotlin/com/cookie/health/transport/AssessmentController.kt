@@ -1,61 +1,49 @@
 package com.cookie.health.transport
 
 import com.cookie.health.HealthFailure
-import com.cookie.health.domain.AssessmentPolicy
 import com.cookie.health.generated.api.HealthApi
 import com.cookie.health.generated.model.*
-import com.cookie.health.persistence.HealthDatabase
+import com.cookie.health.persistence.HealthGoals
 import com.cookie.health.persistence.HealthImports
 import com.cookie.health.persistence.HealthMeasurements
-import com.cookie.health.security.AssessmentReceipts
 import com.cookie.health.security.IdentityTokens
 import jakarta.servlet.http.HttpServletRequest
 import org.springframework.http.CacheControl
 import org.springframework.http.ResponseEntity
 import org.springframework.stereotype.Controller
 import tools.jackson.databind.ObjectMapper
-import java.time.Clock
 import java.time.LocalDate
 import tools.jackson.databind.JsonNode
-import java.time.ZoneId
-import java.time.ZoneOffset
-import java.time.temporal.ChronoUnit
 import java.util.UUID
 
 @Controller
 class AssessmentController(
-    private val database: HealthDatabase,
+    private val goals: HealthGoals,
     private val tokens: IdentityTokens,
-    private val receipts: AssessmentReceipts,
     private val request: HttpServletRequest,
     private val mapper: ObjectMapper,
-    private val clock: Clock,
     private val measurements: HealthMeasurements,
     private val imports: HealthImports,
 ) : HealthApi {
     override fun calculateNutritionAssessment(healthAssessmentInput: HealthAssessmentInput): ResponseEntity<HealthAssessmentPreview> {
-        val account = account()
-        val input = healthAssessmentInput
-        if (input.timezone !in ZoneId.getAvailableZoneIds()) invalid("timezone")
-        if (input.profileVersion < 1) invalid("profileVersion")
-        if (input.goalRevision < 0) invalid("goalRevision")
-        if (input.measurementOffsetMinutes !in -1080..1080) invalid("measurementOffsetMinutes")
-        val zone = ZoneId.of(input.timezone)
-        return database.forAccount(account) {
-            val now = clock.instant().truncatedTo(ChronoUnit.SECONDS)
-            if (input.measuredAt.toInstant() > now.plusSeconds(1) || input.measuredAt.year !in 1..9999 ||
-                input.measuredAt.nano % 1000 != 0) invalid("measuredAt")
-            val date = now.atZone(zone).toLocalDate()
-            val preview = calculateAssessment(input, date)
-            val result = if (preview.outcome == HealthAssessmentPreview.Outcome.MAINTENANCE_PREVIEW_AVAILABLE) preview else {
-                val expires = minOf(now.plusSeconds(1800), date.plusDays(1).atStartOfDay(zone).toInstant())
-                val receipt = receipts.issue(account, mapper.valueToTree(input), mapper.valueToTree(preview),
-                    AssessmentPolicy.VERSION, date, now, expires)
-                preview.copy(receipt = receipt, expiresAt = expires.atOffset(ZoneOffset.UTC))
-            }
-            ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(result)
-        }
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(goals.preview(account(), healthAssessmentInput))
     }
+
+    override fun acceptHealthGoal(idempotencyKey: UUID, healthGoalAcceptance: HealthGoalAcceptance): ResponseEntity<HealthGoalState> =
+        respond(goals.accept(account(), idempotencyKey, healthGoalAcceptance))
+
+    override fun getHealthGoals(): ResponseEntity<HealthGoalState> = respond(goals.current(account()))
+
+    override fun setHealthWaterGoal(idempotencyKey: UUID, healthWaterCommand: HealthWaterCommand): ResponseEntity<HealthGoalState> =
+        respond(goals.water(account(), idempotencyKey, healthWaterCommand))
+
+    override fun listHealthGoals(before: Long?, limit: Int): ResponseEntity<HealthGoalHistory> =
+        respond(goals.history(account(), before, limit))
+
+    override fun confirmHealthWeight(idempotencyKey: UUID, weightId: UUID,
+                                     healthWeightConfirmation: HealthWeightConfirmation): ResponseEntity<HealthWeight> =
+        respond(measurements.confirm(account(), weightId, healthWeightConfirmation.version, idempotencyKey,
+            healthWeightConfirmation.unintentionalLoss))
 
     override fun addWeightMeasurement(idempotencyKey: UUID, healthWeightInput: HealthWeightInput): ResponseEntity<HealthWeight> =
         respond(measurements.addManual(account(), idempotencyKey, healthWeightInput.valueKg,
@@ -107,7 +95,5 @@ class AssessmentController(
         }
         return tokens.verify(headers.single().substring(7))
     }
-
-    private fun invalid(field: String): Nothing = throw HealthFailure("INVALID_ASSESSMENT", 400, field)
 
 }

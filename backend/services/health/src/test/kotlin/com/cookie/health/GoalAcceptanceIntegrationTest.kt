@@ -2,8 +2,19 @@ package com.cookie.health
 
 import com.cookie.mobile.generated.api.HealthApi
 import com.cookie.mobile.generated.api.ProfileApi
-import com.cookie.mobile.generated.model.GoalAcceptance
-import com.cookie.mobile.generated.model.GoalAcceptanceResult
+import com.cookie.mobile.GoalOnboarding
+import com.cookie.mobile.OnboardingStep
+import com.cookie.mobile.PendingGoalCommand
+import com.cookie.mobile.SecureGoalStore
+import com.cookie.mobile.generated.model.ProfilePatch
+import com.cookie.mobile.generated.model.ActivityLevel
+import com.cookie.mobile.generated.model.Sex
+import com.nimbusds.jwt.JWTClaimsSet
+import com.nimbusds.jose.JOSEObjectType
+import com.nimbusds.jose.JWSAlgorithm
+import com.nimbusds.jose.JWSHeader
+import com.nimbusds.jose.crypto.ECDSASigner
+import java.util.Date
 import com.cookie.mobile.generated.model.HealthAssessmentInput
 import com.cookie.mobile.generated.model.HealthBatch
 import com.cookie.mobile.generated.model.HealthBatchResult
@@ -48,7 +59,6 @@ import com.nimbusds.jose.jwk.gen.ECKeyGenerator
 import com.nimbusds.jose.jwk.gen.RSAKeyGenerator
 import com.nimbusds.jwt.SignedJWT
 import tools.jackson.databind.JsonNode
-import tools.jackson.databind.node.ObjectNode
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 
@@ -110,228 +120,134 @@ class GoalAcceptanceIntegrationTest {
         try {
             val health = HealthApi(baseUrl = base, httpClientEngine = engine).apply { setBearerToken(token) }
             val user = ProfileApi(baseUrl = base, httpClientEngine = engine).apply { setBearerToken(token) }
-            fun profileVersion() = mapper.readTree(get(userPort, "/v1/me/profile", token).body()).path("version").longValue()
-            val input = HealthAssessmentInput(
-                purpose = HealthAssessmentInput.Purpose.INITIAL, profileVersion = profileVersion(), goalRevision = 0,
-                timezone = "UTC", sex = HealthAssessmentInput.Sex.MALE, birthDate = kotlinx.datetime.LocalDate(1996, 1, 1),
-                heightCm = 170.0, currentWeightKg = 70.25, weeklyChangeKg = 0.0, activity = HealthAssessmentInput.Activity.ACTIVE,
-                macroProfile = HealthAssessmentInput.MacroProfile.KETO, standardAdultPolicyApplies = true,
-                measuredAt = kotlin.time.Instant.parse("2025-01-03T22:30:00.123456Z"), measurementOffsetMinutes = 180,
-                foodRestrictions = emptySet(), dietStyles = emptySet(), allergies = setOf(HealthAssessmentInput.Allergies.MILK),
-            )
-            val invalid = input.copy(measuredAt = kotlin.time.Instant.parse("2025-01-03T22:30:00.123456789Z"))
-            assertThat(health.calculateNutritionAssessment(invalid).status).isEqualTo(400)
-            suspend fun previewFor(data: HealthAssessmentInput): GoalAcceptance {
-                val preview = health.calculateNutritionAssessment(data).body()
-                return GoalAcceptance(requireNotNull(preview.receipt), data)
+            val profile = user.getProfile().body()
+            var stored: PendingGoalCommand? = null
+            var loseResponse = true
+            val store = object : SecureGoalStore {
+                override suspend fun load(owner: String) = stored
+                override suspend fun replace(owner: String, pending: PendingGoalCommand?) {
+                    if (pending == null && stored is PendingGoalCommand.Accept && loseResponse) {
+                        loseResponse = false
+                        throw java.io.IOException("Interrupted before recording receipt")
+                    }
+                    stored = pending
+                }
             }
-            val first = user.completeOnboarding(UUID.randomUUID().toString(), previewFor(input))
-            assertThat(first.status).isEqualTo(200)
-            val result = first.body()
-            assertThat(result.onboardingCompleted).isTrue()
-            assertThat(result.outcome).isEqualTo(GoalAcceptanceResult.Outcome.CALCULATED)
-            val next = input.copy(purpose = HealthAssessmentInput.Purpose.RECALC, profileVersion = profileVersion(),
-                goalRevision = result.goalRevision, currentWeightKg = 71.0)
-            val updated = user.acceptNutritionAssessment(UUID.randomUUID().toString(), previewFor(next))
-            assertThat(updated.status).isEqualTo(200)
-            assertThat(updated.body().goalRevision).isEqualTo(2L)
-            await().atMost(Duration.ofSeconds(25)).until { count("health", "weight_measurements") == 1 }
-            val weight = mapper.readTree(get(healthPort, "/v1/health/weight", token).body()).path("items").single()
-            assertThat(weight.path("valueKg").decimalValue()).isEqualByComparingTo("70.25")
-            assertThat(weight.path("measurementLocalDate").stringValue()).isEqualTo("2025-01-04")
+            fun coordinator() = GoalOnboarding(profile.userId, user, health, store)
+            val client = coordinator()
+            assertThat(client.resume()).isInstanceOf(OnboardingStep.ProfileRequired::class.java)
+            val saved = client.saveProfile(ProfilePatch(
+                version = profile.version, sex = Sex.MALE, birthDate = kotlinx.datetime.LocalDate(1996, 1, 1),
+                heightCm = 180.0, activityLevel = ActivityLevel.ACTIVE, timezone = "UTC",
+            )) as OnboardingStep.Health
+            assertThat(saved.state.nextStep.value).isEqualTo("HEALTH_GOAL")
+            val input = HealthAssessmentInput(
+                HealthAssessmentInput.Purpose.INITIAL, saved.state.profileVersion, 0, 0.0, false, 70.0,
+                kotlin.time.Instant.fromEpochMilliseconds(System.currentTimeMillis() - 1000), 0,
+            )
+            val preview = client.preview(input)
+            assertThat(runCatching { client.confirm(preview) }.exceptionOrNull()).isInstanceOf(java.io.IOException::class.java)
+            assertThat(stored).isInstanceOf(PendingGoalCommand.Accept::class.java)
+            val accepted = (coordinator().resume() as OnboardingStep.Health).state
+            assertThat(accepted.nextStep.value).isEqualTo("DONE")
+            assertThat(accepted.goalRevision).isOne()
+            assertThat(stored).isNull()
+            val recalc = client.preview(input.copy(purpose = HealthAssessmentInput.Purpose.RECALC,
+                goalRevision = accepted.goalRevision, measuredAt = null, measurementOffsetMinutes = null, currentWeightKg = null))
+            assertThat((client.confirm(recalc) as OnboardingStep.Health).state.goalRevision).isEqualTo(2)
+            assertThat(health.listWeightMeasurements().body().items).hasSize(1)
+            assertThat(health.listHealthGoals().body().items).hasSize(2)
+            deleteAccount(token)
         } finally {
             engine.close()
-            deleteAccount(token)
         }
     }
 
-    @Test fun rejectsInitialWeightWhoseMeasurementDayPrecedesYearOne() {
-        val token = createAccount()
-        val body = input(token, "INITIAL", 0L, true) + mapOf(
-            "measuredAt" to "0001-01-01T00:00:00Z", "measurementOffsetMinutes" to -60,
-        )
-        val receipt = preview(token, body).path("receipt").asString()
-        val accepted = request(userPort, "POST", "/v1/me/onboarding",
-            mapper.writeValueAsString(mapOf("receipt" to receipt, "input" to body)), token, keyed(UUID.randomUUID()))
-        assertThat(accepted.statusCode()).isEqualTo(400)
-        assertThat(accepted.body()).contains("INVALID_REQUEST")
-        assertThat(get(userPort, "/v1/me/profile", token).body()).contains("\"onboardingCompleted\":false")
+    private fun saveProfile(token: String, height: Int = 180): Long {
+        val version = mapper.readTree(get(userPort, "/v1/me/profile", token).body()).path("version").asLong()
+        val result = request(userPort, "PATCH", "/v1/me/profile", """{"version":$version,"sex":"MALE",
+            "birthDate":"1996-01-01","heightCm":$height,"activityLevel":"INACTIVE","timezone":"UTC",
+            "dietPreferences":["BALANCED","GLUTEN_FREE"],"allergies":["MILK"]}""", token, keyed(UUID.randomUUID()))
+        assertThat(result.statusCode()).withFailMessage(result.body()).isEqualTo(200)
+        return mapper.readTree(result.body()).path("version").asLong()
     }
 
     @Test
-    fun identityUserHealthRestartE2E() {
-        assertThat(get(gateway.getMappedPort(8085),"/healthz").statusCode()).isEqualTo(404)
-        assertThat(get(gateway.getMappedPort(8085),"/readyz").statusCode()).isEqualTo(404)
-        val accountToken = createAccount()
-        val otherToken = createAccount()
-        var input = input(accountToken, "INITIAL", 0L, false)
-        for (stale in listOf(input + ("goalRevision" to 1L), input + ("profileVersion" to 42L))) {
-            val receipt = preview(accountToken, stale).path("receipt").asString()
-            val response = request(userPort, "POST", "/v1/me/onboarding",
-                mapper.writeValueAsString(mapOf("receipt" to receipt, "input" to stale)), accountToken, keyed(UUID.randomUUID()))
-            assertThat(response.statusCode()).isEqualTo(409)
-            assertThat(response.body()).contains("NEEDS_NEW_PREVIEW")
+    fun lostResponseStaleProfileAndOwnershipThroughGateway() {
+        val token = createAccount()
+        val other = createAccount()
+        saveProfile(token)
+        saveProfile(other)
+        val port = gateway.getMappedPort(8085)
+        val path = "/v1/health/goals/acceptances"
+        val initial = input(token, "INITIAL", 0, true)
+        val wrongDay = initial + mapOf("measuredAt" to "0001-01-01T00:00:00Z", "measurementOffsetMinutes" to -60)
+        assertThat(post(port, "/v1/health/nutrition-assessments", wrongDay, token).statusCode()).isEqualTo(400)
+        for ((target, rate) in listOf(40 to -0.25, 1 to -0.25, 800 to 0.25)) {
+            val result = post(port, "/v1/health/nutrition-assessments", initial + mapOf(
+                "targetWeightKg" to target, "weeklyChangeKg" to rate), token)
+            if (result.statusCode() != 400) {
+                assertThat(result.statusCode()).isEqualTo(200)
+                assertThat(mapper.readTree(result.body()).path("outcome").asString()).isEqualTo("NO_CALORIE_GOAL")
+            }
         }
-        assertThat(count("user_service","accepted_goal_versions")).isZero()
-        val healthPreview = preview(accountToken, input)
-        assertThat(healthPreview.path("outcome").asString()).isEqualTo("NO_CALORIE_GOAL")
-        assertThat(count("health","weight_measurements")).isZero()
-        val receipt = healthPreview.path("receipt").asString()
-        val acceptance = mapOf("receipt" to receipt, "input" to input)
+        fun body(data: Map<String,Any>, consent: Boolean = false) = mapper.writeValueAsString(mapOf(
+            "input" to data, "receipt" to preview(token, data).path("receipt").asString(), "acceptWithoutNumbers" to consent))
+        fun send(data: String, key: UUID = UUID.randomUUID(), bearer: String = token) =
+            request(port, "POST", path, data, bearer, keyed(key))
+        val stale = body(initial)
+        assertThat(send(stale, bearer = other).statusCode()).isEqualTo(409)
+        val version = saveProfile(token, 181)
+        assertThat(send(stale).statusCode()).isEqualTo(409)
+        assertThat(count("health", "goal_versions")).isZero()
+        assertThat(count("health", "weight_measurements")).isZero()
+        val data = body(initial + mapOf("profileVersion" to version, "waterMl" to 1600))
         val key = UUID.randomUUID()
-        val wrongAccount = request(userPort, "POST", "/v1/me/onboarding", mapper.writeValueAsString(acceptance),
-            otherToken, keyed(UUID.randomUUID()))
-        assertThat(wrongAccount.statusCode()).isEqualTo(409)
-
-        val altered = acceptance + ("input" to input + ("currentWeightKg" to 71))
-        val mismatch = request(userPort, "POST", "/v1/me/onboarding", mapper.writeValueAsString(altered),
-            accountToken, keyed(UUID.randomUUID()))
-        assertThat(mismatch.statusCode()).isEqualTo(409)
-        assertThat(mismatch.body()).contains("NEEDS_NEW_PREVIEW")
-
-        stopProcess(healthProcess)
-        fun onboard(idempotencyKey: UUID) = request(userPort, "POST", "/v1/me/onboarding",
-            mapper.writeValueAsString(acceptance), accountToken, keyed(idempotencyKey))
-        val accepted = onboard(key)
-        assertThat(accepted.statusCode()).withFailMessage(accepted.body()).isEqualTo(200)
-        assertThat(accepted.headers().firstValue("Location")).isEmpty()
-        val completed = mapper.readTree(accepted.body())
-        assertThat(completed.path("onboardingCompleted").asBoolean()).isTrue()
-        assertThat(completed.path("outcome").asString()).isEqualTo("NO_CALORIE_GOAL")
-        assertThat(completed.path("goalRevision").asLong()).isOne()
-        assertThat(completed.path("hydrationRevision").asLong()).isOne()
-        assertThat(completed.has("status")).isFalse()
-        assertThat(mapper.readTree(get(userPort, "/v1/me/profile", accountToken).body())
-            .path("onboardingCompleted").asBoolean()).isTrue()
-        assertThat(count("health","weight_measurements")).isZero()
-        assertThat(onboard(UUID.randomUUID()).statusCode()).isEqualTo(409)
-        assertThat(initialWeightRequests()).isOne()
-
-        // Lose the response, restart User and retry while Health is still down.
+        val reply = send(data, key)
+        assertThat(reply.statusCode()).withFailMessage(reply.body()).isEqualTo(200)
+        val state = mapper.readTree(reply.body())
+        assertThat(state.path("goalRevision").asLong()).isOne()
+        assertThat(state.path("hydrationRevision").asLong()).isOne()
+        assertThat(state.path("profileVersion").asLong()).isEqualTo(version)
+        assertThat(count("health","weight_measurements")).isOne()
+        assertThat(count("health","goal_versions")).isEqualTo(2)
+        assertThat(initialWeightRequests()).isZero()
+        assertThat(count("user_service","accepted_goal_versions")).isZero()
+        assertThat(send(data).statusCode()).isEqualTo(409)
+        assertThat(send(data.replace("1600", "1800"), key).statusCode()).isEqualTo(409)
+        await().atMost(Duration.ofSeconds(30)).until {
+            mapper.readTree(get(userPort, "/v1/me/profile", token).body()).path("onboardingCompleted").asBoolean()
+        }
         stopProcess(userProcess)
-        userProcess = start("user", userEnvironment)
-        awaitService(userPort)
-        val replay = onboard(key)
-        assertThat(replay.statusCode()).isEqualTo(200)
-        assertThat(mapper.readTree(replay.body())).isEqualTo(completed)
-        assertThat(initialWeightRequests()).isOne()
-        Nats.connect(brokerUrl("admin")).use { connection ->
-            val manager = connection.jetStreamManagement()
-            val subject = "cookie.events.user.initial_weight.requested.v1"
-            val receiptId = SignedJWT.parse(receipt).jwtClaimsSet.jwtid
-            await().atMost(Duration.ofSeconds(25)).until {
-                runCatching {
-                    val message = manager.getLastMessage("COOKIE_EVENTS", subject)
-                    mapper.readTree(message.data).path("payload").path("receiptId").asString() == receiptId
-                }.getOrDefault(false)
-            }
-            val envelope = mapper.readTree(manager.getLastMessage("COOKIE_EVENTS", subject).data)
-            assertThat(envelope.path("payload").path("receiptId").asString()).isEqualTo(receiptId)
-            assertThat(envelope.path("payload").properties().map { it.key })
-                .containsExactlyInAnyOrder("accountId", "receiptId", "encryptedPayload")
-            assertThat(envelope.toString()).doesNotContain(receipt, "currentWeightKg", "measuredAt")
+        try {
+            assertThat(mapper.readTree(send(data, key).body())).isEqualTo(state)
+            assertThat(get(port, "/v1/health/goals", token).statusCode()).isEqualTo(503)
+        } finally {
+            userProcess = start("user", userEnvironment)
+            awaitService(userPort)
         }
-        restartHealth()
-        await().atMost(Duration.ofSeconds(25)).until { count("health","weight_measurements")==1 }
-        val measurement = mapper.readTree(get(healthPort, "/v1/health/weight", accountToken).body()).path("items")[0]
-        val localDate = Instant.parse(input.getValue("measuredAt").toString()).atOffset(java.time.ZoneOffset.ofHours(3)).toLocalDate()
-        assertThat(measurement.path("measurementLocalDate").stringValue()).isEqualTo(localDate.toString())
-        assertThat(count("user_service","accepted_goal_versions")).isEqualTo(1)
-        assertThat(count("user_service","hydration_goal_versions")).isEqualTo(1)
-
-        val water = request(userPort, "PUT", "/v1/me/goals/hydration", """{"targetMl":2100}""",accountToken,keyed(UUID.randomUUID()))
-        assertThat(water.statusCode()).withFailMessage(water.body()).isEqualTo(200)
-        input = input(accountToken, "RECALC", 1L, true)
-        val recalculated = preview(accountToken,input)
-        stopProcess(healthProcess)
-        val recalc = request(userPort,"POST","/v1/me/goals/acceptances",mapper.writeValueAsString(mapOf(
-            "input" to input,"receipt" to recalculated.path("receipt").asString())),accountToken,keyed(UUID.randomUUID()))
-        assertThat(recalc.statusCode()).withFailMessage(recalc.body()).isEqualTo(200)
-        assertThat(recalc.headers().firstValue("Location")).isEmpty()
-        val recalcStatus = mapper.readTree(recalc.body())
-        assertThat(recalcStatus.path("outcome").asString()).isEqualTo("CALCULATED")
-        assertThat(recalcStatus.path("goalRevision").asLong()).isEqualTo(2)
-        assertThat(initialWeightRequests()).isOne()
-        assertThat(count("health","weight_measurements")).isEqualTo(1)
-        assertThat(count("user_service","accepted_goal_versions")).isEqualTo(2)
-        val current = mapper.readTree(get(userPort, "/v1/me/goals/current", accountToken).body())
-        assertThat(current.path("revision").asLong()).isEqualTo(2)
-        assertThat(current.path("latestRevision").asLong()).isEqualTo(2)
-        for (nutrient in listOf("calories","proteinG","fatG","carbsG","fiberG")) {
-            assertThat(current.path(nutrient)).isEqualTo(recalculated.path(nutrient))
-        }
-        val history = "/v1/me/goals/history?limit=1"
-        val page = mapper.readTree(get(userPort, history, accountToken).body())
-        assertThat(page.path("items").single().path("id")).isEqualTo(current.path("id"))
-        val previous = mapper.readTree(get(userPort, history + "&cursor=" + page.path("nextCursor").asString(), accountToken).body())
-        assertThat(previous.path("items").single().path("revision").asLong()).isOne()
-        assertThat(previous.path("items").single().path("outcome").asString()).isEqualTo("NO_CALORIE_GOAL")
-        assertThat(count("user_service","hydration_goal_versions")).isEqualTo(2)
-        assertThat(mapper.readTree(get(userPort,"/v1/me/goals/hydration",accountToken).body()).path("targetMl").asInt()).isEqualTo(2100)
-
-        restartHealth()
-        deleteAccount(accountToken)
-        assertThat(get(healthPort,"/v1/health/weight",otherToken).statusCode()).isEqualTo(200)
-    }
-
-    @Test
-    fun saturatedInitialWeightsDoNotBlockLifecycleOrReviveDeletedAccounts() {
-        val token = createAccount()
-        val data = input(token, "INITIAL", 0L, true)
-        val receipt = preview(token, data).path("receipt").asString()
-        val receiptId = SignedJWT.parse(receipt).jwtClaimsSet.jwtid
-        val keyFile = Path.of(healthEnvironment.getValue("COOKIE_HEALTH_ASSESSMENT_DECRYPTION_KEYS"))
-        val original = Files.readString(keyFile)
-        val stream = "COOKIE_EVENTS"
-        val subject = "cookie.events.user.initial_weight.requested.v1"
-        Nats.connect(brokerUrl("admin")).use { connection ->
-            val manager = connection.jetStreamManagement()
-            val weights = manager.getConsumers(stream).single {
-                it.name.startsWith("health-") && subject in it.consumerConfiguration.filterSubjects.orEmpty()
-            }
-            val capacity = weights.consumerConfiguration.maxAckPending.toInt()
-            assertThat(capacity).isEqualTo(100)
-            fun pending() = manager.getConsumerInfo(stream, weights.name).numAckPending
-            try {
-                // Simulate a rotation in which Health has not received User's active key yet.
-                val alternate = RSAKeyGenerator(2048).keyID("other-key").generate()
-                Files.writeString(keyFile, JWKSet(alternate).toString(false))
-                val accepted = request(userPort, "POST", "/v1/me/onboarding",
-                    mapper.writeValueAsString(mapOf("receipt" to receipt, "input" to data)), token, keyed(UUID.randomUUID()))
-                assertThat(accepted.statusCode()).isEqualTo(200)
-                await().atMost(Duration.ofSeconds(20)).until {
-                    runCatching { mapper.readTree(manager.getLastMessage(stream, subject).data)
-                        .path("payload").path("receiptId").asString() == receiptId }.getOrDefault(false)
-                }
-                val event = mapper.readTree(manager.getLastMessage(stream, subject).data) as ObjectNode
-                val publisher = connection.jetStream()
-                repeat(capacity - 1) {
-                    event.put("event_id", UUID.randomUUID().toString())
-                    publisher.publish(subject, mapper.writeValueAsBytes(event))
-                }
-                await().atMost(Duration.ofSeconds(25)).until { pending() == capacity.toLong() }
-
-                val other = createAccount()
-                val activation = mapper.readTree(manager.getLastMessage(stream, "cookie.events.account.activated.v1").data)
-                assertThat(activation.path("aggregate_id").asString()).isEqualTo(SignedJWT.parse(other).jwtClaimsSet.subject)
-                requestDeletion(other)
-                DriverManager.getConnection(database("health"), postgres.username, postgres.password).use { db ->
-                    db.prepareStatement("SELECT 1 FROM inbox_events WHERE event_id=? AND event_type='account.activated'").use { query ->
-                        query.setObject(1, UUID.fromString(activation.path("event_id").asString()))
-                        assertThat(query.executeQuery().use { it.next() }).isTrue()
-                    }
-                }
-                assertThat(pending()).isEqualTo(capacity.toLong())
-                deleteAccount(token)
-            } finally {
-                Files.writeString(keyFile, original)
-            }
-            await().atMost(Duration.ofSeconds(45)).until {
-                manager.getConsumerInfo(stream, weights.name).let { it.numPending == 0L && it.numAckPending == 0L }
-            }
-            assertThat(count("health", "weight_measurements")).isZero()
-            assertThat(count("health", "message_quarantine")).isZero()
-        }
+        val water = request(port, "PUT", "/v1/health/goals/water", """{"hydrationRevision":1,"targetMl":2100}""",
+            token, keyed(UUID.randomUUID()))
+        assertThat(water.statusCode()).isEqualTo(200)
+        val recalc = input(token, "RECALC", 1, false)
+        val explicit = body(recalc, true)
+        assertThat(send(mapper.writeValueAsString(mapper.readTree(explicit).properties().associate {
+            it.key to if (it.key == "acceptWithoutNumbers") false else it.value
+        })).statusCode()).isEqualTo(400)
+        val changed = send(explicit)
+        assertThat(changed.statusCode()).withFailMessage(changed.body()).isEqualTo(200)
+        val goal = mapper.readTree(changed.body())
+        assertThat(goal.path("latest").path("outcome").asString()).isEqualTo("NO_CALORIE_GOAL")
+        assertThat(goal.path("latest").path("calories").isObject).isFalse()
+        assertThat(goal.path("hydration").path("targetMl").asInt()).isEqualTo(2100)
+        val profile = mapper.readTree(get(userPort, "/v1/me/profile", token).body())
+        assertThat(profile.path("dietPreferences").toString()).contains("GLUTEN_FREE")
+        assertThat(profile.path("allergies").toString()).contains("MILK")
+        assertThat(count("health", "message_quarantine")).isZero()
+        deleteAccount(token)
+        requestDeletion(other)
+        assertThat(count("health","goal_versions")).isZero()
+        assertThat(send(data, key).statusCode()).isIn(401, 404)
     }
 
     private fun requestDeletion(accountToken: String) {
@@ -376,12 +292,11 @@ class GoalAcceptanceIntegrationTest {
 
     private fun input(token: String, purpose: String, revision: Long, standard: Boolean): Map<String,Any> {
         val profile = mapper.readTree(get(userPort,"/v1/me/profile",token).body())
-        return mapOf("purpose" to purpose,"timezone" to "UTC","profileVersion" to profile.path("version").asLong(),
-            "goalRevision" to revision,"sex" to "MALE","birthDate" to "1996-01-01","heightCm" to 170,"currentWeightKg" to 70,
-            "weeklyChangeKg" to 0,"activity" to "ACTIVE","macroProfile" to "BALANCED","standardAdultPolicyApplies" to standard,
-            "measuredAt" to Instant.now().minusSeconds(1).truncatedTo(ChronoUnit.MICROS).toString(),
-            "measurementOffsetMinutes" to 180,
-            "foodRestrictions" to listOf("VEGAN"),"dietStyles" to emptyList<String>(),"allergies" to emptyList<String>())
+        return mapOf("purpose" to purpose, "profileVersion" to profile.path("version").asLong(),
+            "goalRevision" to revision, "weeklyChangeKg" to 0, "individualApproach" to !standard) +
+            if (purpose == "INITIAL") mapOf("currentWeightKg" to 85,
+                "measuredAt" to Instant.now().minusSeconds(1).truncatedTo(ChronoUnit.MICROS).toString(),
+                "measurementOffsetMinutes" to 180) else emptyMap()
     }
 
     private fun preview(token: String, input: Map<String,Any>): JsonNode {
@@ -522,13 +437,23 @@ class GoalAcceptanceIntegrationTest {
             healthPort = freePort()
             migrate("user","user_service")
             migrate("health","health")
+            val workload = ECKeyGenerator(Curve.P_256).keyID("workload").generate()
+            val jwt = SignedJWT(JWSHeader.Builder(JWSAlgorithm.ES256).keyID(workload.keyID)
+                .type(JOSEObjectType("workload+jwt")).build(), JWTClaimsSet.Builder()
+                .issuer("https://workloads.test").subject("health").audience("user").issueTime(Date())
+                .expirationTime(Date.from(Instant.now().plusSeconds(300))).build())
+                .apply { sign(ECDSASigner(workload)) }.serialize()
             userEnvironment = assessment + mapOf(
+                "COOKIE_WORKLOAD_ISSUER" to "https://workloads.test",
+                "COOKIE_WORKLOAD_JWKS_PATH" to keyFile("workload.json", JWKSet(workload.toPublicJWK()).toString()),
                 "COOKIE_NATS_URL" to brokerUrl("user"),
                 "PORT" to userPort.toString(), "COOKIE_USER_DATABASE_URL" to database("user_service"),
                 "COOKIE_USER_DATABASE_USER" to "user_app", "COOKIE_USER_DATABASE_PASSWORD" to "runtime-test-only",
             )
             userProcess = start("user", userEnvironment)
             healthEnvironment = assessment + mapOf(
+                "COOKIE_HEALTH_USER_ORIGIN" to "http://localhost:$userPort",
+                "COOKIE_HEALTH_USER_TOKEN_PATH" to keyFile("workload.token", jwt),
                 "COOKIE_NATS_URL" to brokerUrl("health"),
                 "PORT" to healthPort.toString(), "COOKIE_HEALTH_DATABASE_URL" to database("health"),
                 "COOKIE_HEALTH_DATABASE_USER" to "health_app", "COOKIE_HEALTH_DATABASE_PASSWORD" to "runtime-test-only",

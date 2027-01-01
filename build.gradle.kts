@@ -891,7 +891,7 @@ abstract class ValidateInternalAccessPolicies : DefaultTask() {
                     (authentication["planning_grant"] ?: "forbidden") == grant &&
                     (grant != "required" || userContext == "forbidden")) { "Invalid planning context for $id" }
                 val callers = list(policy["callers"]).map { map(it)["service"] as? String ?: error("Invalid caller for $id") }
-                if (grant == "required") require(callers == listOf("meal_planner") && callee in setOf("recipe", "user"))
+                if (grant == "required") require(callers == listOf("meal_planner") && callee in setOf("recipe", "user", "health"))
                 require(callers.isNotEmpty() && callers.distinct() == callers) { "Invalid callers for $id" }
                 for (caller in callers) {
                     val edge = edges[caller to callee]

@@ -62,7 +62,7 @@ def signing_key(name):
     write("public/"+name+".json", json.dumps({"keys": [jwk]}), public=True)
 
 
-for directory in ("recipe-tokens", "planner-tokens"):
+for directory in ("recipe-tokens", "planner-tokens", "health-tokens"):
     Path(directory).mkdir(exist_ok=True, mode=0o700)
 Path("public").mkdir(exist_ok=True)
 Path("public").chmod(0o755)

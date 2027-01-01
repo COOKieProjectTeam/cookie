@@ -47,8 +47,9 @@ class InitialWeightConsumer(
             val weight = verify(request)
             // A second delivery under a new event ID must not undo an edit or resurrect a deleted weight.
             if (store.jdbc.queryForObject(
-                    "SELECT EXISTS(SELECT 1 FROM weight_measurements WHERE user_id=? AND first_weight)",
-                    Boolean::class.java, request.account,
+                    """SELECT EXISTS(SELECT FROM weight_measurements WHERE user_id=? AND first_weight)
+                        OR EXISTS(SELECT FROM goal_versions WHERE user_id=? AND kind='nutrition' AND command_seq IS NOT NULL)""",
+                    Boolean::class.java, request.account, request.account,
                 ) == true) return@executeWithoutResult
             store.insert(request.account, weight, first = true)
         }

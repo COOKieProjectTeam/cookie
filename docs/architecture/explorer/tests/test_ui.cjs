@@ -653,7 +653,7 @@ test("Health preview and account-scoped import link to owned flows", () => {
   }
 });
 
-test("User confirms signed Health previews immediately and only onboarding sends the first weight", () => {
+test("Health owns acceptance and emits ordered changes to User and Progress", () => {
   const ui = harness();
   const flows = ui.data.details.flatMap(service => service.flows);
   const flow = id => flows.find(item => item.id === id);
@@ -667,29 +667,26 @@ test("User confirms signed Health previews immediately and only onboarding sends
     return linked;
   };
   const preview = operationFlow("calculateNutritionAssessment");
-  const onboarding = operationFlow("completeOnboarding");
-  const recalc = operationFlow("acceptNutritionAssessment");
-  for (const acceptance of [onboarding, recalc]) {
-    assert.ok(preview.nextFlows.includes(acceptance.id));
-    assert.ok(acceptance.steps.some(step => step.node === "user_db"));
-    assert.ok(acceptance.nextFlows.includes("user-publish"));
-  }
-  assert.ok(!ui.data.operations.some(op => op.path.includes("/goal-attempts")));
-  const weight = flow("health-execute");
-  assert.ok(onboarding.nextFlows.includes(weight.id));
-  assert.ok(!recalc.nextFlows.includes(weight.id));
-  const event = ui.data.events.find(item => item.type === "user.initial_weight.requested");
+  const acceptance = operationFlow("acceptHealthGoal");
+  assert.ok(preview.nextFlows.includes(acceptance.id));
+  assert.ok(acceptance.steps.some(step => step.node === "health_db"));
+  assert.ok(!acceptance.steps.some(step => step.node === "user_db"));
+  assert.ok(acceptance.nextFlows.includes("user-goal"));
+  assert.ok(acceptance.nextFlows.includes("progress-goal"));
+  assert.ok(!acceptance.nextFlows.includes("health-execute"));
+  assert.equal(operationFlow("setHealthWaterGoal").id, acceptance.id);
+  assert.equal(operationFlow("getHealthGoals").id, operationFlow("listHealthGoals").id);
+  const event = ui.data.events.find(item => item.type === "health.goal.changed");
   assert.equal(event.status, "implemented");
-  assert.equal(event.producer, "user");
-  assert.deepEqual(event.implementedConsumers, ["health"]);
-  assert.deepEqual(event.payload, ["accountId", "receiptId", "encryptedPayload"]);
-  assert.ok(!ui.data.events.some(item => item.type.includes(".goal_assessment.")));
-  ui.navigate("#map?flow=" + weight.id);
-  for (const id of ["user-publish", "nats-health", "health-db", "health-publish"]) {
+  assert.equal(event.producer, "health");
+  assert.deepEqual([...event.implementedConsumers].sort(), ["progress", "user"]);
+  assert.ok(!ui.data.operations.some(op => op.path.includes("/goal-attempts")));
+  ui.navigate("#map?flow=" + acceptance.id);
+  for (const id of ["health-user", "health-db", "health-publish"]) {
     const edge = ui.markup().split(`data-edge="${id}"`)[1]?.split("</g>")[0];
     assert.match(edge, /class="map-edge [^"]*highlighted/);
   }
-  ui.click('[data-edge="nats-health"]');
+  ui.click('[data-edge="health-publish"]');
   assert.ok(visibleText(ui.markup()).includes(event.subject));
 });
 

@@ -8,7 +8,7 @@
       "description": "Сводки используют только закрытые дни и считают покрытие отдельно по каждой метрике.",
       "source": {
         "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/ProgressReads.kt",
-        "line": 239
+        "line": 248
       }
     },
     {
@@ -39,6 +39,16 @@
       "source": {
         "path": "backend/clients/progress/src/main/kotlin/com/cookie/progress/client/ProgressTodayClient.kt",
         "line": 35
+      }
+    },
+    {
+      "id": "progress-health-goal",
+      "label": "Отмена рекомендаций",
+      "value": "health.goal.changed v1",
+      "description": "Для открытого дня новая приостановка Health сразу отключает прежнюю цель. Подтверждённый срез дня опирается на упорядоченные копии версий Health в календарном журнале User.",
+      "source": {
+        "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/Calendar.kt",
+        "line": 194
       }
     }
   ],
@@ -77,12 +87,13 @@
           "detail": "Общая блокировка аккаунта защищает проекцию от гонки с удалением.",
           "source": {
             "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/ProgressReads.kt",
-            "line": 79
+            "line": 84
           }
         }
       ],
       "nextFlows": [
-        "progress-close"
+        "progress-close",
+        "progress-goal"
       ]
     },
     {
@@ -117,7 +128,7 @@
           "detail": "При перелёте используется уже открытая календарная дата до её границы.",
           "source": {
             "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/ProgressReads.kt",
-            "line": 88
+            "line": 92
           }
         }
       ]
@@ -133,7 +144,7 @@
           "detail": "Планировщик переводит дату в CLOSING.",
           "source": {
             "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/Calendar.kt",
-            "line": 110
+            "line": 111
           }
         },
         {
@@ -142,7 +153,7 @@
           "detail": "Адресованные запросы идут в Nutrition и User, повтор доставляет нужные сохранённые факты.",
           "source": {
             "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/Calendar.kt",
-            "line": 263
+            "line": 272
           }
         },
         {
@@ -160,7 +171,7 @@
           "detail": "Результат, защита от повторов и рекорд записываются одной транзакцией.",
           "source": {
             "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/Calendar.kt",
-            "line": 163
+            "line": 161
           }
         }
       ],
@@ -179,7 +190,7 @@
           "detail": "В nutrition.water.changed v1 поле hourlyConsumptionMl необязательно. Если оно есть, Progress сверяет порядок отметок, число часов с записями и сумму объёмов с totalMl. Одному такому часу соответствуют одна или две отметки в hourlyConsumptionTimes.",
           "source": {
             "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/ProgressInbox.kt",
-            "line": 238
+            "line": 228
           }
         },
         {
@@ -188,7 +199,7 @@
           "detail": "Для расчёта цели используется totalMl из последнего снимка дня. Пока есть пробелы в событиях или зона дня не согласуется с данными, consumedMl остаётся null. Почасовые отметки Notification получает напрямую из Nutrition.",
           "source": {
             "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/ProgressNotificationSnapshots.kt",
-            "line": 23
+            "line": 26
           }
         },
         {
@@ -197,16 +208,16 @@
           "detail": "При известных объёме и цели Progress складывает суммы по часам UTC. В water.reminderSuppressionFrom попадает первая отметка первого часа, к концу которого набрана цель. Двухчасовая пауза после первой записи уже покрывает остаток этого часа. Если цель ещё не достигнута или почасовых сумм нет, поле отсутствует.",
           "source": {
             "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/ProgressNotificationSnapshots.kt",
-            "line": 50
+            "line": 53
           }
         },
         {
           "node": "progress_db",
           "label": "Версия снимка",
-          "detail": "Снимок выбирает цель по воде на ту же дату и среди тех же подтверждённых ревизий User, что и дневник. Версия увеличивается только при изменении содержимого.",
+          "detail": "Дневник и уведомления используют одну версию цели воды из Health на выбранную дату. Версия снимка увеличивается при изменении его содержимого.",
           "source": {
             "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/ProgressNotificationSnapshots.kt",
-            "line": 42
+            "line": 45
           }
         },
         {
@@ -280,19 +291,68 @@
           }
         }
       ]
+    },
+    {
+      "id": "progress-goal",
+      "title": "Цель Health в дневнике",
+      "description": "Поступившее ограничение действует в открытом дне до подтверждения более новой применимой цели. Закрытые результаты сохраняются.",
+      "steps": [
+        {
+          "node": "progress",
+          "label": "Проверить версию цели",
+          "detail": "Progress проверяет владельца, версию события и формат целей питания и воды. Повтор учитывается один раз под блокировкой аккаунта.",
+          "source": {
+            "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/ProgressInbox.kt",
+            "line": 135
+          }
+        },
+        {
+          "node": "progress_db",
+          "label": "Применить ограничение",
+          "detail": "Событие Health об отзыве рекомендаций блокирует прежнюю цель без ожидания календарного журнала. Изменение воды само по себе её не возвращает.",
+          "source": {
+            "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/Calendar.kt",
+            "line": 194
+          }
+        },
+        {
+          "node": "progress",
+          "label": "Показать разницу",
+          "detail": "Для точечного ориентира дневник показывает разницу с известным фактом. При отсутствии еды или неизвестном количестве разница не вычисляется. Для диапазонов и односторонних границ доступно сравнение без зачёта.",
+          "source": {
+            "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/ProgressReads.kt",
+            "line": 225
+          }
+        },
+        {
+          "node": "progress",
+          "label": "Проверить условия напоминаний",
+          "detail": "Только применимый диапазон передаётся в Notification. У личных и точечных ориентиров нет порогов для напоминаний.",
+          "source": {
+            "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/ProgressNotificationSnapshots.kt",
+            "line": 22
+          }
+        }
+      ],
+      "nextFlows": [
+        "progress-notification",
+        "progress-close"
+      ]
     }
   ],
   "operationNotes": {
     "getDailyProgress": {
       "flowId": "progress-public-read",
       "factIds": [
-        "progress-period"
+        "progress-period",
+        "progress-health-goal"
       ]
     },
     "getProgressRange": {
       "flowId": "progress-public-read",
       "factIds": [
-        "progress-period"
+        "progress-period",
+        "progress-health-goal"
       ]
     },
     "getWeightProgress": {
@@ -304,7 +364,8 @@
     "progress:getProgressTodayInternal": {
       "flowId": "progress-bff-today",
       "factIds": [
-        "progress-internal-timeout"
+        "progress-internal-timeout",
+        "progress-health-goal"
       ]
     }
   }

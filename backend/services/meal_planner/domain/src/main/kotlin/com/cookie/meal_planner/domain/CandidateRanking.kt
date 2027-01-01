@@ -5,7 +5,7 @@ import kotlin.math.abs
 /** Floating point affects preference ordering only. Feasibility uses exact decimal arithmetic. */
 object CandidateRanking {
     private fun share(input: WeekInput, row: Allocation): Double {
-        val center = input.days[row.slot.day].targets.first().center?.toDouble() ?: return 0.0
+        val center = input.days[row.slot.day].targets.firstOrNull()?.center?.toDouble() ?: return 0.0
         val goal = center * row.slot.meal.weight / input.totalWeight
         return (abs(row.nutrition.calories.toDouble() - goal) / goal.coerceAtLeast(1.0)).coerceAtMost(1.0)
     }

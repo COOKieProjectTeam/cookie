@@ -17,7 +17,10 @@ internal class ProgressNotificationSnapshots(private val store: ProgressStore, p
         }
         val hydration = store.history(user, "user.hydration_goal.changed", userThrough).map { it.first }.hydrationTarget(day.date)
         val override = store.latest(user, "user.goal_override.changed", date)?.payload
-        val calories = goal?.nutrition?.calories
+        // Notification v2 only represents genuine calorie ranges. References,
+        // suspended goals and point values never become artificial intervals.
+        val calories = goal?.nutrition?.takeIf { it.gradable }?.calories
+            ?.takeIf { it.kind == com.cookie.progress.domain.GoalKind.RANGE }
         val pending = listOf("nutrition", "user").any { store.cursor(user, it) < store.highEvidence(user, it) }
         val caloriesKnown = !pending && food != null && food.bool("hasFoodEntries") && food.belongsTo(zone)
         val waterKnown = !pending && water != null && water.belongsTo(zone)

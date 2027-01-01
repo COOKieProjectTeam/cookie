@@ -33,8 +33,6 @@ class UserProperties {
     var natsTruststorePath=""
     var natsTruststorePassword=""
     var messagingEnabled=true
-    var healthReceiptKeys = ""
-    var healthEncryptionKeys = ""
 }
 @Configuration
 @EnableScheduling

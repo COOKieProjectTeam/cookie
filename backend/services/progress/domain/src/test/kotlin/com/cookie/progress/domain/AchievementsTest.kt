@@ -82,6 +82,27 @@ class AchievementsTest {
     }
 
     @Test
+    fun pointsAndPersonalReferencesNeverCreatePenaltiesOrRewards() {
+        val point = GoalBand(GoalKind.POINT, center = 2200.toBigDecimal())
+        assertEquals(43.toBigDecimal(), point.difference(2243.toBigDecimal()))
+        assertEquals((-12).toBigDecimal(), point.difference(2188.toBigDecimal()))
+        assertNull(point.difference(null))
+        assertNull(point.withinBounds(2200.toBigDecimal()))
+        assertNull(goal.protein.withinBounds(null))
+        assertEquals(true, goal.carbs.withinBounds(BigDecimal.ZERO))
+        assertEquals(false, goal.carbs.withinBounds(101.toBigDecimal()))
+        assertEquals(true, goal.fiber?.withinBounds(30.toBigDecimal()))
+        assertEquals(false, goal.fiber?.withinBounds(29.toBigDecimal()))
+        assertEquals(true, goal.calories.withinBounds(1800.toBigDecimal()))
+        assertNull(goal.calories.difference(food.calories))
+        for (reference in listOf(goal.copy(calories = point), goal.copy(personalOnly = true), goal.copy(fat = point))) {
+            for (day in listOf(food, empty, missedDinner)) for (cheat in listOf(true, false)) {
+                assertEquals(Achievement(DayOutcome.NOT_APPLICABLE, 0, null), assessDay(day, reference, cheat))
+            }
+        }
+    }
+
+    @Test
     fun absentGoalAndFirstApplicableDayRemainDistinct() {
         val noGoal = assessDay(food, null, true)
         assertEquals(Achievement(DayOutcome.NOT_APPLICABLE, 0, null), noGoal)

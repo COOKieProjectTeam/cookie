@@ -74,7 +74,7 @@ class ProgressBrokerPermissionsTest {
                 assertThat(acknowledged.ackFloor.streamSequence).isGreaterThanOrEqualTo(source.seqno)
                 assertThat(acknowledged.numAckPending).isZero()
 
-                for (subject in listOf("cookie.events.health.weight.changed.v2", "cookie.events.account.deletion.requested.v1")) {
+                for (subject in listOf("cookie.events.health.goal.changed.v1", "cookie.events.health.weight.changed.v2", "cookie.events.account.deletion.requested.v1")) {
                     connection.publish(subject, "synthetic forbidden event".toByteArray())
                     connection.flush(timeout)
                     assertThat(errors.poll(3, TimeUnit.SECONDS)).contains("Permissions Violation", subject)

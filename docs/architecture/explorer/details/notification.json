@@ -114,11 +114,11 @@
     {
       "id": "notification-settings-defaults",
       "label": "Настройки по умолчанию",
-      "value": "food 240 min; water 2 h; weigh 08:00; quiet 23:00–08:00",
-      "description": "Все типы включены, locale=ru. timezone отсутствует; scheduled push не запускается до явного PATCH timezone.",
+      "value": "Еда через 240 минут, вода по выбору, вес в 08:00, тишина с 23:00 до 08:00",
+      "description": "Для новых аккаунтов напоминания о записи воды выключены. Остальные включены, язык по умолчанию русский. Расписание начинает действовать после выбора часового пояса.",
       "source": {
         "path": "backend/services/notification/domain/src/main/kotlin/com/cookie/notification/domain/NotificationModels.kt",
-        "line": 17
+        "line": 19
       }
     },
     {
@@ -394,11 +394,11 @@
     {
       "id": "notification-upstream-status",
       "label": "Сквозная проверка снимков Progress",
-      "value": "User и Nutrition → Progress → Notification",
+      "value": "Health, User и Nutrition → Progress → Notification",
       "description": "Тест запускает сервисы отдельными процессами и ждёт, пока Notification получит из progress.day.updated v2 цель по воде, цель по калориям и фактическую калорийность. Затем переносит запись о воде с вечера на утро и проверяет, что время отключения напоминаний изменилось при той же дневной сумме.",
       "source": {
         "path": "backend/services/progress/src/test/kotlin/com/cookie/progress/ProgressProcessE2eTest.kt",
-        "line": 179
+        "line": 157
       }
     },
     {
@@ -1518,7 +1518,7 @@
       "notes": [
         "GET /v1/notifications/settings lazily создаёт default settings под account lock.",
         "200 + Cache-Control:no-store; timezone отсутствует до первого явного PATCH, scheduled push пока paused.",
-        "ru default; all types enabled, food240 min, water2 h, weigh08:00, quiet23:00–08:00. GET не dirty-ит schedule."
+        "Изначально напоминания о воде отключены. После включения интервал составляет два часа. GET не запускает пересчёт расписания."
       ],
       "flowId": "notification-get-settings"
     },

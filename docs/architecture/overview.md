@@ -24,6 +24,9 @@ flowchart LR
     Gateway --> Media
     Gateway --> MealPlanner["Meal Planner"]
 
+    HealthData -->|Параметры профиля| User
+    MealPlanner -->|Календарь и ограничения| User
+    MealPlanner -->|Цели на семь дат| HealthData
     BFF --> User
     BFF --> Nutrition
     BFF --> Recipe
@@ -106,7 +109,7 @@ sink и Mailpit в production не попадают. Production credentials и �
 
 ## Health terminology
 
-`Health Data Service` — доменный сервис веса и активности. Он не является
+`Health Data Service` — доменный сервис измерений, активности и целей питания и воды. Он не является
 центральным сервисом проверки работоспособности. Caddy, Mobile BFF и каждый
 backend runtime самостоятельно предоставляют `/healthz` и `/readyz` по общему
 операционному контракту `contracts/openapi/runtime.yaml`. Эти component-local

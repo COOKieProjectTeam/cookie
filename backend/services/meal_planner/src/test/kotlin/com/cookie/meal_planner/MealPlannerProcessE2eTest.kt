@@ -42,7 +42,7 @@ class MealPlannerProcessE2eTest {
         val port=ServerSocket(0).use { it.localPort }
         val url="http://127.0.0.1:$port"
         val options=listOf("mode=$mode","nats-url=$natsUrl","jwks-url=$origin/v1/auth/jwks",
-            "fixture-origin=$origin","user-origin=$origin","recipe-origin=$origin")+flags
+            "fixture-origin=$origin","user-origin=$origin","health-origin=$origin","recipe-origin=$origin")+flags
         val command=listOf(Path.of(System.getProperty("java.home"),"bin","java").toString(),"-Xmx192m","-jar",
             System.getProperty("planner.jar"),"--spring.profiles.active=test","--server.address=127.0.0.1",
             "--server.port=$port")+options.map { "--cookie.meal-planner.$it" }

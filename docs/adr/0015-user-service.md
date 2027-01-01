@@ -1,5 +1,7 @@
 # ADR 0015: User ownership, manual goals and Health-owned calculation
 
+> Изменения в части владения целями, подтверждения и источника данных для потребителей описаны в [ADR 0031](0031-health-goals.md).
+
 - Status: accepted
 - Date: 2026-10-23
 

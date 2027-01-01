@@ -12,11 +12,11 @@ class SystemController(private val dataSource:DataSource,private val tokens:Iden
     override fun getLiveness()=ResponseEntity.ok(ProbeStatus(ProbeStatus.Status.ok))
     override fun getReadiness():ResponseEntity<ProbeStatus> {
         val ready = runCatching {
-            // A live pre-cutover database still cannot commit a signed receipt.
+            // Do not serve with a pre-cutover database.
             tokens.ready() && dataSource.connection.use { db ->
                 db.createStatement().use { statement ->
                     statement.queryTimeout = 1
-                    statement.execute("SELECT receipt_id FROM accepted_goal_versions WHERE false")
+                    statement.execute("SELECT health_goal_seq FROM profiles WHERE false")
                 }
             }
         }.getOrDefault(false)

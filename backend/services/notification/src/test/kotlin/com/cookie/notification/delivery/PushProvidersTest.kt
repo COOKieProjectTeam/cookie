@@ -48,7 +48,7 @@ class PushProvidersTest {
         assertThat(auth.get()).isEqualTo("Bearer oauth-token")
         assertThat(message.path("token").stringValue()).isEqualTo(token)
         assertThat(message.path("data").path("deliveryId").stringValue()).isEqualTo(job.id.toString())
-        assertThat(message.path("notification").path("body").stringValue()).isEqualTo("Time for some water.")
+        assertThat(message.path("notification").path("body").stringValue()).isEqualTo("You can log any water you drank.")
         if (platform == "ANDROID") {
             assertThat(message.path("android").path("ttl").stringValue()).isEqualTo("600s")
             assertThat(message.path("android").path("priority").stringValue()).isEqualTo("NORMAL")

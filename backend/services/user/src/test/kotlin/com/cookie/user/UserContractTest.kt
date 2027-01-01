@@ -104,7 +104,7 @@ class UserContractTest {
         assertThat(property("CheatDayMonth", "remaining")["minimum"]).isEqualTo(0)
         assertThat(property("CheatDayMonth", "remaining")["maximum"]).isEqualTo(3)
         assertThat(property("CheatDayMonth", "days")["maxItems"]).isEqualTo(3)
-        assertThat(property("HealthAssessmentInput", "currentWeightKg")["multipleOf"].toString()).isEqualTo("0.01")
+        assertThat(property("LegacyAssessmentInput", "currentWeightKg")["multipleOf"].toString()).isEqualTo("0.01")
     }
 
     // Evaluate only the numeric keywords under test; full OpenAPI validation runs in check.

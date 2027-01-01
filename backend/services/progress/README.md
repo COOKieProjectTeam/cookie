@@ -8,8 +8,17 @@ for commit evidence, ownership and calendar semantics.
   sequence advances across complete commit groups only.
 - A delayed event may correct a displayed fact after closing. A confirmed
   result remains immutable and counts once per account and calendar date.
-- Closing waits for User and Nutrition evidence. Health and Notification
-  are independent of achievement certification.
+- Health owns goal versions. User journals the Health snapshots without
+  recalculation as part of its ordered calendar source. Closing uses the User
+  relay commit (and the Nutrition cut), never broker arrival order. Update
+  the existing durable from ops/jetstream.json before enabling Health writes.
+  Preserve its creation epoch and cursor or reconcile before opening reads.
+- A direct Health suspension disables the previous recommendation and calorie
+  warnings immediately for the open day. Only a certified newer applicable
+  revision can restore it. A water-only change cannot restore a stopped goal.
+- Missing targets, personal references and point targets award no credits and
+  cause no calorie warnings. The API reports signed point differences only
+  for known intake. Water never affects calorie or achievement evaluation.
 - Each committed broker message has one receipt per stream position and
   broker generation. Normal retention of a verified interval, including
   subjects outside the durable, permits reads. Missing receipts or an
@@ -17,6 +26,10 @@ for commit evidence, ownership and calendar semantics.
 - Food coverage and calorie reminders require at least one recorded food item.
   Removing the last item retracts intake evidence. A logged zero-calorie item
   still contributes a known zero when its timezone matches the open day.
+- Health decisions for drinking water use the latest applicable revision,
+  including an explicit opt-out. Pre-transfer snapshots retain the
+  effective-date ordering from ADR 0017. Legacy five-digit targets remain in
+  history but do not become active references.
 - Progress keeps the full water total. When hourly volumes are available and a
   goal is met, the Notification snapshot includes `water.reminderSuppressionFrom`.
   The first drink of the hour that reaches the goal starts a two-hour quiet

@@ -1,6 +1,7 @@
 {
   "publish": {
     "allow": [
+      "cookie.events.health.goal.changed.v1",
       "cookie.events.health.weight.changed.v2",
       "cookie.events.health.connection_summary.changed.v1",
       "cookie.events.health.activity.changed.v2",

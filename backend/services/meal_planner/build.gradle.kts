@@ -20,6 +20,7 @@ dependencies {
     implementation(project(":backend:contracts:planning-access"))
     implementation(project(":backend:clients:recipe"))
     implementation(project(":backend:clients:user"))
+    implementation(project(":backend:clients:health"))
     implementation(project(":backend:contracts:calendar-policy"))
     implementation("tools.jackson.module:jackson-module-kotlin")
     testImplementation(project(":apps:mobile:shared"))

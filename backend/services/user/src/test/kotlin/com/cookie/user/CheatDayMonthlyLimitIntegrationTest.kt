@@ -61,15 +61,14 @@ class CheatDayMonthlyLimitIntegrationTest {
 
     @Test fun `hydration and cheat day writes preserve profile version`() {
         val user=activate(); val profile=service.profile(user)
-        val first=service.setHydration(user,UUID.randomUUID(),2000)
+        assertThatThrownBy { service.setHydration(user,UUID.randomUUID(),2000) }.hasMessage("GOAL_MOVED_TO_HEALTH")
         val original = create(user)
         service.deleteCheatDay(user, UUID.randomUUID(), original.id, original.revision, Instant.MAX)
-        val second=service.setHydration(user,UUID.randomUUID(),2100)
+        assertThatThrownBy { service.setHydration(user,UUID.randomUUID(),2100) }.hasMessage("GOAL_MOVED_TO_HEALTH")
         val updated=service.update(user,UUID.randomUUID(),ProfileChange(profile.version,locale="en"))
         assertThat(updated.version).isEqualTo(profile.version+1)
-        assertThat(listOf(first.revision,second.revision)).containsExactly(1L,2L)
         assertThat(owner.queryForList("SELECT aggregate_version FROM outbox_events WHERE user_id=? AND event_type NOT LIKE 'user.progress_%' ORDER BY aggregate_version",Long::class.java,user))
-            .containsExactly(1L,2L,3L,4L,5L,6L)
+            .containsExactly(1L,2L,3L,4L)
     }
     @Test fun onlyOneConcurrentCreateCanClaimTheThirdSlotAndDeletionAllowsOneReplacement() {
         val user = activate()

@@ -35,7 +35,7 @@ ADR 0003–0022, имеют приоритет над более старым с
 9. `observability.md` — правила наблюдаемости.
 10. `notification.md` — reminder rules, contracts and delivery guarantees.
 11. `service-platform.md` — стандартная оболочка и lifecycle Kotlin-сервиса.
-12. [ADR 0016](../adr/0016-health-data-service.md) и [ADR 0030](../adr/0030-synchronous-goal-acceptance.md) — расчёт Health, синхронное подтверждение цели в User и фоновая запись первого веса.
+12. [ADR 0031](../adr/0031-health-goals.md) — профиль в User, расчёт, подтверждение целей и первый вес в Health, передача данных в Planner и Progress.
 13. `miro-snapshot.md` — происхождение модели и найденные расхождения.
 14. `../adr/` — причины принятых решений.
 

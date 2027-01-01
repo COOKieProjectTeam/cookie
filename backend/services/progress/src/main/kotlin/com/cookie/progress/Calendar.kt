@@ -35,6 +35,7 @@ internal data class GoalRevision(val source: SourceFact) {
     val nutrition = if (calculated) NutritionGoal(
         payload.band("calories"), payload.band("proteinG"), payload.band("fatG"), payload.band("carbsG"),
         payload.path("fiberG").takeIf(JsonNode::isObject)?.let { payload.band("fiberG") },
+        personalOnly = payload.path("personalOnly").asBoolean(false),
     ) else null
 }
 
@@ -149,13 +150,8 @@ internal class ProgressCalendar(
         user,
     ).singleOrNull() ?: (Streak() to null)
 
-    fun goal(user: UUID, sequence: Long?): GoalRevision? = sequence?.let {
-        db.query("SELECT * FROM source_facts WHERE user_id=? AND owner='user' AND kind='user.goal.changed' AND source_seq=?",
-            store.factRow, user, it).singleOrNull()?.let(::GoalRevision)
-    }
-
     private fun close(user: UUID, day: CalendarDay, nutrition: SourceCut, profile: SourceCut) {
-        val goal = chooseGoal(user, day, profile.before, nutrition.boundary)
+        val goal = chooseGoal(user, day, profile.before, nutrition.boundary, certifiedOnly = true)
         val fact = store.latest(user, "nutrition.day.changed", day.date.toString(), nutrition.before)
         val cheatDay = cheatDay(user, day.date, profile.before)
         val assessment = assessDay(fact.food(), goal?.nutrition, cheatDay)
@@ -164,7 +160,7 @@ internal class ProgressCalendar(
         db.update(
             """INSERT INTO day_results VALUES (?,?,?,?,?,?,?,?,?,?,?,?::jsonb)""",
             user, day.date, assessment.outcome.name, goal?.source?.sequence, cheatDay, assessment.macrosMet,
-            assessment.credit, if (goal?.calculated == true) previous.confirmed ?: 0L else null,
+            assessment.credit, if (goal?.nutrition?.gradable == true) previous.confirmed ?: 0L else null,
             settled.confirmed, nutrition.before, profile.before, fact?.payload?.toString() ?: "{}",
         )
         db.update("UPDATE calendar_days SET state='CLOSED',goal_seq=? WHERE user_id=? AND local_date=?", goal?.source?.sequence, user, day.date)
@@ -175,18 +171,31 @@ internal class ProgressCalendar(
         publish(user, day.copy(state = "CLOSED", goalSequence = goal?.source?.sequence), profile.before)
     }
 
-    fun chooseGoal(user: UUID, day: CalendarDay, through: Long, before: Instant): GoalRevision? {
+    fun chooseGoal(
+        user: UUID, day: CalendarDay, through: Long, before: Instant, certifiedOnly: Boolean = false,
+    ): GoalRevision? {
         val opened = checkNotNull(day.openedAt)
         val revisions = store.history(user, "user.goal.changed", through).map { GoalRevision(it.first) to it.second }
             .filter { it.second < before }
         val hadGoal = db.queryForObject("SELECT first_goal_applied FROM progress_accounts WHERE user_id=?", Boolean::class.java, user)
         val profiles by lazy { profiles(user, through) }
         val goals = revisions.map { (goal, commit) ->
-            val local = if (hadGoal == true || goal.effectiveFrom <= day.date || commit < opened) null else
+            val local = if ((hadGoal == true && goal.calculated) || goal.effectiveFrom <= day.date || commit < opened) null else
                 profiles.lastOrNull { it.seq <= checkNotNull(goal.source.sequence) }?.let { commit.atZone(it.zone).toLocalDate() }
             CertifiedGoal(goal, goal.version, goal.effectiveFrom, goal.calculated, commit, local)
         }
-        return GoalPolicy.choose(goals, day.date, opened, before, hadGoal == true)?.value
+        val certified = GoalPolicy.choose(goals, day.date, opened, before, hadGoal == true)?.value
+        if (certifiedOnly) return certified
+
+        // A direct withdrawal suppresses the live projection even when the
+        // ordered calendar relay has not caught up. It cannot grant credit,
+        // rewrite a certified cut or be undone by an unrelated water update.
+        val stop = db.query(
+            """SELECT * FROM source_facts WHERE user_id=? AND kind='health.goal.changed'
+               AND entity_key=? AND payload->'nutritionGoalVersion'->>'outcome' IN ('PAUSED','NO_CALORIE_GOAL')
+               ORDER BY version DESC LIMIT 1""", store.factRow, user, user.toString(),
+        ).singleOrNull()?.let(::GoalRevision)
+        return stop?.takeIf { it.version > (certified?.version ?: 0) } ?: certified
     }
 
     fun cheatDay(user: UUID, date: LocalDate, through: Long? = null): Boolean =

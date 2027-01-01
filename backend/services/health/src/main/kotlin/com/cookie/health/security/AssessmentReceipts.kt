@@ -6,6 +6,7 @@ import com.nimbusds.jose.JOSEObjectType
 import com.nimbusds.jose.JWSAlgorithm
 import com.nimbusds.jose.JWSHeader
 import com.nimbusds.jose.crypto.ECDSASigner
+import com.nimbusds.jose.crypto.ECDSAVerifier
 import com.nimbusds.jose.jwk.Curve
 import com.nimbusds.jose.jwk.ECKey
 import com.nimbusds.jose.jwk.gen.ECKeyGenerator
@@ -42,7 +43,37 @@ class AssessmentReceipts(properties: HealthProperties, environment: Environment,
         signer = ECDSASigner(key)
     }
 
-    fun issue(account: UUID, input: JsonNode, result: JsonNode, version: String, date: LocalDate,
+    // A separate type and audience prevent a new proof entering the retired User protocol.
+    private val proofType = JOSEObjectType("health-preview+jwt")
+
+    fun proof(account: UUID, binding: String, now: Instant, expires: Instant): String {
+        val claims = JWTClaimsSet.Builder().issuer("health").audience("health").subject(account.toString())
+            .issueTime(Date.from(now)).expirationTime(Date.from(expires)).jwtID(UUID.randomUUID().toString())
+            .claim("binding", binding).build()
+        return SignedJWT(JWSHeader.Builder(JWSAlgorithm.ES256).type(proofType).keyID(key.keyID).build(), claims)
+            .apply { sign(signer) }.serialize()
+    }
+
+    fun verify(receipt: String, account: UUID, binding: String, now: Instant) {
+        try {
+            require(receipt.length in 1..AssessmentWire.MAX_RECEIPT_LENGTH)
+            val jwt = SignedJWT.parse(receipt)
+            require(jwt.header.algorithm == JWSAlgorithm.ES256 && jwt.header.type == proofType)
+            require(jwt.header.keyID == key.keyID && jwt.header.criticalParams.isNullOrEmpty())
+            require(jwt.verify(ECDSAVerifier(publicKey)))
+            val claims = jwt.jwtClaimsSet
+            require(claims.issuer == "health" && claims.audience == listOf("health") && claims.subject == account.toString())
+            val issued = claims.issueTime.toInstant()
+            val expires = claims.expirationTime.toInstant()
+            require(issued <= now && now < expires && expires <= issued.plusSeconds(1800))
+            require(claims.getStringClaim("binding") == binding)
+        } catch (_: Exception) {
+            throw HealthFailure("NEEDS_NEW_PREVIEW", 409)
+        }
+    }
+
+    // Legacy delivery fixture. Never exposed by a new HTTP operation.
+    internal fun issue(account: UUID, input: JsonNode, result: JsonNode, version: String, date: LocalDate,
               now: Instant, expires: Instant): String {
         val nonce = UUID.randomUUID()
         val claims = JWTClaimsSet.Builder()

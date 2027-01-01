@@ -19,7 +19,7 @@ data class FoodFacts(
     }
 }
 
-enum class GoalKind { RANGE, UPPER_LIMIT, AT_LEAST }
+enum class GoalKind { RANGE, UPPER_LIMIT, AT_LEAST, POINT }
 
 data class GoalBand(
     val kind: GoalKind,
@@ -29,13 +29,18 @@ data class GoalBand(
 ) {
     init {
         when (kind) {
+            GoalKind.POINT -> require(center != null && low == null && high == null)
             GoalKind.RANGE -> require(low != null && high != null && low <= high)
             GoalKind.UPPER_LIMIT -> require(high != null)
             GoalKind.AT_LEAST -> require(low != null)
         }
     }
 
-    internal fun contains(value: BigDecimal): Boolean = when (kind) {
+    fun difference(value: BigDecimal?): BigDecimal? =
+        if (kind == GoalKind.POINT) value?.subtract(requireNotNull(center)) else null
+
+    fun withinBounds(value: BigDecimal?): Boolean? = if (value == null) null else when (kind) {
+        GoalKind.POINT -> null
         GoalKind.RANGE -> value >= requireNotNull(low) && value <= requireNotNull(high)
         GoalKind.UPPER_LIMIT -> value <= requireNotNull(high)
         GoalKind.AT_LEAST -> value >= requireNotNull(low)
@@ -48,7 +53,10 @@ data class NutritionGoal(
     val fat: GoalBand,
     val carbs: GoalBand,
     val fiber: GoalBand? = null,
-)
+    val personalOnly: Boolean = false,
+) {
+    val gradable = !personalOnly && listOf(calories, protein, fat, carbs).none { it.kind == GoalKind.POINT }
+}
 
 data class Achievement(val outcome: DayOutcome, val credit: Int, val macrosMet: Boolean?) {
     init {
@@ -58,13 +66,13 @@ data class Achievement(val outcome: DayOutcome, val credit: Int, val macrosMet: 
 }
 
 fun assessDay(food: FoodFacts, goal: NutritionGoal?, cheatDay: Boolean): Achievement {
-    if (goal == null) return Achievement(DayOutcome.NOT_APPLICABLE, 0, null)
+    if (goal == null || !goal.gradable) return Achievement(DayOutcome.NOT_APPLICABLE, 0, null)
 
     val macrosMet = if (food.hasFoodEntries && food.calories != null && food.protein != null &&
         food.fat != null && food.carbs != null
     ) {
-        goal.calories.contains(food.calories) && goal.protein.contains(food.protein) &&
-            goal.fat.contains(food.fat) && goal.carbs.contains(food.carbs)
+        goal.calories.withinBounds(food.calories) == true && goal.protein.withinBounds(food.protein) == true &&
+            goal.fat.withinBounds(food.fat) == true && goal.carbs.withinBounds(food.carbs) == true
     } else {
         null
     }

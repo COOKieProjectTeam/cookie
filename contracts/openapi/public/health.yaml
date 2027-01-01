@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: COOKie Health API
-  version: 3.0.0
+  version: 4.0.0
 servers:
   - url: /v1
 tags:
@@ -16,9 +16,8 @@ paths:
       operationId: calculateNutritionAssessment
       summary: Preview recommendations without recording measurements or goals
       description: >-
-        Return the signed assessment for synchronous acceptance by User.
-        For INITIAL, Health records the first weight asynchronously after User
-        accepts the assessment. RECALC never records a weight.
+        Uses the saved profile and latest weight. Supply a measurement only when there is no history.
+        A preview does not save observations or goals. A new preview is required after a conflict.
       requestBody:
         required: true
         content:
@@ -36,10 +35,126 @@ paths:
           description: Invalid assessment input
         '401':
           description: Invalid access token
+        '403': {description: MINIMUM_AGE}
         '404':
           description: Account unavailable
+        '409': {description: NEEDS_NEW_PREVIEW or PROFILE_INCOMPLETE}
         '503':
           description: Authentication or service unavailable, including a signed result exceeding the receipt size limit
+  /health/goals/acceptances:
+    post:
+      tags: [health]
+      security: [{accessToken: []}]
+      operationId: acceptHealthGoal
+      summary: Confirm the exact preview in Health. Retry the original command and key after response loss.
+      parameters:
+        - {name: Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/HealthGoalAcceptance'}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/HealthGoalState'}
+        '400': {description: Invalid input or missing consent}
+        '401': {description: Invalid access token}
+        '403': {description: MINIMUM_AGE}
+        '404': {description: Account or resource unavailable}
+        '409': {description: NEEDS_NEW_PREVIEW or conflicting command or version}
+        '503': {description: Dependency unavailable. Retry with the same key.}
+  /health/goals:
+    get:
+      tags: [health]
+      security: [{accessToken: []}]
+      operationId: getHealthGoals
+      summary: Read the applicable and latest versions and the next onboarding step
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/HealthGoalState'}
+        '400': {description: Invalid input or missing consent}
+        '401': {description: Invalid access token}
+        '403': {description: MINIMUM_AGE}
+        '404': {description: Account or resource unavailable}
+        '409': {description: NEEDS_NEW_PREVIEW or conflicting command or version}
+        '503': {description: Dependency unavailable. Retry with the same key.}
+  /health/goals/history:
+    get:
+      tags: [health]
+      security: [{accessToken: []}]
+      operationId: listHealthGoals
+      summary: Read immutable nutrition and drinking water history by descending revision
+      parameters:
+        - {name: before, in: query, schema: {type: integer, format: int64, minimum: 1}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/HealthGoalHistory'}
+        '400': {description: Invalid input or missing consent}
+        '401': {description: Invalid access token}
+        '403': {description: MINIMUM_AGE}
+        '404': {description: Account or resource unavailable}
+        '409': {description: NEEDS_NEW_PREVIEW or conflicting command or version}
+        '503': {description: Dependency unavailable. Retry with the same key.}
+  /health/goals/water:
+    put:
+      tags: [health]
+      security: [{accessToken: []}]
+      operationId: setHealthWaterGoal
+      summary: Change the voluntary plain drinking water reference or clear it by omitting targetMl
+      parameters:
+        - {name: Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/HealthWaterCommand'}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/HealthGoalState'}
+        '400': {description: Invalid input or missing consent}
+        '401': {description: Invalid access token}
+        '403': {description: MINIMUM_AGE}
+        '404': {description: Account or resource unavailable}
+        '409': {description: NEEDS_NEW_PREVIEW or conflicting command or version}
+        '503': {description: Dependency unavailable. Retry with the same key.}
+  /health/weight/{weightId}/confirmation:
+    post:
+      tags: [health]
+      security: [{accessToken: []}]
+      operationId: confirmHealthWeight
+      summary: Confirm an observed value, unit and time without changing the observation
+      parameters:
+        - {name: Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+        - {name: weightId, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/HealthWeightConfirmation'}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/HealthWeight'}
+        '400': {description: Invalid input or missing consent}
+        '401': {description: Invalid access token}
+        '404': {description: Account or resource unavailable}
+        '409': {description: NEEDS_NEW_PREVIEW or conflicting command or version}
+        '503': {description: Dependency unavailable. Retry with the same key.}
   /health/weight:
     post:
       tags: ["health"]
@@ -151,42 +266,103 @@ components:
     HealthAssessmentInput:
       type: object
       additionalProperties: false
-      required: [purpose, profileVersion, goalRevision, timezone, sex, birthDate, heightCm, currentWeightKg, weeklyChangeKg, activity, macroProfile, standardAdultPolicyApplies, measuredAt, measurementOffsetMinutes, foodRestrictions, dietStyles, allergies]
+      required: [purpose, profileVersion, goalRevision, weeklyChangeKg, individualApproach]
       properties:
         purpose: {type: string, enum: [INITIAL, RECALC]}
         profileVersion: {type: integer, format: int64, minimum: 1}
         goalRevision: {type: integer, format: int64, minimum: 0}
-        timezone: {type: string, maxLength: 100}
-        sex: {type: string, enum: [MALE, FEMALE]}
-        birthDate: {type: string, format: date}
-        heightCm: {type: number, minimum: 30, maximum: 300, multipleOf: 0.01}
         currentWeightKg: {type: number, minimum: 0.01, maximum: 999.99, multipleOf: 0.01}
+        measuredAt: {type: string, format: date-time}
+        measurementOffsetMinutes: {type: integer, minimum: -1080, maximum: 1080}
         targetWeightKg: {type: number, minimum: 0.01, maximum: 999.99, multipleOf: 0.01}
         weeklyChangeKg: {type: number, description: "One of -0.25, 0 or 0.25 kg per week."}
-        activity: {type: string, enum: [INACTIVE, LOW_ACTIVE, ACTIVE, VERY_ACTIVE]}
-        macroProfile: {type: string, enum: [BALANCED, HIGH_PROTEIN, LOW_CARB, KETO]}
-        standardAdultPolicyApplies: {type: boolean}
-        measuredAt: {type: string, format: date-time, description: Measurement instant with at most microsecond precision. Send the same value as in the preview.}
-        measurementOffsetMinutes: {type: integer, minimum: -1080, maximum: 1080}
-        foodRestrictions:
-          type: array
-          uniqueItems: true
-          maxItems: 5
-          items: {type: string, enum: [VEGAN, VEGETARIAN, PESCATARIAN, GLUTEN_FREE, LACTOSE_FREE]}
-        dietStyles:
-          type: array
-          uniqueItems: true
-          maxItems: 1
-          items: {type: string, enum: [MEDITERRANEAN]}
-        allergies:
-          type: array
-          uniqueItems: true
-          maxItems: 14
-          items: {type: string, enum: [GLUTEN, CRUSTACEANS, EGGS, FISH, PEANUTS, SOY, MILK, TREE_NUTS, CELERY, MUSTARD, SESAME, SULPHITES, LUPIN, MOLLUSCS]}
+        individualApproach: {type: boolean, description: "Request non-numeric support without specifying a diagnosis."}
+        unintentionalLoss: {type: boolean}
+        waterMl: {type: integer, minimum: 1, maximum: 9999, description: "Optional INITIAL plain-water reference. No default."}
+        manual: {$ref: '#/components/schemas/HealthManualTargets'}
+    HealthManualTargets:
+      type: object
+      required: [calories, proteinG, fatG, carbsG]
+      properties:
+        calories: {$ref: '#/components/schemas/HealthNutritionTarget'}
+        proteinG: {$ref: '#/components/schemas/HealthNutritionTarget'}
+        fatG: {$ref: '#/components/schemas/HealthNutritionTarget'}
+        carbsG: {$ref: '#/components/schemas/HealthNutritionTarget'}
+    HealthGoalAcceptance:
+      type: object
+      required: [input, receipt, acceptWithoutNumbers]
+      properties:
+        input: {$ref: '#/components/schemas/HealthAssessmentInput'}
+        receipt: {type: string, maxLength: 8192}
+        acceptWithoutNumbers: {type: boolean}
+    HealthWeightConfirmation:
+      type: object
+      required: [version]
+      properties:
+        version: {type: integer, format: int64}
+        unintentionalLoss: {type: boolean}
+    HealthWaterCommand:
+      type: object
+      required: [hydrationRevision]
+      properties:
+        hydrationRevision: {type: integer, format: int64, minimum: 0}
+        targetMl: {type: integer, minimum: 1, maximum: 9999}
+    HealthWaterVersion:
+      type: object
+      required: [id, revision, effectiveFrom]
+      properties:
+        id: {type: string, format: uuid}
+        revision: {type: integer, format: int64}
+        effectiveFrom: {type: string, format: date}
+        source: {type: string}
+        targetMl: {type: integer, nullable: true}
+    HealthGoalState:
+      type: object
+      required: [profileVersion, goalRevision, hydrationRevision, nextStep, onboardingCompleted]
+      properties:
+        profileVersion: {type: integer, format: int64}
+        goalRevision: {type: integer, format: int64}
+        hydrationRevision: {type: integer, format: int64}
+        nextStep: {type: string, enum: [PROFILE, HEALTH_GOAL, DONE, VERIFY, PAUSE, MAINTENANCE, RECALCULATE]}
+        onboardingCompleted: {type: boolean}
+        goal: {$ref: '#/components/schemas/HealthGoalVersion'}
+        latest: {$ref: '#/components/schemas/HealthGoalVersion'}
+        hydration: {$ref: '#/components/schemas/HealthWaterVersion'}
+    HealthGoalHistory:
+      type: object
+      required: [items, hydration]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/HealthGoalVersion'}}
+        hydration: {type: array, items: {$ref: '#/components/schemas/HealthWaterVersion'}}
+        nextBefore: {type: integer, format: int64}
+    HealthGoalVersion:
+      type: object
+      required: [revision, outcome]
+      properties:
+        id: {type: string, format: uuid}
+        revision: {type: integer, format: int64}
+        effectiveFrom: {type: string, format: date}
+        outcome: {type: string, enum: [CALCULATED, PAUSED, NO_CALORIE_GOAL, LEGACY_POINT]}
+        reason: {type: string}
+        policyVersion: {type: string}
+        assessmentDate: {type: string, format: date}
+        macroProfile: {type: string}
+        foodRestrictions: {type: array, items: {type: string}, description: Historical snapshot only}
+        source: {type: string}
+        personalOnly: {type: boolean}
+        calories: {$ref: '#/components/schemas/HealthNutritionTarget'}
+        proteinG: {$ref: '#/components/schemas/HealthNutritionTarget'}
+        fatG: {$ref: '#/components/schemas/HealthNutritionTarget'}
+        carbsG: {$ref: '#/components/schemas/HealthNutritionTarget'}
+        fiberG: {$ref: '#/components/schemas/HealthNutritionTarget'}
+        targetWeightKg: {type: number}
+        weeklyChangeKg: {type: number}
     HealthAssessmentPreview:
       type: object
-      required: [outcome, policyVersion, assessmentDate, waterMl]
+      required: [outcome, policyVersion, assessmentDate, personalOnly]
       properties:
+        personalOnly: {type: boolean}
+        eerKcal: {type: number}
         outcome: {type: string, enum: [CALCULATED, NO_CALORIE_GOAL, MAINTENANCE_PREVIEW_AVAILABLE]}
         reason: {type: string, enum: [OUTSIDE_POLICY_SCOPE, BELOW_CALORIE_FLOOR]}
         policyVersion: {type: string}
@@ -201,7 +377,7 @@ components:
           type: string
           maxLength: 8192
           description: >-
-            Pass this signed preview and the original input unchanged to User.
+            Submit this receipt and original input only to Health.
             It binds the account, input, revisions, purpose and result.
             It expires within 30 minutes or at local midnight, whichever is earlier.
             MAINTENANCE_PREVIEW_AVAILABLE has no receipt.
@@ -210,7 +386,7 @@ components:
       type: object
       required: [kind]
       properties:
-        kind: {type: string, enum: [RANGE, UPPER_LIMIT, AT_LEAST, LEGACY_POINT]}
+        kind: {type: string, enum: [RANGE, UPPER_LIMIT, AT_LEAST, POINT, LEGACY_POINT]}
         low: {type: number}
         center: {type: number}
         high: {type: number}
@@ -242,6 +418,8 @@ components:
       additionalProperties: false
       required: ["measurementId","measuredAt","valueKg","version","source"]
       properties:
+        confirmed: {type: boolean}
+        needsVerification: {type: boolean}
         measurementId: {"type":"string","format":"uuid"}
         measuredAt: {"type":"string","format":"date-time"}
         measurementLocalDate: {type: string, format: date, nullable: true, description: Local date at the place of measurement. Older measurements can have an unknown date.}

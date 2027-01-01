@@ -1,5 +1,7 @@
 # ADR 0017 — Progress day boundaries and achievements
 
+> Изменения в части владения целями, подтверждения и источника данных для потребителей описаны в [ADR 0031](0031-health-goals.md).
+
 Status: accepted for the Progress implementation. Initial implementation uses
 the head of Health PR #45, `f83bc8414cc819234b870cc7676cf550c2bfcc1a`, as
 the base for a dependent PR. Before retargeting to main, compare the merged

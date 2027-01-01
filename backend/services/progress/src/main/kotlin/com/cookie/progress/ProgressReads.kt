@@ -19,8 +19,13 @@ internal class ProgressFailure(val status: Int, val code: String) : RuntimeExcep
 internal fun List<SourceFact>.hydrationTarget(date: LocalDate, through: Long = Long.MAX_VALUE): Long? =
     asSequence().filter { checkNotNull(it.sequence) <= through }.map { it.payload }
         .filter { it.date("effectiveFrom") <= date }
-        .maxWithOrNull(compareBy<JsonNode> { it.date("effectiveFrom") }.thenBy { it.positive("revision") })
-        ?.count("targetMl")
+        // Preserve the historical User ordering. A newer Health decision
+        // (including opt-out) supersedes even a later-dated travel snapshot.
+        .maxWithOrNull(compareBy<JsonNode> { it.path("healthOwned").asBoolean(false) }
+            .thenBy { if (it.path("healthOwned").asBoolean(false)) LocalDate.MIN else it.date("effectiveFrom") }
+            .thenBy { it.positive("revision") })
+        ?.takeUnless { it.path("targetMl").isNull }?.count("targetMl")
+        ?.takeIf { through != Long.MAX_VALUE || it in 1..9999 }
 
 internal class ProgressReads(
     private val store: ProgressStore, private val calendar: ProgressCalendar, private val clock: Clock, private val mapper: ObjectMapper,
@@ -66,10 +71,10 @@ internal class ProgressReads(
         val open = calendar.active(user)
         val activeGoal = if (open != null && open.state == "OPEN" && clock.instant() < checkNotNull(open.closesAt))
             calendar.chooseGoal(user, open, store.cursor(user, "user"), minOf(open.closesAt, clock.instant().plusNanos(1)))
-        else calendar.goal(user, calendar.streak(user).second?.let { calendar.day(user, it)?.goalSequence })
+        else null
         mapOf(
             "points" to points.map(Weight::dto), "latestKnown" to weights.maxWithOrNull(weightOrder)?.dto(),
-            "targetWeightKg" to activeGoal?.payload?.path("targetWeightKg")?.exact()?.toPlainString(),
+            "targetWeightKg" to activeGoal?.takeIf { it.calculated }?.payload?.path("targetWeightKg")?.exact()?.toPlainString(),
             "periodChangeKg" to if (points.size < 2) null else points.last().kg.subtract(points.first().kg).setScale(2).toPlainString(),
             "connectionState" to state, "activeConnectionCount" to connectionCount,
         )
@@ -144,7 +149,7 @@ internal class ProgressReads(
                     "caloriesKcalAtClose" to closed.facts.path("nutritionTotals").path("calories").exact()?.toPlainString())
                 day?.state == "OPEN" && !stale && liveAssessment != null -> mapOf(
                     "stage" to "PROVISIONAL", "outcome" to liveAssessment.outcome.name, "credit" to liveAssessment.credit,
-                    "macrosMet" to liveAssessment.macrosMet, "streakBefore" to if (liveGoal?.calculated == true) streak.confirmed ?: 0 else null,
+                    "macrosMet" to liveAssessment.macrosMet, "streakBefore" to if (liveGoal?.nutrition?.gradable == true) streak.confirmed ?: 0 else null,
                     "streakAfter" to provisional,
                 )
                 else -> null
@@ -154,7 +159,7 @@ internal class ProgressReads(
                     "date" to date, "calendar" to mapOf("state" to state, "timezone" to day?.zone?.id,
                         "openedAt" to day?.openedAt, "closesAt" to day?.closesAt),
                     "projectionState" to if (stale) "AWAITING_SOURCE" else "READY", "cheatDay" to cheat,
-                    "goal" to goalDto(goal, if (day != null) appliedDates[goal?.source?.sequence] ?: day.date.takeIf { open && goal != null } else null, goalWater,
+                    "goal" to goalDto(goal, food, if (day != null) appliedDates[goal?.source?.sequence] ?: day.date.takeIf { open && goal != null } else null, goalWater,
                         profileKnown && day != null && day.state != "TRAVEL_SKIPPED"),
                     "facts" to mapOf("mealCount" to food.mealCount, "caloriesKcal" to food.calories?.toPlainString(),
                         "proteinG" to food.protein?.toPlainString(), "fatG" to food.fat?.toPlainString(),
@@ -215,14 +220,18 @@ internal class ProgressReads(
         )
     }
 
-    private fun goalDto(goal: GoalRevision?, appliedFrom: LocalDate?, water: Long?, known: Boolean): Map<String, Any?> {
-        fun GoalBand?.dto() = this?.let { mapOf("kind" to it.kind.name, "low" to it.low?.toPlainString(),
+    private fun goalDto(goal: GoalRevision?, food: FoodFacts, appliedFrom: LocalDate?, water: Long?, known: Boolean): Map<String, Any?> {
+        fun GoalBand?.dto(actual: BigDecimal?) = this?.let { mapOf(
+            "difference" to it.difference(actual.takeIf { food.hasFoodEntries })?.toPlainString(),
+            "withinBounds" to it.withinBounds(actual.takeIf { food.hasFoodEntries }),
+            "kind" to it.kind.name, "low" to it.low?.toPlainString(),
             "center" to it.center?.toPlainString(), "high" to it.high?.toPlainString()) }
         return mapOf(
-            "state" to if (!known) "UNKNOWN" else if (goal?.calculated == true) "CALCULATED" else "NO_CALORIE_GOAL",
+            "state" to if (known && goal != null) goal.payload.string("outcome") else "UNKNOWN",
+            "personalOnly" to (goal?.nutrition?.personalOnly == true),
             "id" to goal?.payload?.string("id"), "revision" to goal?.version, "effectiveFrom" to goal?.effectiveFrom,
-            "appliedFrom" to appliedFrom, "caloriesKcal" to goal?.nutrition?.calories.dto(), "proteinG" to goal?.nutrition?.protein.dto(),
-            "fatG" to goal?.nutrition?.fat.dto(), "carbsG" to goal?.nutrition?.carbs.dto(), "fiberG" to goal?.nutrition?.fiber.dto(),
+            "appliedFrom" to appliedFrom, "caloriesKcal" to goal?.nutrition?.calories.dto(food.calories), "proteinG" to goal?.nutrition?.protein.dto(food.protein),
+            "fatG" to goal?.nutrition?.fat.dto(food.fat), "carbsG" to goal?.nutrition?.carbs.dto(food.carbs), "fiberG" to goal?.nutrition?.fiber.dto(food.fiber),
             "waterTargetMl" to water,
         )
     }

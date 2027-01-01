@@ -527,7 +527,7 @@ class HealthPersistenceIntegrationTest {
             val options = JetStreamOptions.builder().requestTimeout(Duration.ofSeconds(2)).build()
             val admin = connection.jetStreamManagement(options)
             assertThat(admin.getConsumerInfo(HealthBroker.STREAM, HealthDeletion.CONSUMER).consumerConfiguration.filterSubjects)
-                .containsExactlyInAnyOrder(HealthDeletion.SUBJECT, HealthDeletion.ACTIVATION)
+                .containsExactlyInAnyOrder(HealthDeletion.SUBJECT, HealthDeletion.ACTIVATION, "cookie.events.user.profile.updated.v1")
             assertThat(admin.getConsumerInfo(HealthBroker.STREAM, InitialWeightConsumer.CONSUMER).consumerConfiguration.filterSubjects)
                 .containsExactly(InitialWeightConsumer.SUBJECT)
             val js = connection.jetStream(options)
@@ -551,6 +551,7 @@ class HealthPersistenceIntegrationTest {
             duplicate.ackSync(Duration.ofSeconds(3))
             assertThat(owner.queryForObject("SELECT count(*) FROM inbox_events", Int::class.java)).isEqualTo(1)
             assertThat(db.deleted(account)).isTrue()
+            assertThat(js.publish("cookie.events.health.goal.changed.v1", "{}".toByteArray()).seqno).isPositive()
             assertThat(js.publish("cookie.events.health.weight.changed.v2", "{}".toByteArray()).seqno).isPositive()
             assertThat(js.publish("cookie.events.health.connection_summary.changed.v1", "{}".toByteArray()).seqno).isPositive()
             assertThatThrownBy { js.publish("cookie.events.account.activated.v1", "{}".toByteArray()) }

@@ -168,6 +168,10 @@ paths:
       - profile
       operationId: updateProfile
       summary: Частично обновить профиль
+      description: >-
+        Save sex, birth date, height and activity before setting a goal in Health.
+        Under 14 returns 403 MINIMUM_AGE. Profile edits can retain archived macro profiles,
+        but cannot add KETO, LOW_CARB or HIGH_PROTEIN. Omitted fields are preserved.
       requestBody:
         required: true
         content:
@@ -194,7 +198,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/UserError'
         '403':
-          description: Account deletion received
+          description: Account deletion received or MINIMUM_AGE
           content:
             application/json:
               schema:
@@ -245,10 +249,11 @@ paths:
       tags:
       - profile
       operationId: getCurrentGoal
-      summary: Получить текущую цель по КБЖУ
+      deprecated: true
+      summary: Архив User до перехода на Health
       responses:
         '200':
-          description: Текущая цель
+          description: Archived User goal only
           content:
             application/json:
               schema:
@@ -278,7 +283,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/UserError'
         '409':
-          description: Version/idempotency/cheat-day conflict
+          description: GOAL_MOVED_TO_HEALTH once the first Health event reaches User
           content:
             application/json:
               schema:
@@ -302,7 +307,8 @@ paths:
       tags:
       - profile
       operationId: getGoalHistory
-      summary: Получить историю версий цели
+      deprecated: true
+      summary: Архив версий до перехода на Health
       parameters:
       - $ref: '#/components/parameters/Cursor'
       - $ref: '#/components/parameters/Limit'
@@ -563,6 +569,8 @@ paths:
       tags:
       - profile
       operationId: getHydrationGoal
+      description: Archive only. Use Health for the active goal.
+      deprecated: true
       responses:
         '200':
           description: Hydration goal
@@ -595,7 +603,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/UserError'
         '409':
-          description: Version/idempotency/cheat-day conflict
+          description: GOAL_MOVED_TO_HEALTH once the first Health event reaches User
           content:
             application/json:
               schema:
@@ -618,6 +626,8 @@ paths:
       tags:
       - profile
       operationId: setHydrationGoal
+      description: Replay old commands only. New commands return 409 GOAL_MOVED_TO_HEALTH.
+      deprecated: true
       responses:
         '200':
           description: Hydration goal
@@ -650,7 +660,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/UserError'
         '409':
-          description: Version/idempotency/cheat-day conflict
+          description: GOAL_MOVED_TO_HEALTH for new commands, or a conflict with stored evidence
           content:
             application/json:
               schema:
@@ -693,10 +703,8 @@ paths:
       tags: [profile]
       security: [{accessToken: []}]
       operationId: completeOnboarding
-      description: >-
-        Confirm the signed INITIAL preview and save the profile and goals immediately.
-        The first weight is delivered asynchronously to Health. Its date must be
-        within years 0001 through 9999 after applying measurementOffsetMinutes.
+      deprecated: true
+      description: Replay a committed legacy command only. New commands return 409 GOAL_MOVED_TO_HEALTH.
       parameters:
         - name: Idempotency-Key
           description: A single UUIDv4 per account and operation. Retry with the original key and input.
@@ -730,7 +738,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/UserError'}
         '409':
-          description: Stale or already used preview, conflicting command or incompatible onboarding state
+          description: GOAL_MOVED_TO_HEALTH for new commands, or a conflict with stored evidence
           content:
             application/json:
               schema: {$ref: '#/components/schemas/UserError'}
@@ -740,7 +748,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/UserError'}
         '503':
-          description: Service unavailable, including an initial weight command exceeding the delivery size limit
+          description: Service unavailable
           headers:
             Retry-After:
               schema: {type: integer, minimum: 1}
@@ -753,7 +761,8 @@ paths:
       tags: [profile]
       security: [{accessToken: []}]
       operationId: acceptNutritionAssessment
-      description: Confirm a signed RECALC preview immediately without recording a weight.
+      deprecated: true
+      description: Replay a committed legacy command only. New commands return 409 GOAL_MOVED_TO_HEALTH.
       parameters:
         - name: Idempotency-Key
           description: A single UUIDv4 per account and operation. Retry with the original key and input.
@@ -787,7 +796,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/UserError'}
         '409':
-          description: Stale or already used preview, conflicting command or incompatible onboarding state
+          description: GOAL_MOVED_TO_HEALTH for new commands, or a conflict with stored evidence
           content:
             application/json:
               schema: {$ref: '#/components/schemas/UserError'}
@@ -963,8 +972,11 @@ components:
         version:
           type: integer
           format: int64
-          description: Optimistic version advanced by PATCH and completed assessments.
-            Hydration and daily overrides do not advance it.
+          description: Optimistic profile version. Health confirmations and overrides do not advance it.
+        nextStep:
+          type: string
+          enum: [PROFILE, HEALTH_GOAL, DONE]
+          description: Use the Health acceptance response while the User completion event is in transit.
         userId:
           type: string
           format: uuid
@@ -981,6 +993,11 @@ components:
           format: int64
           description: The profile version returned by GET or the previous successful
             profile PATCH. A concurrent profile change causes VERSION_CONFLICT.
+        sex: {$ref: '#/components/schemas/Sex'}
+        birthDate:
+          type: string
+          format: date
+          description: At least 14 full years on the profile timezone date.
         heightCm:
           type: number
           format: double
@@ -1024,11 +1041,11 @@ components:
         foodRestrictions:
           type: array
           items: {type: string}
-        calories: {$ref: '#/components/schemas/HealthNutritionTarget'}
-        proteinG: {$ref: '#/components/schemas/HealthNutritionTarget'}
-        fatG: {$ref: '#/components/schemas/HealthNutritionTarget'}
-        carbsG: {$ref: '#/components/schemas/HealthNutritionTarget'}
-        fiberG: {$ref: '#/components/schemas/HealthNutritionTarget'}
+        calories: {$ref: '#/components/schemas/LegacyNutritionTarget'}
+        proteinG: {$ref: '#/components/schemas/LegacyNutritionTarget'}
+        fatG: {$ref: '#/components/schemas/LegacyNutritionTarget'}
+        carbsG: {$ref: '#/components/schemas/LegacyNutritionTarget'}
+        fiberG: {$ref: '#/components/schemas/LegacyNutritionTarget'}
         targetWeightKg: {type: number}
         weeklyChangeKg: {type: number}
     CreateCheatDayInput:
@@ -1110,7 +1127,7 @@ components:
           type: string
       additionalProperties: false
 
-    HealthAssessmentInput:
+    LegacyAssessmentInput:
       type: object
       additionalProperties: false
       required: [purpose, profileVersion, goalRevision, timezone, sex, birthDate, heightCm, currentWeightKg, weeklyChangeKg, activity, macroProfile, standardAdultPolicyApplies, measuredAt, measurementOffsetMinutes, foodRestrictions, dietStyles, allergies]
@@ -1145,7 +1162,7 @@ components:
           uniqueItems: true
           maxItems: 14
           items: {type: string, enum: [GLUTEN, CRUSTACEANS, EGGS, FISH, PEANUTS, SOY, MILK, TREE_NUTS, CELERY, MUSTARD, SESAME, SULPHITES, LUPIN, MOLLUSCS]}
-    HealthNutritionTarget:
+    LegacyNutritionTarget:
       type: object
       required: [kind]
       properties:
@@ -1169,7 +1186,7 @@ components:
       additionalProperties: false
       properties:
         receipt: {type: string, minLength: 1, maxLength: 8192}
-        input: {$ref: '#/components/schemas/HealthAssessmentInput'}
+        input: {$ref: '#/components/schemas/LegacyAssessmentInput'}
     GoalAcceptanceResult:
       type: object
       required: [onboardingCompleted, outcome, goalRevision, hydrationRevision]

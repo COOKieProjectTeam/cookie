@@ -151,7 +151,8 @@ components:
       additionalProperties: false
       required: [state]
       properties:
-        state: {type: string, enum: [UNKNOWN, CALCULATED, NO_CALORIE_GOAL]}
+        state: {type: string, enum: [UNKNOWN, CALCULATED, NO_CALORIE_GOAL, PAUSED]}
+        personalOnly: {type: boolean, description: Personal reference without grading or reminders}
         id: {type: string, format: uuid, nullable: true}
         revision: {type: integer, format: int64, minimum: 0, nullable: true}
         effectiveFrom: {type: string, format: date, nullable: true}
@@ -167,7 +168,9 @@ components:
       additionalProperties: false
       required: [kind]
       properties:
-        kind: {type: string, enum: [RANGE, UPPER_LIMIT, AT_LEAST]}
+        kind: {type: string, enum: [RANGE, UPPER_LIMIT, AT_LEAST, POINT]}
+        difference: {type: string, nullable: true, description: Known intake minus POINT center in the same units}
+        withinBounds: {type: boolean, nullable: true, description: Inclusive comparison for known intake with explicit bounds. Independent of credit.}
         low: {type: string, pattern: '^-?[0-9]+(\.[0-9]+)?$', nullable: true}
         center: {type: string, pattern: '^-?[0-9]+(\.[0-9]+)?$', nullable: true}
         high: {type: string, pattern: '^-?[0-9]+(\.[0-9]+)?$', nullable: true}

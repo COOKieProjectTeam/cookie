@@ -70,7 +70,12 @@ class UserMigrationPlanIntegrationTest {
             Clock.fixed(Instant.parse("2026-03-08T06:59:59Z"), ZoneOffset.UTC))
         val account = store.newId()
         val key = UUID.randomUUID()
-        val original = store.setHydration(account, key, 2200)
+        val original = store.command(account, key, "hydration", 2200, com.cookie.user.domain.HydrationGoal::class.java) {
+            val water = com.cookie.user.domain.HydrationGoal(store.newId(), java.time.LocalDate.parse("2026-03-08"), 1L, 2200)
+            store.event(account, "user.hydration_goal.changed", store.bump(account), mapOf(
+                "userId" to account, "id" to water.id, "revision" to 1, "targetMl" to 2200, "effectiveFrom" to water.effectiveFrom))
+            water
+        }
         val facts = db.queryForList("SELECT envelope::text FROM progress_source_facts ORDER BY source_seq", String::class.java)
         assertThat(facts).hasSize(2)
         Flyway.configure().dataSource(source).load().migrate()

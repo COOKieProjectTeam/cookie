@@ -38,27 +38,27 @@
       "description": "User сохраняет отпечаток команды и ответ в одной транзакции. Изменённый запрос с тем же ключом получает 409. При переносе читдея в намерение входят его идентификатор, версия и целевая дата.",
       "source": {
         "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/JdbcUserStore.kt",
-        "line": 76
+        "line": 82
       }
     },
     {
-      "id": "user-goal",
-      "label": "Цель воды",
-      "value": "Локальная дата и ревизия",
-      "description": "User выбирает цель воды с последней наступившей датой в часовом поясе профиля. При совпадении дат действует старшая ревизия. Ручная цель сохраняется при онбординге и пересчёте.",
+      "id": "user-goal-relay",
+      "label": "Проекция целей Health",
+      "value": "До 30 команд за транзакцию",
+      "description": "По порядку команд Health User передаёт цели в журнал Progress. Пропуски сохраняются в буфере, устаревшие ревизии не меняют состояние.",
       "source": {
-        "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/JdbcUserStore.kt",
-        "line": 179
+        "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/HealthGoalEvents.kt",
+        "line": 59
       }
     },
     {
       "id": "user-versions",
       "label": "Версии профиля и событий",
       "value": "profile / aggregate / nutrition / hydration",
-      "description": "PATCH и подтверждённый результат Health меняют версию профиля. У целей питания и воды свои счётчики. Версия доменного события и номер факта Progress учитываются отдельно.",
+      "description": "PATCH меняет версию профиля. Подтверждение цели в Health завершает онбординг без смены версии профиля. Ревизии целей и номера событий независимы.",
       "source": {
-        "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/JdbcUserStore.kt",
-        "line": 135
+        "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/HealthGoalEvents.kt",
+        "line": 80
       }
     },
     {
@@ -73,12 +73,12 @@
     },
     {
       "id": "user-health-dependency",
-      "label": "Подтверждение расчёта Health",
-      "value": "HTTP 200 после записи в User",
-      "description": "User проверяет подписанный результат локально. При онбординге User передаёт первый вес в Health через JetStream. Пересчёт меняет цель без записи веса.",
+      "label": "Онбординг",
+      "value": "PROFILE → HEALTH_GOAL → DONE",
+      "description": "Клиент сохраняет профиль и продолжает в Health. После подтверждения цели в Health клиент может продолжить до доставки события в User.",
       "source": {
-        "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/GoalAcceptanceService.kt",
-        "line": 39
+        "path": "backend/services/user/domain/src/main/kotlin/com/cookie/user/domain/UserModels.kt",
+        "line": 23
       }
     },
     {
@@ -88,7 +88,7 @@
       "description": "Production gateway пока не маршрутизирует /v1/me/*. Production deployment не активирован.",
       "source": {
         "path": "backend/services/user/README.md",
-        "line": 105
+        "line": 98
       }
     },
     {
@@ -105,7 +105,7 @@
   "flows": [
     {
       "id": "user-read",
-      "title": "Прочитать профиль и цели",
+      "title": "Прочитать профиль, календарь и архив",
       "operationIds": [
         "getProfile",
         "getCurrentGoal",
@@ -113,7 +113,7 @@
         "getHydrationGoal",
         "listCheatDays"
       ],
-      "description": "Аккаунт задаёт проверенный JWT. При первом обращении User может создать неполный профиль.",
+      "description": "Проверенный JWT определяет владельца. Текущие цели доступны в Health. В User остался архив до перехода.",
       "steps": [
         {
           "node": "user",
@@ -155,10 +155,9 @@
     },
     {
       "id": "user-write",
-      "title": "Изменить профиль или цель",
+      "title": "Изменить профиль или читдей",
       "operationIds": [
         "updateProfile",
-        "setHydrationGoal",
         "createCheatDay",
         "deleteCheatDay",
         "moveCheatDay"
@@ -184,6 +183,15 @@
           "source": {
             "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/JdbcUserStore.kt",
             "line": 70
+          }
+        },
+        {
+          "node": "user_db",
+          "label": "Проверить возраст и версию",
+          "detail": "При сохранении даты рождения нужны 14 полных лет по местной дате. Изменения предпочтений и аллергий требуют явного PATCH.",
+          "source": {
+            "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/JdbcUserStore.kt",
+            "line": 122
           }
         },
         {
@@ -300,119 +308,86 @@
     },
     {
       "id": "user-assessment-accept",
-      "title": "Завершить онбординг",
-      "description": "После подтверждения подписанного расчёта User сохраняет профиль и цель. Первое измерение может появиться в истории веса позже.",
+      "title": "Повтор старой команды онбординга",
+      "description": "Маршрут оставлен для повторов после потери ответа. Для нового подтверждения используйте Health.",
       "operationIds": [
         "completeOnboarding"
-      ],
-      "nextFlows": [
-        "user-publish",
-        "health-execute"
       ],
       "steps": [
         {
           "node": "user",
-          "label": "Принять анкету",
-          "detail": "Клиент отправляет исходную анкету и receipt для INITIAL. User определяет аккаунт по токену Identity и принимает один Idempotency-Key.",
+          "label": "Проверить владельца",
+          "detail": "Проверить JWT и UUIDv4 команды, сохранить формат исходного отпечатка.",
           "source": {
             "path": "backend/services/user/src/main/kotlin/com/cookie/user/transport/ProfileController.kt",
-            "line": 54
+            "line": 58
           }
         },
         {
           "node": "user_db",
-          "label": "Проверить повтор",
-          "detail": "Под блокировкой аккаунта User ищет сохранённый ответ. Повтор с исходным ключом и теми же данными вернёт этот ответ даже после истечения receipt.",
+          "label": "Вернуть сохранённый результат",
+          "detail": "Под блокировкой аккаунта проверяются удаление, ключ и отпечаток команды.",
           "source": {
             "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/JdbcUserStore.kt",
-            "line": 76
+            "line": 82
           }
         },
         {
           "node": "user",
-          "label": "Проверить подпись Health",
-          "detail": "User сверяет владельца, назначение, анкету, дату и срок действия. Цели берёт из подписанного результата. При устаревшей версии профиля или цели возвращает 409 NEEDS_NEW_PREVIEW.",
+          "label": "Отклонить новый запрос",
+          "detail": "Если сохранённого результата нет, вернуть 409 GOAL_MOVED_TO_HEALTH. Новых целей и записей веса не будет.",
           "source": {
             "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/GoalAcceptanceService.kt",
-            "line": 56
-          }
-        },
-        {
-          "node": "user_db",
-          "label": "Сохранить профиль и цели",
-          "detail": "User фиксирует профиль, предпочтения, аллергии и новую версию цели. Допустим результат NO_CALORIE_GOAL. Если цели по воде ещё нет, User сохраняет рекомендацию Health.",
-          "source": {
-            "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/GoalAcceptanceService.kt",
-            "line": 91
-          }
-        },
-        {
-          "node": "user_db",
-          "label": "Поставить запись веса в очередь",
-          "detail": "В той же транзакции User сохраняет ответ для повторов и добавляет в outbox зашифрованную команду user.initial_weight.requested. При некорректной локальной дате измерения или размере сообщения свыше 65 536 байт вся транзакция отменяется.",
-          "source": {
-            "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/JdbcUserStore.kt",
-            "line": 163
-          }
-        },
-        {
-          "node": "user",
-          "label": "Вернуть результат",
-          "detail": "После фиксации транзакции клиент получает HTTP 200, признак завершённого онбординга, исход расчёта и ревизии целей.",
-          "source": {
-            "path": "backend/services/user/src/main/kotlin/com/cookie/user/transport/ProfileController.kt",
-            "line": 64
+            "line": 20
           }
         }
       ]
     },
     {
       "id": "user-assessment-result",
-      "title": "Подтвердить пересчёт цели",
-      "description": "Для завершившего онбординг пользователя User сразу сохраняет новую версию цели. История измерений веса и цель воды остаются прежними.",
+      "title": "Повтор старой команды цели питания или воды",
+      "description": "Маршрут оставлен для повторов после потери ответа. Для нового подтверждения используйте Health.",
       "operationIds": [
-        "acceptNutritionAssessment"
+        "acceptNutritionAssessment",
+        "setHydrationGoal"
       ],
       "steps": [
         {
           "node": "user",
-          "label": "Принять пересчёт",
-          "detail": "Клиент отправляет анкету и подписанный результат RECALC. User проверяет токен Identity и ключ команды.",
+          "label": "Проверить владельца",
+          "detail": "Проверить JWT и UUIDv4 команды, сохранить формат исходного отпечатка.",
           "source": {
             "path": "backend/services/user/src/main/kotlin/com/cookie/user/transport/ProfileController.kt",
-            "line": 57
+            "line": 62
           }
         },
         {
           "node": "user_db",
-          "label": "Сверить версии",
-          "detail": "User под блокировкой аккаунта проверяет повтор команды. Для нового запроса нужны действительный receipt Health, завершённый онбординг и актуальные версии профиля и цели.",
+          "label": "Вернуть сохранённый результат",
+          "detail": "Под блокировкой аккаунта проверяются удаление, ключ и отпечаток команды.",
           "source": {
-            "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/GoalAcceptanceService.kt",
-            "line": 33
-          }
-        },
-        {
-          "node": "user_db",
-          "label": "Сохранить новую цель",
-          "detail": "Профиль, цель, ответ и события для Progress и Notification фиксируются вместе. Команду на запись веса User отправляет только при INITIAL.",
-          "source": {
-            "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/GoalAcceptanceService.kt",
-            "line": 38
+            "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/JdbcUserStore.kt",
+            "line": 82
           }
         },
         {
           "node": "user",
-          "label": "Вернуть результат",
-          "detail": "Клиент получает HTTP 200 с исходом расчёта и ревизиями целей. Повтор с тем же ключом и теми же данными возвращает сохранённый ответ.",
+          "label": "Отклонить новый запрос",
+          "detail": "Если сохранённого результата нет, вернуть 409 GOAL_MOVED_TO_HEALTH. Новых целей и записей веса не будет.",
           "source": {
-            "path": "backend/services/user/src/main/kotlin/com/cookie/user/transport/ProfileController.kt",
-            "line": 64
+            "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/GoalAcceptanceService.kt",
+            "line": 20
+          }
+        },
+        {
+          "node": "user",
+          "label": "Цель воды",
+          "detail": "PUT воды также доступен только для повтора.",
+          "source": {
+            "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/JdbcUserStore.kt",
+            "line": 194
           }
         }
-      ],
-      "nextFlows": [
-        "user-publish"
       ]
     },
     {
@@ -479,16 +454,118 @@
           "detail": "Для старта готовки получить только актуальные обязательные ограничения.",
           "source": {
             "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/PlanningContextRepository.kt",
-            "line": 70
+            "line": 93
           }
         },
         {
           "node": "user_db",
           "label": "Семь дат",
-          "detail": "Вернуть общую цель с диапазонами КБЖУ один раз. У открытой или будущей даты указать собственную цель, если она отличается. Закрытые и пропущенные даты не получают целей.",
+          "detail": "User возвращает состояние дат и читдеи. Планировщик запрашивает применимые цели в Health.",
           "source": {
             "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/PlanningContextRepository.kt",
-            "line": 116
+            "line": 119
+          }
+        }
+      ]
+    },
+    {
+      "id": "user-health-profile",
+      "title": "Передать профиль для расчёта Health",
+      "description": "Чтение без создания профиля для авторизованного сервиса Health.",
+      "operationIds": [
+        "user:getHealthProfile"
+      ],
+      "steps": [
+        {
+          "node": "user",
+          "label": "Проверить сервис",
+          "detail": "User принимает только workload JWT с субъектом health и аудиторией user. Делегирование и разрешение Planner запрещены.",
+          "source": {
+            "path": "backend/services/user/src/main/kotlin/com/cookie/user/internalapi/UserPlanningController.kt",
+            "line": 59
+          }
+        },
+        {
+          "node": "user_db",
+          "label": "Проверить владельца",
+          "detail": "Под общей блокировкой User сверяет срок токена и отметку удаления. Профиль должен существовать.",
+          "source": {
+            "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/PlanningContextRepository.kt",
+            "line": 42
+          }
+        },
+        {
+          "node": "user_db",
+          "label": "Вернуть параметры",
+          "detail": "Версия, рост, дата рождения, пол, активность и часовой пояс. Даты календаря доступны после подтверждения журнала.",
+          "source": {
+            "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/PlanningContextRepository.kt",
+            "line": 50
+          }
+        },
+        {
+          "node": "user_db",
+          "label": "Передать архив",
+          "detail": "При запросе includeHistory вернуть до ста номеров ревизий. Цели питания и воды с одним номером входят в одну страницу.",
+          "source": {
+            "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/AcceptedGoalHistory.kt",
+            "line": 28
+          }
+        }
+      ]
+    },
+    {
+      "id": "user-goal",
+      "title": "Завершить онбординг по событию Health",
+      "description": "User обрабатывает health.goal.changed.v1 в порядке команд аккаунта. При задержке клиент использует ответ Health.",
+      "operationIds": [],
+      "nextFlows": [
+        "user-publish"
+      ],
+      "steps": [
+        {
+          "node": "nats",
+          "label": "Получить событие",
+          "detail": "User забирает health.goal.changed.v1 через user-lifecycle-v1.",
+          "source": {
+            "path": "backend/services/user/src/main/kotlin/com/cookie/user/messaging/UserConsumer.kt",
+            "line": 33
+          }
+        },
+        {
+          "node": "user",
+          "label": "Сверить аккаунт",
+          "detail": "Проверить тип, версию, источник и соответствие userId идентификатору агрегата.",
+          "source": {
+            "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/HealthGoalEvents.kt",
+            "line": 21
+          }
+        },
+        {
+          "node": "user_db",
+          "label": "Сохранить пропуски",
+          "detail": "Под блокировкой проверяются inbox и удаление. События после пропуска сохраняются в буфере до получения недостающей команды.",
+          "source": {
+            "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/HealthGoalEvents.kt",
+            "line": 54
+          }
+        },
+        {
+          "node": "user_db",
+          "label": "Завершить один раз",
+          "detail": "Принятая цель завершает онбординг без замены предпочтений или аллергий. События для Progress и профиль фиксируются вместе.",
+          "source": {
+            "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/HealthGoalEvents.kt",
+            "line": 83
+          }
+        },
+        {
+          "node": "nats",
+          "label": "ACK after commit",
+          "detail": "Обработчик подтверждает событие после фиксации результата или метаданных карантина. При временной ошибке повтор откладывается до 300 с. Отказ одной записи не блокирует следующие.",
+          "source": {
+            "path": "backend/platform/starter-messaging/src/main/kotlin/com/cookie/platform/messaging/JetStreamPullConsumer.kt",
+            "line": 64
           }
         }
       ]
@@ -511,7 +588,7 @@
     "getCurrentGoal": {
       "flowId": "user-read",
       "notes": [
-        "Из принятых целей с наступившей датой действует старшая ревизия. Для нового расчёта нужна latestRevision."
+        "После первого события Health User возвращает 409 GOAL_MOVED_TO_HEALTH. До доставки доступен архив."
       ],
       "factIds": [
         "user-jwks",
@@ -524,7 +601,7 @@
     "getGoalHistory": {
       "flowId": "user-read",
       "notes": [
-        "История по убыванию ревизии, от 1 до 100 записей. Архивные точечные цели сохраняются в истории."
+        "Архив до перехода. Действующую цель и полную историю запрашивайте в Health."
       ],
       "factIds": [
         "user-jwks",
@@ -537,10 +614,10 @@
     "getHydrationGoal": {
       "flowId": "user-read",
       "notes": [
-        "Аккаунт определяется по sub проверенного токена Identity."
+        "После первого события Health User возвращает 409 GOAL_MOVED_TO_HEALTH. До доставки доступен архив."
       ],
       "factIds": [
-        "user-goal",
+        "user-goal-relay",
         "user-jwks",
         "user-database",
         "user-idempotency",
@@ -564,7 +641,7 @@
     "updateProfile": {
       "flowId": "user-write",
       "notes": [
-        "PATCH и подтверждение цели меняют версию профиля. Если профиль изменился после расчёта, при подтверждении User вернёт 409 NEEDS_NEW_PREVIEW."
+        "Передайте версию профиля и явно изменяемые поля. При nextStep=HEALTH_GOAL перейдите к расчёту и подтверждению в Health."
       ],
       "factIds": [
         "user-versions",
@@ -576,12 +653,12 @@
       "route": "Local client → User; production ingress не активирован"
     },
     "setHydrationGoal": {
-      "flowId": "user-write",
+      "flowId": "user-assessment-result",
       "notes": [
-        "Аккаунт определяется по sub проверенного токена Identity."
+        "Новые цели воды принимает Health. User возвращает только сохранённый ответ."
       ],
       "factIds": [
-        "user-goal",
+        "user-goal-relay",
         "user-jwks",
         "user-database",
         "user-idempotency",
@@ -636,7 +713,7 @@
     "completeOnboarding": {
       "flowId": "user-assessment-accept",
       "notes": [
-        "Передайте анкету и receipt из расчёта INITIAL. При HTTP 200 онбординг завершён. Health запишет первый вес в фоне, в том числе при NO_CALORIE_GOAL."
+        "Маршрут оставлен для повторов после потери ответа. Для нового подтверждения используйте Health."
       ],
       "factIds": [
         "user-jwks",
@@ -649,7 +726,7 @@
     "acceptNutritionAssessment": {
       "flowId": "user-assessment-result",
       "notes": [
-        "Передайте анкету и receipt из расчёта RECALC. При HTTP 200 новая версия цели сохранена. Дата её применения определяется календарём пользователя."
+        "Маршрут оставлен для повторов после потери ответа. Для нового подтверждения используйте Health."
       ],
       "factIds": [
         "user-jwks",
@@ -705,7 +782,7 @@
     "user:getUserPlanningContext": {
       "flowId": "user-planning-context",
       "notes": [
-        "При изменении меню Planner берёт общую цель из поля goal. Если у даты есть своя цель в поле targets, Planner использует её. Читдей сохраняет обычную цель."
+        "User возвращает календарь и обязательные исключения. Цели для этих дат Planner получает из Health."
       ],
       "factIds": [
         "user-database"
@@ -715,7 +792,7 @@
     "user:getScheduledUserPlanningContext": {
       "flowId": "user-planning-context",
       "notes": [
-        "По разрешению на фоновое задание Planner получает общую цель и исключения для отдельных дат. Если хотя бы на одну открытую или будущую дату цель не задана, User опускает поле goal и Planner останавливает генерацию."
+        "User возвращает календарь и обязательные исключения. Цели для этих дат Planner получает из Health."
       ],
       "factIds": [
         "user-database"
@@ -731,6 +808,17 @@
         "user-database"
       ],
       "route": "Internal HTTP → User (provider_ready)"
+    },
+    "user:getHealthProfile": {
+      "flowId": "user-health-profile",
+      "notes": [
+        "Без токена пользователя и без разрешения Planner. При продолжении архива передайте nextRevision как afterRevision."
+      ],
+      "factIds": [
+        "user-database",
+        "user-versions"
+      ],
+      "route": "Health → User"
     }
   }
 }

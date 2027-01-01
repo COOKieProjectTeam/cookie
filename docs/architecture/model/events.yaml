@@ -76,7 +76,7 @@ events:
   - type: user.profile.updated
     version: 1
     producer: user
-    consumers: [progress, notification, meal_planner]
+    consumers: [progress, notification, meal_planner, health]
     payload: [userId, changedFields, timezone, locale, onboardingCompleted, baseline, goalRevision, hasAcceptedGoal, sourceSeq]
 
     aggregate_version_required: true
@@ -123,7 +123,8 @@ events:
     version: 1
     producer: user
     consumers: [progress]
-    payload: [userId, id, revision, targetMl, effectiveFrom, sourceSeq]
+    payload: [userId, id, revision, targetMl, effectiveFrom, sourceSeq, healthOwned]
+    implementation_note: Optional healthOwned marks relay from Health. Null targetMl clears the optional reference.
 
   - type: progress.user_cut.requested
     version: 1
@@ -266,6 +267,20 @@ events:
     consumers: [progress]
     payload: [userId, event]
 
+  - type: health.goal.changed
+    version: 1
+    producer: health
+    consumers: [user, progress]
+    aggregate_type: health_goal
+    aggregate_version_required: true
+    payload: [userId, nutritionGoalVersion, hydrationGoalVersion]
+    implementation_note: >-
+      Per-account sequence from one, independent of legacy revisions. At least one changed version.
+      Nutrition contains id, revision, effectiveFrom, outcome, optional reason, policyVersion,
+      source, personalOnly and targets. Only CALCULATED carries numbers. POINT has center only.
+      PAUSED and NO_CALORIE_GOAL immediately suppress targets. Water includes id, revision,
+      effectiveFrom and targetMl or null. User relays versions into the certified Progress calendar.
+
   - type: health.weight.changed
     version: 1
     producer: health
@@ -330,9 +345,5 @@ events:
     aggregate_type: user
     payload: [accountId, receiptId, encryptedPayload]
     implementation_note: >-
-      User queues the encrypted measurement only when committing INITIAL onboarding,
-      including NO_CALORIE_GOAL. The serialized envelope is at most 65536 bytes.
-      Health pulls weights separately from account lifecycle events, verifies the
-      receipt at the time of acceptance and records the first weight at most once
-      per account. RECALC sends no command.
+      Legacy drain and replay only. No new User publisher. Health preserves the old inbox and tombstones.
     aggregate_version_required: true

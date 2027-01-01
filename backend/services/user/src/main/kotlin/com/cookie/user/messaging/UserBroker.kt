@@ -5,6 +5,7 @@ import com.cookie.platform.messaging.NatsConnectionLifecycle
 import com.cookie.platform.messaging.NatsConnectionSettings
 import com.cookie.platform.messaging.ProgressSourceRequest
 import com.cookie.user.config.UserProperties
+import com.cookie.user.persistence.HealthGoalEvents
 import com.cookie.user.persistence.LifecycleEvents
 import io.nats.client.Connection
 import jakarta.annotation.PreDestroy
@@ -27,7 +28,7 @@ class UserBroker(properties: UserProperties, environment: Environment) {
         options = { settings.options("cookie-user", "_INBOX.cookie.user") },
         initialize = { connection ->
             if (local && properties.provisionLocalBroker) DevelopmentJetStreamTopology.ensure(connection, STREAM, LifecycleEvents.CONSUMER,
-                LifecycleEvents.TYPES.map { "cookie.events.$it.v1" } + ProgressSourceRequest.subjects("user"))
+                LifecycleEvents.TYPES.map { "cookie.events.$it.v1" } + ProgressSourceRequest.subjects("user") + HealthGoalEvents.SUBJECT)
         },
     )
 

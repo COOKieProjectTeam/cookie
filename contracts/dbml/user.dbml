@@ -14,14 +14,24 @@ Table profiles as Profiles {
   onboarding_completed boolean [not null, default: false]
   created_at timestamptz [not null]
   updated_at timestamptz [not null]
-  profile_version bigint [not null, default: 1, note: 'Profile.version advances on PATCH and completed assessments']
+  profile_version bigint [not null, default: 1, note: 'Profile.version advances on profile edits, independent of Health goals']
   aggregate_version bigint [not null, default: 1, note: 'Account-wide User event sequence']
+  health_goal_seq bigint [not null, default: 0, note: 'Last consecutive Health command']
   goal_revision bigint [not null, default: 0]
   hydration_revision bigint [not null, default: 0]
 
   Note: 'Service: User'
 }
 
+Table pending_health_changes {
+  user_id uuid [not null, ref: > Profiles.user_id]
+  seq bigint [not null]
+  payload jsonb [not null]
+  indexes { (user_id, seq) [pk] }
+  Note: 'Transient, erased on profile deletion. Wait for preceding Health revisions before relaying to Progress.'
+}
+
+// Frozen pre-cutover history, read-only for user_app.
 Table nutrition_goal_versions as NutritionGoalVersions {
   id uuid [pk]
   user_id uuid [not null, ref: > Profiles.user_id]

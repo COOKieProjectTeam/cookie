@@ -84,7 +84,7 @@ class NotificationTemplates(private val verificationBase: URI) {
             "NEXT_PLAN_READY" -> if (english) "Your next menu is ready." else "План на следующую неделю готов."
             "PLAN_GENERATION_FAILED" -> if (english) "Review your planning settings." else "Проверьте настройки планирования."
             "FOOD" -> if (english) "Remember to log your meal." else "Не забудьте записать приём пищи."
-            "WATER" -> if (english) "Time for some water." else "Пора выпить воды."
+            "WATER" -> if (english) "You can log any water you drank." else "Можно записать выпитую воду."
             "WEIGH" -> if (english) "Remember to log your weight." else "Не забудьте записать вес."
             "CALORIES_EXCEEDED" -> if (english) "Your daily calorie goal has been exceeded." else "Дневная цель по калориям превышена."
             "CALORIES_UNDER_TARGET" -> if (english) "Check your progress towards today's calorie goal." else "Проверьте прогресс по дневной цели калорий."

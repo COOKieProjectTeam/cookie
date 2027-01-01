@@ -27,7 +27,7 @@ data class Nutrition(
 
 data class Target(val low: BigDecimal?, val high: BigDecimal?, val center: BigDecimal? = null) {
     init {
-        require(low != null || high != null)
+        require(low != null || high != null || (center != null && center.signum() > 0))
         require(low == null || low.signum() >= 0)
         require(high == null || high.signum() >= 0)
         require(low == null || high == null || low <= high)
@@ -36,6 +36,11 @@ data class Target(val low: BigDecimal?, val high: BigDecimal?, val center: BigDe
     fun contains(value: BigDecimal) = (low == null || low <= value) && (high == null || high >= value)
     fun deviation(value: BigDecimal): Double {
         val middle = center ?: return 0.0
+        // Point goals guide ranking only. They never imply a pass/fail interval.
+        if (low == null && high == null) {
+            val delta = (value - middle).abs().toDouble()
+            return delta / (middle.toDouble() + delta)
+        }
         val width = if (value < middle) middle - (low ?: middle) else (high ?: middle) - middle
         if (width.signum()==0) return if (value.compareTo(middle)==0) 0.0 else 1.0
         return ((value-middle).abs().toDouble() / width.toDouble()).coerceIn(0.0,1.0)
@@ -45,8 +50,9 @@ data class Target(val low: BigDecimal?, val high: BigDecimal?, val center: BigDe
 data class GoalDay(
     val date: LocalDate, val targets: List<Target>, val fiberMinimum: BigDecimal? = null,
     val skip: Boolean = false, val fixed: Nutrition = Nutrition.ZERO, val filled: Set<Meal> = emptySet(),
+    val manualOnly: Boolean = false,
 ) {
-    init { require(skip || targets.size == 4) }
+    init { require(if (manualOnly) !skip && targets.isEmpty() else skip || targets.size == 4) }
     fun accepts(total: Nutrition) = skip || targets.indices.all { targets[it].contains(total.values[it]) }
 }
 
