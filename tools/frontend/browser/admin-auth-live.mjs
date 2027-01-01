@@ -113,6 +113,9 @@ test(
       const first = await primary.newPage();
       const second = await other.newPage();
       const sibling = await primary.newPage();
+      // Resolve the local HTTPS name in Chromium, including on Windows.
+      await sibling.goto(origin + "/");
+      await guest(sibling);
       for (const [path, method] of [
         ["/api", "GET"],
         ["/api/account", "GET"],
@@ -125,14 +128,22 @@ test(
         ["/verify-email", "GET"],
         ["/assets/missing.js", "GET"],
       ]) {
-        const response = await primary.request.fetch(origin + path, { method });
-        check(
-          response.status() === 404 &&
-            !response.headers()["content-type"]?.includes("text/html"),
+        stage = method + " " + path;
+        const rejected = await sibling.evaluate(
+          async (request) => {
+            const response = await fetch(request.path, {
+              method: request.method,
+            });
+            return (
+              response.status === 404 &&
+              !response.headers.get("content-type")?.includes("text/html")
+            );
+          },
+          { path, method },
         );
+        check(rejected);
       }
-      await sibling.goto(origin + "/");
-      await guest(sibling);
+      stage = "guest forms and accessibility";
       await first.goto(origin + "/login");
       await guest(first);
       await audit(first);
