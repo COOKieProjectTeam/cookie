@@ -133,13 +133,36 @@ to possession of that successor and can mint fresh access JWTs. The random UUIDv
 contributes 122 bits of recovery-secret entropy, but neither it nor the pair may
 enter logs, telemetry, crash reports, clipboard or backup.
 
-Logout clears the device record and user-specific state before waiting for
-the network. A registration ID enables push unregistration before the remote
-family is revoked. After process death the coordinator refreshes if necessary
-for that operation. During a refresh pause, skip push cleanup if it needs a
-new token. Still attempt server logout immediately. Local logout remains
-effective when offline. Report the two outcomes separately and suppress stale
-notifications locally on shared devices.
+## Logout and private state
+
+Under the same mutex, atomically replace the login with a pending purge in
+the device-only session record. Preserve deletion receipts. The purge contains
+only the former owner and login generation. Older records default to no purge.
+A login and a pending purge must never coexist. If the initial read or write
+fails, the coordinator blocks access in memory. Report the storage error and
+retry logout before switching accounts. A process restart can still recover
+the old login until this write commits.
+
+Try to purge that owner's private state before network I/O. The callback
+must be idempotent. Only remove the marker after success. A failed purge or
+failed acknowledgement leaves the device signed out, including after restart.
+Retry the purge before sending any new login, even for the same owner.
+The host must keep private views closed and suppress stale notifications.
+
+Even when cleanup fails, attempt push removal with the outgoing account's
+registration ID and access token, then attempt family revocation independently.
+After a restart before logout, refresh for push if necessary. Respect refresh
+pauses and still attempt logout immediately. Report the two network outcomes
+separately. Offline failures do not restore the login. Do not retain tokens
+or registration IDs for delayed network retries. Repeating cleanup must never
+use a later login's credentials.
+
+On cleanup failure, `LogoutCleanupFailure.result` reports the two network
+outcomes. Schedule `retryPrivateStateCleanup(failure.pending)` for that owner
+and generation. At startup call `retryPrivateStateCleanup()` to resume the
+stored purge. Never queue `logout()` as a cleanup retry because it signs out
+the current account. Cancellation or process death can interrupt network
+attempts. After the local commit only the purge is recoverable.
 
 ## Account deletion lifecycle
 

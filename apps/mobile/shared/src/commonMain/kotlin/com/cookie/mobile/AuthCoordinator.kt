@@ -32,18 +32,24 @@ interface SecureSessionStore {
 class SessionState(
     val login: LocalLogin? = null,
     val deletions: Map<String, PendingDeletion> = emptyMap(),
+    val pendingCleanup: PendingCleanup? = null,
 ) {
     init {
+        require(login == null || pendingCleanup == null)
         require(deletions.all { (owner, pending) -> owner == pending.owner })
     }
 
-    internal fun withLogin(next: LocalLogin?) = SessionState(next, deletions)
-    internal fun withDeletion(pending: PendingDeletion) = SessionState(login, deletions + (pending.owner to pending))
-    internal fun withoutDeletion(owner: String) = SessionState(login, deletions - owner)
+    internal fun withLogin(next: LocalLogin) = SessionState(next, deletions, pendingCleanup)
+    internal fun withDeletion(pending: PendingDeletion) =
+        SessionState(login, deletions + (pending.owner to pending), pendingCleanup)
+    internal fun withoutDeletion(owner: String) = SessionState(login, deletions - owner, pendingCleanup)
 
     internal fun visibleDeletions(): Collection<PendingDeletion> =
         if (login == null) deletions.values else listOfNotNull(deletions[login.owner])
 }
+
+/** Device-only purge marker. Never retain credentials or a push registration for cleanup retries. */
+class PendingCleanup(val owner: String, val generation: Uuid)
 
 /** Absolute deadline shared by waiting coroutines and a restarted process. */
 class RetryPause(val status: Int, val until: Instant) {
@@ -88,6 +94,9 @@ class Access internal constructor(val owner: String, val token: String, private 
 }
 
 class LogoutResult(val serverRevoked: Boolean, val pushRemoved: Boolean)
+
+class LogoutCleanupFailure(val pending: PendingCleanup, val result: LogoutResult) :
+    IllegalStateException("Signed out with private state cleanup pending")
 
 class AuthFailure(val status: Int, val retryAfterSeconds: Long? = null, val code: String? = null) :
     Exception("Identity request failed")
@@ -150,19 +159,23 @@ class AuthCoordinator(
     private val api = AuthApi(baseUrl, client)
     private var memory: Access? = null
     private var validUntil = 0L
+    // Fail closed in this process even when the secure store cannot commit sign-out.
+    private var signOutRequested = false
 
     suspend fun login(email: String, password: String, device: String?, factor: String? = null): Access =
         gate.withLock {
-            val state = store.load()
+            val state = finishCleanup(store.load())
             check(state.login == null) { "Sign out before switching accounts" }
             val result = authCall { api.loginWithEmail(EmailLoginRequest(email, password, device, factor)).authBody() }
             val login = LocalLogin(result.user.id, result.refreshToken, generation = Uuid.random())
             store.replace(state.withLogin(login))
+            signOutRequested = false
             remember(login, result.accessToken, result.accessTokenExpiresIn)
         }
 
     /** Pass the Access instance of a rejected request. Concurrent 401s share one rotation. */
     suspend fun access(rejected: Access? = null): Access = gate.withLock {
+        if (signOutRequested) throw AuthFailure(401)
         val state = store.load()
         val login = state.login ?: throw AuthFailure(401)
         if (rejected != null && !rejected.belongsTo(login)) throw AuthFailure(401)
@@ -179,7 +192,7 @@ class AuthCoordinator(
         val tokens = try {
             authCall { api.refreshSession(key, RefreshTokenRequest(login.refresh)).authBody() }
         } catch (failure: AuthFailure) {
-            if (failure.status == 401) forget(login.owner, state)
+            if (failure.status == 401) forget(state)
             failure.retryPause(clock.now())?.let { store.replace(state.withLogin(login.rotating(key, it))) }
             throw failure
         }
@@ -190,14 +203,32 @@ class AuthCoordinator(
 
     /** Clear local credentials even if the network is down. Never reuse another user's push ID. */
     suspend fun logout(pushRegistrationId: String? = null): LogoutResult = gate.withLock {
+        val previous = blockAccess()
         val state = store.load()
-        val login = state.login ?: return@withLock LogoutResult(false, pushRegistrationId == null)
-        val cached = memory?.takeIf {
+        val login = state.login
+        if (login == null) {
+            finishCleanup(state)
+            return@withLock LogoutResult(false, pushRegistrationId == null)
+        }
+        val cached = previous?.takeIf {
             it.belongsTo(login) && login.operationKey == null && validUntil > clock.now().epochSeconds
         }
-        // Persist the logout decision before network IO. A rotation performed only
-        // for push cleanup must never restore the locally signed-out account.
-        forget(login.owner, state)
+        val signedOut = beginCleanup(state)
+        val cleanupFailure = try {
+            finishCleanup(signedOut)
+            null
+        } catch (failure: Exception) {
+            currentCoroutineContext().ensureActive()
+            failure
+        }
+        val result = revoke(login, cached, pushRegistrationId)
+        if (cleanupFailure is CancellationException) throw cleanupFailure
+        if (cleanupFailure != null) throw LogoutCleanupFailure(checkNotNull(signedOut.pendingCleanup), result)
+        result
+    }
+
+    // Never install a token obtained solely for push cleanup as the active session.
+    private suspend fun revoke(login: LocalLogin, cached: Access?, pushRegistrationId: String?): LogoutResult {
         var refresh = login.refresh
         val removed = pushRegistrationId == null || confirmed {
             login.retry?.check(clock.now())
@@ -209,13 +240,23 @@ class AuthCoordinator(
             notifications.unregisterDeviceByRegistrationId(pushRegistrationId).requireSuccess()
         }
         val revoked = confirmed { api.logout(RefreshTokenRequest(refresh)).requireSuccess() }
-        LogoutResult(revoked, removed)
+        return LogoutResult(revoked, removed)
+    }
+
+    /** Safe to queue across login changes. Omit the expected marker at startup. */
+    suspend fun retryPrivateStateCleanup(expected: PendingCleanup? = null) {
+        gate.withLock {
+            val state = store.load()
+            val pending = state.pendingCleanup ?: return
+            if (expected != null && (pending.owner != expected.owner || pending.generation != expected.generation)) return
+            finishCleanup(state)
+        }
     }
 
     /** A late completion may clear a refreshed session, but never a subsequent login for the same owner. */
     suspend fun credentialsChanged(access: Access) = gate.withLock {
         val state = store.load()
-        if (access.belongsTo(state.login)) forget(access.owner, state)
+        if (access.belongsTo(state.login)) forget(state)
     }
 
     suspend fun requestDeletion(access: Access, password: String, factor: String? = null) = gate.withLock {
@@ -240,7 +281,7 @@ class AuthCoordinator(
         }
         val next = if (accepted.statusAvailable == false) state.withoutDeletion(access.owner)
             else state.withDeletion(pending)
-        forget(access.owner, next)
+        forget(next)
         accepted
     }
 
@@ -257,7 +298,7 @@ class AuthCoordinator(
         val receipt = authCall {
             AccountAccessApi(baseUrl, client).getAccountDeletionStatus(DeletionStatusLookup(pending.statusSecret)).authBody()
         }
-        if (state.login != null) forget(pending.owner, state)
+        if (state.login != null) forget(state)
         receipt
     }
 
@@ -267,10 +308,29 @@ class AuthCoordinator(
         store.replace(state.withoutDeletion(pending.owner))
     }
 
-    private suspend fun forget(owner: String, state: SessionState) {
-        memory = null
-        store.replace(state.withLogin(null))
-        clearPrivateState(owner)
+    private fun blockAccess(): Access? {
+        signOutRequested = true
+        return memory.also { memory = null }
+    }
+
+    private suspend fun forget(state: SessionState) {
+        blockAccess()
+        finishCleanup(beginCleanup(state))
+    }
+
+    private suspend fun beginCleanup(state: SessionState): SessionState {
+        val login = checkNotNull(state.login)
+        val signedOut = SessionState(null, state.deletions, PendingCleanup(login.owner, login.generation))
+        store.replace(signedOut)
+        return signedOut
+    }
+
+    private suspend fun finishCleanup(state: SessionState): SessionState {
+        val pending = state.pendingCleanup ?: return state
+        clearPrivateState(pending.owner)
+        val cleared = SessionState(deletions = state.deletions)
+        store.replace(cleared)
+        return cleared
     }
 
     private fun remember(login: LocalLogin, bearer: String, seconds: Int): Access {
