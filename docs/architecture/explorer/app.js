@@ -12,13 +12,22 @@
   const flows = details.flatMap(d => asArray(d.flows).map(f => ({...f, service: d.serviceId})));
   const facts = details.flatMap(d => asArray(d.facts).map(f => ({...f, service: d.serviceId})));
   const notes = Object.assign({}, ...details.map(d => d.operationNotes || {}));
-  const publicOps = D.operations.filter(o => o.visibility === "public");
+  const clientOps = D.operations.filter(o => ["public", "browser"].includes(o.visibility));
+  const ownerDependency = D.calls.find(c=>c.caller==="web_bff" && c.callee==="identity" && c.workload_subject==="web_bff_admin");
+  function routesForNode(id) {
+    if (id!=="web_bff" && id!=="web_bff_admin") return clientOps.filter(o=>o.service===id);
+    const realm = id==="web_bff_admin" ? "admin" : "site";
+    return clientOps.filter(o=>o.service==="web_bff" && ["both",realm].includes(o["x-browser-realm"]));
+  }
   const views = ["map", "api", "events", "flows", "facts"];
   const viewNames = {map:"Карта системы",api:"HTTP-запросы",events:"События",flows:"Сценарии",facts:"Таймауты и правила"};
   let state = {view:"map", item:"notification", service:"", planned:false, direction:"all", flow:"", query:"", response:"", step:-1, zoom:1};
   let toastTimer;
   let filterFocus = "";
-  const titles = {food_catalog:"Food Catalog",catalog_gateway:"Локальный Caddy",catalog_db:"БД каталога",catalog_redis:"Redis каталога",open_food_facts:"Open Food Facts",mobile_client:"Клиент KMP",gateway:"API Gateway",identity:"Identity",notification:"Notification",user:"User",user_db:"User DB",health:"Health",health_db:"Health DB",health_gateway:"Локальный Caddy",meal_planner:"Meal Planner",meal_planner_db:"Planner DB",planner_worker:"Генерация",planner_gateway:"Локальный Caddy",planner_publisher:"Публикация",recipe_db:"Recipe DB",recipe_operator:"Редактор Recipe",recipe_client:"Recipe JVM",identity_db:"Identity DB",nutrition:"Nutrition",nutrition_db:"Nutrition DB",nutrition_client:"HTTP клиент",nutrition_jwks:"Public JWKS файл",notification_db:"Notification DB",nats:"NATS JetStream",redis:"Redis",smtp:"SMTP",apns:"APNs",fcm:"FCM",media_client:"Клиент Media",media_db:"Media DB",media_jwks:"Ключи Media",object_storage:"Object Storage",progress_gateway:"Локальный Caddy",progress_db:"Progress DB",infrastructure:"Инфраструктура"};
+  const titles = {
+    browser:"Браузер", web_gateway:"Локальный Caddy", web_bff_admin:"Web BFF · панель",
+    web_bff_db:"Сессии сайта", web_bff_admin_db:"Сессии панели",
+    food_catalog:"Food Catalog",catalog_gateway:"Локальный Caddy",catalog_db:"БД каталога",catalog_redis:"Redis каталога",open_food_facts:"Open Food Facts",mobile_client:"Клиент KMP",gateway:"API Gateway",identity:"Identity",notification:"Notification",user:"User",user_db:"User DB",health:"Health",health_db:"Health DB",health_gateway:"Локальный Caddy",meal_planner:"Meal Planner",meal_planner_db:"Planner DB",planner_worker:"Генерация",planner_gateway:"Локальный Caddy",planner_publisher:"Публикация",recipe_db:"Recipe DB",recipe_operator:"Редактор Recipe",recipe_client:"Recipe JVM",identity_db:"Identity DB",nutrition:"Nutrition",nutrition_db:"Nutrition DB",nutrition_client:"HTTP клиент",nutrition_jwks:"Public JWKS файл",notification_db:"Notification DB",nats:"NATS JetStream",redis:"Redis",smtp:"SMTP",apns:"APNs",fcm:"FCM",media_client:"Клиент Media",media_db:"Media DB",media_jwks:"Ключи Media",object_storage:"Object Storage",progress_gateway:"Локальный Caddy",progress_db:"Progress DB",infrastructure:"Инфраструктура"};
   function title(id) { return titles[id] || serviceById.get(id)?.name?.replace(/ Service$/, "") || asArray(D.externalSystems).find(e => e.id === id)?.name || id; }
   function serviceMark(id) { return `<span class="service-dot ${esc(id)}"></span>${esc(title(id))}`; }
   function statusPill(status) { return `<span class="pill ${esc(status)}">${status === "implemented" ? "Реализовано" : status === "provider_ready" ? "Готов поставщик" : "План"}</span>`; }
@@ -45,6 +54,7 @@
     const [view, query = ""] = location.hash.slice(1).split("?");
     const params = new URLSearchParams(query);
     state = {...state, view:views.includes(view) ? view : "map", item:params.get("item") || "", service:params.get("service") || "", planned:params.get("plan") === "1", direction:["published","consumed"].includes(params.get("direction"))?params.get("direction"):"all", flow:params.get("flow") || "", response:"",step:-1,query:""};
+    if (state.view==="map" && state.flow) state.step=0;
     if (!serviceById.has(state.service) && !details.some(d => d.serviceId === state.service)) state.service = "";
     if (!state.service) state.direction = "all";
     $("search").value = "";
@@ -58,7 +68,10 @@
       const headingHeight = group?.querySelector(".catalog-group-heading")?.offsetHeight || 0;
       list.scrollTop = Math.max(0, (first===active?group.offsetTop:active.offsetTop-headingHeight) - list.offsetTop - 15);
     }
-    if(state.view==="map")panToSelectedNode();
+    if (state.view==="map") {
+      if (state.flow) $("main").scrollIntoView({block:"start"});
+      panToSelectedNode();
+    }
     if(filterFocus){document.querySelector(filterFocus)?.focus({preventScroll:true});filterFocus="";}
   }
   const icons = {
@@ -69,11 +82,11 @@
     facts:'<circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 3"/>'
   };
   function renderNav() {
-    const counts = {api:publicOps.length, events:D.events.filter(e => state.planned || e.status === "implemented").length, flows:flows.length, facts:facts.length};
+    const counts = {api:clientOps.length, events:D.events.filter(e => state.planned || e.status === "implemented").length, flows:flows.length, facts:facts.length};
     $("navigation").innerHTML = views.map(v => `<a href="${esc(hashFor(v))}" class="nav-button ${state.view === v && !state.query ? "active" : ""}" ${state.view === v ? 'aria-current="page"' : ""}><svg viewBox="0 0 24 24" aria-hidden="true">${icons[v]}</svg>${viewNames[v]}${counts[v] ? `<span class="count">${counts[v]}</span>` : ""}</a>`).join("");
-    $("service-filters").innerHTML = D.services.filter(s => s.status === "implemented" || state.planned).map(s => `<button type="button" class="service-filter ${s.status} ${state.service === s.id ? "active" : ""}" data-action="filter" data-service="${esc(s.id)}" aria-pressed="${state.service === s.id}">${serviceMark(s.id)}<span class="mini-status">${s.status === "implemented" ? publicOps.filter(o => o.service === s.id).length + " API" : "план"}</span></button>`).join("");
+    $("service-filters").innerHTML = D.services.filter(s => s.status === "implemented" || state.planned).map(s => `<button type="button" class="service-filter ${s.status} ${state.service === s.id ? "active" : ""}" data-action="filter" data-service="${esc(s.id)}" aria-pressed="${state.service === s.id}">${serviceMark(s.id)}<span class="mini-status">${s.status === "implemented" ? clientOps.filter(o => o.service === s.id).length + " API" : "план"}</span></button>`).join("");
     $("show-planned").checked = state.planned;
-    $("snapshot").innerHTML = `Реализовано сервисов · ${D.services.filter(s => s.status === "implemented").length} · ${publicOps.length} ручек<br><code>${esc(D.meta?.revision || D.meta?.fingerprint?.slice(0,12) || "local")}</code><button type="button" data-action="about">Источники и обновление</button>`;
+    $("snapshot").innerHTML = `Реализовано сервисов · ${D.services.filter(s => s.status === "implemented").length} · ${clientOps.length} ручек<br><code>${esc(D.meta?.revision || D.meta?.fingerprint?.slice(0,12) || "local")}</code><button type="button" data-action="about">Источники и обновление</button>`;
   }
   function heading(name, description, actions = "") {
     return `<div class="page-heading"><div><h1>${esc(name)}</h1><p>${esc(description)}</p></div>${actions ? `<div class="heading-actions">${actions}</div>` : ""}</div>`;
@@ -107,6 +120,12 @@
     if (state.view === "facts") renderFacts();
   }
   const baseNodes = [
+    {id:"browser",x:18,y:1780,w:176,sub:"HTTPS · свой origin",kind:"client"},
+    {id:"web_gateway",x:278,y:1780,w:206,sub:"Два хоста · :8443",kind:"gateway"},
+    {id:"web_bff",x:660,y:1720,w:214,sub:"Сайт · Identity и User",kind:"service"},
+    {id:"web_bff_admin",x:660,y:1840,w:214,sub:"Владельцы · TOTP",kind:"service"},
+    {id:"web_bff_db",x:980,y:1720,w:234,sub:"PostgreSQL · web_bff_site",kind:"store"},
+    {id:"web_bff_admin_db",x:980,y:1840,w:234,sub:"PostgreSQL · web_bff_admin",kind:"store"},
     {id:"media_client",x:1020,y:450,w:196,sub:"KMP · Media API :8087",kind:"client"},
     {id:"media",x:766,y:740,w:188,sub:"Фотографии и квоты",kind:"service"},
     {id:"object_storage",x:1020,y:740,w:196,sub:"Закрытый бакет S3",kind:"store"},
@@ -151,6 +170,15 @@
     {id:"apns",x:1047,y:333,w:165,sub:"iOS · через Firebase",kind:"external"}
   ];
   const baseEdges = [
+    {id:"web-https",from:"browser",to:"web_gateway",kind:"http",label:"/api/*",path:"M194 1817H278",lx:216,ly:1805},
+    {id:"web-site",from:"web_gateway",to:"web_bff",kind:"http",label:"site.localhost",path:"M484 1800H508V1757H660",lx:532,ly:1745},
+    {id:"web-admin",from:"web_gateway",to:"web_bff_admin",kind:"http",label:"admin.localhost",path:"M484 1834H508V1877H660",lx:532,ly:1865},
+    {id:"web-site-db",from:"web_bff",to:"web_bff_db",kind:"store",label:"Сайт",path:"M874 1757H980",lx:906,ly:1745},
+    {id:"web-admin-db",from:"web_bff_admin",to:"web_bff_admin_db",kind:"store",label:"Панель",path:"M874 1877H980",lx:900,ly:1865},
+    {id:"web-identity",from:"web_bff",to:"identity",kind:"http",label:"Аккаунт",path:"M684 1720V1676H216V201H276",lx:496,ly:1669},
+    {id:"web-user",from:"web_bff",to:"user",kind:"http",label:"Язык",path:"M722 1720V1698H246V638H276",lx:574,ly:1691},
+    {id:"web-erasure",from:"nats",to:"web_bff",kind:"event",label:"Удаление",path:"M704 466H751V1657H808V1720",lx:817,ly:1682},
+    {id:"web-owners",from:"web_bff_admin",to:"identity",kind:"http",label:"Вход владельцев",path:"M844 1840V1817H1228V17H348V154",lx:1014,ly:1811},
     {id:"local-media",from:"media_client",to:"media",kind:"http",label:"/v1/media",path:"M1056 524V683H921V740",lx:1060,ly:666},
     {id:"client-s3",from:"media_client",to:"object_storage",kind:"http",label:"PUT / GET",path:"M1162 524V740",lx:1081,ly:603},
     {id:"nutrition-media",from:"nutrition",to:"media",kind:"http",label:"resolveMedia · опция",path:"M486 798H766",lx:547,ly:787},
@@ -204,24 +232,28 @@
     {id:"nutrition-jwks-file",from:"nutrition",to:"nutrition_jwks",kind:"store",label:"JWKS",path:"M276 794H265V968H228",lx:213,ly:834},
     {id:"fcm-apns",from:"fcm",to:"apns",kind:"http",label:"Доставка iOS",path:"M1129 258V333",lx:1018,ly:300}
   ];
+  const modelTop = 2000;
   function topology() {
     const nodes = baseNodes.map(n => ({...n, h:74}));
     const present = new Set(nodes.map(n => n.id));
     const flowNodes = new Set(flows.find(f => f.id === state.flow)?.steps.map(s=>s.node) || []);
     let extra = D.services.filter(s => !present.has(s.id) && (state.planned || s.status === "implemented" || flowNodes.has(s.id)));
     if (state.planned) extra = extra.concat(asArray(D.externalSystems).filter(s => !present.has(s.id) && s.id !== "mobile_client").map(s => ({...s,status:"planned"})));
-    extra.forEach((s,i) => { if (present.has(s.id)) return; present.add(s.id); nodes.push({id:s.id,x:25+(i%5)*244,y:1720+Math.floor(i/5)*160,w:202,h:78,sub:s.status === "implemented" ? "Реализованный сервис" : "Целевая архитектура",kind:"service",planned:s.status !== "implemented"}); });
+    extra.forEach((s,i) => { if (present.has(s.id)) return; present.add(s.id); nodes.push({id:s.id,x:25+(i%5)*244,y:modelTop+Math.floor(i/5)*160,w:202,h:78,sub:s.status === "implemented" ? "Реализованный сервис" : "Целевая архитектура",kind:"service",planned:s.status !== "implemented"}); });
     const edges = baseEdges.map(e => ({...e}));
     const nodeMap = new Map(nodes.map(n => [n.id,n]));
     const selected = state.item || state.service;
     if (state.planned || extra.length || selected) {
       const targets = [];
       D.calls.forEach(c => {
-        if (c.caller !== selected && c.callee !== selected && !(flowNodes.has(c.caller)&&flowNodes.has(c.callee))) return;
+        if (c.status === "planned" && !state.planned) return;
+        const kind = c.status === "implemented" ? "http" : "planned";
+        const selectedEdge = selected === `edge:model-${c.caller}:${c.callee}:${kind}`;
+        if (!selectedEdge && c.caller !== selected && c.callee !== selected && !(flowNodes.has(c.caller)&&flowNodes.has(c.callee))) return;
         if (!nodeMap.has(c.caller) || !nodeMap.has(c.callee)) return;
         const from=c.caller==="mobile_client" && c.callee==="object_storage" ? "media_client" : c.caller;
         if (baseEdges.some(e => e.from === from && e.to === c.callee)) return;
-        targets.push({from,to:c.callee,label:c.status==="provider_ready"?"Готов поставщик":"sync",kind:c.status === "implemented" ? "http" : "planned"});
+        targets.push({from,to:c.callee,label:c.status==="provider_ready"?"Готов поставщик":c.status==="planned"?"План":"sync",kind});
       });
       D.events.forEach(e => {
         if ((e.producer === selected || flowNodes.has(e.producer)) && nodeMap.has(e.producer) && !baseEdges.some(edge=>edge.from===e.producer&&edge.to==="nats")) targets.push({from:e.producer,to:"nats",label:"События",kind:e.status === "implemented" ? "event" : "planned"});
@@ -241,7 +273,7 @@
         edges.push({...e,id:"model-"+key,path:`M${a.x+a.w/2} ${a.y+a.h}C${a.x+a.w/2} ${a.y+a.h+55} ${b.x+b.w/2} ${b.y-55} ${b.x+b.w/2} ${b.y}`,lx:(a.x+b.x)/2,ly:(a.y+b.y)/2});
       });
     }
-    return {nodes,edges,height:extra.length ? 1720+Math.ceil(extra.length/5)*160 : 1680};
+    return {nodes,edges,height:extra.length ? modelTop+Math.ceil(extra.length/5)*160 : modelTop-50};
   }
   function renderMap() {
     const {nodes,edges,height} = topology();
@@ -262,7 +294,8 @@
       `<div class="map-layout ${!selectedFlow&&!chosenEdge&&!selected?"overview":""}"><section class="map-area" aria-label="Интерактивная схема сервисов"><div class="map-toolbar"><span class="map-caption">${selectedFlow ? esc(selectedFlow.title) : "Реализация в коде · deployment status указан отдельно"}</span><div class="map-tools">${actionButton("zoom-out","−",'aria-label="Уменьшить масштаб"',"icon-button")}${actionButton("fit","⌖",'aria-label="Вписать схему"',"icon-button")}${actionButton("zoom-in","+",'aria-label="Увеличить масштаб"',"icon-button")}</div></div><div class="map-stage"><svg class="map-svg" viewBox="0 0 1240 ${height}" role="group" aria-label="Компоненты и направления взаимодействия" style="width:${100*state.zoom}%">
       <defs>${["http","event","store","planned"].map(k=>`<marker id="arrow-${k}" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto" markerUnits="strokeWidth"><path d="M0 0L6 3L0 6" fill="none" stroke="${({http:"#386aab",event:"#a16b22",store:"#9daec2",planned:"#9daabd"})[k]}" stroke-width="1.2"/></marker>`).join("")}</defs>
       ${edges.map(e=>`<g data-action="edge" data-edge="${esc(e.id)}" tabindex="0" role="button" aria-label="${esc(title(e.from)+" → "+title(e.to)+": "+e.label)}"><path d="${e.path}" fill="none" stroke="transparent" stroke-width="16"/><path d="${e.path}" class="map-edge ${e.kind} ${edgeClass(e)}" marker-end="url(#arrow-${e.kind})"/><text x="${e.lx}" y="${e.ly}" class="edge-label ${edgeClass(e)==="dimmed"?"dimmed":""}">${esc(e.label)}</text></g>`).join("")}
-      ${nodes.some(n=>n.y>=1720) ? '<text x="25" y="1690" class="node-title">Модель сервисов</text><text x="205" y="1690" class="node-subtitle">Плановые компоненты отмечены пунктирной рамкой</text>' : ""}
+      <text x="25" y="1710" class="node-title">Web BFF</text><text x="122" y="1710" class="node-subtitle">Локально · два экземпляра одного сервиса</text>
+      ${nodes.some(n=>n.y>=modelTop) ? `<text x="25" y="${modelTop-30}" class="node-title">Модель сервисов</text><text x="205" y="${modelTop-30}" class="node-subtitle">Плановые компоненты отмечены пунктирной рамкой</text>` : ""}
       <text x="25" y="1165" class="node-subtitle">Food Catalog · локальный контур</text>
       <text x="25" y="715" class="node-subtitle">Nutrition, Media и Recipe пока доступны локально</text>
       ${nodes.map(n=>`<g transform="translate(${n.x},${n.y})" class="diagram-node ${n.id} ${n.planned?"planned":""} ${n.id===selected||n.id===selectedStep?.node?"selected":""} ${(selectedFlow&&!flowNodes.has(n.id)) || (!selectedFlow&&selected&&!relevant.has(n.id)&&!chosenEdge) ? "dimmed":""}" data-action="node" data-node="${esc(n.id)}" tabindex="0" role="button" aria-label="${esc(title(n.id))}${n.planned?", запланирован":""}"><rect width="${n.w}" height="${n.h}" rx="${n.kind==="store"?6:10}"/><text x="15" y="26" class="node-title">${esc(title(n.id).length>23?title(n.id).slice(0,21)+"…":title(n.id))}</text><text x="15" y="47" class="node-subtitle">${esc(n.sub)}</text>${n.kind==="service"&&!n.planned?'<circle cx="15" cy="62" r="2.5" fill="#448477"/><text x="23" y="66" class="node-status">реализовано</text>':""}</g>`).join("")}</svg></div><div class="map-legend"><span><i class="legend-line"></i>HTTP / SMTP</span><span><i class="legend-line event"></i>События</span><span><i class="legend-line store"></i>Хранилище</span>${state.planned?'<span><i class="legend-line planned"></i>План</span>':""}</div></section><aside class="inspector" aria-label="Детали выбранного элемента">${selectedFlow ? flowInspector(selectedFlow) : `${actionButton("clear-flow","Свернуть детали","","text-button")}<div style="height:15px"></div>${chosenEdge ? edgeInspector(chosenEdge) : nodeInspector(selected)}`}</aside></div>`;
@@ -270,10 +303,19 @@
   function nodeInspector(id) {
     if (!id) return `<div class="empty-inspector"><svg viewBox="0 0 48 48" aria-hidden="true"><rect x="3" y="5" width="16" height="13" rx="3"/><rect x="29" y="29" width="16" height="13" rx="3"/><path d="M11 18v17h18M19 11h18v18"/></svg><h2>Архитектура в деталях</h2><p class="muted">Выберите сервис или связь. Здесь появятся запросы, события и настройки из текущего кода.</p>${linkButton("flows",flows[0]?.id||"","Начать со сценария")}</div>`;
     const service = serviceById.get(id);
-    const owner = id.startsWith("planner_") ? "meal_planner" : id.startsWith("catalog_") || id === "open_food_facts" ? "food_catalog" : id.endsWith("_db") ? id.replace(/_db$/,"") : id;
-    const ops = publicOps.filter(o=>o.service===id);
+    const owner = (id.startsWith("web_bff") || id === "web_gateway") ? "web_bff" : id.startsWith("planner_") ? "meal_planner" : id.startsWith("catalog_") || id === "open_food_facts" ? "food_catalog" : id.endsWith("_db") ? id.replace(/_db$/,"") : id;
+    const ops = routesForNode(id);
+    const calls = D.calls.filter(c=>c.caller===id && (state.planned || c.status!=="planned"));
+    if (id==="web_bff_admin" && ownerDependency)
+      calls.push({...ownerDependency,purpose:"Активация и вход владельцев через закрытые операции Identity."});
     const events = D.events.filter(e=>(state.planned||e.status==="implemented")&&(e.producer===id||asArray(e.consumers).includes(id)));
     const infraDesc = {
+      browser:"Браузер обращается к /api/* на своём хосте. Сессионную cookie отправляет сам браузер. Токены провайдера остаются на сервере.",
+      web_gateway:"Локальный Caddy направляет HTTPS-запросы сайта и панели в разные экземпляры Web BFF. Служебные проверки снаружи недоступны.",
+      web_bff:"При подключении Identity сайт поддерживает регистрацию, вход и управление аккаунтом. User отвечает за язык. Удаление обрабатывается через JetStream. Для автономной проверки доступен демовход.",
+      web_bff_admin:"Отдельный экземпляр для двух владельцев. Вход требует логина, пароля и TOTP. В деморежиме панель закрыта.",
+      web_bff_db:"В PostgreSQL хранятся сессии, попытки входа, запросы смены почты, квитанции и журнал обработки удаления. База привязана к сайту и его ключу.",
+      web_bff_admin_db:"У панели отдельная база PostgreSQL с той же схемой и собственной привязкой к ключу. Экземпляр сайта не обращается к этой базе.",
       meal_planner:"Семь календарных дат, отдельные готовки и назначения. Проверка Pro при чтении и повторах.",
       planner_gateway:"Локальный TLS для публичных маршрутов плана, рецептов и профиля. Операции internal, operator и probes закрыты.",
       planner_worker:"Проверяет поручение, календарь и снимки User и Recipe. Устаревший исполнитель не публикует неделю.",
@@ -307,9 +349,9 @@
     const capabilities = statusRows.length ? `<section class="inspector-section"><h3>Возможности</h3><table class="catalog-status"><tbody>${statusRows.map(f=>`<tr><th scope="row">${esc(f.label)}</th><td>${esc(f.value)}<p>${esc(f.description)}</p>${sourceLink(f.source,"Основание")}</td></tr>`).join("")}</tbody></table></section>` : "";
     const relevantFacts = facts.filter(f=> !statusRows.includes(f)).filter(f=> f.service===owner || (["gateway","nats","redis"].includes(id) && f.service==="infrastructure") || (["smtp","apns","fcm"].includes(id)&&new RegExp(id,"i").test(JSON.stringify(f)))).slice(0,4);
     return `<div class="eyeline">${service ? statusPill(service.status) : '<span class="pill">Компонент</span>'}</div><h2>${esc(title(id))}</h2><p class="muted">${esc(infraDesc[id]||service?.purpose||"Внешняя зависимость целевой модели. Реализация и параметры уточняются вместе с сервисом.")}</p>${service?sourceLink(service.source,"Модель и descriptor"):""}
-      ${ops.length?`<section class="inspector-section"><h3>Публичные запросы <span class="count">${ops.length}</span></h3>${ops.map(o=>linkButton("api",o.id,`${methodPill(o.method)}<code>${esc(o.path)}</code>`,"mini-link",{service:""})).join("")}</section>`:""}
+      ${ops.length?`<section class="inspector-section"><h3>${ops[0].visibility==="browser"?"Браузерные":"Публичные"} запросы <span class="count">${ops.length}</span></h3>${ops.map(o=>linkButton("api",o.id,`${methodPill(o.method)}<code>${esc(o.path)}</code>`,"mini-link",{service:""})).join("")}</section>`:""}
       ${service?.status==="planned"?'<div class="callout warning">Активного service descriptor нет. Контракты roadmap не считаются работающим API.</div>':""}
-      ${D.calls.some(c=>c.caller===id)?`<section class="inspector-section"><h3>Синхронные зависимости</h3>${D.calls.filter(c=>c.caller===id).map(c=>`<div class="fact"><strong>${esc(title(c.callee))}</strong> ${statusPill(c.status)}<p class="fact-description">${esc(c.purpose)}</p>${sourceLink(c.source)}</div>`).join("")}</section>`:""}
+      ${calls.length?`<section class="inspector-section"><h3>Синхронные зависимости</h3>${calls.map(c=>`<div class="fact"><strong>${esc(title(c.callee))}</strong> ${statusPill(c.status)}<p class="fact-description">${esc(c.purpose)}</p>${sourceLink(c.source)}</div>`).join("")}</section>`:""}
       ${service?.status==="implemented"?'<section class="inspector-section"><h3>Слои сервиса</h3><p class="muted">Generated OpenAPI transport → handwritten обработчики → принадлежащая сервису бизнес-логика → JDBC / инфраструктурные адаптеры. Конкретные transaction boundaries и зависимости показаны в сценариях и исходниках.</p></section>':""}
       ${events.length?`<section class="inspector-section"><h3>События</h3>${events.map(e=>linkButton("events",eventKey(e),`<span>${e.producer===id?"↗":"↙"}</span><code>${esc(e.type)}</code>`,"mini-link",{service:""})).join("")}</section>`:""}
       ${capabilities}${relevantFacts.length?`<section class="inspector-section compact-facts"><h3>Параметры</h3>${relevantFacts.map(factMarkup).join("")}${linkButton("facts","","Все таймауты и правила","mini-link",{service:service?owner:""})}</section>`:""}
@@ -321,7 +363,10 @@
     return `<div class="eyeline"><span class="pill">${eventEdge?"JetStream":edge.kind==="store"?"Хранилище":edge.kind==="planned"?"Целевая связь":"Синхронный вызов"}</span></div><h2>${esc(title(edge.from))} → ${esc(title(edge.to))}</h2><p class="muted">${esc(edge.label)}</p>
       ${eventEdge?`<div class="callout">At-least-once. Дубли допустимы; порядок не гарантирован. Потребитель фиксирует inbox и изменения в одной транзакции до ACK; invalid envelope следует отдельной durable rejection policy.</div><h3>Точные subjects</h3>${relevantEvents.map(e=>linkButton("events",eventKey(e),`<code>${esc(e.subject)}</code>`,"mini-link",{service:""})).join("")}`:
       edge.id==="notification-jwks"?`<div class="callout">Публичное получение ключей с фиксированного origin. Это не вызов доменного internal API.</div>${linkButton("api","getIdentityJwks","Открыть JWKS-контракт")}`:
-      (edge.from==="gateway"||["local-nutrition","local-media","catalog-http"].includes(edge.id))?publicOps.filter(o=>o.service===edge.to).map(o=>linkButton("api",o.id,`${methodPill(o.method)}<code>${esc(o.path)}</code>`,"mini-link",{service:""})).join(""):
+      (edge.from==="gateway"||["local-nutrition","local-media","catalog-http","web-site","web-admin"].includes(edge.id))?routesForNode(edge.to).map(o=>linkButton("api",o.id,`${methodPill(o.method)}<code>${esc(o.path)}</code>`,"mini-link",{service:""})).join(""):
+      edge.id==="web-owners"?linkButton("flows","web-bff-admin","Вход владельца","mini-link",{service:"web_bff"}):
+      edge.id==="web-user"?linkButton("flows","web-bff-locale","Язык сайта","mini-link",{service:"web_bff"}):
+      edge.id==="web-identity"?linkButton("flows","web-bff-login","Вход на сайт","mini-link",{service:"web_bff"}):
       edge.id==="nutrition-media"?linkButton("api","media:resolveMedia","Внутренний контракт Media","mini-link",{service:"media"}):
       edge.id==="client-s3"?linkButton("flows","media-upload","Загрузка напрямую в S3","mini-link",{service:"media"})+linkButton("flows","media-download","Получение фотографии","mini-link",{service:"media"}):
       edge.label==="Готов поставщик"?'<div class="callout">Сервер и клиент проверены. Потребитель ещё не подключён.</div>':
@@ -350,17 +395,33 @@
     const renderOperation=o=>`<a href="${esc(hashFor("api",o.id))}" class="catalog-item ${op?.id===o.id?"selected":""}" ${op?.id===o.id?'aria-current="true"':""}><span class="item-heading">${methodPill(o.method)}<code>${esc(o.path)}</code></span><span class="item-description">${esc(o.summary)}</span></a>`;
     const groups=catalogGroups(ops,o=>o.service,group=>[
       [group.filter(o=>o.visibility==="public"),"Публичный API"],
+      [group.filter(o=>o.visibility==="browser"),"Браузерный API"],
       [group.filter(o=>o.visibility==="operator"),"Редакторский API"],
       [group.filter(o=>o.visibility==="workload"),"Внутренний API"],
       [group.filter(o=>o.visibility==="internal"),"Закрытые probes"]
     ].filter(([items])=>items.length).map(([items,label])=>`<h3 class="catalog-subheading">${label}<span>${items.length}</span></h3>${items.map(renderOperation).join("")}`).join(""));
     $("main").innerHTML=heading("HTTP-запросы","Активные OpenAPI-контракты. Полные поля, ограничения, заголовки и ответы; operational probes выделены отдельно.")+
-      catalogFilters(D.operations,o=>[o.service],"Группы по сервису-владельцу. В счётчики входят публичные, внутренние и операторские операции, включая закрытые probes.")+
+      catalogFilters(D.operations,o=>[o.service],"Группы по сервису-владельцу. В счётчики входят браузерные, публичные, внутренние и операторские операции, включая закрытые probes.")+
       `<div class="catalog"><div class="catalog-list"><div class="list-note">${ops.length} операций</div>${groups||emptyMarkup("Активных ручек пока нет","Выберите другой сервис или «Все сервисы».")}</div><article class="detail-panel">${op?operationDetail(op):emptyMarkup("Выберите сервис","Контракт появится после добавления service descriptor.")}</article></div>`;
   }
   function emptyMarkup(titleText,description) { return `<div class="empty"><strong>${esc(titleText)}</strong>${esc(description)}</div>`; }
+  function securityRequirement(op, requirement) {
+    const names = Object.keys(requirement);
+    if (!names.length) return "Без авторизации";
+    return names.map(name => {
+      const scheme = op.securitySchemes?.[name];
+      const label = `<code>${esc(name)}</code>`;
+      if (scheme?.in === "cookie") return `${label} · cookie <code>${esc(scheme.name)}</code>`;
+      if (op.visibility === "operator") return label + " · mTLS + Basic";
+      if (scheme?.scheme !== "bearer") return label;
+      const workload = op.visibility === "workload";
+      const delegated = workload && op["x-cookie-user-context"] === "required";
+      return `${label} · Authorization: Bearer &lt;${workload?"workload":"access"} JWT&gt;${delegated?" + X-Cookie-User-Token":""}`;
+    }).join(" + ");
+  }
   function operationDetail(op) {
     const flow=operationFlow(op);
+    const related = flows.filter(f=>f!==flow && asArray(f.operationIds).includes(op.id));
     const security=op.security||[];
     const statuses=Object.keys(op.responses||{});
     const selected=statuses.includes(state.response)?state.response:statuses[0];
@@ -373,25 +434,31 @@
       nutrition:["nutrition-jdbc","nutrition-body","nutrition-transaction","nutrition-jwks"]
     })[op.service] || [];
     const opNotes=asArray(notes[op.id]?.notes);
-    const route=notes[op.id]?.route;
+    const realm = {site:"Сайт",admin:"Панель",both:"Сайт или панель"}[op["x-browser-realm"]];
+    const route=notes[op.id]?.route || (realm ? realm+" → Локальный Caddy → "+title(op.service) : "");
     const configuredFacts=notes[op.id]?.factIds;
     const missingSecurity=[...new Set(security.flatMap(requirement=>Object.keys(requirement)))].filter(name=>!Object.hasOwn(op.securitySchemes||{},name));
-    const privateRoute = op.visibility !== "public";
+    const browser = op.visibility === "browser";
+    const privateRoute = !browser && op.visibility !== "public";
     const grants = asArray(serviceById.get(op.service)?.descriptor?.access?.http);
     const callers = grants.filter(grant => grant.contract === "internal" && asArray(grant.operations).includes(op.originalOperationId))
-      .flatMap(grant => asArray(grant.callers).map(item => item.service === "mobile_bff" ? "Mobile BFF" : title(item.service)));
+      .flatMap(grant => asArray(grant.callers).map(item => {
+        if (item.service === "web_bff" && asArray(ownerDependency?.provider_operations).includes(op.originalOperationId)) return title("web_bff_admin");
+        return item.service === "mobile_bff" ? "Mobile BFF" : title(item.service);
+      }));
     const caller = op.visibility === "operator" ? "Редактор · mTLS + Basic" : op.visibility === "workload" ? callers.join(", ") || "Сервис" : "Оркестратор / оператор";
-    return `<div class="eyeline">${serviceMark(op.service)}<span class="pill ${privateRoute?"internal":"implemented"}">${privateRoute?"Закрыт на ingress":"Публичный маршрут"}</span><code>${esc(op.id)}</code></div>
+    return `<div class="eyeline">${serviceMark(op.service)}<span class="pill ${privateRoute?"internal":"implemented"}">${privateRoute?"Закрыт на ingress":browser?"Браузерный маршрут":"Публичный маршрут"}</span><code>${esc(op.id)}</code></div>
       <div class="operation-path">${methodPill(op.method)}<code>${esc(op.path)}</code></div><h2>${esc(op.summary)}</h2><p class="description">${esc(op.description||"")}</p>${sourceLink(op.source,op.source?.path||"OpenAPI")}
-      <div class="flow-strip">${privateRoute?`${esc(caller)} <span class="arrow">→</span> ${esc(title(op.service))} <span class="pill internal">без публичного gateway</span>`:`${route?esc(route):`Клиент <span class="arrow">→</span> ${op.service==="meal_planner"?"Локальный TLS :8091 (ingress не подключён)":op.service==="recipe"?"Локальный HTTP :8088 (ingress не подключён)":op.service==="nutrition"?"Локальный HTTP :8083 (ingress не подключён)":"API Gateway"} <span class="arrow">→</span> ${esc(title(op.service))}`}`} ${flow?`<span class="arrow">·</span>${mapFlowLink(flow,"Путь запроса","")}`:""}</div>
+      <div class="flow-strip">${privateRoute?`${esc(caller)} <span class="arrow">→</span> ${esc(title(op.service))} <span class="pill internal">без публичного gateway</span>`:`${route?esc(route):browser?`Браузер → Локальный Caddy → ${esc(title(op.service))}`:`Клиент <span class="arrow">→</span> ${op.service==="meal_planner"?"Локальный TLS :8091 (ingress не подключён)":op.service==="recipe"?"Локальный HTTP :8088 (ingress не подключён)":op.service==="nutrition"?"Локальный HTTP :8083 (ingress не подключён)":"API Gateway"} <span class="arrow">→</span> ${esc(title(op.service))}`}`} ${flow?`<span class="arrow">·</span>${mapFlowLink(flow,"Путь запроса","")}`:""}</div>
       ${opNotes.length?`<ul class="note-list">${opNotes.map(n=>`<li>${esc(n)}</li>`).join("")}</ul>`:""}
-      <section class="detail-section"><h3>Авторизация</h3>${security.length?`<div class="callout">${security.map(requirement=>Object.keys(requirement).map(name=>`<code>${esc(name)}</code>${op.visibility==="operator"?" · mTLS + Basic":op.securitySchemes?.[name]?.scheme==="bearer"?` · Authorization: Bearer &lt;${op.visibility==="workload"?"workload":"access"} JWT&gt;${op.visibility==="workload"?(op["x-cookie-planning-grant"]==="required"?" + X-Cookie-Planning-Grant":op["x-cookie-user-context"]==="forbidden"?"":" + X-Cookie-User-Token"):""}`:""}`).join(" + ")).join(" или ")}</div>${missingSecurity.length?`<div class="callout warning">Пробел контракта: ${esc(missingSecurity.join(", "))} используется в security, но не объявлен в components.securitySchemes этого файла.${op.service==="notification"?" Реализация требует Authorization: Bearer &lt;access JWT&gt;; проверка описана в сценарии и исходниках ниже.":""}</div>`:""}${rawDetails("Security schemes",op.securitySchemes||{})}`:`<p class="response-description">${op.visibility==="internal"?"Без пользовательского токена на уровне приложения. Доступ ограничен deployment-сетью.":"Bearer JWT не требуется. Proof, refresh credentials и rate limits могут проверяться самим handler."}</p>`}</section>
+      <section class="detail-section"><h3>Авторизация</h3>${security.length?`<div class="callout">${security.map(requirement=>securityRequirement(op,requirement)).join(" или ")}</div>${missingSecurity.length?`<div class="callout warning">Пробел контракта: ${esc(missingSecurity.join(", "))} используется в security, но не объявлен в components.securitySchemes этого файла.${op.service==="notification"?" Реализация требует Authorization: Bearer &lt;access JWT&gt;; проверка описана в сценарии и исходниках ниже.":""}</div>`:""}${rawDetails("Security schemes",op.securitySchemes||{})}`:`<p class="response-description">${op.visibility==="internal"?"Без пользовательского токена на уровне приложения. Доступ ограничен deployment-сетью.":"Bearer JWT не требуется. Proof, refresh credentials и rate limits могут проверяться самим handler."}</p>`}</section>
       <section class="detail-section"><h3>Параметры пути, query и headers <span class="count">${asArray(op.parameters).length}</span></h3>${parametersMarkup(op.parameters)}</section>
       <section class="detail-section"><h3>Тело запроса ${body?`<span class="pill">${body.required?"Обязательно":"Необязательно"}</span>`:""}</h3>${body?contentMarkup(body.content):'<p class="response-description">Тело запроса не определено контрактом.</p>'}</section>
       <section class="detail-section"><h3>Ответы</h3><div class="response-tabs" role="tablist" aria-label="Коды ответа">${statuses.map(s=>`<button type="button" role="tab" aria-selected="${s===selected}" class="response-tab ${s===selected?"active":""}" data-action="response" data-response="${esc(s)}">${esc(s)}</button>`).join("")}</div><div id="response-body">${responseMarkup(op.responses?.[selected])}</div></section>
-      ${!privateRoute?`<section class="detail-section"><div class="code-heading"><span>Пример запроса · замените placeholders</span>${actionButton("copy-curl","Скопировать cURL",`data-operation="${esc(op.id)}"`,"text-button")}</div><div class="code-block"><pre>${esc(curlExample(op))}</pre></div></section>`:""}
+      ${op.visibility==="public"?`<section class="detail-section"><div class="code-heading"><span>Пример запроса · замените placeholders</span>${actionButton("copy-curl","Скопировать cURL",`data-operation="${esc(op.id)}"`,"text-button")}</div><div class="code-block"><pre>${esc(curlExample(op))}</pre></div></section>`:""}
       <section class="detail-section"><h3>Таймауты и ограничения</h3><div class="facts-grid">${facts.filter(f=>(configuredFacts || operationFactIds).includes(f.id)).map(factMarkup).join("")}</div>${linkButton("facts","","Все параметры сервиса","mini-link",{service:op.service})}</section>
       ${flow?`<section class="detail-section"><h3>Что происходит внутри</h3>${timeline(flow)}${mapFlowLink(flow)}</section>${continuations(flow)}`:""}
+      ${related.length?`<section class="detail-section"><h3>Другие сценарии операции</h3>${related.map(f=>linkButton("flows",f.id,esc(f.title),"mini-link",{service:""})).join("")}</section>`:""}
       ${rawDetails("Полная операция OpenAPI",op)}`;
   }
   function parametersMarkup(parameters) {
@@ -517,7 +584,7 @@
   }
   function about() {
     $("source-title").textContent="Как устроен этот атлас";
-    $("source-content").innerHTML=`<div class="about-body"><h2>Архитектура рядом с кодом</h2><p>Снимок показывает реализацию в рабочем дереве. Он не опрашивает сервисы и не подтверждает состояние production. Файл работает без сети и не отправляет запросы к API.</p><h3>Источники</h3><ul><li><code>backend/services/*/service.yaml</code> — перечень реализованных сервисов.</li><li><code>contracts/openapi/public/*.yaml</code> и <code>contracts/openapi/internal/*.yaml</code> — публичные и внутренние операции, параметры, ответы и схемы.</li><li><code>docs/architecture/model/*.yaml</code> — события, разрешённые синхронные связи и целевая модель.</li><li><code>details/*.json</code> — пути обработки, таймауты и правила со ссылками на код.</li></ul><p>Значения из кода — конфигурационные defaults или явно отмеченные production overrides. Они не являются latency, SLA или сведениями о запущенном окружении. Запланированные сервисы и потребители обозначены отдельно.</p><h3>Обновление</h3><p>Из корня репозитория: <code>make architecture-build</code>. Проверка актуальности: <code>make architecture-check</code>. Новый service descriptor добавляет сервис и OpenAPI автоматически; сценарии и пояснения добавляются отдельным JSON.</p><h3>Навигация</h3><p><kbd>/</kbd> — поиск. <kbd>Esc</kbd> — закрыть источник или поиск. Нажимайте на узлы и связи, открывайте шаги сценария. Текущий раздел и фильтр сохраняются в URL; ссылку с fragment можно переслать вместе с HTML.</p><h3>Версия данных</h3><code>${esc(D.meta?.fingerprint||D.meta?.revision)}</code><p class="muted">Дата архитектурной модели: ${esc(D.meta?.modelUpdatedAt||"не указана")}. Fingerprint меняется вместе с источниками. Полный снимок встроен в этот HTML.</p></div>`;
+    $("source-content").innerHTML=`<div class="about-body"><h2>Архитектура рядом с кодом</h2><p>Снимок показывает реализацию в рабочем дереве. Он не опрашивает сервисы и не подтверждает состояние production. Файл работает без сети и не отправляет запросы к API.</p><h3>Источники</h3><ul><li><code>backend/services/*/service.yaml</code> — перечень реализованных сервисов.</li><li><code>contracts/openapi/</code> — публичные, браузерные, редакторские, внутренние и служебные операции, параметры, ответы и схемы.</li><li><code>docs/architecture/model/*.yaml</code> — события, разрешённые синхронные связи и целевая модель.</li><li><code>details/*.json</code> — пути обработки, таймауты и правила со ссылками на код.</li></ul><p>Значения из кода — конфигурационные defaults или явно отмеченные production overrides. Они не являются latency, SLA или сведениями о запущенном окружении. Запланированные сервисы и потребители обозначены отдельно.</p><h3>Обновление</h3><p>Из корня репозитория: <code>make architecture-build</code>. Проверка актуальности: <code>make architecture-check</code>. Новый service descriptor добавляет сервис и OpenAPI автоматически; сценарии и пояснения добавляются отдельным JSON.</p><h3>Навигация</h3><p><kbd>/</kbd> — поиск. <kbd>Esc</kbd> — закрыть источник или поиск. Нажимайте на узлы и связи, открывайте шаги сценария. Текущий раздел и фильтр сохраняются в URL; ссылку с fragment можно переслать вместе с HTML.</p><h3>Версия данных</h3><code>${esc(D.meta?.fingerprint||D.meta?.revision)}</code><p class="muted">Дата архитектурной модели: ${esc(D.meta?.modelUpdatedAt||"не указана")}. Fingerprint меняется вместе с источниками. Полный снимок встроен в этот HTML.</p></div>`;
     $("source-dialog").showModal();
   }
   function notify(message) { clearTimeout(toastTimer);$("toast").textContent=message;$("toast").classList.add("visible");toastTimer=setTimeout(()=>$("toast").classList.remove("visible"),2200); }
@@ -580,7 +647,16 @@
   });
   $("source-dialog").addEventListener("click",event=>{if(event.target===$("source-dialog"))$("source-dialog").close();});
   $("search").addEventListener("input",event=>{state.query=event.target.value.trim();render();});
-  $("show-planned").addEventListener("change",event=>{const item=!event.target.checked&&state.view==="events"&&eventForKey(D.events,state.item)?.status!=="implemented"?"":state.item;go(state.view,item,{plan:event.target.checked?"1":"",flow:state.flow,service:!event.target.checked&&serviceById.get(state.service)?.status==="planned"?"":state.service});});
+  $("show-planned").addEventListener("change",event=>{
+    const planned = event.target.checked;
+    let item = state.item;
+    if (!planned && state.view==="events" && eventForKey(D.events,item)?.status!=="implemented") item="";
+    if (!planned && state.view==="map" && item.startsWith("edge:")) {
+      const edge = topology().edges.find(e=>"edge:"+e.id===item);
+      if (edge?.kind==="planned") item=serviceById.get(edge.from)?.status==="implemented" ? edge.from : "";
+    }
+    go(state.view,item,{plan:planned?"1":"",flow:state.flow,service:!planned&&serviceById.get(state.service)?.status==="planned"?"":state.service});
+  });
   window.addEventListener("hashchange",readHash);
   readHash();
 })();

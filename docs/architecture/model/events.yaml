@@ -44,7 +44,7 @@ events:
   - type: account.deletion.requested
     version: 1
     producer: identity
-    consumers: [user, food_catalog, nutrition, recipe, shopping, health, progress, notification, media, meal_planner]
+    consumers: [user, food_catalog, nutrition, recipe, shopping, health, progress, notification, media, meal_planner, web_bff]
     payload: [accountId, deletionRequestId, requestedAt]
     implementation_note: >-
       Identity periodically republishes pending requests with a stable event ID.
@@ -53,6 +53,8 @@ events:
       Progress still requires operator reconciliation after loss of stream history.
       Recipe erases its account data and retains a minimal tombstone before ACK.
       Food Catalog blocks deleted accounts while retaining the shared OFF cache.
+      The Web BFF site erases sessions and detaches browser status receipts.
+      Its admin instance has no consumer and no customer account data.
       Requests remain DELETION_PENDING until the offline operator verifies
       signed erasure evidence from all implemented owners. The Identity
       finalization transaction retains a limited status receipt. event_id and

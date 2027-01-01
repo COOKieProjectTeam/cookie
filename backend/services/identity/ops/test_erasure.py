@@ -42,6 +42,7 @@ class ErasureTest(unittest.TestCase):
             CREATE ROLE recipe_provisioner;
             CREATE ROLE recipe_operator;
             CREATE ROLE meal_planner_app;
+            CREATE ROLE web_bff_app;
             CREATE DATABASE identity OWNER identity_migrator;
         """)
 
@@ -57,7 +58,8 @@ class ErasureTest(unittest.TestCase):
     def setup_attestations(self):
         services = "[identity]\ndbname=identity\nuser=identity_erasure_operator\n"
         for owner in erasure.ROOTS:
-            self.sql("postgres", f'CREATE DATABASE "{owner}"; CREATE ROLE {owner}_erasure_reader LOGIN;')
+            database = erasure.owner_database(owner)
+            self.sql("postgres", f'CREATE DATABASE "{database}"; CREATE ROLE {owner}_erasure_reader LOGIN;')
             migrator = table_owner = "test_owner"
             if owner == "meal_planner":
                 table_owner, migrator = "meal_planner_owner", "meal_planner_migrator"
@@ -71,9 +73,9 @@ class ErasureTest(unittest.TestCase):
                     SELECT has_database_privilege(current_database(), 'CREATE')
                 """, migrator), "f")
             self.migrate(owner, migrator)
-            self.sql(owner, f"CREATE SCHEMA erasure_evidence_v2 AUTHORIZATION {table_owner}")
-            self.sql(owner, erasure.owner_sql(owner), migrator)
-            services += f"[{owner}]\ndbname={owner}\nuser={owner}_erasure_reader\n"
+            self.sql(database, f"CREATE SCHEMA erasure_evidence_v2 AUTHORIZATION {table_owner}")
+            self.sql(database, erasure.owner_sql(owner), migrator)
+            services += f"[{owner}]\ndbname={database}\nuser={owner}_erasure_reader\n"
         for owner in erasure.ROOTS.keys() | {"media_storage"}:
             key = Ed25519PrivateKey.generate()
             private = self.tmp / owner
@@ -136,7 +138,10 @@ class ErasureTest(unittest.TestCase):
         for migration in migrations:
             if before_v013 and migration.name.startswith("V013__"):
                 before_v013()
-            self.sql(db, "BEGIN;\n" + migration.read_text().replace("${flyway:defaultSchema}", "public") + "\nCOMMIT;", role)
+            sql = migration.read_text().replace("${flyway:defaultSchema}", "public")
+            if db == "web_bff":
+                sql = sql.replace("${storeRealm}", "site").replace("${storeVerifier}", "x" * 43)
+            self.sql(erasure.owner_database(db), "BEGIN;\n" + sql + "\nCOMMIT;", role)
 
     def cli(self, service, *args, fails=False):
         return self.run_pg(
@@ -196,7 +201,7 @@ class ErasureTest(unittest.TestCase):
         now = int(time.time())
         self.assertEqual(self.sql("identity", f"""
             SELECT finalize_identity_erasure('{account}','{request}',ARRAY['food_catalog','health','meal_planner',
-                'media','notification','nutrition','progress','recipe','user'],{now},{now});
+                'media','notification','nutrition','progress','recipe','user','web_bff'],{now},{now});
         """, "identity_erasure_operator", fails=fails), "" if fails else "t")
 
     def test_erasure_after_address_reuse(self):
@@ -358,11 +363,45 @@ class ErasureTest(unittest.TestCase):
         request = self.request_deletion(self.account)
         now = int(time.time())
         self.sql("identity", f"""
-            SELECT finalize_identity_erasure('{self.account}','{request}',ARRAY['food_catalog','health','media',
+            SELECT finalize_identity_erasure('{self.account}','{request}',ARRAY['food_catalog','health','meal_planner','media',
                 'notification','nutrition','progress','recipe','user'],{now},{now});
         """, "identity_erasure_operator", fails=True)
         self.assertEqual(self.sql("identity", "SELECT id FROM account_deletion_requests"), str(request))
         self.assertEqual(self.sql("identity", "SELECT count(*) FROM account_deletion_receipts"), "0")
+
+    def check_site_evidence(self):
+        # A committed marker alone is never sufficient. Check session and
+        # capability roots independently, even when the consumer is delayed.
+        site = "web_bff_site"
+        self.sql(site, f"""
+            SET ROLE web_bff_app;
+            INSERT INTO web_bff.sessions(session_hash, account_id, sid, access_cipher,
+                      refresh_cipher, access_until, expires_at)
+                VALUES (repeat('s',43),'{self.account}',gen_random_uuid(),'a','r',now(),now());
+            INSERT INTO web_bff.login_intents(nonce_hash, expires_at, claimed_at, session_hash)
+                VALUES (repeat('n',43),now(),now(),repeat('s',43));
+            INSERT INTO web_bff.email_changes VALUES (repeat('s',43),gen_random_uuid(),now());
+            INSERT INTO web_bff.deletion_receipts(receipt_id,account_id,browser_hash,secret_cipher,retry_key_cipher)
+                VALUES (gen_random_uuid(),'{self.account}',repeat('b',43),'status','retry');
+            INSERT INTO web_bff.account_tombstones VALUES ('{self.account}','{self.request}',now());
+        """)
+        self.attest("web_bff", fails=True)
+        self.sql(site, f"SET ROLE web_bff_app; DELETE FROM web_bff.sessions WHERE account_id='{self.account}'")
+        for table in ("email_changes", "login_intents"):
+            self.assertEqual(self.sql(site, f"SELECT count(*) FROM web_bff.{table}"), "0")
+        self.attest("web_bff", fails=True)
+        self.sql(site, """SET ROLE web_bff_app;
+            UPDATE web_bff.deletion_receipts SET account_id=NULL, retry_key_cipher=NULL""")
+        self.sql(site, "UPDATE web_bff.store_binding SET realm='admin'")
+        self.attest("web_bff", fails=True)
+        self.sql(site, "UPDATE web_bff.store_binding SET realm='site'")
+        self.sql(site, "SELECT * FROM web_bff.sessions", "web_bff_erasure_reader", fails=True)
+        # Even a complete clone with the same binding and role cannot stand
+        # in for the site primary if its database name is wrong.
+        self.sql("postgres", "CREATE DATABASE web_bff_admin TEMPLATE web_bff_site")
+        with (self.tmp / "services").open("a") as service:
+            service.write("[admin]\ndbname=web_bff_admin\nuser=web_bff_erasure_reader\n")
+        self.cli("admin", "attest", "--owner", "web_bff", "--key", str(self.tmp / "web_bff"), fails=True)
 
     def test_erasure(self):
         self.setup_identity()
@@ -386,6 +425,10 @@ class ErasureTest(unittest.TestCase):
         """)
         for owner in erasure.ROOTS:
             self.attest(owner, fails=True)
+            if owner == "web_bff":
+                self.check_site_evidence()
+                (self.evidence / f"{owner}.receipt").write_text(self.attest(owner))
+                continue
             self.sql(owner, f"""INSERT INTO account_tombstones
                 VALUES ('{self.account}', '{self.request}', now() - interval '2 days')""")
             if owner == "meal_planner":
@@ -541,13 +584,14 @@ class ErasureTest(unittest.TestCase):
         self.sql("identity", f"""INSERT INTO account_deletion_receipts VALUES
             (gen_random_uuid(),repeat('a',64),now(),now())""", fails=True)
         self.assertIn("rolled back", self.finalize())
-        # The old eight-owner bundle fails, as do fresh v1 signatures mixed
+        # A missing site or planner proof fails, as do fresh v1 signatures mixed
         # with v2 evidence, even when the signer keys are unchanged.
-        planner = self.evidence / "meal_planner.receipt"
-        signed = planner.read_text()
-        planner.unlink()
-        self.finalize("--apply", fails=True)
-        planner.write_text(signed)
+        for owner in ("meal_planner", "web_bff"):
+            proof = self.evidence / f"{owner}.receipt"
+            signed = proof.read_text()
+            proof.unlink()
+            self.finalize("--apply", fails=True)
+            proof.write_text(signed)
         user = self.evidence / "user.receipt"
         signed = user.read_text()
         issued = signed.split(":")[0]

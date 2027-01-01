@@ -76,6 +76,27 @@ class ExplorerBuildTest(unittest.TestCase):
         self.assertEqual([call["status"] for call in changed["calls"]], ["planned", "implemented"])
         self.assertEqual(changed["externalSystems"][0]["id"], "smtp")
 
+    def test_browser_only_contract_is_separate_from_public_and_probes(self):
+        source = "contracts/openapi/browser/portal.yaml"
+        self.write("backend/services/portal/service.yaml", {
+            "id": "portal", "browser_openapi": {"source": source}, "runtime_openapi": "contracts/openapi/runtime.yaml",
+        })
+        self.write(source, {
+            "openapi": "3.0.3", "components": {"securitySchemes": {
+                "session": {"type": "apiKey", "in": "cookie", "name": "__Host-portal"},
+            }},
+            "paths": {"/api/session": {"get": {"operationId": "getSession", "security": [{}, {"session": []}],
+                      "responses": {"200": {"description": "OK"}}}}},
+        })
+        data = build.build_data(self.root)
+        operations = {op["id"]: op for op in data["operations"] if op["service"] == "portal"}
+        self.assertEqual({key: op["visibility"] for key, op in operations.items()},
+                         {"portal:getSession": "browser", "portal:readiness": "internal"})
+        session = operations["portal:getSession"]
+        self.assertEqual((session["path"], session["source"]["path"]), ("/api/session", source))
+        self.assertEqual(session["security"], [{}, {"session": []}])
+        self.assertEqual(session["securitySchemes"]["session"]["name"], "__Host-portal")
+
     def test_relative_ref_uses_uri_paths_even_with_windows_native_paths(self):
         self.write("contracts/openapi/common.yaml", {"Id": {"type": "string", "format": "uuid"}})
         repository = build.Repository(self.root)
@@ -172,6 +193,16 @@ class ExplorerBuildTest(unittest.TestCase):
         self.write(other, "class Other")
         with self.assertRaises(build.BuildError):
             repository.read_source(other)
+
+    def test_browser_session_client_can_be_linked_without_opening_other_typescript_sources(self):
+        repository = build.Repository(self.root)
+        helper = "tools/frontend/browser/session.ts"
+        self.write(helper, "export function readSession() {}")
+        self.assertIn("readSession", repository.read_source(helper))
+        for path in ("tools/frontend/browser/client.test.ts", "tools/frontend/session.ts", "backend/session.ts"):
+            self.write(path, "export const unrelated = true")
+            with self.subTest(path=path), self.assertRaises(build.BuildError):
+                repository.read_source(path)
 
     def test_details_validate_operation_ids_nodes_and_line_locations(self):
         path = "docs/architecture/explorer/details/alpha.json"

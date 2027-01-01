@@ -1,0 +1,7 @@
+{
+  "extends": "./tsconfig.client.json",
+  "files": [
+    "../../build/generated/openapi/browser/index.ts",
+    "browser/client.test.ts"
+  ]
+}

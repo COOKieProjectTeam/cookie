@@ -1,6 +1,6 @@
 # System overview
 
-COOKie — mobile-first система планирования питания. Клиент обращается к Caddy;
+COOKie — mobile-first система планирования питания. Мобильный клиент обращается к Caddy,
 простые команды и ресурсы маршрутизируются в доменные API, а составные экраны —
 в Mobile BFF. Stateful-сервисы изолируют данные в PostgreSQL и синхронизируют
 локальные модели событиями NATS JetStream.
@@ -9,6 +9,11 @@ COOKie — mobile-first система планирования питания. 
 flowchart LR
     Client["Kotlin Multiplatform client"] --> Gateway["Caddy API Gateway"]
     Gateway --> BFF["Kotlin Mobile BFF"]
+    Browser["Браузер"] -->|свой хост сайта или панели| Gateway
+    Gateway -->|/api/*| Web["Kotlin Web BFF"]
+    Web --> Sessions["PostgreSQL отдельно для сайта и панели"]
+    Web -. план .-> Identity
+    Web -. план .-> User
     Gateway --> Identity
     Gateway --> User
     Gateway --> FoodCatalog["Food Catalog"]
@@ -45,6 +50,20 @@ flowchart LR
     Notification --> Redis
     Services["Backend services"] --> Grafana["Grafana observability"]
 ```
+
+## Браузерные сессии
+
+Локальный Caddy направляет запросы с `site.localhost` и `admin.localhost`
+в разные экземпляры одного [Web BFF](../../backend/services/web_bff/README.md).
+У каждого свои ключи, cookie и база PostgreSQL. [Браузерный контракт](../../contracts/openapi/browser/web_bff.yaml)
+описывает `GET /api/session`, `POST /api/login` и `POST /api/logout`.
+Эти операции не входят в мобильный bundle.
+
+Сайт поддерживает только тестовый вход через встроенный локальный провайдер.
+Вход в панель закрыт. После интеграции с Identity в User планируется только
+чтение и изменение языка пользователя. Web BFF пока не подключён к production.
+Границы сервиса определены в
+[ADR 0028](../adr/0028-web-bff.md).
 
 ## Runtime roles inside a stateful service
 
