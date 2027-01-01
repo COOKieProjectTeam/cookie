@@ -19,8 +19,8 @@
     "test:architecture": "node --test tools/frontend/architecture.test.mjs",
     "test:e2e": "playwright test --config tools/frontend/playwright.config.ts",
     "test:web-bff": "node tools/frontend/browser/tabs.mjs",
-    "test:web-auth-live": "node tools/frontend/browser/auth-live.mjs",
     "test:admin-auth-live": "node tools/frontend/browser/admin-auth-live.mjs",
+    "test:web-auth-live": "node tools/frontend/browser/auth-live.mjs",
     "check:client": "tsc -p tools/frontend/tsconfig.client.json",
     "check:browser-client": "tsc -p tools/frontend/tsconfig.browser-client.json && vitest run tools/frontend/browser/client.test.ts",
     "check": "pnpm format:check && pnpm typecheck && pnpm lint && pnpm test:architecture && pnpm test"

@@ -628,7 +628,7 @@
           "detail": "Хост admin.localhost связан со своим экземпляром Web BFF.",
           "source": {
             "path": "deploy/docker/web-bff.Caddyfile",
-            "line": 86
+            "line": 103
           }
         },
         {
