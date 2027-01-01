@@ -129,6 +129,12 @@ export function FactorSettings({ session, factor }: SettingsProps) {
     return (
       <>
         <p role="status">Двухфакторная аутентификация выключена.</p>
+        {missingCodes && (
+          <p role="alert">
+            Подключение не подтверждено. Начните настройку заново с новым
+            ключом.
+          </p>
+        )}
         <ProtectedForm
           key="setup"
           session={session}
@@ -137,7 +143,10 @@ export function FactorSettings({ session, factor }: SettingsProps) {
           send={(currentPassword) =>
             client.setupTwoFactor(snapshot, { currentPassword })
           }
-          done={setSetup}
+          done={(result) => {
+            setMissingCodes(false);
+            setSetup(result);
+          }}
           unknown="Ключ не получен. Проверьте состояние 2FA перед новой настройкой."
         />
       </>
@@ -175,7 +184,12 @@ export function FactorSettings({ session, factor }: SettingsProps) {
               })
             }
             done={issued}
-            onUnknown={() => setMissingCodes(true)}
+            onUnknown={() => {
+              // The preflight may have failed before any local write.
+              // A competing setup could already have replaced this key.
+              setSetup(undefined);
+              setMissingCodes(true);
+            }}
             unknown="Проверьте состояние 2FA. Если она включена, а коды не получены, запросите новый набор."
           />
         </>

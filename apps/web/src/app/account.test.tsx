@@ -164,6 +164,40 @@ test.each(["close", "expire", "switch"])(
   },
 );
 
+test("a failed preflight after a broadcast never restores a superseded setup key", async () => {
+  const { handlers, state, broadcast, writes } = await mount();
+  handlers.set("POST " + factor + "setup", () =>
+    Response.json({
+      secret: "replaced-secret",
+      provisioningUri: "unused",
+      expiresAt,
+    }),
+  );
+  await click("Двухфакторная аутентификация");
+  fill("Текущий пароль", password);
+  await click("Настроить 2FA");
+  await screen.findByText("replaced-secret");
+  fill("Текущий пароль", password);
+  fill("Код из приложения", "123456");
+  let finish!: (value: Response) => void;
+  handlers.set(
+    "GET /api/session",
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  await click("Подключить 2FA");
+  await waitFor(() => expect(finish).toBeDefined());
+  act(broadcast);
+  handlers.set("GET /api/session", () => Response.json(state.session));
+  finish(new Response(null, { status: 500 }));
+  await screen.findByText(address);
+  expect(screen.queryByText("replaced-secret")).toBeNull();
+  await button("Настроить 2FA");
+  expect(writes).toHaveLength(1);
+});
+
 test.each([true, false])(
   "pending enrollment distinguishes another write from its own invalidation (accepted: %s)",
   async (accepted) => {

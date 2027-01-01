@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { AxeBuilder } from "@axe-core/playwright";
-import { chromium } from "@playwright/test";
+import { browserHarness } from "./harness.mjs";
 import {
   freshAddress,
   freshPassword,
   otp,
+  submit as fixture,
   verification,
 } from "./live-fixtures.mjs";
 
@@ -32,15 +33,24 @@ async function submit(page, name, path, status, method = "POST") {
   return response;
 }
 
-async function register(page, email, password) {
-  await page.goto(origin + "/signup");
-  await fill(page, "email", email);
-  const started = await submit(page, "Получить код", "/api/signup/start", 202);
-  const { challengeId } = await started.json();
-  await fill(page, "code", await verification(email, "signup", challengeId));
-  await fill(page, "newPassword", password);
-  await submit(page, "Завершить регистрацию", "/api/signup/complete", 204);
-  await page.waitForURL(origin + "/login");
+// Only create the disposable users through the existing coordinator fixture.
+// Login and every account operation go through the built site.
+async function register(harness, context, email, password) {
+  const setup = await harness.tab(context, "site");
+  try {
+    const { challengeId } = await fixture(setup, "startSignup", {
+      email,
+      locale: "ru",
+    });
+    const code = await verification(email, "signup", challengeId);
+    await fixture(setup, "completeSignup", {
+      challengeId,
+      code,
+      newPassword: password,
+    });
+  } finally {
+    await setup.close();
+  }
 }
 
 async function proof(page, password, recovery) {
@@ -69,6 +79,14 @@ async function denied(page) {
   await page.goto(origin + "/account");
   await page.waitForURL(origin + "/login");
   await button(page, "Войти").waitFor();
+}
+
+async function logout(page) {
+  await submit(page, "Выйти", "/api/logout", 204);
+  await page.waitForURL(
+    (url) => url.origin === origin && ["/", "/login"].includes(url.pathname),
+  );
+  await denied(page);
 }
 
 async function audit(page) {
@@ -109,10 +127,9 @@ test(
   "account settings and deletion receipt through the live site",
   { timeout: 300000 },
   async (t) => {
-    const browser = await chromium.launch();
-    t.after(() => browser.close());
-    const primary = await browser.newContext({ ignoreHTTPSErrors: true });
-    const other = await browser.newContext({ ignoreHTTPSErrors: true });
+    const harness = await browserHarness(t);
+    const primary = await harness.context();
+    const other = await harness.context();
     const main = await primary.newPage();
     const second = await primary.newPage();
     const independent = await other.newPage();
@@ -141,7 +158,7 @@ test(
       const next = freshAddress();
       const password = freshPassword();
       const replacement = freshPassword();
-      await register(main, email, password);
+      await register(harness, primary, email, password);
       await login(main, email, password);
       await login(independent, email, password);
 
@@ -293,14 +310,13 @@ test(
       await fill(main, "secondFactor", rotated[3]);
       await submit(main, "Подтвердить отключение", twoFactor + "disable", 204);
       await button(main, "Настроить 2FA").waitFor();
-      await submit(main, "Выйти", "/api/logout", 204);
-      await main.waitForURL(origin + "/");
+      await logout(main);
       await login(main, next, replacement);
 
       step = "delete a separate disposable account";
       const disposable = freshAddress();
       const disposablePassword = freshPassword();
-      await register(independent, disposable, disposablePassword);
+      await register(harness, other, disposable, disposablePassword);
       await login(independent, disposable, disposablePassword);
       await click(independent, "Удаление аккаунта");
       await proof(independent, disposablePassword);
@@ -329,9 +345,7 @@ test(
         .filter({ hasText: deletionRequestId })
         .waitFor();
       assert.equal(deletions, 1);
-      await submit(main, "Выйти", "/api/logout", 204);
-      await main.waitForURL(origin + "/");
-      await main.goto(origin + "/login");
+      await logout(main);
       await submit(
         main,
         "Проверить статус удаления",
