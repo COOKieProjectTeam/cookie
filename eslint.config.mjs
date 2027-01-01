@@ -42,6 +42,20 @@ const workspaceImports = {
               ? path.resolve(root, "src", specifier.slice(2))
               : path.resolve(path.dirname(file), specifier);
         const relative = path.relative(root, target);
+        if (
+          !ui &&
+          !glob &&
+          file.startsWith(path.join(root, "src", "shared", "api") + path.sep) &&
+          target.replace(/\.ts$/, "") ===
+            path.join(
+              import.meta.dirname,
+              "tools",
+              "frontend",
+              "browser",
+              "session",
+            )
+        )
+          return;
         if (!path.isAbsolute(relative) && relative.split(path.sep)[0] !== "..")
           return;
       } else if (

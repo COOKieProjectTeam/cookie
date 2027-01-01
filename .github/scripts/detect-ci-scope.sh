@@ -329,6 +329,7 @@ while IFS= read -r -d '' path; do
 
   case "$path" in
     contracts/openapi/browser/web_bff.yaml)
+      frontend=true
       service_contracts=true
       typescript_client=true
       ;;
@@ -428,8 +429,16 @@ while IFS= read -r -d '' path; do
   esac
 
   case "$path" in
-    tools/frontend/tsconfig.client.json | tools/frontend/tsconfig.browser-client.json | tools/frontend/browser/*)
+    tools/frontend/tsconfig.client.json | tools/frontend/tsconfig.browser-*.json | tools/frontend/browser/*)
       typescript_client=true
+      ;;
+  esac
+
+  # Live acceptance mounts the actual site bundle in the HTTPS gateway.
+  case "$path" in
+    apps/web/* | packages/ui/* | tools/frontend/app-boundary.ts | tools/frontend/generate-browser.mjs | \
+      tools/frontend/tsconfig.browser-types.json | tsconfig.base.json)
+      web_bff=true
       ;;
   esac
 

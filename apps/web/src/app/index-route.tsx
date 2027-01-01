@@ -1,3 +1,3 @@
-export default function IndexRoute() {
-  return <main />;
-}
+export { HomePage as default } from "@/pages/home";
+
+export const meta = () => [{ title: "Ritoma" }];

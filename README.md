@@ -26,9 +26,10 @@
 
 ## Веб-приложения
 
-Из корня с Node.js 24 и pnpm 10.30.3 выполните `pnpm install --frozen-lockfile`.
+Из корня с JDK 25, Node.js 24 и pnpm 10.30.3 выполните `pnpm install --frozen-lockfile`.
 Запускайте `pnpm dev:web`, `pnpm dev:admin` и `pnpm storybook` в отдельных
-терминалах. Пока обе страницы пустые. [Проверки, FSD и работа с API](docs/frontend/README.md)
+терминалах. Для регистрации, входа и восстановления пароля через сайт используйте
+[локальный HTTPS-стенд](backend/services/web_bff/README.md). [Проверки, FSD и работа с API](docs/frontend/README.md)
 описаны отдельно. Решение о стеке закреплено в [ADR 0026](docs/adr/0026-frontend-architecture.md).
 
 ## Целевая архитектура

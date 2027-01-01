@@ -12,14 +12,22 @@ Chromium. Install the workspace and Chromium as below. Stop the demo stack first
 ```sh
 make web-bff-down
 make web-bff-live
+pnpm test:web-auth-live
 make web-bff-live-down
 ```
 
-On a fresh checkout skip the first command. The live target builds the four JARs
-and generated browser transport, creates local keys under ignored `.cache/web-bff`,
-then runs Playwright on empty documents through the two HTTPS hosts. Only local
+On a fresh checkout skip the first command. The live target builds the four JARs,
+generated browser transport and static site, creates local keys under ignored `.cache/web-bff`,
+then runs the original Playwright transport checks on empty documents through both HTTPS hosts.
+The separate `pnpm test:web-auth-live` check opens the built React forms at
+`https://site.localhost:8443`, uses Mailpit for verification and exercises two
+tabs and an independent browser context. Caddy serves the site bundle read-only,
+with an explicit list of client routes. Unknown API paths return 404. Only local
 Caddy (8443) and Mailpit (8025) publish loopback ports. Keep test mail local.
 The owner overlay selects the isolated project `cookie-web-bff-owners`.
+For a new worktree with its own keys, set `COMPOSE_PROJECT_NAME` to a unique
+name such as `cookie-web-bff-owners-web1` for both live commands and shutdown.
+Run only one stack at a time on these ports. Use a different project for the demo.
 Each run provisions or recovers both test slots and revokes their prior access.
 Never reuse that project or its credentials for real data. The test runner
 uses the local migration role only for test setup. The BFF never receives it.

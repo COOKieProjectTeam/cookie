@@ -18,7 +18,9 @@
     handle @writes {
         import upstream {args[0]}
     }
-    respond 404
+    handle {
+        respond 404
+    }
 }
 
 (upstream) {
@@ -49,6 +51,25 @@ https://site.localhost {
     }
     handle @locale {
         import upstream site
+    }
+    # Keep application navigation disjoint from every API method, including
+    # unknown paths. Only the live overlay mounts the built client.
+    @sitePages {
+        method GET HEAD
+        path /signup /verify-email /login /forgot-password /account
+    }
+    handle @sitePages {
+        root * /srv/site
+        rewrite * /__spa-fallback.html
+        file_server
+    }
+    @siteFiles {
+        method GET HEAD
+        not path /api /api/*
+    }
+    handle @siteFiles {
+        root * /srv/site
+        file_server
     }
     import browser site
 }

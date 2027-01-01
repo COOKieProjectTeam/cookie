@@ -3,10 +3,16 @@
 import { execFileSync } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 
+// Parallel worktrees need distinct database volumes bound to their own keys.
+// Never run operator setup against an arbitrary Compose project.
+const project = process.env.COMPOSE_PROJECT_NAME ?? "cookie-web-bff-owners";
+if (!/^cookie-web-bff-owners(?:-[a-z0-9-]+)?$/.test(project))
+  throw new Error("Expected an isolated cookie-web-bff-owners test project");
+
 export const compose = [
   "compose",
   "-p",
-  "cookie-web-bff-owners",
+  project,
   "-f",
   "deploy/docker/web-bff.compose.yaml",
   "-f",
