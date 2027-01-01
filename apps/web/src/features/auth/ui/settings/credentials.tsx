@@ -99,7 +99,10 @@ export function EmailSettings({
             ...(secondFactor && { secondFactor }),
           })
         }
-        done={(receipt) => choose(receipt.challengeId)}
+        done={(receipt) => {
+          choose(receipt.challengeId);
+          command.setIssue(undefined);
+        }}
         unknown="Не удалось подтвердить отправку. Проверьте почту и список запросов в этом сеансе."
       />
       <h3>Подтверждение новой почты</h3>

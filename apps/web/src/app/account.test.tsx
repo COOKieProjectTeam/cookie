@@ -164,6 +164,47 @@ test.each(["close", "expire", "switch"])(
   },
 );
 
+test.each([true, false])(
+  "pending enrollment distinguishes another write from its own invalidation (accepted: %s)",
+  async (accepted) => {
+    const { handlers, state, broadcast, writes } = await mount();
+    let finish!: (value: Response) => void;
+    handlers.set("POST " + factor + "setup", () =>
+      Response.json({
+        secret: "replaced-secret",
+        provisioningUri: "unused",
+        expiresAt,
+      }),
+    );
+    handlers.set(
+      "POST " + factor + "confirm",
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    await click("Двухфакторная аутентификация");
+    fill("Текущий пароль", password);
+    await click("Настроить 2FA");
+    await screen.findByText("replaced-secret");
+    fill("Текущий пароль", password);
+    fill("Код из приложения", "123456");
+    await click("Подключить 2FA");
+    await waitFor(() => expect(writes).toHaveLength(2));
+    act(broadcast);
+    state.user.twoFactorEnabled = accepted;
+    finish(
+      accepted
+        ? Response.json({ recoveryCodes: ["fresh-code"] })
+        : Response.json({ code: "SECOND_FACTOR_REQUIRED" }, { status: 401 }),
+    );
+    await screen.findByText(address);
+    expect(screen.queryByText("replaced-secret")).toBeNull();
+    if (accepted) await screen.findByText("fresh-code");
+    else await button("Настроить 2FA");
+  },
+);
+
 test("own invalidation and a focus check keep codes, a later cross-tab write discards them", async () => {
   const { handlers, state, broadcast, store } = await mount();
   state.user.twoFactorEnabled = true;
@@ -282,6 +323,36 @@ test("explicit default language save, stale version reread and explicit decision
   await click("Сохранить язык");
   await screen.findByText("Язык сохранён.");
   expect(writes[1]?.body).toEqual({ version: 2, locale: "en" });
+});
+
+test("a new email challenge clears the previous code error", async () => {
+  const { handlers } = await mount();
+  const challenges = [{ challengeId: "old-ticket", expiresAt }];
+  handlers.set("GET " + email + "pending", () => Response.json({ challenges }));
+  handlers.set("POST " + email + "complete", () =>
+    Response.json({ code: "INVALID_VERIFICATION_TOKEN" }, { status: 400 }),
+  );
+  handlers.set("POST " + email + "start", () => {
+    const receipt = { challengeId: "fresh-ticket", expiresAt };
+    challenges.push(receipt);
+    return Response.json(receipt, { status: 202 });
+  });
+  await click("Почта");
+  await button("Подтвердить новую почту");
+  fill("Код из письма", "012345");
+  await click("Подтвердить новую почту");
+  await screen.findByText(/Код неверный/);
+  fill("Новая почта", "fresh@example.invalid");
+  fill("Текущий пароль", password);
+  await click("Запросить код");
+  await waitFor(() =>
+    expect(screen.getByRole<HTMLSelectElement>("combobox").value).toBe(
+      "fresh-ticket",
+    ),
+  );
+  expect(
+    screen.getByLabelText("Код из письма").getAttribute("aria-invalid"),
+  ).toBe("false");
 });
 
 test("own invalidation and a throttled start preserve the selected email challenge", async () => {

@@ -39,11 +39,13 @@ export function createSessionStore(
 ) {
   let state = initialState;
   let closed = false;
+  let notificationsWhileWriting = 0;
   const listeners = new Set<() => void>();
   const client = connect?.(() => {
     // Distinguish coordinator changes from focus checks. A later write
     // can supersede an issued secret without changing the session proof.
-    if (!state.writing) update({ externalChanges: state.externalChanges + 1 });
+    if (state.writing) notificationsWhileWriting++;
+    else update({ externalChanges: state.externalChanges + 1 });
     invalidate();
   });
 
@@ -119,11 +121,17 @@ export function createSessionStore(
       throw new SessionChangedError();
     const generation = state.generation;
     let confirmed: Snapshot | void = undefined;
+    notificationsWhileWriting = 0;
     try {
       update({ conflict: false, writing: true });
       const value = await send();
       confirmed = complete(value);
     } catch (error) {
+      // A refused write signals once. Another notification while waiting
+      // for the lock may have superseded the old setup. A successful write
+      // instead delivers fresh material through complete() above.
+      if (notificationsWhileWriting > 1)
+        update({ externalChanges: state.externalChanges + 1 });
       if (error instanceof SessionReadAfterLogoutError) {
         hide();
         update({
