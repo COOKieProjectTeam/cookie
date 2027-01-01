@@ -30,7 +30,10 @@ async function post(page, path, status, click = () => send(page)) {
     ),
     click(),
   ]);
-  if (response.status() !== status) throw new Error("Unexpected status");
+  if (response.status() !== status)
+    throw new CheckFailed(path + " returned " + response.status());
+  if (path === "/api/logout" && status === 204)
+    await page.waitForURL(site + "/");
   return response;
 }
 
@@ -57,6 +60,7 @@ async function openLink(page, link) {
   page.on("request", count);
   await page.goto(link);
   await field(page, "newPassword").waitFor();
+  assert.equal(await field(page, "code").getAttribute("value"), null);
   assert.ok(page.url() === site + "/verify-email");
   assert.ok(
     await page.evaluate(
@@ -97,8 +101,7 @@ async function login(page, email, password, factor, status) {
     await field(page, "secondFactor").waitFor();
     if (factor.length > 6)
       await page
-        .getByText(/резервн/i)
-        .first()
+        .getByRole("button", { name: "Использовать резервный код" })
         .click();
     await field(page, "secondFactor").fill(factor);
     await post(page, "/api/login", 200);
@@ -106,11 +109,14 @@ async function login(page, email, password, factor, status) {
   await account(page, email);
 }
 
+class CheckFailed extends Error {}
+
 async function audit(page) {
   const { violations } = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
     .analyze();
-  assert.equal(violations.length, 0);
+  if (violations.length)
+    throw new CheckFailed("axe: " + violations.map((v) => v.id).join(", "));
 }
 
 test(
@@ -140,19 +146,31 @@ test(
 
     let step = "gateway routes";
     try {
+      // Resolve *.localhost inside Chromium, including on Windows where
+      // Node's APIRequestContext may not resolve these loopback names.
+      const probe = await primary.newPage();
+      await probe.goto(site + "/");
       for (const [url, method] of [
         [site + "/api", "GET"],
         [site + "/api/unknown", "GET"],
         [site + "/api/session", "POST"],
         [site + "/api/login", "GET"],
         [site + "/api/activation/start", "POST"],
+        [site + "/assets/missing.js", "GET"],
         [admin + "/api/account", "GET"],
         [admin + "/verify-email", "GET"],
-        [site + "/assets/missing.js", "GET"],
       ]) {
-        const response = await primary.request.fetch(url, { method });
-        assert.equal(response.status(), 404);
+        step = method + " " + url;
+        const status = url.startsWith(admin)
+          ? (await probe.goto(url))?.status()
+          : await probe.evaluate(
+              async (args) =>
+                (await fetch(args.url, { method: args.method })).status,
+              { url, method },
+            );
+        assert.equal(status, 404);
       }
+      await probe.close();
       const email = freshAddress();
       const password = freshPassword();
       step = "registration by manual code";
@@ -236,8 +254,7 @@ test(
       );
       await field(main, "secondFactor").waitFor();
       await main
-        .getByText(/резервн/i)
-        .first()
+        .getByRole("button", { name: "Использовать резервный код" })
         .click();
       await field(main, "secondFactor").fill(recoveryCodes[0]);
       await post(main, "/api/password/reset/complete", 204);
@@ -265,8 +282,16 @@ test(
         );
       }
       assert.equal(faults.length, 0);
-    } catch {
-      throw new Error("Live form acceptance failed at " + step);
+    } catch (error) {
+      const details =
+        error instanceof CheckFailed
+          ? error.message
+          : error?.name === "TimeoutError"
+            ? "timeout"
+            : "assertion";
+      assert.fail(
+        "Live form acceptance failed at " + step + " (" + details + ")",
+      );
     }
   },
 );

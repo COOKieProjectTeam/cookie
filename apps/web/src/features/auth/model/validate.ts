@@ -1,39 +1,12 @@
-import type { Failure } from "@/shared/api";
-import { failureMessage } from "@/shared/api";
+import { failureMessage, type Failure } from "@/shared/api";
+import { domainHint } from "@/entities/account";
+export { domainHint, emailIssue, passwordIssue } from "@/entities/account";
 
 export type Factor = "totp" | "recovery";
 export type Issue = {
   message: string;
   field?: "email" | "password" | "newPassword" | "code" | "secondFactor";
 };
-
-const domainHint = "Для регистрации нужна почта в домене .ru или .рф.";
-export { domainHint };
-
-export function emailIssue(
-  email: string,
-  restricted: boolean,
-): Issue | undefined {
-  if (!/^[^\s@]+@[^\s@]+$/.test(email))
-    return { field: "email", message: "Введите адрес электронной почты." };
-  if (restricted && !/[.。．｡](?:ru|рф|xn--p1ai)$/i.test(email))
-    return { field: "email", message: domainHint };
-}
-
-export function passwordIssue(password: string): Issue | undefined {
-  const normalized = password.normalize("NFC");
-  const count = [...normalized].length;
-  if (password.length > 1024 || count < 15 || count > 128)
-    return {
-      field: "newPassword",
-      message: "Пароль должен содержать от 15 до 128 символов.",
-    };
-  if (/[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/u.test(normalized))
-    return {
-      field: "newPassword",
-      message: "Уберите управляющие символы и переносы строк.",
-    };
-}
 
 export function factorIssue(
   mode: Factor | null,
@@ -51,11 +24,14 @@ export function factorIssue(
 export function operationIssue(
   error: Failure,
   operation: "login" | "start" | "complete",
+  mode: Factor | null = null,
 ): Issue {
   if (error.status === 401 && error.code === "SECOND_FACTOR_REQUIRED")
     return {
       field: "secondFactor",
-      message: "Нужен код из приложения или резервный код.",
+      message: mode
+        ? "Код не подошёл. Проверьте его или введите новый."
+        : "Подтвердите действие вторым фактором.",
     };
   if (error.status === 401 && operation === "login")
     return {

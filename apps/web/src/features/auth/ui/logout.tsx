@@ -4,9 +4,15 @@ import { failureMessage } from "@/shared/api";
 import { useCommand } from "../model/use-command";
 import { Alert, Submit } from "./fields";
 
-export function LogoutForm({ session }: { session: Session }) {
+export function LogoutForm({
+  session,
+  onLogout,
+}: {
+  session: Session;
+  onLogout?: () => void;
+}) {
   const navigate = useNavigate();
-  const command = useCommand(session);
+  const command = useCommand(session, "logout");
   return (
     <div ref={command.container}>
       <form
@@ -16,6 +22,7 @@ export function LogoutForm({ session }: { session: Session }) {
           void command.run(
             () => session.client.logout(session.snapshot),
             (confirmed) => {
+              onLogout?.();
               void navigate("/", { replace: true });
               return confirmed;
             },

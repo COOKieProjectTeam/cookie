@@ -13,13 +13,16 @@ export function useSessionQuery<T>(
   { client, snapshot, store }: Session,
   key: string,
   read: (client: SessionClient, snapshot: Snapshot) => Promise<T>,
+  visibility: "private" | "public" = "private",
 ) {
-  const { status, generation } = useSession();
+  const { status, generation, formKey } = useSession();
+  const isPublic = visibility === "public";
   // A refused read also invalidates the session. Do not fetch it in a loop
   // if the subsequent session check still returns the same proof.
   const [denied, setDenied] = useState<Failure | null>(null);
   const query = useQuery<T, Failure>({
-    queryKey: ["private", generation, key],
+    queryKey: [visibility, isPublic ? formKey : generation, key],
+    staleTime: Infinity,
     enabled: status === "ready" && !denied,
     retry: false,
     gcTime: 0,
@@ -44,7 +47,7 @@ export function useSessionQuery<T>(
   });
   const error = denied ?? query.error;
   return {
-    data: status === "ready" && !error ? query.data : undefined,
+    data: (isPublic || status === "ready") && !error ? query.data : undefined,
     error,
     retry() {
       setDenied(null);

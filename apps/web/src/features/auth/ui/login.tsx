@@ -35,9 +35,13 @@ export function LoginForm({ session }: { session: Session }) {
         }),
       (confirmed) => confirmed,
       (error) => {
-        if (error.status === 401 && error.code === "SECOND_FACTOR_REQUIRED")
+        if (
+          !mode &&
+          error.status === 401 &&
+          error.code === "SECOND_FACTOR_REQUIRED"
+        )
           setMode("totp");
-        return operationIssue(error, "login");
+        return operationIssue(error, "login", mode);
       },
     );
   }

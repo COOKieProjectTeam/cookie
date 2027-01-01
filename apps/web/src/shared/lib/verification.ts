@@ -20,12 +20,14 @@ export function parseVerificationLink(hash: string) {
 }
 
 // Run before the router sees the address, including same-document navigation.
-export function consumeVerificationLink({ location, history }: Window) {
-  if (
-    location.pathname.toLowerCase().replace(/\/$/, "") !== "/verify-email" ||
-    !(location.hash || location.search)
-  )
+export function consumeVerificationLink(
+  { location, history }: Window,
+  fromHistory = false,
+) {
+  if (location.pathname.toLowerCase().replace(/\/$/, "") !== "/verify-email")
     return;
+  if (!(location.hash || location.search || location.href.endsWith("#")))
+    return fromHistory ? null : undefined;
   const link = parseVerificationLink(location.hash);
   history.replaceState(history.state, "", location.pathname);
   return link;

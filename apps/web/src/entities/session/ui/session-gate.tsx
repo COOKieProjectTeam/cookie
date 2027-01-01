@@ -9,7 +9,15 @@ export function SessionGate({
 }: {
   children: (session: Session) => ReactNode;
 }) {
-  const { status, store, snapshot, error, formKey, conflict } = useSession();
+  const {
+    status,
+    store,
+    snapshot,
+    error,
+    formKey,
+    conflict,
+    allowPausedLogout,
+  } = useSession();
   const remaining = useSecondsLeft(error?.retryAt ?? 0);
   return (
     <>
@@ -35,6 +43,14 @@ export function SessionGate({
           >
             Проверить сессию{remaining ? ` через ${remaining} с` : ""}
           </button>
+          {allowPausedLogout && snapshot && (
+            <button
+              type="button"
+              onClick={() => void store.logoutDuringPause(snapshot)}
+            >
+              Выйти
+            </button>
+          )}
         </>
       )}
       {store?.client && snapshot && (

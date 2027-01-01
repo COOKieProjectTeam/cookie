@@ -5,7 +5,7 @@ import type {
   parseVerificationLink,
 } from "@/shared/lib/verification";
 
-type Letter =
+export type Letter =
   | NonNullable<ReturnType<typeof parseVerificationLink>>
   | {
       action: EmailAction;
