@@ -1,12 +1,12 @@
 // Disposable Compose project only. Never print the temporary credentials.
 import { execFileSync } from "node:child_process";
-import { createHash, generateKeyPairSync, randomBytes } from "node:crypto";
+import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { get } from "node:https";
 
 const folder = ".cache/web-bff/owner-test";
-import { compose } from "./live-control.mjs";
+import { provisionOwner } from "./live-control.mjs";
 
 function prepare() {
   if (existsSync(folder)) return;
@@ -36,33 +36,6 @@ function prepare() {
       "\n",
     { mode: 0o600 },
   );
-}
-
-function provision(slot, login) {
-  const secret = randomBytes(32).toString("base64url");
-  const verifier = createHash("sha256").update(secret, "ascii").digest("hex");
-  const input = `SELECT provision_owner(
-    CASE WHEN EXISTS (SELECT 1 FROM admin_owners WHERE slot = ${slot}) THEN 'recover' ELSE 'create' END,
-    ${slot}, '${login}', decode('${verifier}', 'hex'));`;
-  execFileSync(
-    "docker",
-    [
-      ...compose,
-      "exec",
-      "-T",
-      "postgres",
-      "psql",
-      "-XAtqw",
-      "-U",
-      "identity",
-      "-d",
-      "identity",
-      "-v",
-      "ON_ERROR_STOP=1",
-    ],
-    { input, stdio: ["pipe", "ignore", "ignore"], timeout: 15000 },
-  );
-  return secret;
 }
 
 async function ready(host) {
@@ -95,13 +68,15 @@ if (process.argv.includes("--prepare")) {
   prepare();
 } else {
   await Promise.all(["site.localhost", "admin.localhost"].map(ready));
+  const first = provisionOwner(1);
+  const second = provisionOwner(2);
   const env = {
     ...process.env,
     COOKIE_TEST_DISPOSABLE_STACK: "1",
-    COOKIE_TEST_OWNER_LOGIN: "testowner",
-    COOKIE_TEST_OWNER_SECRET: provision(1, "testowner"),
-    COOKIE_TEST_OWNER2_LOGIN: "otherowner",
-    COOKIE_TEST_OWNER2_SECRET: provision(2, "otherowner"),
+    COOKIE_TEST_OWNER_LOGIN: first.login,
+    COOKIE_TEST_OWNER_SECRET: first.secret,
+    COOKIE_TEST_OWNER2_LOGIN: second.login,
+    COOKIE_TEST_OWNER2_SECRET: second.secret,
   };
   execFileSync(process.execPath, ["tools/frontend/browser/live.mjs"], {
     env,

@@ -102,6 +102,7 @@ web-bff-live:
 	node backend/services/web_bff/ops/live.mjs --prepare
 	$(GRADLEW) :backend:services:web_bff:bootJar :backend:services:identity:bootJar :backend:services:notification:bootJar :backend:services:user:bootJar generateTypeScriptBrowserClient
 	pnpm --filter @ritoma/web build
+	pnpm --filter @ritoma/admin build
 	$(WEB_BFF_LIVE) config --quiet
 	$(WEB_BFF_LIVE) up -d --force-recreate
 	node backend/services/web_bff/ops/live.mjs

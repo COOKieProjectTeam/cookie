@@ -1,6 +1,7 @@
 // Operator checks restricted to the disposable local project. No raw session
 // identifier, credential or message is selected or sent to the browser.
 import { execFileSync } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 
 // Parallel worktrees need distinct database volumes bound to their own keys.
@@ -65,6 +66,22 @@ export function expireAccess(account) {
 
 export function disableSecondOwner() {
   sql(false, "SELECT provision_owner('disable', 2, 'otherowner', NULL);");
+}
+
+// Only the two fixtures in the disposable owner overlay. The verifier goes
+// to psql on stdin and the one-time secret stays in the test process.
+export function provisionOwner(slot) {
+  if (slot !== 1 && slot !== 2) throw new Error("Unknown owner fixture");
+  const login = slot === 1 ? "testowner" : "otherowner";
+  const secret = randomBytes(32).toString("base64url");
+  const verifier = createHash("sha256").update(secret, "ascii").digest("hex");
+  sql(
+    false,
+    `SELECT provision_owner(
+    CASE WHEN EXISTS (SELECT 1 FROM admin_owners WHERE slot = ${slot}) THEN 'recover' ELSE 'create' END,
+    ${slot}, '${login}', decode('${verifier}', 'hex'));`,
+  );
+  return { login, secret };
 }
 
 export async function assertErasure(account, request) {

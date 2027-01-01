@@ -3,9 +3,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "vite build",
-    "typecheck": "tsc --noEmit",
+    "dev": "pnpm -w prepare:browser && vite",
+    "build": "pnpm -w prepare:browser && vite build",
+    "typecheck": "pnpm -w prepare:browser && tsc --noEmit",
     "fsd": "steiger ./src --fail-on-warnings"
   },
   "dependencies": {

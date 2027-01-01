@@ -1,2 +1,131 @@
 @import "tailwindcss" source("..");
 @import "@ritoma/ui/styles.css";
+
+body {
+  background: #f4f6f4;
+  color: #172f2b;
+  font:
+    1rem/1.5 system-ui,
+    sans-serif;
+}
+
+main {
+  margin: clamp(1rem, 6vh, 5rem) auto;
+  width: min(30rem, calc(100% - 2rem));
+  padding: clamp(1rem, 5vw, 2rem);
+  border: 1px solid #d5dedb;
+  border-radius: 1rem;
+  background: white;
+  overflow-wrap: anywhere;
+}
+
+.brand {
+  font-size: 1.25rem;
+  font-weight: 750;
+  color: #125648;
+  margin-bottom: 1.5rem;
+}
+
+.brand span {
+  margin-left: 0.35rem;
+  padding-left: 0.65rem;
+  border-left: 1px solid #b1c6c1;
+  font-size: 0.9rem;
+  font-weight: 500;
+}
+
+h1 {
+  font-size: clamp(1.5rem, 5vw, 1.875rem);
+  font-weight: 650;
+  line-height: 1.2;
+}
+
+form,
+p,
+button,
+a,
+.manual {
+  margin-top: 1rem;
+}
+
+form {
+  display: grid;
+  gap: 1rem;
+}
+
+label,
+button,
+a {
+  font-weight: 600;
+}
+
+.hint,
+.help,
+.manual span {
+  font-size: 0.9rem;
+  color: #475b57;
+}
+
+.hint {
+  margin-top: 0.2rem;
+}
+
+.help {
+  padding-top: 1rem;
+  border-top: 1px solid #d5dedb;
+}
+
+input,
+button,
+.manual {
+  width: 100%;
+  min-width: 0;
+  padding: 0.75rem;
+  border-radius: 0.5rem;
+}
+
+input {
+  margin-top: 0.4rem;
+  border: 1px solid #687c77;
+}
+
+button {
+  margin-top: 0.5rem;
+  color: white;
+  background: #125648;
+  cursor: pointer;
+}
+
+button:hover {
+  background: #0a3b31;
+}
+button:disabled {
+  background: #4a605b;
+  cursor: wait;
+}
+button.secondary,
+.manual {
+  color: #104c40;
+  background: #e4f1ed;
+}
+code {
+  display: block;
+  margin: 0.5rem 0;
+  user-select: all;
+}
+a {
+  display: inline-block;
+  color: #125648;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+[role="alert"] {
+  color: #9a2416;
+}
+:focus-visible {
+  outline: 3px solid #125aab;
+  outline-offset: 3px;
+}
+h1:focus {
+  outline: none;
+}
