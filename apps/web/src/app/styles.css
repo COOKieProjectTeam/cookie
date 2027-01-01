@@ -101,3 +101,52 @@ button:disabled {
 [role="alert"] {
   color: #a01819;
 }
+
+.settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.settings-actions button {
+  max-width: 100%;
+}
+
+.settings-actions [aria-pressed="false"] {
+  color: #203d34;
+  background: white;
+  border: 1px solid currentColor;
+}
+
+select {
+  max-width: 100%;
+  min-width: 0;
+  min-height: 2.875rem;
+  border: 1px solid #737882;
+  padding: 0.5rem;
+  border-radius: 0.5rem;
+}
+
+.choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+  padding-block: 0.5rem;
+  cursor: pointer;
+}
+
+.choice input {
+  flex: 0 0 1.25rem;
+  width: 1.25rem;
+  min-height: 1.25rem;
+  margin-top: 0.125rem;
+}
+
+h3 {
+  margin-block: 1rem;
+  font-weight: 600;
+}
+
+code {
+  user-select: all;
+}

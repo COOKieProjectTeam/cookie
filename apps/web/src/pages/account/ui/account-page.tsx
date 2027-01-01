@@ -1,5 +1,11 @@
-import { Navigate, useLocation } from "react-router";
-import { LogoutForm } from "@/features/auth";
+import { useState } from "react";
+import { Link, Navigate, useLocation } from "react-router";
+import {
+  AccountSettings,
+  DeletionStatus,
+  LogoutForm,
+  type AccountResult,
+} from "@/features/auth";
 import { AccountEmail } from "@/entities/account";
 import {
   ReadError,
@@ -9,7 +15,13 @@ import {
   type Session,
 } from "@/entities/session";
 
-function Profile({ session }: { session: Session }) {
+function Profile({
+  session,
+  report,
+}: {
+  session: Session;
+  report: (result: AccountResult) => void;
+}) {
   const { data, error, retry } = useSessionQuery(
     session,
     "account",
@@ -32,21 +44,47 @@ function Profile({ session }: { session: Session }) {
         <p role="status">Загружаем аккаунт…</p>
       )}
       <LogoutForm session={session} />
+      <AccountSettings
+        session={session}
+        factor={data?.twoFactorEnabled}
+        report={report}
+      />
     </>
   );
 }
 
 export function AccountPage() {
-  const { status } = useSession();
+  const { status, formKey } = useSession();
+  // Only the immediate transition to a guest may display the acceptance.
+  // The marker retained by the BFF supports subsequent checks after reload.
+  const [handoff, setHandoff] = useState<{
+    key: number;
+    result: AccountResult;
+  }>();
+  const result = handoff?.key === formKey ? handoff.result : undefined;
   return (
     <main>
       <h1>Мой аккаунт</h1>
       <SessionGate>
         {(session) =>
           session.snapshot.authenticated ? (
-            <Profile session={session} />
+            <Profile
+              session={session}
+              report={(result) => setHandoff({ key: formKey + 1, result })}
+            />
+          ) : result && result !== "email" && result !== "password" ? (
+            <>
+              <DeletionStatus session={session} result={result} />
+              <Link to="/login">Войти</Link>
+            </>
           ) : (
-            status === "ready" && <Navigate to="/login" replace />
+            status === "ready" && (
+              <Navigate
+                to="/login"
+                replace
+                state={result ? { completed: result } : null}
+              />
+            )
           )
         }
       </SessionGate>

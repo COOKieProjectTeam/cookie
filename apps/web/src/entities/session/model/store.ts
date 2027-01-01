@@ -125,8 +125,9 @@ export function createSessionStore(
           formKey: state.formKey + 1,
         });
       } else {
-        const { status } = failureOf(error);
-        if (status === 409)
+        const { status, code } = failureOf(error);
+        // A stale profile version needs fresh data, not a new session form.
+        if (status === 409 && code !== "VERSION_CONFLICT")
           update({ formKey: state.formKey + 1, conflict: true });
         if (
           (status === 409 || status === 403 || !status || status >= 500) &&

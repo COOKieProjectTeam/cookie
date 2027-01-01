@@ -4,7 +4,13 @@ import { failureMessage } from "@/shared/api";
 export type Factor = "totp" | "recovery";
 export type Issue = {
   message: string;
-  field?: "email" | "password" | "newPassword" | "code" | "secondFactor";
+  field?:
+    | "email"
+    | "password"
+    | "currentPassword"
+    | "newPassword"
+    | "code"
+    | "secondFactor";
 };
 
 const domainHint = "Для регистрации нужна почта в домене .ru или .рф.";

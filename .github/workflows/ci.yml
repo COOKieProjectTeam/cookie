@@ -343,6 +343,8 @@ jobs:
         run: make web-bff-live
       - name: Exercise the built site against HTTPS and Mailpit
         run: pnpm test:web-auth-live
+      - name: Exercise customer account settings and deletion receipts
+        run: pnpm test:web-account-live
       - if: always() && hashFiles('.cache/web-bff/owner-test/factor.env') != ''
         run: make web-bff-live-down
 

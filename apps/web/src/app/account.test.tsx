@@ -1,0 +1,395 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { MemoryRouter, Routes, Route } from "react-router";
+import { afterEach, expect, test, vi } from "vitest";
+import { AccountPage } from "@/pages/account";
+import { LoginPage } from "@/pages/auth";
+import { createSessionStore, SessionContext } from "@/entities/session";
+import { createBrowserSessionClient } from "@/shared/api";
+
+const account = "/api/account";
+const locale = account + "/locale";
+const email = account + "/email/change/";
+const factor = account + "/2fa/";
+const deletion = account + "/deletion/";
+const lookup = "/api/deletion/status";
+const password = "synthetic password";
+const address = "first@example.invalid";
+const guest = { authenticated: false, csrfToken: "g".repeat(43) };
+const expiresAt = new Date(Date.now() + 600000).toISOString();
+const empty = () => new Response(null, { status: 204 });
+const limited = () =>
+  Response.json(
+    { code: "RATE_LIMITED" },
+    { status: 429, headers: { "Retry-After": "9" } },
+  );
+const button = (name: string | RegExp) => screen.findByRole("button", { name });
+async function click(name: string | RegExp) {
+  fireEvent.click(await button(name));
+}
+function fill(label: string, value: string) {
+  fireEvent.change(screen.getByLabelText(label), { target: { value } });
+}
+
+// Exercise the generated client, store and router together against synthetic
+// wire responses. Only the browser primitives and the BFF are substituted.
+async function mount() {
+  const state = {
+    session: { authenticated: true, csrfToken: "a".repeat(43) },
+    user: { id: "first", email: address, twoFactorEnabled: false },
+  };
+  vi.stubGlobal("navigator", {
+    locks: { request: (_key: string, task: () => Promise<unknown>) => task() },
+  });
+  vi.stubGlobal(
+    "BroadcastChannel",
+    class {
+      postMessage() {}
+      close() {}
+    },
+  );
+  const handlers = new Map<string, () => Response | Promise<Response>>([
+    ["GET /api/session", () => Response.json(state.session)],
+    ["GET " + account, () => Response.json(state.user)],
+  ]);
+  const writes: { url: string; body: unknown }[] = [];
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    if (init.method !== "GET")
+      writes.push({
+        url,
+        body: init.body ? JSON.parse(String(init.body)) : undefined,
+      });
+    const respond = handlers.get(init.method + " " + url);
+    if (!respond) return new Response(null, { status: 404 });
+    return respond();
+  });
+  const cache = new QueryClient();
+  const store = createSessionStore(cache, createBrowserSessionClient);
+  await store.check();
+  render(
+    <SessionContext.Provider value={store}>
+      <QueryClientProvider client={cache}>
+        <MemoryRouter initialEntries={["/account"]}>
+          <Routes>
+            <Route path="/account" element={<AccountPage />} />
+            <Route path="/login" element={<LoginPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    </SessionContext.Provider>,
+  );
+  await screen.findByText(address);
+  return { state, handlers, writes, store };
+}
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+test("explicit default language save, stale version reread and explicit decision", async () => {
+  const { handlers, writes } = await mount();
+  let current = { version: 1, locale: "ru" };
+  handlers.set("GET " + locale, () => Response.json(current));
+  handlers.set("PATCH " + locale, () => {
+    if (current.version === 1) {
+      current = { version: 2, locale: "en" };
+      return Response.json({ code: "VERSION_CONFLICT" }, { status: 409 });
+    }
+    return Response.json({ ...current, version: ++current.version });
+  });
+  await click("Язык");
+  await click("Сохранить язык");
+  await screen.findByText(/Язык уже изменился/);
+  expect(screen.getByRole<HTMLSelectElement>("combobox").value).toBe("en");
+  expect(writes).toEqual([{ url: locale, body: { version: 1, locale: "ru" } }]);
+  await click("Сохранить язык");
+  await screen.findByText("Язык сохранён.");
+  expect(writes[1]?.body).toEqual({ version: 2, locale: "en" });
+});
+
+test("own invalidation and a throttled start preserve the selected email challenge", async () => {
+  const { handlers, writes, state } = await mount();
+  const first = { challengeId: "first-ticket", expiresAt };
+  const challenges = [{ challengeId: "another-ticket", expiresAt }];
+  handlers.set("GET " + email + "pending", () => Response.json({ challenges }));
+  handlers.set("POST " + email + "start", () => {
+    if (challenges.length > 1) return limited();
+    challenges.push(first);
+    return Response.json(first, { status: 202 });
+  });
+  handlers.set("POST " + email + "complete", () => {
+    state.session = guest;
+    return empty();
+  });
+  await click("Почта");
+  for (let i = 0; i < 2; ++i) {
+    await button("Запросить код");
+    fill("Новая почта", "new@example.invalid");
+    fill("Текущий пароль", password);
+    await click("Запросить код");
+    if (!i)
+      await waitFor(() =>
+        expect(screen.getByRole<HTMLSelectElement>("combobox").value).toBe(
+          first.challengeId,
+        ),
+      );
+  }
+  expect((await button(/Запросить код через/)).hasAttribute("disabled")).toBe(
+    true,
+  );
+  fill("Код из письма", "001234");
+  await click("Подтвердить новую почту");
+  await screen.findByText(/Почта изменена/);
+  expect(writes).toHaveLength(3);
+  expect(writes[2]?.body).toEqual({
+    challengeId: first.challengeId,
+    code: "001234",
+  });
+});
+
+test("password changes require an explicit factor and submit only once", async () => {
+  const { handlers, state, writes, store } = await mount();
+  state.user.twoFactorEnabled = true;
+  act(() => store.invalidate());
+  handlers.set("POST " + account + "/password/change", () => {
+    state.session = guest;
+    return empty();
+  });
+  await click("Пароль");
+  fill("Новый пароль", "next synthetic password");
+  fill("Текущий пароль", password);
+  fill("Код из приложения", "12");
+  await click("Сменить пароль");
+  expect(writes).toHaveLength(0);
+  expect(document.activeElement).toBe(
+    screen.getByLabelText("Код из приложения"),
+  );
+  fill("Код из приложения", "012345");
+  const submit = await button("Сменить пароль");
+  fireEvent.click(submit);
+  fireEvent.click(submit);
+  await screen.findByText(/Пароль изменён/);
+  expect(writes).toEqual([
+    {
+      url: account + "/password/change",
+      body: {
+        currentPassword: password,
+        newPassword: "next synthetic password",
+        secondFactor: "012345",
+      },
+    },
+  ]);
+});
+
+test("single and all revocation use disjoint targets", async () => {
+  const { handlers, writes, state } = await mount();
+  const sessions = ["here", "there"].map((id) => ({
+    id,
+    current: id === "here",
+    createdAt: expiresAt,
+    lastActivityAt: expiresAt,
+    expiresAt,
+  }));
+  handlers.set("GET " + account + "/sessions", () =>
+    Response.json({ sessions }),
+  );
+  handlers.set("POST " + account + "/sessions/revoke", () => {
+    if (sessions.length === 1) state.session = guest;
+    else sessions.pop();
+    return empty();
+  });
+  await click("Устройства и сеансы");
+  for (const name of [/Другой сеанс/, /Все сеансы/]) {
+    fireEvent.click(await screen.findByRole("radio", { name }));
+    fill("Текущий пароль", password);
+    await click("Завершить выбранные сеансы");
+    if (name.source === "Другой сеанс")
+      await screen.findByText("Сеанс завершён.");
+  }
+  await screen.findByRole("heading", { name: "Вход" });
+  expect(writes.map((item) => item.body)).toEqual([
+    { currentPassword: password, sessionId: "there" },
+    { currentPassword: password, all: true },
+  ]);
+});
+
+test("enrollment and recovery codes are transient and never stored in the query cache", async () => {
+  const { handlers, state, store, writes } = await mount();
+  const secret = "synthetic-totp-secret";
+  const issued = (prefix: string) =>
+    Response.json({
+      recoveryCodes: Array.from({ length: 10 }, (_, i) => prefix + i),
+    });
+  handlers.set("POST " + factor + "setup", () =>
+    Response.json({ secret, provisioningUri: "unused", expiresAt }),
+  );
+  handlers.set("POST " + factor + "confirm", () => {
+    state.user.twoFactorEnabled = true;
+    return issued("first-code-");
+  });
+  handlers.set("POST " + factor + "recovery-codes", () =>
+    issued("replacement-"),
+  );
+  handlers.set("POST " + factor + "disable", () => {
+    state.user.twoFactorEnabled = false;
+    return empty();
+  });
+  await click("Двухфакторная аутентификация");
+  fill("Текущий пароль", password);
+  await click("Настроить 2FA");
+  await screen.findByText(secret);
+  expect(JSON.stringify(store.cache.getQueriesData({}))).not.toContain(secret);
+  fill("Текущий пароль", password);
+  fill("Код из приложения", "123456");
+  await click("Подключить 2FA");
+  await screen.findByText("first-code-9");
+  expect(screen.queryByText(secret)).toBeNull();
+  expect(JSON.stringify(store.cache.getQueriesData({}))).not.toContain(
+    "first-code",
+  );
+  await click("Закрыть коды");
+  expect(screen.queryByText("first-code-9")).toBeNull();
+  for (const [open, submit] of [
+    ["Заменить резервные коды", "Получить новые коды"],
+    ["Отключить 2FA", "Подтвердить отключение"],
+  ] as const) {
+    await click(open);
+    fill("Текущий пароль", password);
+    await click("Использовать резервный код");
+    fill("Резервный код", "a".repeat(32));
+    await click(submit);
+    if (open.startsWith("Заменить")) {
+      await screen.findByText("replacement-9");
+      await click("Закрыть коды");
+    }
+  }
+  await button("Настроить 2FA");
+  expect(writes).toHaveLength(4);
+});
+
+test("a changed proof blocks a stale form before the write", async () => {
+  const { state, writes } = await mount();
+  await click("Пароль");
+  fill("Новый пароль", "next synthetic password");
+  fill("Текущий пароль", password);
+  state.session = { authenticated: true, csrfToken: "b".repeat(43) };
+  state.user = { ...state.user, id: "next", email: "next@example.invalid" };
+  await click("Сменить пароль");
+  await screen.findByText(state.user.email);
+  expect(writes).toHaveLength(0);
+  expect(screen.queryByDisplayValue(password)).toBeNull();
+  expect(screen.queryByText(address)).toBeNull();
+});
+
+test("late enrollment response cannot be revealed to the next account", async () => {
+  const { handlers, writes, state, store } = await mount();
+  let finish!: (value: Response) => void;
+  handlers.set(
+    "POST " + factor + "setup",
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  await click("Двухфакторная аутентификация");
+  fill("Текущий пароль", password);
+  await click("Настроить 2FA");
+  await waitFor(() => expect(writes).toHaveLength(1));
+  state.session = { authenticated: true, csrfToken: "b".repeat(43) };
+  state.user = { ...state.user, id: "next", email: "next@example.invalid" };
+  act(() => store.invalidate());
+  expect(screen.queryByText(address)).toBeNull();
+  finish(
+    Response.json({
+      secret: "previous secret",
+      provisioningUri: "unused",
+      expiresAt,
+    }),
+  );
+  await screen.findByText(state.user.email);
+  await click("Двухфакторная аутентификация");
+  expect(screen.queryByText("previous secret")).toBeNull();
+  expect(screen.queryByDisplayValue(password)).toBeNull();
+});
+
+const ticket = {
+  deletionRequestId: "ticket-one",
+  status: "DELETION_PENDING",
+  requestedAt: expiresAt,
+};
+test.each([true, false])(
+  "deletion requires consent, then manual lookup (lost response: %s)",
+  async (lost) => {
+    const { state, handlers, writes } = await mount();
+    handlers.set("POST " + deletion + "prepare", empty);
+    handlers.set("POST " + deletion + "request", () => {
+      state.session = guest;
+      if (lost) throw new Error("offline");
+      return Response.json(
+        { ...ticket, statusAvailable: true },
+        { status: 202 },
+      );
+    });
+    handlers.set("POST " + lookup, () =>
+      Response.json({ receipts: [ticket], uncertain: false }),
+    );
+    await click("Удаление аккаунта");
+    fill("Текущий пароль", password);
+    await click("Удалить аккаунт");
+    expect(writes).toHaveLength(0);
+    fireEvent.click(screen.getByRole("checkbox"));
+    await click("Удалить аккаунт");
+    await screen.findByText(
+      lost ? /Ответ на запрос удаления/ : /ticket-one принят/,
+    );
+    expect(writes.map((item) => item.url)).toEqual([
+      deletion + "prepare",
+      deletion + "request",
+    ]);
+    await click("Проверить статус удаления");
+    await screen.findByText(/Удаление в обработке/);
+    expect(writes).toHaveLength(3);
+  },
+);
+
+test("anonymous status retains independent receipts on partial results, delay and missing marker", async () => {
+  const { state, store, handlers, writes } = await mount();
+  state.session = guest;
+  act(() => store.invalidate());
+  handlers.set("POST " + lookup, () =>
+    Response.json({ receipts: [ticket], uncertain: false }),
+  );
+  await click("Проверить статус удаления");
+  await screen.findByText(/ticket-one/);
+  handlers.set("POST " + lookup, () =>
+    Response.json({ code: "MISSING_BROWSER_RECEIPT" }, { status: 403 }),
+  );
+  await click("Проверить статус удаления");
+  await screen.findByText(/В этом браузере нет квитанции/);
+  handlers.set("POST " + lookup, () =>
+    Response.json(
+      {
+        receipts: [{ ...ticket, deletionRequestId: "ticket-two" }],
+        uncertain: true,
+      },
+      { headers: { "Retry-After": "9" } },
+    ),
+  );
+  await click("Проверить статус удаления");
+  expect(
+    (await button(/Проверить статус удаления через/)).hasAttribute("disabled"),
+  ).toBe(true);
+  expect(screen.getByText(/неполные данные/)).toBeTruthy();
+  expect(screen.getByText(/ticket-one/)).toBeTruthy();
+  expect(screen.getByText(/ticket-two/)).toBeTruthy();
+  expect(screen.queryByText(/Аккаунт удалён/)).toBeNull();
+  expect(writes).toHaveLength(3);
+});
