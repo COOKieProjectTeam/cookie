@@ -70,8 +70,13 @@ export function EmailSettings({
     onUnknown,
   });
   const challenges = data?.challenges ?? [];
-  const selected =
+  const current =
     challenges.find((item) => item.challengeId === chosen) ?? challenges[0];
+  // Keep the same field only while rechecking the same session. A new
+  // challenge key remounts it. Never copy the typed code into state.
+  const [previous, remember] = useState<typeof current>();
+  if ((data || error) && current !== previous) remember(current);
+  const selected = data || error ? current : previous;
   const remaining = useSecondsLeft(selected?.expiresAt.getTime() ?? 0);
   return (
     <>
@@ -108,12 +113,12 @@ export function EmailSettings({
       <h3>Подтверждение новой почты</h3>
       {error ? (
         <ReadError error={error} retry={retry} subject="запросы смены почты" />
-      ) : !data ? (
+      ) : !data && !selected ? (
         <p role="status">Проверяем запросы…</p>
       ) : !selected ? (
         <p>В этом сеансе нет запросов на смену почты.</p>
       ) : (
-        <div ref={command.container}>
+        <div ref={command.container} hidden={!data}>
           <p role="status">
             Если смена адреса доступна, вы получите письмо с кодом. Введите его
             в этом сеансе. После подтверждения понадобится вход с новой почтой.
@@ -122,7 +127,7 @@ export function EmailSettings({
             method="post"
             onSubmit={(event) => {
               event.preventDefault();
-              if (selected.expiresAt.getTime() <= Date.now()) return;
+              if (!data || selected.expiresAt.getTime() <= Date.now()) return;
               const code = String(
                 new FormData(event.currentTarget).get("code") ?? "",
               ).trim();
@@ -148,7 +153,7 @@ export function EmailSettings({
               );
             }}
           >
-            <fieldset disabled={command.busy}>
+            <fieldset disabled={!data || command.busy}>
               <label htmlFor="challenge">
                 Запрос и срок действия по вашему времени
               </label>

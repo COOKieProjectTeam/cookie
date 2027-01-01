@@ -669,6 +669,32 @@ test("account B's 503 never suppresses a receipt check for A after logout", asyn
   expect(fetchApi.mock.calls.at(-1)?.[1]?.body).toBeUndefined();
 });
 
+test.each(["session", "prepare", "reconcile"])(
+  "deletion reports dispatch only after preparation when %s is unavailable",
+  async (phase) => {
+    const { first, fetchApi } = tabs();
+    const dispatched = vi.fn();
+    if (phase !== "session")
+      fetchApi.mockResolvedValueOnce(Response.json(active));
+    if (phase === "reconcile") {
+      fetchApi
+        .mockResolvedValueOnce(empty())
+        .mockRejectedValueOnce(new TypeError("disconnected"));
+    }
+    fetchApi.mockResolvedValueOnce(failure(503, "SERVICE_UNAVAILABLE"));
+    await expect(
+      first.requestDeletion(active, { currentPassword }, dispatched),
+    ).rejects.toMatchObject({ status: 503 });
+    const sent = phase === "reconcile" ? 1 : 0;
+    expect(dispatched).toHaveBeenCalledTimes(sent);
+    expect(
+      fetchApi.mock.calls.filter(
+        ([path]) => path === "/api/account/deletion/request",
+      ),
+    ).toHaveLength(sent);
+  },
+);
+
 test("a lost deletion response is reconciled with a read and an anonymous receipt lookup without replay", async () => {
   const { first, fetchApi } = tabs();
   fetchApi

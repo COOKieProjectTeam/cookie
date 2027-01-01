@@ -68,6 +68,10 @@ export function ProtectedForm<T>({
     onUnknown,
   });
   const [mode, setMode] = useState<Factor>("totp");
+  // Keep the uncontrolled input mounted while this same session is checked.
+  // Submission still requires a current account and current factor policy.
+  const [lastFactor, rememberFactor] = useState(factor);
+  if (factor !== undefined && factor !== lastFactor) rememberFactor(factor);
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -116,8 +120,9 @@ export function ProtectedForm<T>({
               issue={command.issue}
             />
           ) : (
-            factor && (
+            lastFactor && (
               <FactorField
+                focusOnMount={false}
                 mode={mode}
                 change={(next) => {
                   command.setIssue(undefined);

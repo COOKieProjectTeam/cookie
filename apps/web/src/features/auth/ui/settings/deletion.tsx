@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { Session } from "@/entities/session";
 import { failureMessage, type SessionClient } from "@/shared/api";
 import { useSecondsLeft } from "@/shared/lib/countdown";
@@ -21,6 +21,7 @@ export function DeletionSettings({
   unresolved: boolean;
   report: (result: DeletionResult) => void;
 }) {
+  const started = useRef(false);
   if (unresolved)
     return (
       <p role="alert">
@@ -51,15 +52,24 @@ export function DeletionSettings({
             : { message: "Сначала подтвердите удаление." }
         }
         label="Удалить аккаунт"
-        send={(currentPassword, secondFactor) =>
-          session.client.requestDeletion(session.snapshot, {
-            currentPassword,
-            ...(secondFactor && { secondFactor }),
-          })
-        }
-        onUnknown={() => report("unknown")}
+        send={(currentPassword, secondFactor) => {
+          started.current = false;
+          return session.client.requestDeletion(
+            session.snapshot,
+            {
+              currentPassword,
+              ...(secondFactor && { secondFactor }),
+            },
+            () => {
+              started.current = true;
+            },
+          );
+        }}
+        onUnknown={() => {
+          if (started.current) report("unknown");
+        }}
         done={report}
-        unknown="Проверьте статус удаления перед новым запросом."
+        unknown="Не удалось подготовить удаление. Запрос не отправлен."
       />
     </>
   );

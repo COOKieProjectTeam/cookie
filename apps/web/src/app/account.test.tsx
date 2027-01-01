@@ -686,6 +686,85 @@ test("an unsuccessful change is not reported on an unrelated later logout", asyn
   expect(screen.queryByText(/Результат смены пароля неизвестен/)).toBeNull();
 });
 
+test.each(["read", "prepare"])(
+  "deletion stays available after a failed %s before the final request",
+  async (phase) => {
+    const { handlers, writes, state } = await mount();
+    await click("Удаление аккаунта");
+    fill("Текущий пароль", password);
+    fireEvent.click(screen.getByRole("checkbox"));
+    const unavailable = () =>
+      Response.json(
+        { code: "SERVICE_UNAVAILABLE" },
+        { status: 503, headers: { "Retry-After": "1" } },
+      );
+    if (phase === "read") handlers.set("GET /api/session", unavailable);
+    handlers.set("POST " + deletion + "prepare", unavailable);
+    await click("Удалить аккаунт");
+    if (phase === "read") {
+      await button(/Проверить сессию через/);
+      handlers.set("GET /api/session", () => Response.json(state.session));
+      await waitFor(
+        () =>
+          expect(
+            screen.getByRole<HTMLButtonElement>("button", {
+              name: "Проверить сессию",
+            }).disabled,
+          ).toBe(false),
+        { timeout: 3000 },
+      );
+      await click("Проверить сессию");
+    }
+    await screen.findByText(address);
+    await waitFor(
+      () =>
+        expect(
+          screen.getByRole<HTMLButtonElement>("button", {
+            name: "Удалить аккаунт",
+          }).disabled,
+        ).toBe(false),
+      { timeout: 3000 },
+    );
+    expect(writes.map((item) => item.url)).toEqual(
+      phase === "read" ? [] : [deletion + "prepare"],
+    );
+  },
+);
+
+test("settings do not skip the password or clear unfinished factors during a focus check", async () => {
+  const { handlers, state, store, writes } = await mount();
+  state.user.twoFactorEnabled = true;
+  const challenges = [{ challengeId: "pending-token", expiresAt }];
+  handlers.set("GET " + email + "pending", () => Response.json({ challenges }));
+  act(() => store.invalidate());
+  await click("Почта");
+  await screen.findByLabelText("Код из письма");
+  const second = screen.getByLabelText<HTMLInputElement>("Код из приложения");
+  expect(document.activeElement === second).toBe(false);
+  fill("Код из приложения", "00012");
+  fill("Код из письма", "0012");
+  act(() => store.invalidate());
+  await screen.findByText(address);
+  await screen.findByRole("button", { name: "Подтвердить новую почту" });
+  expect(screen.getByLabelText<HTMLInputElement>("Код из письма").value).toBe(
+    "0012",
+  );
+  expect(
+    screen.getByLabelText<HTMLInputElement>("Код из приложения").value,
+  ).toBe("00012");
+  await click("Использовать резервный код");
+  expect(
+    document.activeElement === screen.getByLabelText("Резервный код"),
+  ).toBe(true);
+  challenges[0] = { challengeId: "new-token", expiresAt };
+  act(() => store.invalidate());
+  await screen.findByRole("button", { name: "Подтвердить новую почту" });
+  expect(screen.getByLabelText<HTMLInputElement>("Код из письма").value).toBe(
+    "",
+  );
+  expect(writes).toHaveLength(0);
+});
+
 test("lost deletion with a still-active session cannot be resubmitted by toggling sections", async () => {
   const { handlers, writes } = await mount();
   handlers.set("POST " + deletion + "prepare", empty);

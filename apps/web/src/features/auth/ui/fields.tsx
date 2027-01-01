@@ -56,16 +56,20 @@ export function FactorField({
   mode,
   change,
   issue,
+  focusOnMount = true,
 }: {
   mode: Factor;
   change: (mode: Factor) => void;
   issue: Issue | undefined;
+  focusOnMount?: boolean;
 }) {
   const recovery = mode === "recovery";
   const field = useRef<HTMLInputElement>(null);
+  const previous = useRef(mode);
   useLayoutEffect(() => {
-    field.current?.focus();
-  }, [mode]);
+    if (focusOnMount || previous.current !== mode) field.current?.focus();
+    previous.current = mode;
+  }, [mode, focusOnMount]);
   return (
     <>
       <Field
