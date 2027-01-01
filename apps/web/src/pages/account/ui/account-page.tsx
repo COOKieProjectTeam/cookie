@@ -17,10 +17,12 @@ import {
 
 function Profile({
   session,
+  onLogout,
   unresolved,
   report,
 }: {
   session: Session;
+  onLogout: () => void;
   unresolved: boolean;
   report: (result: AccountResult) => void;
 }) {
@@ -45,7 +47,7 @@ function Profile({
       ) : (
         <p role="status">Загружаем аккаунт…</p>
       )}
-      <LogoutForm session={session} />
+      <LogoutForm session={session} onLogout={onLogout} />
       <AccountSettings
         session={session}
         account={data}
@@ -64,6 +66,7 @@ export function AccountPage() {
     key: number;
     result: AccountResult;
   }>();
+  const [leaving, setLeaving] = useState(false);
   const [unresolvedKey, setUnresolvedKey] = useState<number>();
   if (
     handoff &&
@@ -81,6 +84,7 @@ export function AccountPage() {
           session.snapshot.authenticated ? (
             <Profile
               session={session}
+              onLogout={() => setLeaving(true)}
               unresolved={unresolvedKey === formKey}
               report={(result) => {
                 if (result === "unknown") setUnresolvedKey(formKey);
@@ -93,6 +97,7 @@ export function AccountPage() {
               <Link to="/login">Войти</Link>
             </>
           ) : (
+            !leaving &&
             status === "ready" && (
               <Navigate
                 to="/login"

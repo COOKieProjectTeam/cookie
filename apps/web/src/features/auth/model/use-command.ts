@@ -7,10 +7,12 @@ import type { Issue } from "./validate";
 export function useCommand(
   { store, snapshot }: Session,
   {
+    operation,
     ready = true,
     keepOnConflict = false,
     onUnknown,
   }: {
+    operation?: "logout";
     ready?: boolean;
     keepOnConflict?: boolean;
     onUnknown?: (() => void) | undefined;
@@ -74,6 +76,7 @@ export function useCommand(
         (value) => {
           if (active.current) return done(value);
         },
+        operation,
         keepOnConflict,
       );
     } catch (reason) {

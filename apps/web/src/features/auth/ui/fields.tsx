@@ -1,4 +1,4 @@
-import type { ComponentProps } from "react";
+import { useLayoutEffect, useRef, type ComponentProps } from "react";
 import type { Factor, Issue } from "../model/validate";
 
 type FieldProps = ComponentProps<"input"> & {
@@ -62,10 +62,15 @@ export function FactorField({
   issue: Issue | undefined;
 }) {
   const recovery = mode === "recovery";
+  const field = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    field.current?.focus();
+  }, [mode]);
   return (
     <>
       <Field
         key={mode}
+        ref={field}
         name="secondFactor"
         type="text"
         inputMode={recovery ? "text" : "numeric"}

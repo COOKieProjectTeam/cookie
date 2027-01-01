@@ -4,23 +4,30 @@ import { createSessionStore } from "@/entities/session";
 import { createBrowserSessionClient } from "@/shared/api";
 import { consumeVerificationLink } from "@/shared/lib/verification";
 
+function connect(invalidate: () => void) {
+  try {
+    if (
+      typeof BroadcastChannel === "function" &&
+      typeof navigator.locks?.request === "function" &&
+      typeof AbortSignal !== "undefined" &&
+      typeof AbortSignal.timeout === "function"
+    )
+      return createBrowserSessionClient(invalidate);
+  } catch (reason) {
+    // Some browsing contexts expose the API but deny access to its storage.
+    if (!(reason instanceof DOMException)) throw reason;
+  }
+}
+
 export function startBrowser() {
   const mailbox = createMailbox();
-  const takeLetter = () => {
-    const letter = consumeVerificationLink(window);
+  const takeLetter = (fromHistory = false) => {
+    const letter = consumeVerificationLink(window, fromHistory);
     if (letter !== undefined) mailbox.deliver(letter);
   };
   takeLetter();
 
-  const supported =
-    typeof BroadcastChannel === "function" &&
-    typeof navigator.locks?.request === "function" &&
-    typeof AbortSignal !== "undefined" &&
-    typeof AbortSignal.timeout === "function";
-  const store = createSessionStore(
-    new QueryClient(),
-    supported ? createBrowserSessionClient : null,
-  );
+  const store = createSessionStore(new QueryClient(), connect);
   const events = new AbortController();
   const options = { signal: events.signal };
   function close() {
@@ -31,12 +38,12 @@ export function startBrowser() {
   window.addEventListener(
     "popstate",
     () => {
-      takeLetter();
+      takeLetter(true);
       store.invalidate();
     },
     { ...options, capture: true },
   );
-  window.addEventListener("hashchange", takeLetter, options);
+  window.addEventListener("hashchange", () => takeLetter(), options);
   window.addEventListener("focus", store.invalidate, options);
   document.addEventListener(
     "visibilitychange",
