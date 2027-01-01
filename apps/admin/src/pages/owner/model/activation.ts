@@ -25,8 +25,7 @@ export function enrollment({ totpUri, expiresAt }: Setup) {
 
 export type Action = "start" | "confirm" | "login" | "logout";
 export function problem(action: Action, { status }: Failure) {
-  if (status === 429)
-    return "Слишком много попыток. Дождитесь окончания паузы.";
+  if (status === 429) return "Слишком много попыток.";
   if (status === 400 || status === 413)
     return "Проверьте формат введённых данных.";
   if (status === 401) {

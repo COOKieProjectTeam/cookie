@@ -156,7 +156,42 @@ test("wrong password confirmation is local and no start is sent", async () => {
   fill("Повторите пароль", password + "!");
   send("Получить ключ");
   expect(screen.getByRole("alert").textContent).toContain("не совпадают");
+  expect(document.activeElement).toBe(input("Повторите пароль"));
+  expect(input("Повторите пароль").getAttribute("aria-invalid")).toBe("true");
   expect(api.startActivation).not.toHaveBeenCalled();
+});
+
+test("returning from an authenticator restores input focus only with the same proof", async () => {
+  const { session, notify } = fixture("/login");
+  await screen.findByRole("button", { name: "Войти" });
+  const field = input("Код из приложения");
+  field.focus();
+  act(() => session.hide());
+  // Browsers blur the hidden input during a session check.
+  field.blur();
+  await act(async () => session.refresh());
+  expect(document.activeElement).toBe(field);
+  await act(async () => notify({ ...guest, csrfToken: "other" }));
+  expect(document.activeElement).not.toBe(input("Код из приложения"));
+});
+
+test("an unavailable preflight does not discard an unsubmitted confirmation", async () => {
+  const { api, session } = fixture();
+  await begin();
+  await screen.findByText(key);
+  api.confirmActivation.mockRejectedValueOnce(new SessionUnavailableError(2));
+  api.read.mockRejectedValueOnce(new SessionUnavailableError(2));
+  vi.useFakeTimers();
+  await act(async () => {
+    fill("Код из приложения", "123456");
+    send("Подтвердить активацию");
+  });
+  act(() => vi.advanceTimersByTime(2100));
+  await act(async () => session.refresh());
+  expect(screen.getByText(key)).toBeTruthy();
+  expect(screen.getByRole("alert").textContent).toContain("не отправлен");
+  expect(api.confirmActivation).toHaveBeenCalledTimes(1);
+  expect(api.login).not.toHaveBeenCalled();
 });
 
 test("one synchronous submit, own invalidation, denied code and explicit retry", async () => {
@@ -262,11 +297,24 @@ test("proof changes, external signals and stale reads never restore old credenti
   expect(api.close).toHaveBeenCalledOnce();
 });
 
-test("a second signal during a write discards its late setup", async () => {
+test("a refusal in a neighboring tab before our own invalidation keeps a successful setup on the same nonce", async () => {
   const { api, notify } = fixture();
   api.startActivation.mockImplementationOnce(async () => {
     notify();
+    await Promise.resolve();
     notify();
+    return setup();
+  });
+  await begin();
+  await screen.findByText(key);
+  expect(api.startActivation).toHaveBeenCalledTimes(1);
+});
+
+test("a second signal changing the proof during a write discards its late setup", async () => {
+  const { api, notify } = fixture();
+  api.startActivation.mockImplementationOnce(async () => {
+    notify();
+    notify({ ...guest, csrfToken: "other" });
     return setup();
   });
   await begin();
@@ -308,6 +356,21 @@ test.each([403, 409])(
     expect(api.read).toHaveBeenCalledTimes(3);
   },
 );
+
+test("refused logout is visible even if the session is still active", async () => {
+  const { api, notify } = fixture("/login", active);
+  await screen.findByRole("button", { name: "Выйти" });
+  api.logout.mockImplementationOnce(async () => {
+    notify(active);
+    throw { response: new Response(null, { status: 403 }) };
+  });
+  send("Выйти");
+  await screen.findByRole("button", { name: "Выйти" });
+  expect(screen.getByRole("alert").textContent).toContain(
+    "Выход не подтверждён",
+  );
+  expect(api.logout).toHaveBeenCalledTimes(1);
+});
 
 test("acknowledged logout followed by a failed session read offers only a read", async () => {
   const { api, notify } = fixture("/login", active);
@@ -366,7 +429,50 @@ test("a rate-limited action waits for Retry-After and a new submit", async () =>
   expect(screen.getByRole<HTMLButtonElement>("button").disabled).toBe(true);
   act(() => vi.advanceTimersByTime(3100));
   expect(screen.getByRole<HTMLButtonElement>("button").disabled).toBe(false);
+  expect(screen.getByRole("alert").textContent).toBe("Слишком много попыток.");
   expect(api.login).toHaveBeenCalledTimes(1);
+});
+
+test("a forbidden read discards a pending key even if the previous nonce comes back", async () => {
+  const { api, session } = fixture();
+  await begin();
+  await screen.findByText(key);
+  api.read.mockRejectedValueOnce({
+    response: new Response(null, { status: 403 }),
+  });
+  await act(async () => session.refresh());
+  expect(screen.getByRole("alert").textContent).toContain("запрещён");
+  await act(async () => {
+    send("Проверить сессию");
+  });
+  expect(screen.queryByText(key)).toBeNull();
+  expect(api.confirmActivation).not.toHaveBeenCalled();
+});
+
+test("a forbidden session check removes unsent passwords from the DOM", async () => {
+  const { api, session } = fixture("/login");
+  await screen.findByRole("button", { name: "Войти" });
+  fill("Пароль", password);
+  api.read.mockRejectedValueOnce({
+    response: new Response(null, { status: 403 }),
+  });
+  await act(async () => session.refresh());
+  expect(document.querySelector("input[type=password]")).toBeNull();
+  await act(async () => {
+    send("Проверить сессию");
+  });
+  expect(input("Пароль").value).toBe("");
+});
+
+test("a paused read still allows explicit logout with the last active proof", async () => {
+  const { api, session } = fixture("/login", active);
+  await screen.findByRole("button", { name: "Выйти" });
+  api.read.mockRejectedValueOnce(new SessionUnavailableError(120));
+  await act(async () => session.refresh());
+  expect(screen.queryByText("Вы вошли как владелец")).toBeNull();
+  send("Выйти");
+  await screen.findByRole("button", { name: "Войти" });
+  expect(api.logout).toHaveBeenCalledExactlyOnceWith(active);
 });
 
 test("unavailable session hides active access and respects the read cooldown", async () => {
@@ -376,7 +482,10 @@ test("unavailable session hides active access and respects the read cooldown", a
   api.read.mockRejectedValueOnce(new SessionUnavailableError(2));
   await act(async () => session.refresh());
   expect(screen.queryByText("Вы вошли как владелец")).toBeNull();
-  expect(screen.getByRole<HTMLButtonElement>("button").disabled).toBe(true);
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", { name: /Проверить сессию/ })
+      .disabled,
+  ).toBe(true);
   act(() => session.refresh());
   expect(api.read).toHaveBeenCalledTimes(2);
   act(() => vi.advanceTimersByTime(2100));

@@ -7,6 +7,7 @@ import {
   type Snapshot,
 } from "@/shared/api";
 
+type OnFailure = (error: Failure, invalidated: boolean) => void;
 type State = {
   phase: "checking" | "ready" | "saving" | "unavailable" | "unsupported";
   snapshot: Snapshot | null;
@@ -49,6 +50,22 @@ export function createOwnerSession(
     update({ phase: "checking", formKey: state.formKey + Number(resetForm) });
   }
 
+  function accept(next: Snapshot) {
+    if (typeof next?.authenticated !== "boolean" || !next.csrfToken)
+      throw new Error();
+    const same =
+      state.snapshot?.authenticated === next.authenticated &&
+      state.snapshot.csrfToken === next.csrfToken;
+    update({
+      phase: "ready",
+      snapshot: same ? state.snapshot : next,
+      formKey: state.formKey + Number(!same),
+      failure: null,
+      signedOut: false,
+      conflict: state.conflict && !next.authenticated,
+    });
+  }
+
   async function read() {
     if (!client || writing || closed || hidden) return;
     if (state.failure && state.failure.retryAt > Date.now()) {
@@ -59,22 +76,16 @@ export function createOwnerSession(
     try {
       const next = await client.read();
       if (closed || turn !== generation) return;
-      if (typeof next?.authenticated !== "boolean" || !next.csrfToken)
-        throw new Error();
-      const same =
-        state.snapshot?.authenticated === next.authenticated &&
-        state.snapshot.csrfToken === next.csrfToken;
-      update({
-        phase: "ready",
-        snapshot: same ? state.snapshot : next,
-        formKey: state.formKey + Number(!same),
-        failure: null,
-        signedOut: false,
-        conflict: state.conflict && !next.authenticated,
-      });
+      accept(next);
     } catch (reason) {
-      if (turn === generation)
-        update({ phase: "unavailable", failure: failureOf(reason) });
+      if (turn !== generation) return;
+      const failure = failureOf(reason);
+      const denied = [401, 403, 409].includes(failure.status);
+      update({
+        phase: "unavailable",
+        failure,
+        snapshot: denied ? null : state.snapshot,
+      });
     }
   }
 
@@ -93,33 +104,42 @@ export function createOwnerSession(
 
   function invalidate() {
     if (closed) return;
-    // The writer also receives one signal *before* its promise settles.
-    // Preserve only that form until its original proof has been rechecked.
-    clear(!writing || ++signals > 1);
+    // A previous lock holder may broadcast before our own write settles.
+    // Hide immediately. Recheck the proof before showing any new setup.
+    if (writing) signals++;
+    clear(!writing);
     void read();
   }
 
   async function submit<T>(
     original: Snapshot,
     send: (api: OwnerClient) => Promise<T>,
-    success: (value: T) => void,
-    failure: (error: Failure) => void,
+    success: (value: T) => Snapshot | void,
+    failure: OnFailure,
+    logout = false,
   ) {
+    const pausedLogout =
+      logout &&
+      original.authenticated &&
+      state.phase === "unavailable" &&
+      state.failure?.status === 503;
     if (
       !client ||
       closed ||
       writing ||
-      state.phase !== "ready" ||
+      (state.phase !== "ready" && !pausedLogout) ||
       state.snapshot !== original
     )
       return;
     const key = state.formKey;
+    const turn = generation;
+    let confirmed: Snapshot | void = undefined;
     writing = true;
     signals = 0;
     update({ phase: "saving", conflict: false });
     try {
       const value = await send(client);
-      if (!closed && state.formKey === key) success(value);
+      if (!closed && state.formKey === key) confirmed = success(value);
     } catch (reason) {
       if (closed) return;
       const error = failureOf(reason);
@@ -130,15 +150,21 @@ export function createOwnerSession(
           failure: error,
           formKey: state.formKey + 1,
         });
-      } else if (error.status === 409 || error.status === 403) {
+      } else if (!logout && (error.status === 409 || error.status === 403)) {
         update({ conflict: true, formKey: state.formKey + 1 });
-      } else if (state.formKey === key) failure(error);
+      } else if (state.formKey === key) failure(error, signals > 0);
     } finally {
       writing = false;
       if (!closed) {
-        clear(false);
-        if (state.signedOut) update({ phase: "unavailable" });
-        else void read();
+        // Login and logout already return the coordinator's verified read.
+        // A further signal or visibility change needs a fresh check instead.
+        if (confirmed && generation === turn + 1 && signals === 1 && !hidden)
+          accept(confirmed);
+        else {
+          clear(false);
+          if (state.signedOut) update({ phase: "unavailable" });
+          else void read();
+        }
       }
     }
   }
@@ -148,6 +174,15 @@ export function createOwnerSession(
     refresh,
     hide,
     submit,
+    logout(original: Snapshot, failure: OnFailure) {
+      return submit(
+        original,
+        (api) => api.logout(original),
+        (next) => next,
+        failure,
+        true,
+      );
+    },
     getState: () => state,
     subscribe(listener: () => void) {
       listeners.add(listener);

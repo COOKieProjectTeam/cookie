@@ -43,7 +43,7 @@ function Status({ session }: { session: OwnerSession }) {
       <>
         <h1>{signedOut ? "Вы вышли" : "Не удалось проверить сессию"}</h1>
         <p role="alert">
-          {failure?.status === 403
+          {failure?.status === 403 || failure?.status === 401
             ? "Доступ запрещён. Проверьте адрес админки."
             : "Сервис недоступен. Повторите проверку позже."}
         </p>
@@ -61,7 +61,7 @@ function Status({ session }: { session: OwnerSession }) {
 
 type PageProps = { session: OwnerSession; activation?: boolean };
 export function OwnerPage({ session, activation = false }: PageProps) {
-  const { phase, snapshot, formKey, conflict } = useSyncExternalStore(
+  const { phase, snapshot, formKey, conflict, failure } = useSyncExternalStore(
     session.subscribe,
     session.getState,
   );
@@ -85,6 +85,7 @@ export function OwnerPage({ session, activation = false }: PageProps) {
           activation={activation}
           original={snapshot}
           ready={ready}
+          paused={phase === "unavailable" && failure?.status === 503}
         />
       )}
     </main>
@@ -111,7 +112,9 @@ function Field({
         id={input.name}
         spellCheck={false}
         autoCapitalize="none"
-        aria-describedby={hint ? id : undefined}
+        aria-describedby={
+          input["aria-invalid"] ? "owner-error" : hint ? id : undefined
+        }
       />
     </div>
   );
@@ -130,24 +133,35 @@ const button = {
   logout: "Выйти",
 };
 type Step = Action | "complete";
-type Props = PageProps & { original: Snapshot; ready: boolean };
-function OwnerForm({ session, activation, original, ready }: Props) {
+type Props = PageProps & {
+  original: Snapshot;
+  ready: boolean;
+  paused: boolean;
+};
+function OwnerForm({ session, activation, original, ready, paused }: Props) {
   const [step, setStep] = useState<Step>(
     original.authenticated ? "logout" : activation ? "start" : "login",
   );
   const [setup, setSetup] = useState<ReturnType<typeof enrollment>>(null);
+  const canSubmit = ready || (step === "logout" && paused);
   const [notice, setNotice] = useState("");
+  const [invalid, setInvalid] = useState<"password" | "confirmPassword" | null>(
+    null,
+  );
   const [retryAt, setRetryAt] = useState(0);
   const seconds = useSeconds(retryAt);
   const alert = useRef<HTMLParagraphElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const previousStep = useRef<Step | null>(null);
+  const lastField = useRef<HTMLInputElement | null>(null);
   useEffect(() => {
     if (!ready) return;
-    if (notice) alert.current?.focus();
+    if (previousStep.current === step && lastField.current?.isConnected)
+      lastField.current.focus();
+    else if (notice && !invalid) alert.current?.focus();
     else if (previousStep.current !== step) heading.current?.focus();
     previousStep.current = step;
-  }, [step, notice, ready]);
+  }, [step, notice, invalid, ready]);
   useEffect(() => {
     if (!setup) return;
     const timer = setTimeout(
@@ -163,7 +177,7 @@ function OwnerForm({ session, activation, original, ready }: Props) {
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!ready || step === "complete" || Date.now() < retryAt) return;
+    if (!canSubmit || step === "complete" || Date.now() < retryAt) return;
     const form = event.currentTarget;
     const data = new FormData(form);
     const field = (name: string) => String(data.get(name) ?? "");
@@ -171,27 +185,36 @@ function OwnerForm({ session, activation, original, ready }: Props) {
     if (step === "start") {
       const length = Array.from(password.normalize("NFC")).length;
       if (length < 15 || length > 128) {
+        setInvalid("password");
         setNotice("Пароль должен содержать от 15 до 128 символов.");
         form.querySelector<HTMLInputElement>("#password")?.focus();
         return;
       }
       if (password !== field("confirmPassword")) {
+        setInvalid("confirmPassword");
         setNotice("Пароли не совпадают. Повторите новый пароль.");
         form.querySelector<HTMLInputElement>("#confirmPassword")?.focus();
         return;
       }
     }
     form.reset();
+    lastField.current = null;
+    setInvalid(null);
     setNotice("");
-    const failed = (error: Failure) => {
+    const failed = (error: Failure, invalidated: boolean) => {
       setNotice(problem(step, error));
       setRetryAt(error.retryAt);
       if (step === "confirm" && (!error.status || error.status >= 500)) {
+        if (!invalidated) {
+          setNotice(
+            "Код не отправлен. После проверки сессии введите новый код из приложения.",
+          );
+          return;
+        }
         setSetup(null);
         setStep("start");
       }
     };
-    const done = () => {};
     switch (step) {
       case "start":
         void session.submit(
@@ -233,21 +256,16 @@ function OwnerForm({ session, activation, original, ready }: Props) {
               password,
               secondFactor: field("secondFactor"),
             }),
-          done,
+          (next) => next,
           failed,
         );
         break;
       case "logout":
-        void session.submit(
-          original,
-          (api) => api.logout(original),
-          done,
-          failed,
-        );
+        void session.logout(original, failed);
     }
   }
 
-  if (!ready && step === "logout") return null;
+  if (!ready && step === "logout" && !paused) return null;
   if (step === "complete")
     return ready ? (
       <>
@@ -265,10 +283,18 @@ function OwnerForm({ session, activation, original, ready }: Props) {
     ) : null;
 
   return (
-    <div hidden={!ready}>
-      <h1 tabIndex={-1} ref={heading}>
-        {title[step]}
-      </h1>
+    <div
+      hidden={!canSubmit}
+      onFocusCapture={(event) => {
+        lastField.current =
+          event.target instanceof HTMLInputElement ? event.target : null;
+      }}
+    >
+      {ready && (
+        <h1 tabIndex={-1} ref={heading}>
+          {title[step]}
+        </h1>
+      )}
       {step === "start" && (
         <p>
           Введите одноразовый секрет от оператора в течение 30 минут после
@@ -306,7 +332,7 @@ function OwnerForm({ session, activation, original, ready }: Props) {
         </>
       )}
       {notice && (
-        <p role="alert" ref={alert} tabIndex={-1}>
+        <p role="alert" ref={alert} id="owner-error" tabIndex={-1}>
           {notice}
         </p>
       )}
@@ -323,6 +349,7 @@ function OwnerForm({ session, activation, original, ready }: Props) {
             />
             <Field
               label="Новый пароль"
+              aria-invalid={invalid === "password"}
               name="password"
               type="password"
               autoComplete="new-password"
@@ -330,6 +357,7 @@ function OwnerForm({ session, activation, original, ready }: Props) {
             />
             <Field
               label="Повторите пароль"
+              aria-invalid={invalid === "confirmPassword"}
               name="confirmPassword"
               type="password"
               autoComplete="new-password"
@@ -364,7 +392,7 @@ function OwnerForm({ session, activation, original, ready }: Props) {
             pattern="[0-9]{6}"
           />
         )}
-        <button type="submit" disabled={!ready || seconds > 0}>
+        <button type="submit" disabled={!canSubmit || seconds > 0}>
           {button[step]}
           {seconds ? " через " + seconds + " с" : ""}
         </button>
@@ -376,6 +404,7 @@ function OwnerForm({ session, activation, original, ready }: Props) {
           onClick={() => {
             setStep("confirm");
             setNotice("");
+            setInvalid(null);
             setRetryAt(0);
           }}
         >
