@@ -83,5 +83,22 @@ https://admin.localhost {
         method POST
         path /api/login /api/logout /api/activation/start /api/activation/confirm
     }
+    @adminPages {
+        method GET HEAD
+        path /login /activate
+    }
+    handle @adminPages {
+        root * /srv/admin
+        rewrite * /index.html
+        file_server
+    }
+    @adminFiles {
+        method GET HEAD
+        not path /api /api/*
+    }
+    handle @adminFiles {
+        root * /srv/admin
+        file_server
+    }
     import browser admin
 }

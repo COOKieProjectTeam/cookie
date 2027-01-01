@@ -564,12 +564,15 @@ expect_flag web_bff true
 classify frontend/apps/admin/src/pages/example.tsx
 expect_flag web_bff false
 for path in apps/web/src/app/root.tsx apps/web/package.json packages/ui/src/styles.css \
+  apps/admin/src/app/main.tsx apps/admin/package.json tools/frontend/browser/admin-auth-live.mjs \
   tools/frontend/generate-browser.mjs tools/frontend/tsconfig.browser-types.json; do
   classify "$path"
   expect_flag frontend true
   expect_flag web_bff true
 done
 classify apps/web/README.md
+expect_flag web_bff false
+classify apps/admin/AGENTS.md
 expect_flag web_bff false
 
 echo "CI scope mapping tests passed."

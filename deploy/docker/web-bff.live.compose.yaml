@@ -19,6 +19,7 @@ services:
   gateway:
     volumes:
       - ../../apps/web/build/client:/srv/site:ro
+      - ../../apps/admin/dist:/srv/admin:ro
   site-migrate: *web
   admin-migrate: *web
   site:

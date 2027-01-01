@@ -13,15 +13,21 @@ Chromium. Install the workspace and Chromium as below. Stop the demo stack first
 make web-bff-down
 make web-bff-live
 pnpm test:web-auth-live
+pnpm test:admin-auth-live
 make web-bff-live-down
 ```
 
 On a fresh checkout skip the first command. The live target builds the four JARs,
-generated browser transport and static site, creates local keys under ignored `.cache/web-bff`,
+generated browser transport and both web apps, creates local keys under ignored `.cache/web-bff`,
 then runs the original Playwright transport checks on empty documents through both HTTPS hosts.
 The separate `pnpm test:web-auth-live` check opens the built React forms at
 `https://site.localhost:8443`, uses Mailpit for verification and exercises two
-tabs and an independent browser context. Caddy serves the site bundle read-only,
+tabs and an independent browser context. The standalone `pnpm test:admin-auth-live`
+check provisions fresh activations for **both disposable slots**, invalidating
+their previous access. It opens `https://admin.localhost:8443/activate`, uses the
+manual key from each form, checks separate login with a new code, independent
+server recovery and cross-tab logout. Run without debug logging or captures.
+Caddy serves both bundles read-only,
 with an explicit list of client routes. Unknown API paths return 404. Only local
 Caddy (8443) and Mailpit (8025) publish loopback ports. Keep test mail local.
 The owner overlay selects the isolated project `cookie-web-bff-owners`.

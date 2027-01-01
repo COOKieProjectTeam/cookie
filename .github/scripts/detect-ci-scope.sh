@@ -434,9 +434,9 @@ while IFS= read -r -d '' path; do
       ;;
   esac
 
-  # Live acceptance mounts the actual site bundle in the HTTPS gateway.
+  # Live acceptance mounts both application bundles in the HTTPS gateway.
   case "$path" in
-    apps/web/* | packages/ui/* | tools/frontend/app-boundary.ts | tools/frontend/generate-browser.mjs | \
+    apps/web/* | apps/admin/* | packages/ui/* | tools/frontend/app-boundary.ts | tools/frontend/generate-browser.mjs | \
       tools/frontend/tsconfig.browser-types.json | tsconfig.base.json)
       web_bff=true
       ;;
