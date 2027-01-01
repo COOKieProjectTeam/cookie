@@ -1,17 +1,22 @@
 import { useState } from "react";
-import { ReadError, useSessionQuery, type Session } from "@/entities/session";
+import { ReadError, useSessionQuery } from "@/entities/session";
 import { failureMessage } from "@/shared/api";
 import { useCommand } from "../../model/use-command";
 import { Alert, Submit } from "../fields";
+import type { SettingsProps } from "./protected-form";
 
-export function LocaleSettings({ session }: { session: Session }) {
+export function LocaleSettings({ session, factor }: SettingsProps) {
   const { data, error, retry } = useSessionQuery(
     session,
     "locale",
     (client, snapshot) => client.locale(snapshot),
   );
-  const command = useCommand(session);
-  const [saved, setSaved] = useState(false);
+  const command = useCommand(session, {
+    ready: !!data && factor !== undefined,
+    keepOnConflict: true,
+  });
+  const [saved, setSaved] = useState<number>();
+  const [draft, setDraft] = useState<typeof data>();
   if (error) return <ReadError error={error} retry={retry} subject="язык" />;
   if (!data) return <p role="status">Загружаем язык…</p>;
   return (
@@ -23,14 +28,14 @@ export function LocaleSettings({ session }: { session: Session }) {
           const locale = String(
             new FormData(event.currentTarget).get("locale"),
           );
-          setSaved(false);
+          setSaved(undefined);
           void command.run(
             () =>
               session.client.updateLocale(session.snapshot, {
                 locale,
                 version: data.version,
               }),
-            () => setSaved(true),
+            (updated) => setSaved(updated.version),
             (failure) => ({
               message:
                 failure.status === 409
@@ -46,8 +51,11 @@ export function LocaleSettings({ session }: { session: Session }) {
             id="locale"
             name="locale"
             key={data.version}
-            defaultValue={data.locale}
-            onChange={() => setSaved(false)}
+            value={draft?.version === data.version ? draft.locale : data.locale}
+            onChange={(event) => {
+              setSaved(undefined);
+              setDraft({ locale: event.target.value, version: data.version });
+            }}
           >
             <option value="ru">Русский</option>
             <option value="en">English</option>
@@ -56,7 +64,7 @@ export function LocaleSettings({ session }: { session: Session }) {
           <Submit label="Сохранить язык" remaining={command.remaining} />
         </fieldset>
       </form>
-      {saved && <p role="status">Язык сохранён.</p>}
+      {saved === data.version && <p role="status">Язык сохранён.</p>}
     </div>
   );
 }

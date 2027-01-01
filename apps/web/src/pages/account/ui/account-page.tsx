@@ -17,9 +17,11 @@ import {
 
 function Profile({
   session,
+  unresolved,
   report,
 }: {
   session: Session;
+  unresolved: boolean;
   report: (result: AccountResult) => void;
 }) {
   const { data, error, retry } = useSessionQuery(
@@ -46,7 +48,8 @@ function Profile({
       <LogoutForm session={session} />
       <AccountSettings
         session={session}
-        factor={data?.twoFactorEnabled}
+        account={data}
+        unresolved={unresolved}
         report={report}
       />
     </>
@@ -54,13 +57,21 @@ function Profile({
 }
 
 export function AccountPage() {
-  const { status, formKey } = useSession();
+  const { status, formKey, writing, snapshot } = useSession();
   // Only the immediate transition to a guest may display the acceptance.
   // The marker retained by the BFF supports subsequent checks after reload.
   const [handoff, setHandoff] = useState<{
     key: number;
     result: AccountResult;
   }>();
+  const [unresolvedKey, setUnresolvedKey] = useState<number>();
+  if (
+    handoff &&
+    !writing &&
+    status === "ready" &&
+    (snapshot?.authenticated || handoff.key !== formKey)
+  )
+    setHandoff(undefined);
   const result = handoff?.key === formKey ? handoff.result : undefined;
   return (
     <main>
@@ -70,9 +81,13 @@ export function AccountPage() {
           session.snapshot.authenticated ? (
             <Profile
               session={session}
-              report={(result) => setHandoff({ key: formKey + 1, result })}
+              unresolved={unresolvedKey === formKey}
+              report={(result) => {
+                if (result === "unknown") setUnresolvedKey(formKey);
+                setHandoff({ key: formKey + 1, result });
+              }}
             />
-          ) : result && result !== "email" && result !== "password" ? (
+          ) : result === "unknown" || typeof result === "object" ? (
             <>
               <DeletionStatus session={session} result={result} />
               <Link to="/login">Войти</Link>

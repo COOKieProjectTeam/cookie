@@ -23,6 +23,7 @@ type Props<T> = SettingsProps & {
   send: (password: string, factor: string, data: FormData) => Promise<T>;
   done: (value: T) => void;
   unknown: string;
+  onUnknown?: () => void;
 };
 
 function credentialIssue(error: Failure, factor: boolean): Issue {
@@ -41,7 +42,10 @@ function credentialIssue(error: Failure, factor: boolean): Issue {
   if (error.status === 400 && error.code === "INVALID_EMAIL_FORMAT")
     return operationIssue(error, "start");
   if (error.status === 400 && error.code.startsWith("PASSWORD_"))
-    return operationIssue(error, "complete");
+    return {
+      field: "currentPassword",
+      message: "Проверьте длину и символы текущего пароля.",
+    };
   return { message: failureMessage(error) };
 }
 
@@ -57,8 +61,12 @@ export function ProtectedForm<T>({
   send,
   done,
   unknown,
+  onUnknown,
 }: Props<T>) {
-  const command = useCommand(session);
+  const command = useCommand(session, {
+    ready: factor !== undefined,
+    onUnknown,
+  });
   const [mode, setMode] = useState<Factor>("totp");
 
   function submit(event: SubmitEvent<HTMLFormElement>) {

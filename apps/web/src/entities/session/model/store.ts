@@ -15,6 +15,8 @@ type State = {
   status: Status;
   snapshot: Snapshot | null;
   generation: number;
+  externalChanges: number;
+  writing: boolean;
   formKey: number;
   error: Failure | null;
   conflict: boolean;
@@ -24,6 +26,8 @@ export const initialState: State = {
   status: "checking",
   snapshot: null,
   generation: 0,
+  externalChanges: 0,
+  writing: false,
   formKey: 0,
   error: null,
   conflict: false,
@@ -35,9 +39,13 @@ export function createSessionStore(
 ) {
   let state = initialState;
   let closed = false;
-  let writing = false;
   const listeners = new Set<() => void>();
-  const client = connect?.(invalidate);
+  const client = connect?.(() => {
+    // Distinguish coordinator changes from focus checks. A later write
+    // can supersede an issued secret without changing the session proof.
+    if (!state.writing) update({ externalChanges: state.externalChanges + 1 });
+    invalidate();
+  });
 
   function update(patch: Partial<State>) {
     if (closed) return;
@@ -69,7 +77,7 @@ export function createSessionStore(
   }
 
   async function check() {
-    if (closed || writing) return;
+    if (closed || state.writing) return;
     if (!client) {
       update({ status: "unsupported" });
       return;
@@ -100,19 +108,19 @@ export function createSessionStore(
     original: Snapshot,
     send: () => Promise<T>,
     complete: (result: T) => Snapshot | void,
+    keepOnConflict = false,
   ) {
     if (
       closed ||
-      writing ||
+      state.writing ||
       state.status !== "ready" ||
       state.snapshot !== original
     )
       throw new SessionChangedError();
-    writing = true;
     const generation = state.generation;
     let confirmed: Snapshot | void = undefined;
     try {
-      update({ conflict: false });
+      update({ conflict: false, writing: true });
       const value = await send();
       confirmed = complete(value);
     } catch (error) {
@@ -125,9 +133,10 @@ export function createSessionStore(
           formKey: state.formKey + 1,
         });
       } else {
-        const { status, code } = failureOf(error);
-        // A stale profile version needs fresh data, not a new session form.
-        if (status === 409 && code !== "VERSION_CONFLICT")
+        const { status } = failureOf(error);
+        // A version conflict or failed receipt lookup still rechecks the
+        // proof. Only a matching snapshot can keep the form in accept().
+        if (status === 409 && !keepOnConflict)
           update({ formKey: state.formKey + 1, conflict: true });
         if (
           (status === 409 || status === 403 || !status || status >= 500) &&
@@ -137,7 +146,7 @@ export function createSessionStore(
       }
       throw error;
     } finally {
-      writing = false;
+      update({ writing: false });
       if (state.generation !== generation && !signedOut()) {
         if (confirmed && state.generation === generation + 1) accept(confirmed);
         else void check();

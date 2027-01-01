@@ -9,6 +9,14 @@ export function SessionSettings({ session, factor }: SettingsProps) {
     (client, snapshot) => client.sessions(snapshot),
   );
   const [revoked, setRevoked] = useState(false);
+  const [target, setTarget] = useState<string>();
+  if (
+    data &&
+    target &&
+    target !== "all" &&
+    !data.sessions.some((item) => item.id === target)
+  )
+    setTarget(undefined);
   return (
     <>
       {error ? (
@@ -28,7 +36,14 @@ export function SessionSettings({ session, factor }: SettingsProps) {
               <legend>Выберите, где завершить работу</legend>
               {data?.sessions.map((item) => (
                 <label key={item.id} className="choice">
-                  <input type="radio" name="target" value={item.id} required />
+                  <input
+                    type="radio"
+                    name="target"
+                    value={item.id}
+                    required
+                    checked={target === item.id}
+                    onChange={() => setTarget(item.id)}
+                  />
                   <span>
                     <strong>
                       {item.current ? "Текущий сеанс" : "Другой сеанс"}
@@ -45,7 +60,14 @@ export function SessionSettings({ session, factor }: SettingsProps) {
                 </label>
               ))}
               <label className="choice">
-                <input type="radio" name="target" value="all" required />
+                <input
+                  type="radio"
+                  name="target"
+                  value="all"
+                  required
+                  checked={target === "all"}
+                  onChange={() => setTarget("all")}
+                />
                 Все сеансы, включая текущий
               </label>
             </fieldset>
@@ -58,7 +80,10 @@ export function SessionSettings({ session, factor }: SettingsProps) {
               ...(target === "all" ? { all: true } : { sessionId: target }),
             });
           }}
-          done={() => setRevoked(true)}
+          done={() => {
+            setTarget(undefined);
+            setRevoked(true);
+          }}
           unknown="Результат неизвестен. Сверьте список активных сеансов."
         />
         {revoked && <p role="status">Сеанс завершён.</p>}

@@ -71,7 +71,11 @@ async function mount() {
     return respond();
   });
   const cache = new QueryClient();
-  const store = createSessionStore(cache, createBrowserSessionClient);
+  let broadcast!: () => void;
+  const store = createSessionStore(cache, (invalidate) => {
+    broadcast = () => invalidate?.();
+    return createBrowserSessionClient(invalidate);
+  });
   await store.check();
   render(
     <SessionContext.Provider value={store}>
@@ -86,12 +90,176 @@ async function mount() {
     </SessionContext.Provider>,
   );
   await screen.findByText(address);
-  return { state, handlers, writes, store };
+  return { state, handlers, writes, store, broadcast };
 }
 
 afterEach(() => {
+  vi.restoreAllMocks();
   cleanup();
   vi.unstubAllGlobals();
+});
+
+test.each(["INVALID_CREDENTIALS", "PASSWORD_TOO_LONG"])(
+  "a server refusal %s focuses the password after account revalidation",
+  async (code) => {
+    const { handlers } = await mount();
+    handlers.set("POST " + email + "start", () =>
+      Response.json(
+        { code },
+        { status: code === "INVALID_CREDENTIALS" ? 401 : 400 },
+      ),
+    );
+    handlers.set("GET " + email + "pending", () =>
+      Response.json({ challenges: [] }),
+    );
+    await click("Почта");
+    fill("Новая почта", "new@example.invalid");
+    fill("Текущий пароль", password);
+    await click("Запросить код");
+    await screen.findByText(/Проверьте .*парол/);
+    await button("Запросить код");
+    expect(
+      document.activeElement === screen.getByLabelText("Текущий пароль"),
+    ).toBe(true);
+  },
+);
+
+test.each(["close", "expire", "switch"])(
+  "pending confirmation survives %s until the one-time result",
+  async (reason) => {
+    const { handlers, state, writes } = await mount();
+    let finish!: (value: Response) => void;
+    handlers.set("POST " + factor + "setup", () =>
+      Response.json({ secret: "secret", provisioningUri: "unused", expiresAt }),
+    );
+    handlers.set(
+      "POST " + factor + "confirm",
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    await click("Двухфакторная аутентификация");
+    fill("Текущий пароль", password);
+    await click("Настроить 2FA");
+    await screen.findByText("secret");
+    fill("Текущий пароль", password);
+    fill("Код из приложения", "123456");
+    await click("Подключить 2FA");
+    await waitFor(() => expect(writes).toHaveLength(2));
+    if (reason === "expire") {
+      vi.spyOn(Date, "now").mockReturnValue(Date.parse(expiresAt) + 1);
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 1100));
+      });
+    } else {
+      const leave = await button(
+        reason === "close" ? "Закрыть настройку" : "Язык",
+      );
+      act(() => leave.click());
+    }
+    state.user.twoFactorEnabled = true;
+    finish(Response.json({ recoveryCodes: ["one-time-code"] }));
+    await screen.findByText("one-time-code");
+  },
+);
+
+test("own invalidation and a focus check keep codes, a later cross-tab write discards them", async () => {
+  const { handlers, state, broadcast, store } = await mount();
+  state.user.twoFactorEnabled = true;
+  act(() => store.invalidate());
+  handlers.set("POST " + factor + "recovery-codes", () =>
+    Response.json({ recoveryCodes: ["old-code"] }),
+  );
+  await click("Двухфакторная аутентификация");
+  await click("Заменить резервные коды");
+  fill("Текущий пароль", password);
+  fill("Код из приложения", "123456");
+  await click("Получить новые коды");
+  await screen.findByText("old-code");
+  act(() => store.invalidate());
+  await screen.findByText("old-code");
+  act(broadcast);
+  await screen.findByText(address);
+  expect(screen.queryByText("old-code")).toBeNull();
+});
+
+test("lost enrollment response preserves instructions when 2FA was enabled", async () => {
+  const { handlers, state, writes } = await mount();
+  handlers.set("POST " + factor + "setup", () =>
+    Response.json({ secret: "secret", provisioningUri: "unused", expiresAt }),
+  );
+  handlers.set("POST " + factor + "confirm", () => {
+    state.user.twoFactorEnabled = true;
+    throw new Error("offline");
+  });
+  await click("Двухфакторная аутентификация");
+  fill("Текущий пароль", password);
+  await click("Настроить 2FA");
+  await screen.findByText("secret");
+  fill("Текущий пароль", password);
+  fill("Код из приложения", "123456");
+  await click("Подключить 2FA");
+  await button("Заменить резервные коды");
+  expect(screen.queryByText(/запросите новый набор/)).not.toBeNull();
+  expect(writes).toHaveLength(2);
+});
+
+test("focus retains edits only for an unchanged version and existing session target", async () => {
+  const { handlers, store } = await mount();
+  let version = 1;
+  handlers.set("GET " + locale, () => Response.json({ version, locale: "ru" }));
+  const sessions = ["here", "there"].map((id) => ({
+    id,
+    current: id === "here",
+    createdAt: expiresAt,
+    expiresAt,
+    lastActivityAt: expiresAt,
+  }));
+  handlers.set("GET " + account + "/sessions", () =>
+    Response.json({ sessions }),
+  );
+  await click("Язык");
+  fireEvent.change(await screen.findByRole("combobox"), {
+    target: { value: "en" },
+  });
+  act(() => store.invalidate());
+  expect((await screen.findByRole<HTMLSelectElement>("combobox")).value).toBe(
+    "en",
+  );
+  version++;
+  act(() => store.invalidate());
+  expect((await screen.findByRole<HTMLSelectElement>("combobox")).value).toBe(
+    "ru",
+  );
+  await click("Устройства и сеансы");
+  fireEvent.click(await screen.findByRole("radio", { name: /Другой сеанс/ }));
+  act(() => store.invalidate());
+  expect(
+    (
+      await screen.findByRole<HTMLInputElement>("radio", {
+        name: /Другой сеанс/,
+      })
+    ).checked,
+  ).toBe(true);
+  sessions.pop();
+  act(() => store.invalidate());
+  await screen.findByRole("radio", { name: /Текущий сеанс/ });
+  expect(screen.queryByRole("radio", { checked: true })).toBeNull();
+});
+
+test("factor step changes move focus to the form and back to the trigger", async () => {
+  const { store, state } = await mount();
+  state.user.twoFactorEnabled = true;
+  act(() => store.invalidate());
+  await click("Двухфакторная аутентификация");
+  (await button("Отключить 2FA")).focus();
+  await click("Отключить 2FA");
+  expect(
+    document.activeElement === screen.getByLabelText("Текущий пароль"),
+  ).toBe(true);
+  await click("Отмена");
+  expect(document.activeElement === (await button("Отключить 2FA"))).toBe(true);
 });
 
 test("explicit default language save, stale version reread and explicit decision", async () => {
@@ -108,6 +276,7 @@ test("explicit default language save, stale version reread and explicit decision
   await click("Язык");
   await click("Сохранить язык");
   await screen.findByText(/Язык уже изменился/);
+  expect(document.activeElement).toBe(screen.getByRole("alert"));
   expect(screen.getByRole<HTMLSelectElement>("combobox").value).toBe("en");
   expect(writes).toEqual([{ url: locale, body: { version: 1, locale: "ru" } }]);
   await click("Сохранить язык");
@@ -326,6 +495,105 @@ const ticket = {
   requestedAt: expiresAt,
 };
 test.each([true, false])(
+  "a complete lookup replaces expired receipts, a failed lookup retains them (failed: %s)",
+  async (failed) => {
+    const { state, store, handlers } = await mount();
+    state.session = guest;
+    act(() => store.invalidate());
+    handlers.set("POST " + lookup, () =>
+      Response.json({ receipts: [ticket], uncertain: false }),
+    );
+    await click("Проверить статус удаления");
+    await screen.findByText(/ticket-one/);
+    if (failed) {
+      handlers.set("POST " + lookup, () =>
+        Response.json({ code: "SESSION_CHANGED" }, { status: 409 }),
+      );
+      await click("Проверить статус удаления");
+      await screen.findByRole("alert");
+      expect(screen.queryByText(/ticket-one/)).not.toBeNull();
+    }
+    handlers.set("POST " + lookup, () =>
+      Response.json({ receipts: [], uncertain: false }),
+    );
+    await click("Проверить статус удаления");
+    await screen.findByText(/Доступных квитанций нет/);
+    expect(screen.queryByText(/ticket-one/)).toBeNull();
+  },
+);
+
+test.each(["email", "password"])(
+  "unknown %s change result survives the transition to guest",
+  async (kind) => {
+    const { handlers, state, writes } = await mount();
+    const mail = kind === "email";
+    handlers.set("GET " + email + "pending", () =>
+      Response.json({ challenges: [{ challengeId: "ticket", expiresAt }] }),
+    );
+    handlers.set(
+      "POST " + (mail ? email + "complete" : account + "/password/change"),
+      () => {
+        state.session = guest;
+        throw new Error("offline");
+      },
+    );
+    if (mail) {
+      await click("Почта");
+      await button("Подтвердить новую почту");
+      fill("Код из письма", "123456");
+      await click("Подтвердить новую почту");
+    } else {
+      await click("Пароль");
+      fill("Новый пароль", "next synthetic password");
+      fill("Текущий пароль", password);
+      await click("Сменить пароль");
+    }
+    await screen.findByRole("heading", { name: "Вход" });
+    expect(
+      screen.queryByText(
+        mail
+          ? /Результат смены почты неизвестен/
+          : /Результат смены пароля неизвестен/,
+      ),
+    ).not.toBeNull();
+    expect(writes).toHaveLength(1);
+  },
+);
+
+test("an unsuccessful change is not reported on an unrelated later logout", async () => {
+  const { handlers, state, broadcast } = await mount();
+  handlers.set("POST " + account + "/password/change", () => {
+    throw new Error("offline");
+  });
+  await click("Пароль");
+  fill("Новый пароль", "new synthetic password");
+  fill("Текущий пароль", password);
+  await click("Сменить пароль");
+  await screen.findByText(/Результат смены пароля неизвестен/);
+  await screen.findByText(address);
+  state.session = guest;
+  act(broadcast);
+  await screen.findByRole("heading", { name: "Вход" });
+  expect(screen.queryByText(/Результат смены пароля неизвестен/)).toBeNull();
+});
+
+test("lost deletion with a still-active session cannot be resubmitted by toggling sections", async () => {
+  const { handlers, writes } = await mount();
+  handlers.set("POST " + deletion + "prepare", empty);
+  handlers.set("POST " + deletion + "request", () => {
+    throw new Error("offline");
+  });
+  await click("Удаление аккаунта");
+  fill("Текущий пароль", password);
+  fireEvent.click(screen.getByRole("checkbox"));
+  await click("Удалить аккаунт");
+  await screen.findByText(/Результат удаления неизвестен/);
+  await click("Язык");
+  await click("Удаление аккаунта");
+  expect(screen.queryByRole("button", { name: "Удалить аккаунт" })).toBeNull();
+  expect(writes).toHaveLength(2);
+});
+test.each([true, false])(
   "deletion requires consent, then manual lookup (lost response: %s)",
   async (lost) => {
     const { state, handlers, writes } = await mount();
@@ -359,6 +627,42 @@ test.each([true, false])(
     expect(writes).toHaveLength(3);
   },
 );
+
+test("unavailable status and a previous completed ticket do not confirm the new deletion", async () => {
+  const { state, handlers } = await mount();
+  handlers.set("POST " + deletion + "prepare", empty);
+  handlers.set("POST " + deletion + "request", () => {
+    state.session = guest;
+    return Response.json(
+      { ...ticket, statusAvailable: false },
+      { status: 202 },
+    );
+  });
+  handlers.set("POST " + lookup, () =>
+    Response.json({
+      receipts: [
+        {
+          ...ticket,
+          deletionRequestId: "earlier",
+          status: "DELETED",
+          completedAt: expiresAt,
+        },
+      ],
+      uncertain: true,
+    }),
+  );
+  await click("Удаление аккаунта");
+  fill("Текущий пароль", password);
+  fireEvent.click(screen.getByRole("checkbox"));
+  await click("Удалить аккаунт");
+  await screen.findByText(/Статус этого запроса недоступен/);
+  await click("Проверить статус удаления");
+  await screen.findByText(/неполные данные/);
+  expect(screen.getByText(/Аккаунт удалён/).textContent).toContain("earlier");
+  expect(screen.getByText(/ticket-one/).textContent).not.toContain(
+    "Аккаунт удалён",
+  );
+});
 
 test("anonymous status retains independent receipts on partial results, delay and missing marker", async () => {
   const { state, store, handlers, writes } = await mount();

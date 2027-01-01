@@ -50,6 +50,18 @@ export function LoginPage() {
               {state?.completed === "password" && (
                 <p role="status">Пароль изменён. Войдите с новым паролем.</p>
               )}
+              {state?.completed === "password-unknown" && (
+                <p role="alert">
+                  Результат смены пароля неизвестен. Попробуйте войти с новым
+                  паролем.
+                </p>
+              )}
+              {state?.completed === "email-unknown" && (
+                <p role="alert">
+                  Результат смены почты неизвестен. Попробуйте войти с новым
+                  адресом.
+                </p>
+              )}
               <LoginForm session={session} />
               <DeletionStatus session={session} />
             </>

@@ -10,11 +10,15 @@ import {
 import { Alert, Field, Submit } from "../fields";
 import { ProtectedForm, type SettingsProps } from "./protected-form";
 
-type CredentialsProps = SettingsProps & { completed: () => void };
+type CredentialsProps = SettingsProps & {
+  completed: () => void;
+  onUnknown: () => void;
+};
 export function PasswordSettings({
   session,
   factor,
   completed,
+  onUnknown,
 }: CredentialsProps) {
   return (
     <>
@@ -42,6 +46,7 @@ export function PasswordSettings({
           })
         }
         done={completed}
+        onUnknown={onUnknown}
         unknown="Результат смены пароля неизвестен. Проверьте вход с новым паролем."
       />
     </>
@@ -52,6 +57,7 @@ export function EmailSettings({
   session,
   factor,
   completed,
+  onUnknown,
 }: CredentialsProps) {
   const [chosen, choose] = useState<string>();
   const { data, error, retry } = useSessionQuery(
@@ -59,7 +65,10 @@ export function EmailSettings({
     "email-changes",
     (client, snapshot) => client.pendingEmailChanges(snapshot),
   );
-  const command = useCommand(session);
+  const command = useCommand(session, {
+    ready: !!data && factor !== undefined,
+    onUnknown,
+  });
   const challenges = data?.challenges ?? [];
   const selected =
     challenges.find((item) => item.challengeId === chosen) ?? challenges[0];

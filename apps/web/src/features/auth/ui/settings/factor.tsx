@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
+import { useSession } from "@/entities/session";
 import type { SessionClient } from "@/shared/api";
 import { useSecondsLeft } from "@/shared/lib/countdown";
 import { ProtectedForm, type SettingsProps } from "./protected-form";
@@ -8,11 +9,30 @@ type Codes = Awaited<ReturnType<SessionClient["confirmTwoFactor"]>>;
 
 export function FactorSettings({ session, factor }: SettingsProps) {
   const { client, snapshot } = session;
+  const { writing } = useSession();
   const [setup, setSetup] = useState<Setup>();
   const [codes, setCodes] = useState<Codes>();
   const [action, choose] = useState<"disable" | "rotate">();
+  const [missingCodes, setMissingCodes] = useState(false);
+  const section = useRef<HTMLDivElement>(null);
+  const previous = useRef(action);
+  useLayoutEffect(() => {
+    if (action === previous.current) return;
+    const target = action
+      ? "input[name=currentPassword]"
+      : "button[name=" + previous.current + "]";
+    section.current?.querySelector<HTMLElement>(target)?.focus();
+    previous.current = action;
+  }, [action]);
   const expires = useSecondsLeft(setup?.expiresAt.getTime() ?? 0);
+
+  // Never bring back obsolete material if the factor changes twice. A
+  // transient undefined during revalidation is not a new factor state.
+  if (factor === false && codes) setCodes(undefined);
+  if (factor === true && setup) setSetup(undefined);
+  if (factor === false && action) choose(undefined);
   function issued(result: Codes) {
+    setMissingCodes(false);
     setSetup(undefined);
     choose(undefined);
     setCodes(result);
@@ -44,14 +64,25 @@ export function FactorSettings({ session, factor }: SettingsProps) {
   if (factor || (factor === undefined && action)) {
     const rotate = action === "rotate";
     return (
-      <>
+      <div ref={section}>
         <p role="status">Двухфакторная аутентификация включена.</p>
+        {missingCodes && (
+          <p role="alert">Если коды не получены, запросите новый набор.</p>
+        )}
         {!action ? (
           <div className="settings-actions">
-            <button type="button" onClick={() => choose("rotate")}>
+            <button
+              type="button"
+              name="rotate"
+              onClick={() => choose("rotate")}
+            >
               Заменить резервные коды
             </button>
-            <button type="button" onClick={() => choose("disable")}>
+            <button
+              type="button"
+              name="disable"
+              onClick={() => choose("disable")}
+            >
               Отключить 2FA
             </button>
           </div>
@@ -83,13 +114,14 @@ export function FactorSettings({ session, factor }: SettingsProps) {
             <button
               type="button"
               className="link"
+              disabled={writing}
               onClick={() => choose(undefined)}
             >
               Отмена
             </button>
           </>
         )}
-      </>
+      </div>
     );
   }
 
@@ -113,7 +145,7 @@ export function FactorSettings({ session, factor }: SettingsProps) {
 
   return (
     <>
-      {!expires ? (
+      {!expires && !writing ? (
         <p role="alert">Срок настройки истёк.</p>
       ) : (
         <>
@@ -122,7 +154,9 @@ export function FactorSettings({ session, factor }: SettingsProps) {
             (TOTP). Никому его не сообщайте.
           </p>
           {factor === false && (
-            <code aria-label="Ключ настройки">{setup.secret}</code>
+            <p>
+              Ключ настройки — <code>{setup.secret}</code>
+            </p>
           )}
           <p>
             Подтвердите до {setup.expiresAt.toLocaleTimeString("ru-RU")}. Другие
@@ -131,7 +165,7 @@ export function FactorSettings({ session, factor }: SettingsProps) {
           <ProtectedForm
             key="confirm"
             session={session}
-            factor={true}
+            factor={factor === undefined ? undefined : true}
             enrolling
             label="Подключить 2FA"
             send={(currentPassword, secondFactor) =>
@@ -141,6 +175,7 @@ export function FactorSettings({ session, factor }: SettingsProps) {
               })
             }
             done={issued}
+            onUnknown={() => setMissingCodes(true)}
             unknown="Проверьте состояние 2FA. Если она включена, а коды не получены, запросите новый набор."
           />
         </>
@@ -148,6 +183,7 @@ export function FactorSettings({ session, factor }: SettingsProps) {
       <button
         type="button"
         className="link"
+        disabled={writing}
         onClick={() => setSetup(undefined)}
       >
         Закрыть настройку

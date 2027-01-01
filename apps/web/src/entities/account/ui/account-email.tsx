@@ -1,10 +1,8 @@
 import type { SessionClient } from "@/shared/api";
 
-export function AccountEmail({
-  account,
-}: {
-  account: Awaited<ReturnType<SessionClient["account"]>>;
-}) {
+export type Account = Awaited<ReturnType<SessionClient["account"]>>;
+
+export function AccountEmail({ account }: { account: Account }) {
   return (
     <dl>
       <dt>Подтверждённая почта</dt>

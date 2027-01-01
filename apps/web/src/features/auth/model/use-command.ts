@@ -4,7 +4,18 @@ import { failureOf, type Failure, type Snapshot } from "@/shared/api";
 import { useSecondsLeft } from "@/shared/lib/countdown";
 import type { Issue } from "./validate";
 
-export function useCommand({ store, snapshot }: Session) {
+export function useCommand(
+  { store, snapshot }: Session,
+  {
+    ready = true,
+    keepOnConflict = false,
+    onUnknown,
+  }: {
+    ready?: boolean;
+    keepOnConflict?: boolean;
+    onUnknown?: (() => void) | undefined;
+  } = {},
+) {
   const { status } = useSession();
   const active = useRef(false);
   const lock = useRef(false);
@@ -24,7 +35,7 @@ export function useCommand({ store, snapshot }: Session) {
   }, []);
 
   useEffect(() => {
-    if (!issue || busy || status !== "ready") return;
+    if (!issue || busy || !ready || status !== "ready") return;
     const field =
       issue.field &&
       container.current?.querySelector<HTMLInputElement>(
@@ -33,7 +44,7 @@ export function useCommand({ store, snapshot }: Session) {
     (
       field || container.current?.querySelector<HTMLElement>('[role="alert"]')
     )?.focus();
-  }, [busy, issue, status]);
+  }, [busy, issue, ready, status]);
 
   async function run<T>(
     send: () => Promise<T>,
@@ -46,9 +57,25 @@ export function useCommand({ store, snapshot }: Session) {
     setBusy(true);
     setIssue(undefined);
     try {
-      await store.execute(snapshot, send, (value) => {
-        if (active.current) return done(value);
-      });
+      // Reconciliation may immediately replace this form with a guest page.
+      // Hand off only the unknown outcome, never the submitted credentials.
+      await store.execute(
+        snapshot,
+        async () => {
+          try {
+            return await send();
+          } catch (reason) {
+            const failure = failureOf(reason);
+            if (active.current && (!failure.status || failure.status >= 500))
+              onUnknown?.();
+            throw reason;
+          }
+        },
+        (value) => {
+          if (active.current) return done(value);
+        },
+        keepOnConflict,
+      );
     } catch (reason) {
       if (!active.current) return;
       const error = failureOf(reason);

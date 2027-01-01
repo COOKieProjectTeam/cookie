@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { Session } from "@/entities/session";
-import { failureMessage, failureOf, type SessionClient } from "@/shared/api";
+import { failureMessage, type SessionClient } from "@/shared/api";
 import { useSecondsLeft } from "@/shared/lib/countdown";
 import { useCommand } from "../../model/use-command";
 import { Alert, Submit } from "../fields";
@@ -15,11 +15,12 @@ export type DeletionResult = Accepted | "unknown";
 export function DeletionSettings({
   session,
   factor,
+  unresolved,
   report,
 }: SettingsProps & {
+  unresolved: boolean;
   report: (result: DeletionResult) => void;
 }) {
-  const [unresolved, setUnresolved] = useState(false);
   if (unresolved)
     return (
       <p role="alert">
@@ -50,23 +51,13 @@ export function DeletionSettings({
             : { message: "Сначала подтвердите удаление." }
         }
         label="Удалить аккаунт"
-        send={async (currentPassword, secondFactor) => {
-          try {
-            return await session.client.requestDeletion(session.snapshot, {
-              currentPassword,
-              ...(secondFactor && { secondFactor }),
-            });
-          } catch (reason) {
-            // Hand off before the store reconciles. A lost response can
-            // already have ended this session and unmounted its form.
-            const { status } = failureOf(reason);
-            if (!status || status >= 500) {
-              setUnresolved(true);
-              report("unknown");
-            }
-            throw reason;
-          }
-        }}
+        send={(currentPassword, secondFactor) =>
+          session.client.requestDeletion(session.snapshot, {
+            currentPassword,
+            ...(secondFactor && { secondFactor }),
+          })
+        }
+        onUnknown={() => report("unknown")}
         done={report}
         unknown="Проверьте статус удаления перед новым запросом."
       />
@@ -81,7 +72,7 @@ export function DeletionStatus({
   session: Session;
   result?: DeletionResult;
 }) {
-  const command = useCommand(session);
+  const command = useCommand(session, { keepOnConflict: true });
   const [receipts, setReceipts] = useState<Receipt[]>([]);
   const [uncertain, setUncertain] = useState<boolean>();
   const [retryAt, setRetryAt] = useState(0);
@@ -92,6 +83,7 @@ export function DeletionStatus({
     setUncertain(value.uncertain);
     // Each ticket is independent. A partial lookup may omit prior receipts.
     setReceipts((previous) => {
+      if (!value.uncertain) return value.receipts;
       const byId = new Map(
         previous.map((item) => [item.deletionRequestId, item]),
       );
