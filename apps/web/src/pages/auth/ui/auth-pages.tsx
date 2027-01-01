@@ -59,6 +59,7 @@ function Signup({ session }: { session: Session }) {
     session,
     "config",
     (client, snapshot) => client.config(snapshot),
+    "public",
   );
   if (error)
     return (

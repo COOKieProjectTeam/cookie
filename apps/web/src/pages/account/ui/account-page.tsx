@@ -1,4 +1,5 @@
-import { Navigate, useLocation } from "react-router";
+import { useEffect, useRef } from "react";
+import { useLocation, useNavigate } from "react-router";
 import { LogoutForm } from "@/features/auth";
 import { AccountEmail } from "@/entities/account";
 import {
@@ -31,22 +32,34 @@ function Profile({ session }: { session: Session }) {
       ) : (
         <p role="status">Загружаем аккаунт…</p>
       )}
-      <LogoutForm session={session} />
     </>
   );
 }
 
 export function AccountPage() {
-  const { status } = useSession();
+  const { status, snapshot } = useSession();
+  const navigate = useNavigate();
+  const leaving = useRef(false);
+  useEffect(() => {
+    // Explicit logout already navigates home. Only redirect other guests.
+    if (status === "ready" && !snapshot?.authenticated && !leaving.current)
+      void navigate("/login", { replace: true });
+  }, [status, snapshot, navigate]);
   return (
     <main>
       <h1>Мой аккаунт</h1>
       <SessionGate>
         {(session) =>
-          session.snapshot.authenticated ? (
-            <Profile session={session} />
-          ) : (
-            status === "ready" && <Navigate to="/login" replace />
+          session.snapshot.authenticated && (
+            <>
+              <Profile session={session} />
+              <LogoutForm
+                session={session}
+                onLogout={() => {
+                  leaving.current = true;
+                }}
+              />
+            </>
           )
         }
       </SessionGate>

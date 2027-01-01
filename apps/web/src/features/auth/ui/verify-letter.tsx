@@ -1,8 +1,14 @@
-import { useContext, useState, type SubmitEvent } from "react";
+import {
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type SubmitEvent,
+} from "react";
 import { Link, useNavigate } from "react-router";
 import { useSession, type Session } from "@/entities/session";
 import { useSecondsLeft } from "@/shared/lib/countdown";
-import { MailContext, useLetter } from "../model/mail";
+import { MailContext, useLetter, type Letter } from "../model/mail";
 import { useCommand } from "../model/use-command";
 import {
   factorIssue,
@@ -49,8 +55,6 @@ export function VerifyLetter({ session }: { session: Session }) {
   return <Confirmation key={version} session={session} letter={letter} />;
 }
 
-type Letter = NonNullable<NonNullable<ReturnType<typeof useLetter>>["letter"]>;
-
 function Confirmation({
   session,
   letter,
@@ -71,6 +75,12 @@ function Confirmation({
   const expired = expires && !seconds;
   const [mode, setMode] = useState<Factor | null>(null);
   const command = useCommand(session);
+  const codeField = useRef<HTMLInputElement>(null);
+  // Fill the live property only. defaultValue would put the code in the HTML.
+  useLayoutEffect(() => {
+    if (codeField.current && "code" in letter)
+      codeField.current.value = letter.code;
+  }, [letter]);
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -105,11 +115,12 @@ function Confirmation({
       (error) => {
         if (
           reset &&
+          !mode &&
           error.status === 401 &&
           error.code === "SECOND_FACTOR_REQUIRED"
         )
           setMode("totp");
-        return operationIssue(error, "complete");
+        return operationIssue(error, "complete", mode);
       },
     );
   }
@@ -140,7 +151,7 @@ function Confirmation({
                 label="Код из письма"
                 type="text"
                 inputMode="numeric"
-                defaultValue={"code" in letter ? letter.code : ""}
+                ref={codeField}
                 autoComplete="one-time-code"
                 issue={command.issue}
               />
