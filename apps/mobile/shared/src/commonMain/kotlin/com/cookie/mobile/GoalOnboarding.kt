@@ -9,6 +9,10 @@ import io.ktor.client.plugins.ResponseException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.datetime.TimeZone
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonObject
@@ -55,22 +59,78 @@ class GoalOnboarding(
     private val user: ProfileApi,
     private val health: HealthApi,
     private val store: SecureGoalStore,
+    private val deviceZone: () -> String = { TimeZone.currentSystemDefault().id },
 ) {
     private val gate = Mutex()
 
-    suspend fun resume(): OnboardingStep = gate.withLock {
+    suspend fun resume(): OnboardingStep = resumeStep().first
+
+    private suspend fun resumeStep(): Pair<OnboardingStep, Boolean> = gate.withLock {
         val pending = store.load(owner)
-        if (pending != null) return@withLock submit(pending)
-        val profile = call { user.getProfile() }
-        check(profile.userId == owner)
-        advance(profile)
+        // Deliver an existing receipt even if the profile service is currently unavailable.
+        if (pending != null) return@withLock submit(pending) to true
+        advance(synchronizeProfile()) to false
+    }
+
+    /** Called under gate. A lost PATCH is resolved by a new read, never by replaying a stale zone. */
+    private suspend fun synchronizeProfile(): Profile {
+        repeat(3) { attempt ->
+            val profile = call { user.getProfile() }
+            check(profile.userId == owner)
+            val zone = deviceZone()
+            if (zone == profile.timezone || zone !in TimeZone.availableZoneIds) return profile
+            try {
+                val patch = ProfilePatch(version = profile.version, timezone = zone)
+                val saved = call { user.updateProfile(Uuid.random().toString(), patch) }
+                check(saved.userId == owner)
+                if (deviceZone() == saved.timezone) return saved
+            } catch (failure: GoalFailure) {
+                if (failure.status != 409 || failure.code != "VERSION_CONFLICT" || attempt == 2) throw failure
+            }
+        }
+        throw GoalFailure(409, "VERSION_CONFLICT", "timezone")
+    }
+
+    /**
+     * Collect once per authenticated foreground interval. Re-entry starts with
+     * a fresh read. Only a change of the local IANA ID triggers more network IO.
+     * Cancellation stops observation and any offline retry.
+     */
+    fun activeSteps(): Flow<OnboardingStep> = flow {
+        var seen: String? = null
+        var backoff = 1000L
+        while (true) {
+            val current = deviceZone()
+            if (seen != current) {
+                val (step, recovered) = try {
+                    resumeStep()
+                } catch (failure: GoalFailure) {
+                    if (failure.status != 0) throw failure
+                    delay(backoff)
+                    backoff = minOf(backoff * 2, 60000L)
+                    continue
+                }
+                backoff = 1000L
+                emit(step)
+                // A recovered command already returned its original result. Check the phone
+                // against the current profile separately, without delaying that result.
+                if (recovered) {
+                    seen = null
+                    continue
+                }
+                seen = current
+            }
+            delay(5000L)
+        }
     }
 
     private suspend fun advance(profile: Profile): OnboardingStep =
         if (profile.nextStep == Profile.NextStep.PROFILE) OnboardingStep.ProfileRequired(profile)
         else OnboardingStep.Health(call { health.getHealthGoals() })
 
-    suspend fun saveProfile(patch: ProfilePatch) = start(PendingGoalCommand.Save(Uuid.random().toString(), patch))
+    // A cached questionnaire is never a timezone authority.
+    suspend fun saveProfile(patch: ProfilePatch) =
+        start(PendingGoalCommand.Save(Uuid.random().toString(), patch.copy(timezone = null)))
 
     suspend fun preview(input: HealthAssessmentInput): GoalPreview = gate.withLock {
         check(store.load(owner) == null)

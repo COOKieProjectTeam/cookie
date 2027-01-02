@@ -24,7 +24,9 @@ projection with a separately verified user context.
   Nutrition and User reject commands outside this range before assigning a
   source sequence, so every accepted date can be consumed and replayed.
 - A day can earn once with all four known macros in their inclusive ranges
-  (or below a carb cap) and food present, or with an applicable cheat day.
+  (or below a carb cap) and food present on an ordinary day. An applicable
+  cheat day freezes the streak with zero credit even when all targets are met.
+  Earlier credits remain immutable ([ADR 0032](0032-cheat-days-and-travel.md)).
   Activity and hydration do not participate. Confirmed absence of a calorie
   goal makes the streak inapplicable. An unconfirmed baseline is pending.
 - The first complete goal can apply immediately within the open day,

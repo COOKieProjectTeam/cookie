@@ -89,6 +89,15 @@
             "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/ProgressReads.kt",
             "line": 84
           }
+        },
+        {
+          "node": "progress",
+          "label": "Проверить отметку",
+          "detail": "Для полностью пропущенной даты читдэй не действует. У открытого дня предварительная оценка сохраняет серию при действующей отметке.",
+          "source": {
+            "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/ProgressReads.kt",
+            "line": 132
+          }
         }
       ],
       "nextFlows": [
@@ -163,6 +172,15 @@
           "source": {
             "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/ConditionalOverrides.kt",
             "line": 10
+          }
+        },
+        {
+          "node": "progress",
+          "label": "Сохранить серию",
+          "detail": "При применимой цели читдэй сохраняет текущую и лучшую серии с нулевым зачётом. Фактическое выполнение КБЖУ остаётся в статистике. Снятие до закрытия возвращает обычную оценку.",
+          "source": {
+            "path": "backend/services/progress/domain/src/main/kotlin/com/cookie/progress/domain/Achievements.kt",
+            "line": 80
           }
         },
         {
@@ -321,7 +339,7 @@
           "detail": "Для точечного ориентира дневник показывает разницу с известным фактом. При отсутствии еды или неизвестном количестве разница не вычисляется. Для диапазонов и односторонних границ доступно сравнение без зачёта.",
           "source": {
             "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/ProgressReads.kt",
-            "line": 225
+            "line": 226
           }
         },
         {

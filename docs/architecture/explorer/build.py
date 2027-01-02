@@ -26,6 +26,7 @@ MODEL = Path("docs/architecture/model")
 METHODS = ("get", "put", "post", "delete", "options", "head", "patch", "trace")
 SOURCE_ROOTS = ("backend/", "contracts/", "docs/architecture/", "docs/adr/", "deploy/", "infra/terraform/")
 CLIENT_SOURCES = {
+    "apps/mobile/shared/src/commonMain/kotlin/com/cookie/mobile/GoalOnboarding.kt",
     "apps/mobile/shared/src/commonMain/kotlin/com/cookie/mobile/PhotoTransfers.kt",
     "tools/frontend/browser/session.ts",
 }

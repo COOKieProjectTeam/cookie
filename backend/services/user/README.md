@@ -26,7 +26,7 @@ and cheat days. Health owns measurements and all new goal versions.
 2. Activation or the first verified Identity request creates at most one incomplete profile. Deletion and every mutation
    serialize on the same account lock. An append-only deletion tombstone rejects
    valid but stale tokens and prevents late activation/events from restoring data.
-   Existing-account reads share the lock and can run concurrently. Missing-profile
+   Existing profile reads share the lock and can run concurrently. Missing-profile
    reads release it before exclusive bootstrap, which rechecks deletion.
 3. Profile updates compare the supplied version under lock. Concurrent updates
    cannot silently overwrite each other. `Profile.version` reflects only profile
@@ -107,7 +107,8 @@ exists. If the role is created later, the owner runs
 `SELECT user_apply_runtime_grants();`. Runtime has Flyway disabled and must not
 receive the owner credential. A failed migration blocks runtime rollout.
 Production deployment/ingress is intentionally not activated by this release.
-Readiness checks that the runtime can read the migrated health_goal_seq column.
+Readiness checks the migrated health_goal_seq column and the V011 release function.
+See [ADR 0032](../../../docs/adr/0032-cheat-days-and-travel.md) before upgrading.
 
 ### Operator-managed JetStream
 
@@ -190,8 +191,8 @@ single refresh owns the network fetch; other requests can use still-valid keys
 or return 503 promptly if the required key is unavailable. JWT and cache expiry
 are checked against the time after discovery completes.
 
-Every read checks deletion under a shared account lock. Existing profiles need
-no bootstrap insert. Missing profiles are initialized under the exclusive lock
+Profile reads check deletion under a shared account lock. Calendar reads use
+the exclusive lock because a proven skipped date can release a reservation. Missing profiles are initialized under the exclusive lock
 from the authenticated JWT, so activation stream retention cannot strand old
 active accounts. Lazy bootstrap defaults to UTC and ru. A late activation
 with an English registration locale (for example en-GB) can still change
@@ -275,3 +276,12 @@ PATCH по тому же адресу заменяет список целико
 Используйте разные HTTPS issuer и отдельные файлы открытых ключей. При отсутствии конфигурации
 соответствующее чтение закрыто. Получение снимка не создаёт профиль и не публикует событие.
 При CALENDAR_PENDING повторите чтение после подтверждения журнала WAL.
+
+## Travel and monthly quota
+
+A reservation counts until the next actual opening proves the date never
+opened. Month reads and reservations use the same certified profile history
+and exclusive account lock. A release must match the original account, month,
+date and slot. The original decision and command receipt remain immutable.
+A reused slot is never released by the old date. An opened day always keeps
+its boundaries, even without diary entries or during a timezone change.

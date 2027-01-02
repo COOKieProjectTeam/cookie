@@ -2,7 +2,7 @@ package com.cookie.progress.domain
 
 import java.math.BigDecimal
 
-enum class DayOutcome { MACROS_MET, CHEAT_DAY_CREDIT, OUT_OF_TARGET, INSUFFICIENT_DATA, NOT_APPLICABLE }
+enum class DayOutcome { MACROS_MET, CHEAT_DAY_FROZEN, CHEAT_DAY_CREDIT, OUT_OF_TARGET, INSUFFICIENT_DATA, NOT_APPLICABLE }
 
 data class FoodFacts(
     val mealCount: Long,
@@ -77,8 +77,8 @@ fun assessDay(food: FoodFacts, goal: NutritionGoal?, cheatDay: Boolean): Achieve
         null
     }
     return when {
+        cheatDay -> Achievement(DayOutcome.CHEAT_DAY_FROZEN, 0, macrosMet)
         macrosMet == true -> Achievement(DayOutcome.MACROS_MET, 1, true)
-        cheatDay -> Achievement(DayOutcome.CHEAT_DAY_CREDIT, 1, macrosMet)
         macrosMet == false -> Achievement(DayOutcome.OUT_OF_TARGET, 0, false)
         else -> Achievement(DayOutcome.INSUFFICIENT_DATA, 0, null)
     }
@@ -93,6 +93,7 @@ data class Streak(val confirmed: Long? = null, val best: Long = 0) {
     fun close(assessment: Achievement): Streak {
         val length = when (assessment.outcome) {
             DayOutcome.NOT_APPLICABLE -> null
+            DayOutcome.CHEAT_DAY_FROZEN -> confirmed ?: 0L
             DayOutcome.INSUFFICIENT_DATA, DayOutcome.OUT_OF_TARGET -> 0L
             DayOutcome.CHEAT_DAY_CREDIT, DayOutcome.MACROS_MET -> (confirmed ?: 0L) + 1
         }

@@ -138,8 +138,9 @@ internal fun <T : Any> planningDates(
         buildMap<String, Any> {
             put("localDate", date)
             put("calendarState", state)
-            put("cheatDay", date in overrides)
-            put("overrideRevision", overrides[date] ?: 0L)
+            val applied = overrides[date]?.takeUnless { state == "TRAVEL_SKIPPED" }
+            put("cheatDay", applied != null)
+            put("overrideRevision", applied ?: 0L)
         }
     }
     return mapOf("days" to days)

@@ -3,6 +3,7 @@ package com.cookie.user.persistence
 import com.cookie.contracts.calendar.CalendarPolicy
 import com.cookie.contracts.calendar.OpenDay
 import com.cookie.contracts.calendar.ZoneRevision
+import com.cookie.contracts.calendar.SkippedDate
 import com.cookie.user.domain.*
 import java.time.*
 import java.util.UUID
@@ -28,7 +29,7 @@ internal fun JdbcUserStore.verifiedDay(user: UUID): OpenDay {
 
 internal class CheatMonthSlots(
     private val store: JdbcUserStore,
-    private val calendar: (UUID) -> OpenDay = store::verifiedDay,
+    private val calendar: ((UUID) -> OpenDay)? = null,
 ) {
     private val db get() = store.jdbc
 
@@ -40,10 +41,34 @@ internal class CheatMonthSlots(
 
     private fun monthlyLimit() = db.queryForObject("SELECT user_cheat_day_limit()", Int::class.java)!!
 
+    /** Hold the exclusive account lock throughout settlement and selection of a reusable slot. */
+    private fun settle(user: UUID): OpenDay? {
+        val history = try {
+            store.verifiedZones(user)
+        } catch (failure: UserFailure) {
+            if (failure.code == "CALENDAR_PENDING") return null
+            throw failure
+        }
+        val gaps = mutableListOf<SkippedDate>()
+        val day = CalendarPolicy.current(history, store.calendarNow(), gaps::add) ?: return null
+        for (gap in gaps) {
+            val booked = db.queryForObject("""SELECT EXISTS(SELECT FROM cheat_month_slots
+                WHERE user_id=? AND override_date=? AND state IN ('RESERVED','SPENT'))""",
+                Boolean::class.java, user, gap.date)
+            if (booked == true && db.queryForObject("SELECT user_release_skipped_day(?,?,?,?,?)",
+                    Boolean::class.java, user, gap.date, gap.previousSeq, gap.nextSeq,
+                    gap.nextOpenedAt.atOffset(ZoneOffset.UTC)) != true) throw UserFailure("CALENDAR_PENDING", 503)
+        }
+        db.update("""UPDATE cheat_month_slots SET state='SPENT',consumed_at=clock_timestamp(),version=version+1
+            WHERE user_id=? AND state='RESERVED' AND override_date<?""", user, day.date)
+        return day
+    }
+
     fun list(user: UUID, month: YearMonth): CheatDayCalendar {
         if (db.queryForObject("""SELECT EXISTS(SELECT FROM cheat_month_slots WHERE user_id=? AND
             calendar_month=? AND state='PENDING_CHANGE')""", Boolean::class.java, user, month.atDay(1)) == true
         ) throw UserFailure("OVERRIDE_PENDING", 503)
+        settle(user)
         val days = db.query("""SELECT id,local_date,revision FROM daily_goal_overrides
             WHERE user_id=? AND cheat_month=? ORDER BY local_date""", record, user, month.atDay(1))
         return CheatDayCalendar(monthlyLimit(), days)
@@ -60,9 +85,7 @@ internal class CheatMonthSlots(
             store.lock(user)
             store.checkAccess(until)
             if (store.deleted(user)) throw UserFailure("ACCOUNT_DELETED", 403)
-            val day = try { store.verifiedDay(user) } catch (_: UserFailure) { return@executeWithoutResult }
-            db.update("""UPDATE cheat_month_slots SET state='SPENT',consumed_at=clock_timestamp(),version=version+1
-                WHERE user_id=? AND state='RESERVED' AND override_date<?""", user, day.date)
+            settle(user)
         }
         val deadline = System.nanoTime() + 2_000_000_000L
         var result: T? = null
@@ -89,7 +112,8 @@ internal class CheatMonthSlots(
     fun reserve(
         user: UUID, key: UUID, operation: String, sourceId: UUID?, target: LocalDate?, expected: Long?,
     ): CheatDayRecord {
-        val open = calendar(user)
+        // The WAL cursor or midnight may have advanced since the pre-command settlement.
+        val open = calendar?.invoke(user) ?: settle(user) ?: throw UserFailure("CALENDAR_PENDING", 503)
         val old = sourceId?.let {
             db.query("SELECT id,local_date,revision FROM daily_goal_overrides WHERE user_id=? AND id=?",
                 record, user, it).singleOrNull() ?: throw UserFailure("CHEAT_DAY_NOT_FOUND", 404)

@@ -70,7 +70,9 @@ class PlanningDatesTest {
 
     @Test fun travelAndClosedWindowsDoNotExposeGoals() {
         val dates = (0L..6L).associate { today.plusDays(it) to ProjectedDate("shared", it == 6L) }
-        val result = mapper.valueToTree<JsonNode>(planningDates(today, day, dates, emptyMap()))
+        val result = mapper.valueToTree<JsonNode>(planningDates(today, day, dates, mapOf(today.plusDays(6) to 8L)))
+        assertThat(result.path("days")[6].path("cheatDay").asBoolean()).isFalse()
+        assertThat(result.path("days")[6].path("overrideRevision").asLong()).isZero()
         assertThat(result.has("goal")).isFalse()
         assertThat(result.path("days")[6].path("calendarState").asString()).isEqualTo("TRAVEL_SKIPPED")
         assertThat(result.path("days").none { it.has("targets") }).isTrue()

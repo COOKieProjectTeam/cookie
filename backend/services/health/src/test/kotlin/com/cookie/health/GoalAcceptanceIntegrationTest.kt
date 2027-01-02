@@ -24,6 +24,7 @@ import com.cookie.platform.messaging.DevelopmentJetStreamTopology
 import io.nats.client.api.ConsumerConfiguration
 import io.ktor.client.engine.cio.CIO
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.first
 import org.assertj.core.api.Assertions.assertThat
 import org.awaitility.Awaitility.await
 import org.junit.jupiter.api.AfterAll
@@ -133,13 +134,20 @@ class GoalAcceptanceIntegrationTest {
                     stored = pending
                 }
             }
-            fun coordinator() = GoalOnboarding(profile.userId, user, health, store)
+            var phoneZone = "Asia/Tokyo"
+            fun coordinator() = GoalOnboarding(profile.userId, user, health, store) { phoneZone }
             val client = coordinator()
-            assertThat(client.resume()).isInstanceOf(OnboardingStep.ProfileRequired::class.java)
+            val opened = (client.resume() as OnboardingStep.ProfileRequired).profile
+            assertThat(opened.timezone).isEqualTo(phoneZone)
+            assertThat(opened.version).isEqualTo(profile.version + 1)
+            assertThat((client.resume() as OnboardingStep.ProfileRequired).profile.version).isEqualTo(opened.version)
             val saved = client.saveProfile(ProfilePatch(
-                version = profile.version, sex = Sex.MALE, birthDate = kotlinx.datetime.LocalDate(1996, 1, 1),
+                version = opened.version, sex = Sex.MALE, birthDate = kotlinx.datetime.LocalDate(1996, 1, 1),
                 heightCm = 180.0, activityLevel = ActivityLevel.ACTIVE, timezone = "UTC",
+                dietPreferences = setOf(com.cookie.mobile.generated.model.DietType.GLUTEN_FREE),
+                allergies = setOf(com.cookie.mobile.generated.model.Allergen.MILK),
             )) as OnboardingStep.Health
+            assertThat(user.getProfile().body().timezone).isEqualTo(phoneZone)
             assertThat(saved.state.nextStep.value).isEqualTo("HEALTH_GOAL")
             val input = HealthAssessmentInput(
                 HealthAssessmentInput.Purpose.INITIAL, saved.state.profileVersion, 0, 0.0, false, 70.0,
@@ -157,6 +165,14 @@ class GoalAcceptanceIntegrationTest {
             assertThat((client.confirm(recalc) as OnboardingStep.Health).state.goalRevision).isEqualTo(2)
             assertThat(health.listWeightMeasurements().body().items).hasSize(1)
             assertThat(health.listHealthGoals().body().items).hasSize(2)
+            phoneZone = "Europe/Paris"
+            client.activeSteps().first()
+            val synced = user.getProfile().body()
+            assertThat(synced.timezone).isEqualTo(phoneZone)
+            assertThat(synced.version).isEqualTo(saved.state.profileVersion + 1)
+            assertThat(synced.dietPreferences).containsExactly(com.cookie.mobile.generated.model.DietType.GLUTEN_FREE)
+            assertThat(synced.allergies).containsExactly(com.cookie.mobile.generated.model.Allergen.MILK)
+            assertThat(synced.heightCm).isEqualTo(180.0)
             deleteAccount(token)
         } finally {
             engine.close()

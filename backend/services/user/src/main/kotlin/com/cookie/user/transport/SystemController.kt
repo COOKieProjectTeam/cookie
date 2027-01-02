@@ -17,6 +17,7 @@ class SystemController(private val dataSource:DataSource,private val tokens:Iden
                 db.createStatement().use { statement ->
                     statement.queryTimeout = 1
                     statement.execute("SELECT health_goal_seq FROM profiles WHERE false")
+                    statement.execute("SELECT user_release_skipped_day(NULL,NULL,NULL,NULL,NULL) WHERE false")
                 }
             }
         }.getOrDefault(false)

@@ -8,6 +8,16 @@ for commit evidence, ownership and calendar semantics.
   sequence advances across complete commit groups only.
 - A delayed event may correct a displayed fact after closing. A confirmed
   result remains immutable and counts once per account and calendar date.
+- With an applicable goal, a cheat day freezes both streaks even if all
+  macros are met. The preview and final result report `CHEAT_DAY_FROZEN`,
+  zero credit and the observed `macrosMet` value. Removing the mark before
+  the certified closing boundary restores ordinary scoring. A date proven
+  `TRAVEL_SKIPPED` has no effective mark or achievement and preserves the
+  streak. User owns the corresponding monthly allowance.
+- Previously closed `CHEAT_DAY_CREDIT` results retain their original credit.
+  Apply V005 and upgrade readers before resuming the calendar worker. Older
+  readers cannot decode the new outcome. Do not remove the expanded check
+  constraint or rewrite history during recovery.
 - Health owns goal versions. User journals the Health snapshots without
   recalculation as part of its ordered calendar source. Closing uses the User
   relay commit (and the Nutrition cut), never broker arrival order. Update

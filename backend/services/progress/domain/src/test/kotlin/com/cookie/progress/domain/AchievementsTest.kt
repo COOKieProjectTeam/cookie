@@ -69,16 +69,29 @@ class AchievementsTest {
     }
 
     @Test
-    fun cheatDayProtectsAMissButCountsOnceWhenMacrosAreMet() {
+    fun cheatDayFreezesBothStreaksAndRetainsObservedMacros() {
+        val streak = Streak(7, 7)
+        for ((intake, met) in listOf(food to true, missedDinner to false, empty to null)) {
+            val frozen = assessDay(intake, goal, true)
+            assertEquals(7L, streak.provisional(frozen))
+            assertEquals(streak, streak.close(frozen))
+            assertEquals(0, frozen.credit)
+            assertEquals(met, frozen.macrosMet)
+            assertEquals("CHEAT_DAY_FROZEN", frozen.outcome.name)
+            assertEquals(Streak(8, 8), streak.close(frozen).close(assessDay(food, goal, false)))
+        }
+    }
+
+    @Test
+    fun firstCheatDayStartsAtZeroAndRemovingItRestoresOrdinaryScoring() {
+        val frozen = assessDay(food, goal, true)
+        assertEquals(0L, Streak().provisional(frozen))
+        assertEquals(Streak(0, 0), Streak().close(frozen))
         val streak = Streak(7, 10)
-        val protectedDay = assessDay(empty, goal, true)
-        assertEquals(Achievement(DayOutcome.CHEAT_DAY_CREDIT, 1, null), protectedDay)
-        assertEquals(Achievement(DayOutcome.CHEAT_DAY_CREDIT, 1, false), assessDay(missedDinner, goal, true))
-        assertEquals(8L, streak.provisional(protectedDay))
-        assertEquals(7L, streak.provisional(assessDay(empty, goal, false)))
-        val alreadyMet = assessDay(food, goal, true)
-        assertEquals(Achievement(DayOutcome.MACROS_MET, 1, true), alreadyMet)
-        assertEquals(Streak(8, 10), streak.close(alreadyMet))
+        assertEquals(streak, streak.close(frozen))
+        assertEquals(8L, streak.provisional(assessDay(food, goal, false)))
+        assertEquals(Streak(8, 10), streak.close(assessDay(food, goal, false)))
+        assertEquals(Streak(0, 10), streak.close(assessDay(missedDinner, goal, false)))
     }
 
     @Test

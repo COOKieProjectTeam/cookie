@@ -129,7 +129,8 @@ internal class ProgressReads(
             val food = facts[FOOD to dayKey].food()
             val water = facts[WATER to dayKey]?.payload
             val activity = facts[ACTIVITY to dayKey]?.payload?.takeUnless { it.bool("deleted") }
-            val cheat = facts[OVERRIDE to dayKey]?.payload?.path("override")?.asString("") == "CHEAT_DAY"
+            val cheat = day?.state != "TRAVEL_SKIPPED" &&
+                facts[OVERRIDE to dayKey]?.payload?.path("override")?.asString("") == "CHEAT_DAY"
             val row = Facts(food, water?.count("totalMl")?.toInt() ?: 0,
                 water?.path("lastConsumedAt")?.isString == true, activity?.path("steps")?.takeIf(JsonNode::isNumber)?.intValue(),
                 activity?.quantity("activeKcal"))

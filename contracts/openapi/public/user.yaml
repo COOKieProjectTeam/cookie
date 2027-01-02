@@ -2,7 +2,7 @@ openapi: 3.0.3
 info:
   title: COOKie User API
   version: 4.0.0
-  description: User-owned profile, accepted nutrition goals, hydration and cheat days. Identity
+  description: User-owned profile, dietary exclusions, cheat days and frozen pre-transfer goal archive. Identity
     activation is asynchronous; the first verified request also initializes an incomplete
     profile when needed. Runtime/probes are private.
 servers:
@@ -170,6 +170,8 @@ paths:
       summary: Частично обновить профиль
       description: >-
         Save sex, birth date, height and activity before setting a goal in Health.
+        For device time zone sync send only version and the current IANA timezone.
+        On VERSION_CONFLICT read both values again before retrying.
         Under 14 returns 403 MINIMUM_AGE. Profile edits can retain archived macro profiles,
         but cannot add KETO, LOW_CARB or HIGH_PROTEIN. Omitted fields are preserved.
       requestBody:
@@ -366,7 +368,10 @@ paths:
       tags: [profile]
       security: [{accessToken: []}]
       operationId: listCheatDays
-      summary: Читдеи и остаток за календарный месяц с учётом будущих и прошедших дат
+      summary: Читдэи и остаток за календарный месяц
+      description: >-
+        Counts future and opened dates. A confirmed TRAVEL_SKIPPED date is released
+        exactly once in its original month. The historic command receipt is unchanged.
       parameters:
       - name: month
         in: query

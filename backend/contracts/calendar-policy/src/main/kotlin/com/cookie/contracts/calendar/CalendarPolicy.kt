@@ -6,6 +6,7 @@ import java.time.ZoneId
 
 /** An already opened day keeps its boundary even after a timezone change. */
 data class ZoneRevision(val zone: ZoneId, val seq: Long, val at: Instant)
+data class SkippedDate(val date: LocalDate, val previousSeq: Long, val nextSeq: Long, val nextOpenedAt: Instant)
 data class OpenDay(
     val date: LocalDate, val zone: ZoneId, val closesAt: Instant, val nextZone: ZoneId = zone,
     val awaitingOpening: Boolean = false,
@@ -40,7 +41,7 @@ object CalendarPolicy {
     }
 
     /** Input is the ordered, commit-certified profile history, one final value per transaction. */
-    fun current(revisions: List<ZoneRevision>, now: Instant): OpenDay? {
+    fun current(revisions: List<ZoneRevision>, now: Instant, onSkipped: (SkippedDate) -> Unit = {}): OpenDay? {
         var profile = revisions.firstOrNull() ?: return null
         val latest = revisions.lastOrNull { it.at <= now } ?: return null
         if (profile.at > now) return null
@@ -61,13 +62,19 @@ object CalendarPolicy {
                 openedAt = date.atStartOfDay(profile.zone).toInstant()
                 continue
             }
+            val previous = profile
             while (index < revisions.size && revisions[index].at <= close) profile = revisions[index++]
             val (effective, opened) = nextOpening(date, close, profile, revisions.subList(index, revisions.size), now)
                 ?: return OpenDay(date.plusDays(1), latest.zone,
                     date.plusDays(2).atStartOfDay(latest.zone).toInstant(), awaitingOpening = true)
             profile = effective
             openedAt = opened
-            date = opened.atZone(profile.zone).toLocalDate()
+            val nextDate = opened.atZone(profile.zone).toLocalDate()
+            // Emit only after an actual opening. A predicted skip can still be cancelled by a later zone change.
+            for (missing in date.plusDays(1).datesUntil(nextDate)) {
+                onSkipped(SkippedDate(missing, previous.seq, profile.seq, opened))
+            }
+            date = nextDate
             while (index < revisions.size && revisions[index].at <= opened) index++
         }
     }

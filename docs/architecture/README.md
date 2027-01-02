@@ -71,6 +71,9 @@ ADR 0003–0022, имеют приоритет над более старым с
   Notification consumer/delivery policy and production expansion are fixed in
   ADR 0013. Target HA topology and telemetry backends remain `TBD`.
 
+[ADR 0032](../adr/0032-cheat-days-and-travel.md) описывает синхронизацию IANA-зоны телефона,
+заморозку серии и возврат места в лимите User при полностью пропущенной дате.
+
 ## Updating the model
 
 Изменение границы сервиса требует одновременно проверить OpenAPI, события,

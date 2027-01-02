@@ -203,7 +203,12 @@ class JdbcUserStore(val jdbc: JdbcTemplate, val transactions: TransactionTemplat
 
     private val slots = CheatMonthSlots(this)
 
-    override fun cheatDays(userId: UUID, month: YearMonth, until: Instant) = read(userId, until) { slots.list(userId, month) }
+    override fun cheatDays(userId: UUID, month: YearMonth, until: Instant) = requireNotNull(transactions.execute {
+        lock(userId)
+        checkAccess(until)
+        active(userId)
+        slots.list(userId, month)
+    })
 
     override fun createCheatDay(userId: UUID, key: UUID, date: LocalDate, until: Instant) =
         changeCheatDay(userId, key, "create-cheat-day", until, target = date)

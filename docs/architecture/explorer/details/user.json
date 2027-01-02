@@ -143,12 +143,30 @@
           }
         },
         {
+          "node": "user",
+          "label": "Проверить открытия",
+          "detail": "По подтверждённым коммитам календарь находит даты между двумя реальными открытиями. Одна смена зоны не подтверждает пропуск.",
+          "source": {
+            "path": "backend/contracts/calendar-policy/src/main/kotlin/com/cookie/contracts/calendar/CalendarPolicy.kt",
+            "line": 75
+          }
+        },
+        {
           "node": "user_db",
-          "label": "Прочитать читдни",
-          "detail": "Вернуть даты месяца с идентификаторами, ревизиями и остатком лимита.",
+          "label": "Вернуть место в исходном месяце",
+          "detail": "База сверяет оба открытия, сохраняет историю, убирает пропущенную отметку и освобождает только её место. Повтор не меняет новую бронь.",
+          "source": {
+            "path": "backend/services/user/src/main/resources/db/migration/V011__travel_skipped_overrides.sql",
+            "line": 78
+          }
+        },
+        {
+          "node": "user_db",
+          "label": "Вернуть даты и остаток месяца",
+          "detail": "Чтение месяца берёт исключительную блокировку. Открытые и будущие отмеченные даты занимают место в исходном месяце.",
           "source": {
             "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/CheatMonthSlots.kt",
-            "line": 43
+            "line": 67
           }
         }
       ]
@@ -167,6 +185,15 @@
       ],
       "description": "Идемпотентная команда сохраняет state и outbox атомарно.",
       "steps": [
+        {
+          "node": "mobile_client",
+          "label": "Сверить зону телефона",
+          "detail": "При старте, возврате или смене IANA ID клиент сверяет зону и отправляет только version и timezone. При конфликте повторяет чтение.",
+          "source": {
+            "path": "apps/mobile/shared/src/commonMain/kotlin/com/cookie/mobile/GoalOnboarding.kt",
+            "line": 83
+          }
+        },
         {
           "node": "user",
           "label": "Verify and validate",
@@ -195,12 +222,21 @@
           }
         },
         {
+          "node": "user_db",
+          "label": "Проверить свободные места",
+          "detail": "User сверяет пропущенные дни и остаток под той же блокировкой, даже если пользователь не открывал календарь.",
+          "source": {
+            "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/CheatMonthSlots.kt",
+            "line": 116
+          }
+        },
+        {
           "node": "user",
           "label": "Резерв месяца",
           "detail": "Доступны три даты за календарный месяц. Перенос в том же месяце сохраняет остаток и идентификатор читдея. При смене месяца User резервирует оба месяца и записывает оба события v3 под общим changeId.",
           "source": {
             "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/CheatMonthSlots.kt",
-            "line": 89
+            "line": 112
           }
         },
         {
@@ -460,10 +496,10 @@
         {
           "node": "user_db",
           "label": "Семь дат",
-          "detail": "User возвращает состояние дат и читдеи. Планировщик запрашивает применимые цели в Health.",
+          "detail": "User передаёт даты и отметки читдэев. На TRAVEL_SKIPPED отметка не действует. Цели Planner запрашивает у Health.",
           "source": {
             "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/PlanningContextRepository.kt",
-            "line": 119
+            "line": 141
           }
         }
       ]
@@ -628,7 +664,8 @@
     "listCheatDays": {
       "flowId": "user-read",
       "notes": [
-        "Аккаунт определяется по sub проверенного токена Identity."
+        "Аккаунт определяется по sub проверенного токена Identity.",
+        "Подтверждённая полностью пропущенная дата освобождает одно место. Ранее открытая дата остаётся использованной."
       ],
       "factIds": [
         "user-jwks",
@@ -641,7 +678,8 @@
     "updateProfile": {
       "flowId": "user-write",
       "notes": [
-        "Передайте версию профиля и явно изменяемые поля. При nextStep=HEALTH_GOAL перейдите к расчёту и подтверждению в Health."
+        "Передайте версию профиля и явно изменяемые поля. При nextStep=HEALTH_GOAL перейдите к расчёту и подтверждению в Health.",
+        "При смене часового пояса открытый день сохранит исходные границы."
       ],
       "factIds": [
         "user-versions",

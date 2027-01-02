@@ -94,8 +94,10 @@ class ProgressProcessE2eTest : ServiceProcesses() {
         eventually("Notification consumes the protected over-target v2 snapshot") {
             val row = json(call("progress", dayPath, token))
             assertThat(row.path("projectionState").known().stringValue()).isEqualTo("READY")
-            assertThat(row.path("achievement").path("outcome").asString("")).isEqualTo("CHEAT_DAY_CREDIT")
-            assertThat(row.path("streak").path("current").known().longValue()).isEqualTo(1)
+            assertThat(row.path("achievement").path("outcome").asString("")).isEqualTo("CHEAT_DAY_FROZEN")
+            assertThat(row.path("achievement").path("macrosMet").known().booleanValue()).isFalse()
+            assertThat(row.path("achievement").path("credit").known().intValue()).isZero()
+            assertThat(row.path("streak").path("current").known().longValue()).isZero()
             val snapshot = notificationSnapshot(account, day)
             assertThat(snapshot.path("wireVersion").intValue()).isEqualTo(2)
             // Progress may already be READY while Notification still holds an earlier

@@ -28,15 +28,39 @@ class ProgressPersistenceTest {
     private val mapper = JsonMapper.builder().findAndAddModules().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).build()
     private lateinit var store: ProgressStore
     private lateinit var inbox: ProgressInbox
+    private val historicalUser = UUID.randomUUID()
+    private val historicalDate = LocalDate.parse("2026-10-10")
 
     @BeforeAll
     fun migrate() {
         val source = DriverManagerDataSource(postgres.jdbcUrl, postgres.username, postgres.password)
         JdbcTemplate(source).execute("CREATE ROLE progress_app LOGIN PASSWORD 'local-integration'")
-        Flyway.configure().dataSource(source).load().migrate()
+        Flyway.configure().dataSource(source).target("4").load().migrate()
         val runtime = DriverManagerDataSource(postgres.jdbcUrl, "progress_app", "local-integration")
         store = ProgressStore(JdbcTemplate(runtime), TransactionTemplate(DataSourceTransactionManager(runtime)), mapper)
         inbox = ProgressInbox(store, mapper)
+        val start = historicalDate.atStartOfDay(java.time.ZoneOffset.UTC).toOffsetDateTime()
+        store.jdbc.update("INSERT INTO progress_accounts(user_id,confirmed_streak,confirmed_best) VALUES (?,8,8)", historicalUser)
+        store.jdbc.update("""INSERT INTO calendar_days(user_id,local_date,zone_id,state,opened_at,closes_at,profile_seq)
+            VALUES (?,?,'UTC','CLOSED',?,?,1)""", historicalUser, historicalDate, start, start.plusDays(1))
+        store.jdbc.update("""INSERT INTO day_results(user_id,local_date,outcome,cheat_day,credit,streak_before,streak_after,
+            nutrition_before_seq,user_before_seq,facts) VALUES (?,?,'CHEAT_DAY_CREDIT',true,1,7,8,0,2,'{}')""",
+            historicalUser, historicalDate)
+        Flyway.configure().dataSource(source).load().migrate()
+    }
+
+    @Test
+    fun `upgrading preserves credits and streaks from closed cheat days`() {
+        val calendar = ProgressCalendar(store, mapper, Clock.systemUTC())
+        val day = calendar.confirmed(historicalUser, historicalDate)!!
+        assertEquals("CHEAT_DAY_CREDIT", day.result.outcome.name)
+        assertEquals(1, day.result.credit)
+        assertEquals(7L, day.before)
+        assertEquals(8L, day.after)
+        assertEquals(8L, calendar.streak(historicalUser).first.best)
+        assertThrows(DataAccessException::class.java) {
+            store.jdbc.update("UPDATE day_results SET credit=0 WHERE user_id=?", historicalUser)
+        }
     }
 
     @Test
@@ -140,6 +164,61 @@ class ProgressPersistenceTest {
     }
 
     @Test
+    fun `a cheat day freezes both streaks unless removed before the cut and preserves the actual intake`() {
+        val date = LocalDate.parse("2026-11-18")
+        val boundary = Instant.parse("2026-11-18T21:00:00Z")
+        val clock = Clock.fixed(boundary.minusSeconds(1), java.time.ZoneOffset.UTC)
+        val calendar = ProgressCalendar(store, mapper, clock)
+        val reads = ProgressReads(store, calendar, clock, mapper)
+        for (remove in listOf(false, true)) {
+            val user = UUID.randomUUID()
+            userBaseline(user)
+            group(user, "user", 1, 2, "2026-11-18T09:00:00Z", "0/D100")
+            store.jdbc.update("UPDATE progress_accounts SET confirmed_streak=7,confirmed_best=7 WHERE user_id=?", user)
+            food(user, date.toString(), 1, 1, calories = "2000", protein = "100")
+            group(user, "nutrition", 1, 1, "2026-11-18T19:00:00Z", "0/D101")
+            receive(user, "user.goal_override.changed", "user", wire = 3, revision = 3, data = mapOf(
+                "localDate" to date.toString(), "changeId" to UUID.randomUUID(), "sourceSeq" to 3,
+                "validBefore" to boundary.toString(), "previousOverride" to null, "override" to "CHEAT_DAY",
+            ))
+            group(user, "user", 3, 3, "2026-11-18T20:00:00Z", "0/D102")
+            calendar.run(user)
+            fun row() = mapper.valueToTree<tools.jackson.databind.JsonNode>(reads.day(user, date))
+            assertEquals(7L, row().path("streak").path("current").longValue())
+            assertEquals("CHEAT_DAY_FROZEN", row().path("achievement").path("outcome").stringValue())
+            if (remove) {
+                receive(user, "user.goal_override.changed", "user", wire = 3, revision = 4, data = mapOf(
+                    "localDate" to date.toString(), "changeId" to UUID.randomUUID(), "sourceSeq" to 4,
+                    "validBefore" to boundary.toString(), "previousOverride" to "CHEAT_DAY", "override" to null,
+                ))
+                group(user, "user", 4, 4, "2026-11-18T20:59:58Z", "0/D103")
+            }
+            val seq = if (remove) 4L else 3L
+            val preview = row().path("achievement")
+            cut(user, "user", boundary, seq, seq, "0/D104")
+            cut(user, "nutrition", boundary, 1, 1, "0/D105")
+            calendar.run(user, boundary.plusSeconds(1))
+            calendar.run(user, boundary.plusSeconds(2))
+            val settled = row().path("achievement")
+            assertEquals("PROVISIONAL", preview.path("stage").stringValue())
+            assertEquals("FINAL", settled.path("stage").stringValue())
+            val length = if (remove) 8L else 7L
+            for (result in listOf(preview, settled)) {
+                assertEquals(if (remove) "MACROS_MET" else "CHEAT_DAY_FROZEN", result.path("outcome").stringValue())
+                assertEquals(if (remove) 1 else 0, result.path("credit").intValue())
+                assertTrue(result.path("macrosMet").booleanValue())
+                assertEquals(7L, result.path("streakBefore").longValue())
+                assertEquals(length, result.path("streakAfter").longValue())
+            }
+            assertEquals(length, calendar.streak(user).first.best)
+            val summary = mapper.valueToTree<tools.jackson.databind.JsonNode>(reads.range(user, date, date)).path("summary")
+            assertEquals(1, summary.path("closedFoodDays").intValue())
+            assertEquals(if (remove) 1 else 0, summary.path("creditedDays").intValue())
+            assertEquals(if (remove) 0 else 1, summary.path("outcomes").path("CHEAT_DAY_FROZEN").intValue())
+        }
+    }
+
+    @Test
     fun `westward travel retains the fixed closing and does not open a repeated date`() {
         val user = UUID.randomUUID()
         val date = LocalDate.parse("2026-11-18")
@@ -193,8 +272,14 @@ class ProgressPersistenceTest {
             receive(user, "user.profile.updated", "user", revision = 3, data = mapOf(
                 "sourceSeq" to 3, "timezone" to to, "baseline" to false, "hasAcceptedGoal" to true, "goalRevision" to 1,
             ))
-            group(user, "user", 3, 3, boundary.minusSeconds(120).toString(), "0/E102")
-            cut(user, "user", boundary, 3, 3, "0/E103")
+            val through = if (nextDate > date.plusDays(1)) {
+                receive(user, "user.goal_override.changed", "user", wire = 2, revision = 4, data = mapOf(
+                    "sourceSeq" to 4, "localDate" to date.plusDays(1).toString(), "override" to "CHEAT_DAY",
+                ))
+                4L
+            } else 3L
+            group(user, "user", 3, through, boundary.minusSeconds(120).toString(), "0/E102")
+            cut(user, "user", boundary, through, through, "0/E103")
             cut(user, "nutrition", boundary, 2, 2, "0/E104")
             val after = boundary.plusSeconds(1)
             calendar.run(user, after)
@@ -207,6 +292,12 @@ class ProgressPersistenceTest {
                 assertNull(calendar.confirmed(user, date.plusDays(1)))
             }
             val readings = ProgressReads(store, calendar, Clock.fixed(after, java.time.ZoneOffset.UTC), mapper)
+            if (nextDate > date.plusDays(1)) {
+                val skipped = readings.day(user, date.plusDays(1))
+                assertEquals(false, skipped["cheatDay"])
+                assertNull(skipped["achievement"])
+                assertEquals(1L, calendar.streak(user).first.confirmed)
+            }
             val today = mapper.valueToTree<tools.jackson.databind.JsonNode>(readings.today(user))
             assertEquals("1900", today.path("facts").path("caloriesKcal").asString())
             assertEquals(2L, today.path("streak").path("current").asLong())

@@ -116,7 +116,7 @@ components:
         date: {$ref: '#/components/schemas/DiaryLocalDate'}
         calendar: {$ref: '#/components/schemas/ProgressCalendar'}
         projectionState: {type: string, enum: [READY, AWAITING_SOURCE]}
-        cheatDay: {type: boolean}
+        cheatDay: {type: boolean, description: Effective mark. Always false for TRAVEL_SKIPPED.}
         facts: {$ref: '#/components/schemas/ProgressFacts'}
         goal: {$ref: '#/components/schemas/ProgressGoal'}
         achievement: {type: object, nullable: true, allOf: [{$ref: '#/components/schemas/ProgressAchievement'}]}
@@ -180,7 +180,12 @@ components:
       required: [stage, outcome, credit]
       properties:
         stage: {type: string, enum: [PROVISIONAL, FINAL]}
-        outcome: {type: string, enum: [MACROS_MET, CHEAT_DAY_CREDIT, OUT_OF_TARGET, INSUFFICIENT_DATA, NOT_APPLICABLE]}
+        outcome:
+          type: string
+          enum: [MACROS_MET, CHEAT_DAY_FROZEN, CHEAT_DAY_CREDIT, OUT_OF_TARGET, INSUFFICIENT_DATA, NOT_APPLICABLE]
+          description: >-
+            CHEAT_DAY_FROZEN preserves the current and best streaks with zero credit.
+            macrosMet records the observed result independently. CHEAT_DAY_CREDIT is historical only.
         credit: {type: integer, format: int32, minimum: 0}
         macrosMet: {type: boolean, nullable: true}
         streakBefore: {type: integer, format: int64, minimum: 0, nullable: true}
@@ -227,7 +232,8 @@ components:
       required: [MACROS_MET, CHEAT_DAY_CREDIT, OUT_OF_TARGET, INSUFFICIENT_DATA, NOT_APPLICABLE]
       properties:
         MACROS_MET: {type: integer, format: int32, minimum: 0}
-        CHEAT_DAY_CREDIT: {type: integer, format: int32, minimum: 0}
+        CHEAT_DAY_FROZEN: {type: integer, format: int32, minimum: 0}
+        CHEAT_DAY_CREDIT: {type: integer, format: int32, minimum: 0, description: Historical credits only.}
         OUT_OF_TARGET: {type: integer, format: int32, minimum: 0}
         INSUFFICIENT_DATA: {type: integer, format: int32, minimum: 0}
         NOT_APPLICABLE: {type: integer, format: int32, minimum: 0}
