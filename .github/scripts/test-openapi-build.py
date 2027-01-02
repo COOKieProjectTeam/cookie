@@ -152,9 +152,9 @@ tasks.register("inspectContracts") {
             self.assertFalse(private in bundle_text or private in client, f"Private API leaked into public output: {private}")
         recipe.write_text(original + "\nsecurity: []\n", encoding="utf-8")
         self.gradle("bundlePublicOpenApi", error="conflicting top-level security")
-        self.check_amount_examples(planned, public, internal)
+        self.check_amount_examples(planned, public, internal, bundle)
 
-    def check_amount_examples(self, planned, public, internal):
+    def check_amount_examples(self, planned, public, internal, bundle):
         schemas = planned["components"]["schemas"]
         for owner, field in (("FoodEntryInput", "amount"), ("ShoppingListItem", "requiredAmount"),
                              ("ShoppingListItem", "extraAmount"), ("ShoppingListItem", "haveDeduction"),
@@ -173,10 +173,10 @@ tasks.register("inspectContracts") {
                                for key, spec in props.items())
                 self.assertEqual(expected, accepted)
         # No JSON number conversion when the recipe snapshot is copied to a diary fact.
-        basis = schemas["RecipeDiaryFact"]["properties"]["basisYield"]["$ref"]
+        basis = bundle["components"]["schemas"]["RecipeDiaryFact"]["properties"]["basisYield"]["$ref"]
         snapshot = internal["components"]["schemas"]["RecipeSnapshot"]["properties"]["basisYield"]["$ref"]
-        self.assertEqual(urljoin("/planned.yaml", basis), urljoin("/internal/recipe.yaml", snapshot))
-        self.assertEqual("/public/recipe.yaml#/components/schemas/RecipeOutputAmount", urljoin("/planned.yaml", basis))
+        self.assertEqual("#/components/schemas/RecipeOutputAmount", basis)
+        self.assertEqual("/public/recipe.yaml#/components/schemas/RecipeOutputAmount", urljoin("/internal/recipe.yaml", snapshot))
         output = public["components"]["schemas"]["RecipeOutputAmount"]["properties"]
         self.assertEqual("string", output["value"]["type"])
         self.assertRegex("1234567890.12345678901234567890", output["value"]["pattern"])
