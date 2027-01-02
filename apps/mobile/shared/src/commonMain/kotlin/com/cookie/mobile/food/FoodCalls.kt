@@ -22,6 +22,13 @@ enum class FoodProblem(val text: String) {
     EXPIRED("Обновите результаты поиска."),
     LIMITED("Слишком много запросов. Попробуйте позже."),
     UNAVAILABLE("Каталог временно недоступен."),
+    FOOD_IN_FUTURE("Выберите текущее или прошедшее время."),
+    DIARY_CLOSED("День закрыт для правок. Обновите дневник, чтобы увидеть доступные даты."),
+    DIARY_TIME("Время приёма относится к другому дню дневника. Проверьте дату и время."),
+    CALENDAR_UNAVAILABLE("Дневник доступен только для просмотра. Обновите его, чтобы проверить доступные даты."),
+    PLAN_CONFLICT("Обновите меню и проверьте блюдо и количество перед повтором."),
+    RECIPE_CONFLICT("Обновите рецепт и проверьте количество перед повтором."),
+    SAVED_CONFLICT("Обновите список сохранённых блюд и проверьте состав перед повтором."),
     CONFLICT("Приём пищи изменился. Обновите дневник перед повтором."),
     OTHER("Не удалось выполнить запрос. Попробуйте снова."),
 }
@@ -81,8 +88,15 @@ suspend fun FoodApi.card(barcode: String): CatalogProduct = catalogCall { getFoo
 
 class FoodConfirmationFailure(val status: Int, val problem: FoodProblem) : Exception(problem.text)
 
-internal suspend fun <T : Any> HttpResponse<T>.checkedConfirmation(): HttpResponse<T> {
+internal suspend fun <T : Any> HttpResponse<T>.checkedConfirmation(conflictProblem: FoodProblem = FoodProblem.CONFLICT): HttpResponse<T> {
     if (success) return this
-    val conflict = status == 409 && response.errorOrNull<DiaryError>()?.code == "VERSION_OR_IDEMPOTENCY_CONFLICT"
-    throw FoodConfirmationFailure(status, if (conflict) FoodProblem.CONFLICT else FoodProblem.OTHER)
+    val problem = when (status to response.errorOrNull<DiaryError>()?.code) {
+        409 to "VERSION_OR_IDEMPOTENCY_CONFLICT" -> conflictProblem
+        409 to "DIARY_DAY_CLOSED", 409 to "DIARY_WINDOW_CHANGED" -> FoodProblem.DIARY_CLOSED
+        400 to "FOOD_IN_FUTURE" -> FoodProblem.FOOD_IN_FUTURE
+        400 to "DIARY_DATE_MISMATCH" -> FoodProblem.DIARY_TIME
+        503 to "DIARY_CALENDAR_UNAVAILABLE" -> FoodProblem.CALENDAR_UNAVAILABLE
+        else -> FoodProblem.OTHER
+    }
+    throw FoodConfirmationFailure(status, problem)
 }

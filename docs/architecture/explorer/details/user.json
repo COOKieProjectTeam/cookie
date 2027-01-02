@@ -479,7 +479,7 @@
           "detail": "Для старта готовки получить только актуальные обязательные ограничения.",
           "source": {
             "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/PlanningContextRepository.kt",
-            "line": 70
+            "line": 81
           }
         },
         {
@@ -488,7 +488,35 @@
           "detail": "Вернуть общую цель с диапазонами КБЖУ один раз. У открытой или будущей даты указать собственную цель, если она отличается. Закрытые и пропущенные даты не получают целей.",
           "source": {
             "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/PlanningContextRepository.kt",
-            "line": 116
+            "line": 127
+          }
+        }
+      ]
+    },
+    {
+      "id": "user-diary-calendar",
+      "title": "Определить доступные даты дневника",
+      "operationIds": [
+        "user:getDiaryCalendar"
+      ],
+      "description": "User проверяет workload Nutrition, токен владельца, удаление и подтверждённую историю часовых поясов. Чтение не создаёт профиль.",
+      "steps": [
+        {
+          "node": "user",
+          "label": "Проверить полномочия Nutrition",
+          "detail": "User проверяет workload Nutrition, токен владельца, удаление и подтверждённую историю часовых поясов. Чтение не создаёт профиль.",
+          "source": {
+            "path": "backend/services/user/src/main/kotlin/com/cookie/user/internalapi/UserPlanningController.kt",
+            "line": 107
+          }
+        },
+        {
+          "node": "user_db",
+          "label": "Подтвердить границы дней",
+          "detail": "Под общей блокировкой прочитать историю с подтверждённым временем фиксации. Вернуть только состоявшиеся открытия и ближайшую границу обновления.",
+          "source": {
+            "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/PlanningContextRepository.kt",
+            "line": 56
           }
         }
       ]
@@ -731,6 +759,16 @@
         "user-database"
       ],
       "route": "Internal HTTP → User (provider_ready)"
+    },
+    "user:getDiaryCalendar": {
+      "flowId": "user-diary-calendar",
+      "notes": [
+        "User проверяет workload Nutrition, токен владельца, удаление и подтверждённую историю часовых поясов. Чтение не создаёт профиль."
+      ],
+      "factIds": [
+        "user-database"
+      ],
+      "route": "Internal HTTP → User"
     }
   }
 }

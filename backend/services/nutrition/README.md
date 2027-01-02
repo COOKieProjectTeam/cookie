@@ -3,7 +3,7 @@
 Autonomous Kotlin service on the Identity/platform foundation from main. Owns
 meals, editable food snapshots, saved dishes and hydration. No Food Catalog read
 is needed to record a client-provided snapshot. Media attachments are optional.
-Recipe import remains planned.
+Recipe facts use an owned, immutable calculation basis.
 
 ## Behavioral invariants (implementation acceptance criteria)
 
@@ -14,14 +14,23 @@ Recipe import remains planned.
    deletion; no broker/network request occurs under that lock.
 3. Meal/water client IDs are account-scoped. Exact retries return the current
    record, changed requests conflict, and deleted keys cannot resurrect data.
+   For addFoodEntry and createSavedDish an optional Idempotency-Key UUID
+   identifies one intent per owner and operation. Body and target must match.
+   A retry returns the same live object without advancing versions or emitting
+   events. A different key deliberately creates another object.
 4. Updates/deletes require the current version. Child edits increment the meal
-   version; meal deletion publishes a strictly newer tombstone.
+   version. Moving a meal across dates also advances every dish and item
+   version. Meal deletion publishes a strictly newer tombstone.
 5. Quantities/nutrients are finite, bounded and nonnegative (amounts positive).
    PIECE uses a positive serving base amount, G/ML must match the base unit.
+   Changing the base for a piece requires explicit serving and nutritionPer100.
+   New Open Food Facts input uses 1–32 ASCII digits, preserving leading zeros.
+   Historical provenance remains readable and exact retries stay valid.
    Raw JSON and JSONB reads use exact decimals; trailing zeros do not consume
    the six-place input limit. Totals round half-up to three places. Public
    nutrient values are decimal strings; unknown macros stay null. Source is immutable provenance, not authority.
-6. Local dates match timestamps in an explicit IANA timezone. Moving a record
+6. Food localDate follows the verified User calendar. The original instant and
+   IANA zone are stored separately. Water retains its local-date check. Moving a record
    emits fresh snapshots for both old and new days. Empty water days publish
    totalMl=0, an explicit null lastConsumedAt and two empty arrays.
    Versions survive empty days. The v1 snapshot adds the sorted distinct first and
@@ -32,7 +41,9 @@ Recipe import remains planned.
    Every affected day is capped at 2147483647 ml for Notification compatibility;
    overflow rejects and rolls back the entire mutation.
 7. Saved-dish consumption creates independent item/dish IDs and snapshots;
-   later template changes never mutate diary history.
+   later template changes never mutate diary history. For a new operation,
+   expectedSavedDishVersion must match when supplied. A committed retry wins
+   even if the template has since changed or disappeared.
 8. Outbox leases fence stale workers. Broker ACK precedes published state;
    recovery may redeliver with the same event ID. Consumers must deduplicate and
    reject older aggregate versions. Independent events continue after failure,
@@ -50,6 +61,69 @@ Recipe import remains planned.
     replay and account checks repeated before writing. A committed attachment
     publishes a single nutrition.media.attached v1 via the same outbox. Failed
     batches, transaction rollbacks and idempotent replays emit no confirmation.
+
+12. Only a confirmed amount adds food. A new clientGeneratedId creates another meal
+    and dish. Replaying under the same owner precedes remote checks, even after
+    a recipe edit. A different request or deleted result conflicts.
+13. A plan link requires the owner's exact assignment and selection. Cooking state
+    never changes here. Only explicit completed-session imports depend on a session.
+    Portion input uses the recipe measure step, independently of planning bounds.
+    Corrections and history use the stored basis. Unknown conversions are rejected.
+14. Under the account lock the meal, day revisions, Progress snapshots and link
+    event commit together. Planner receives full states by dish version.
+    Moves include both dates. Deletion retracts one link. A concurrent plan
+    change after a successful read cannot retarget or erase the fact.
+15. A planning read authenticates both Meal Planner and the account. The same
+    lock covers all food on the actual date, revision, digest and requested
+    live links across dates. Missing nutrients never become zero.
+16. Deleting the last item removes its ordinary dish. Deleting the last dish,
+    directly or through that item, tombstones the meal just like deleteMeal.
+    One transaction emits meal.deleted, the resulting day and any plan retraction.
+    Otherwise meal.updated preserves the remaining food, including zero-calorie
+    entries and recipe facts without items. No second delete is required.
+    Day reads and new day events ignore empty meals left by older writers.
+    Replaying their creation conflicts. No historical events are rewritten.
+
+17. Food writes require the two most recent actual openings, or the first day
+    alone. Both dates of a move must be editable. An empty day counts, a skipped
+    date does not, and a repeated local date extends the last opened day.
+    A future instant is rejected. Replays precede this check. New writes fail
+    closed without User evidence and never hold the account lock over HTTP.
+
+## Food calendar
+
+Deploy the User calendar endpoint and its WAL capture first. Configure
+`COOKIE_NUTRITION_USER_ORIGIN` (internal HTTPS) and
+`COOKIE_NUTRITION_USER_TOKEN_PATH` (rotated workload JWT for User, subject
+nutrition). Only loopback HTTP in dev/test is supported. Without a trusted
+calendar the service keeps history readable, omits foodEditing and rejects
+new food writes with 503. Configure the external provider for standalone
+catalog environments too. In food-catalog.compose.yaml provide the HTTPS
+origin and rotate nutrition.jwt in the nutrition-user-token volume. A missing or unconfirmed profile cannot grant access.
+
+Read GET /v1/diary/days/{date} on entry, resume, profile changes and by
+foodEditing.refreshAt. FoodCommands.day exposes the actual dates, a read-only
+hint, nowSelection() for server time and dateFor(instant) for past meals.
+A pre-calendar client still submits its chosen date
+and sees 400 or 409 if it disagrees. Use the latest opening at or before the
+instant. The first opening begins at the confirmed profile timestamp. An
+opening delayed by a westward move extends the last real date. Missing dates
+cannot be selected. Keep the actual IANA zone on the record. Never silently
+move a meal or change a saved command while retrying.
+
+Every mutation reads User outside JDBC after checking for an existing receipt.
+The final local transaction checks replay first, then the source and destination,
+then the boundary again after writing the outbox. A Progress cut at or after
+the User observation (admission_boundary under the same owner lock) rolls
+back the mutation even before the WAL reader confirms the cut. This also
+covers a day opening earlier than predicted. After a Media lookup the
+calendar is read again. After a recipe lookup during a repeated date the
+calendar is also refreshed because a profile change can end the wait early.
+Authorization uses the last confirmed User observation. There is no distributed
+transaction with a subsequent profile change. History is never reclassified.
+Deleting a legacy child checks its stored parent date just like deleting the
+parent. Before adding to a mismatched legacy meal, correct its time/date.
+Template maintenance, previews and water keep their existing rules.
 
 ## Media attachments
 
@@ -81,7 +155,6 @@ deleting a meal preserves shared images until explicit Media or account deletion
 - Full notification delivery/scheduling and Identity HTTP → Nutrition lifecycle
   remain outside the Nutrition → Notification ingestion test. That test now runs
   the actual Notification JAR, migrations and consumer against a separate DB.
-- Recipe import requires the authenticated Recipe service and its contract.
 - Production rollout is outside this PR; do not deploy or merge automatically.
 
 ## Build and verification
@@ -245,3 +318,81 @@ KMP возвращает успешный ответ 201 или 200 для creat
 ключ заблокирует удаление meals и откатит tombstone вместе с inbox.
 Обработчик V003 сначала ставит tombstone, удаляет подтверждения под RLS,
 затем приёмы. Повтор события безопасен. Проверка — DishConfirmationMigrationTest.
+
+### Повторы записи и обновление V004
+
+Для одного действия сохраните команду KMP (`AddEntry`, `SaveDish` или
+`ConsumeDish`) до известного результата. Храните её в пределах аккаунта.
+Новое намеренное добавление получает новый UUID. После потери ответа повторите
+прежнюю команду. Для `addFoodEntry` и `createSavedDish` ключ идёт в заголовке
+`Idempotency-Key`. Тело, включая mediaId, и адресат входят в проверку. Порядок
+ключей JSON и незначащие нули числа не влияют на результат. Создание даёт 201,
+повтор возвращает актуальную версию того же объекта с 200. Иная команда или
+удалённый результат дают 409. Без заголовка каждое добавление независимо.
+
+Для `consumeSavedDish` передайте `expectedSavedDishVersion` из показанного
+шаблона вместе с прежним `clientGeneratedId` команды. При конфликте перечитайте
+шаблон и предложите пользователю заново проверить состав. Старые клиенты без
+версии по-прежнему копируют текущий шаблон. Перенос между датами меняет версии
+всех вложенных блюд и позиций для любых клиентов. После 409 перечитайте день.
+Операции добавления без версии родителя не проверяют дату открытого экрана.
+
+1. Приостановите запись и обработку удаления на время миграции. Примените V004
+   и повторно выполните `ops/runtime-grants.sql` от владельца. Триггер удаления
+   по tombstone работает с правами вызывающей роли, в том числе у обработчика V003.
+2. Обновите проверку удаления в БД Nutrition по инструкции
+   [Identity](../identity/ops/README.md) с `owner-sql --owner nutrition`.
+   Для уже установленной функции замените в проверенном SQL только
+   `CREATE FUNCTION erasure_evidence_v2.nutrition_check` на
+   `CREATE OR REPLACE FUNCTION erasure_evidence_v2.nutrition_check`.
+   Выполните всю транзакцию от владельца функции и таблиц.
+3. Обновите все экземпляры HTTP до возобновления записи и выпуска клиента.
+   Старый сервер игнорирует заголовок. После первого подтверждения при откате
+   сохраните V004, права, обработку ключей и проверку версий. Закройте изменённые
+   маршруты для старого сервера, пока совместимый обработчик недоступен.
+
+## Съел
+
+[Контракт интеграции с Planner](../../../docs/architecture/nutrition-planning-integration.md)
+описывает версию назначения, проверку перед записью и асинхронную доставку.
+Для выбора блюда из каталога передавайте selection, для завершённой партии
+cookingSessionId и cookingSessionVersion. Начинать или завершать готовку для
+записи не нужно. История по historyDishId и historyVersion создаёт независимую
+копию с прежним количеством. Для добавки по плану используйте источник плана
+и новый ключ. Для шаблона previewSavedDish и consumeSavedDish используют
+одинаковые expectedSavedDishVersion и multiplier. По умолчанию множитель равен 1.
+
+Выбор меры ограничен списком из предварительного расчёта. Шаг ввода независим
+от сетки подбора. PLAN_FRACTION означает долю назначения, BATCH_FRACTION
+относится к выходу всей выбранной партии. Для точного количества из назначения
+сохраняется рассчитанная Planner сумма по строкам. Для другого количества
+умножаем nutritionTotal на долю выхода и округляем один раз до тысячных.
+Нельзя добавлять отдельные продукты внутрь снимка рецепта. Добавляйте их
+отдельным блюдом. При переносе меняйте дату и время в исходной зоне.
+
+Для исходящих вызовов укажите COOKIE_NUTRITION_RECIPE_ORIGIN и
+COOKIE_NUTRITION_PLANNER_ORIGIN, а также пути к сменяемым файлам JWT
+COOKIE_NUTRITION_RECIPE_TOKEN_PATH и COOKIE_NUTRITION_PLANNER_TOKEN_PATH.
+Нужны отдельные токены с субъектом nutrition и аудиторией соответствующего
+сервиса. HTTPS обязателен, кроме loopback в dev/test. Общий предел каждого
+вызова 5 секунд, соединение до 2 секунд, ответ до 512 КиБ. При отсутствии
+подключения недоступны только новые записи и расчёты с этим источником.
+Ключи для внутреннего чтения задаются через COOKIE_NUTRITION_WORKLOAD_ISSUER
+и COOKIE_NUTRITION_WORKLOAD_JWKS_PATH отдельно от ключей Identity.
+
+Для ручного пересчёта используйте общий клиент NutritionClient.day. Внутренний
+маршрут закрыт на внешнем ingress. Включите право публикации
+`cookie.events.nutrition.plan_item_fact.changed.v1` и проверьте потребителя
+Meal Planner. Новые факты хранятся в существующих meals и outbox_events.
+После первой записи по рецепту не допускайте старые экземпляры к записи
+или пересчёту итогов. Они не поддерживают снимки и отзыв связей. При откате
+приостановите запись до запуска совместимой версии.
+
+В совместном тестовом окружении смонтируйте только каталог
+`.cache/meal-planner/nutrition-tokens` с файлами `meal_planner` и `recipe`
+в Nutrition для чтения. Укажите эти файлы в настройках исходящих токенов.
+Для входящих запросов используйте issuer `https://workloads.fixture.test`
+и публичные ключи `workers.json` стенда. Подключите доверенный сертификат стенда.
+Для взаимных запросов нужны общая сеть, приватные HTTPS-адреса поставщиков
+и отдельная настройка адреса Nutrition в Planner. Автономный compose
+Food Catalog не включает эти интеграции.

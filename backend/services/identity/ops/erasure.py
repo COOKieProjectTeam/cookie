@@ -31,7 +31,7 @@ ROOTS = {
     "media": ("media_objects",),
     "notification": ("push_devices", "settings", "event_projections", "reminder_deadlines",
                      "reminder_occurrences", "delivery_jobs"),
-    "nutrition": ("meal_dish_confirmations", "meals", "water_entries", "saved_dishes",
+    "nutrition": ("creation_receipts", "meal_dish_confirmations", "meals", "water_entries", "saved_dishes",
                   "day_versions", "outbox_events", "progress_source_accounts"),
     "progress": ("progress_accounts",),
     "recipe": ("recipe_account_state", "planned_start_attempts"),

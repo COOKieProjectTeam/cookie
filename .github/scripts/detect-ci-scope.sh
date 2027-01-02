@@ -333,7 +333,7 @@ while IFS= read -r -d '' path; do
       typescript_client=true
       ;;
     contracts/openapi/public/*)
-      if [[ "$path" == contracts/openapi/public/recipe.yaml ]]; then planned_openapi=true; fi
+      if [[ "$path" == contracts/openapi/public/recipe.yaml || "$path" == contracts/openapi/public/nutrition.yaml ]]; then planned_openapi=true; fi
       service_contracts=true
       public_client=true
       ;;
@@ -360,7 +360,7 @@ while IFS= read -r -d '' path; do
         unmapped_component=true
       fi
       ;;
-    contracts/openapi/operator/recipe.yaml | contracts/openapi/internal/meal_planner.yaml | contracts/openapi/internal/user.yaml | contracts/openapi/internal/recipe.yaml | contracts/openapi/internal/progress.yaml | contracts/openapi/internal/media.yaml | contracts/openapi/internal/identity.yaml)
+    contracts/openapi/operator/recipe.yaml | contracts/openapi/internal/nutrition.yaml | contracts/openapi/internal/meal_planner.yaml | contracts/openapi/internal/user.yaml | contracts/openapi/internal/recipe.yaml | contracts/openapi/internal/progress.yaml | contracts/openapi/internal/media.yaml | contracts/openapi/internal/identity.yaml)
       service_contracts=true
       ;;
     contracts/openapi/internal/*.yaml)
@@ -380,7 +380,7 @@ while IFS= read -r -d '' path; do
   esac
 
   case "$path" in
-    backend/clients/meal_planner/* | backend/clients/user/* | backend/clients/recipe/* | backend/clients/identity/* | backend/clients/progress/* | backend/clients/media/*)
+    backend/clients/nutrition/* | backend/clients/meal_planner/* | backend/clients/user/* | backend/clients/recipe/* | backend/clients/identity/* | backend/clients/progress/* | backend/clients/media/*)
       # Consumers are selected by service descriptor inputs.
       ;;
     backend/clients/*)

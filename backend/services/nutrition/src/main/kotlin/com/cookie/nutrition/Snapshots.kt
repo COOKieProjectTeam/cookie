@@ -17,6 +17,7 @@ fun conflict(): Nothing = throw NutritionFailure(409, "VERSION_OR_IDEMPOTENCY_CO
 
 /** Business validation and decimal calculation over service-owned immutable snapshots. */
 class Snapshots(val mapper: ObjectMapper) {
+    private val offBarcode = Regex("[0-9]{1,32}")
     val nutrients = listOf("calories", "proteinG", "fatG", "carbsG", "fiberG")
     fun obj(vararg pairs: Pair<String, Any?>): ObjectNode = mapper.valueToTree(linkedMapOf(*pairs))
     fun text(n: JsonNode, field: String, max: Int = 200): String {
@@ -25,7 +26,7 @@ class Snapshots(val mapper: ObjectMapper) {
         return v.stringValue()
     }
     fun uuid(n: JsonNode, field: String): UUID = uuid(text(n, field, 36))
-    private fun uuid(raw: String): UUID = try {
+    fun uuid(raw: String): UUID = try {
         UUID.fromString(raw).also { if (it.toString() != raw.lowercase()) invalid() }
     } catch (_: IllegalArgumentException) { invalid() }
     fun fields(n: JsonNode, allowed: Set<String>, required: Set<String> = emptySet()) {
@@ -37,8 +38,8 @@ class Snapshots(val mapper: ObjectMapper) {
         if (v < BigDecimal.ZERO || (positive && v.signum() == 0) || v > max || v.scale() > 6) invalid()
         return v
     }
-    fun version(n: JsonNode): Long {
-        val v = n.path("version")
+    fun version(n: JsonNode, field: String = "version"): Long {
+        val v = n.path(field)
         if (!v.isIntegralNumber || !v.canConvertToLong() || v.longValue() <= 0) invalid()
         return v.longValue()
     }
@@ -49,18 +50,25 @@ class Snapshots(val mapper: ObjectMapper) {
     fun date(value: String): LocalDate = try {
         LocalDate.parse(value).also { if (it.year !in 1..9999) invalid() }
     } catch (_: java.time.DateTimeException) { invalid() }
-    fun validateTime(n: JsonNode, timeField: String) {
+    fun foodZone(n: JsonNode): ZoneId {
         val zone = try { ZoneId.of(text(n, "timezone", 100)) } catch (_: java.time.DateTimeException) { invalid() }
         if (zone.id !in ZoneId.getAvailableZoneIds()) invalid()
-        if (timestamp(n, timeField).atZoneSameInstant(zone).toLocalDate() != date(n)) invalid()
+        return zone
     }
-    fun entry(input: JsonNode, id: String = UUID.randomUUID().toString(), version: Long = 1): ObjectNode {
+    fun validateTime(n: JsonNode, timeField: String) {
+        if (timestamp(n, timeField).atZoneSameInstant(foodZone(n)).toLocalDate() != date(n)) invalid()
+    }
+    fun entry(input: JsonNode, id: String = UUID.randomUUID().toString(), version: Long = 1, storedSource: Boolean = false): ObjectNode {
         fields(input, setOf("source","name","brand","category","baseUnit","serving","amount","nutritionPer100"), setOf("source","name","baseUnit","amount","nutritionPer100"))
         val source = input.path("source")
         fields(source,setOf("type","id","barcode","recognitionId"),setOf("type"))
         when (text(source,"type")) {
             "CUSTOM" -> { fields(source,setOf("type","id"),setOf("id")); uuid(source,"id") }
-            "OPEN_FOOD_FACTS" -> { fields(source,setOf("type","barcode"),setOf("barcode")); text(source,"barcode",32) }
+            "OPEN_FOOD_FACTS" -> {
+                fields(source,setOf("type","barcode"),setOf("barcode"))
+                val barcode = text(source,"barcode",32)
+                if (!storedSource && !barcode.matches(offBarcode)) invalid()
+            }
             "MANUAL" -> fields(source,setOf("type"))
             "AI" -> { fields(source,setOf("type","recognitionId")); if(source.has("recognitionId")) uuid(source,"recognitionId") }
             else -> invalid()
@@ -152,15 +160,15 @@ class Snapshots(val mapper: ObjectMapper) {
         return if (type == "OPEN_FOOD_FACTS") {
             val raw = source.path("barcode").asString()
             val digits = raw.trimStart('0')
-            val key = if (raw.matches(Regex("[0-9]{1,32}"))) digits.padStart(if (digits.length <= 8) 8 else 13, '0') else raw
+            val key = if (raw.matches(offBarcode)) digits.padStart(if (digits.length <= 8) 8 else 13, '0') else raw
             listOf(type, key)
         }
             else listOf(type, source.get("id")?.asString(), source.get("recognitionId")?.asString(), item.path("name").asString())
     }
 
-    fun entries(input: JsonNode): List<ObjectNode> {
+    fun entries(input: JsonNode, storedSource: Boolean = false): List<ObjectNode> {
         if(!input.isArray || input.size() !in 1..100) invalid()
-        return input.toList().map { entry(it) }
+        return input.toList().map { entry(it, storedSource = storedSource) }
     }
     fun total(items: Iterable<JsonNode>): ObjectNode {
         val list=items.toList()
@@ -185,9 +193,9 @@ class Snapshots(val mapper: ObjectMapper) {
         if (ids.distinct().size != ids.size) invalid()
         return ids
     }
-    fun dish(input: JsonNode, mealId: String): ObjectNode {
+    fun dish(input: JsonNode, mealId: String, storedSource: Boolean = false): ObjectNode {
         fields(input,setOf("name","items","mediaIds"),setOf("items"))
-        val items=entries(input.path("items"))
+        val items=entries(input.path("items"), storedSource)
         return obj("id" to UUID.randomUUID().toString(),"mealId" to mealId,"name" to input.get("name")?.let { text(input,"name") },
             "mediaIds" to dishPhotos(input),"photos" to emptyList<String>(),"items" to items,"nutrition" to total(items),"version" to 1L)
     }
@@ -211,6 +219,25 @@ class Snapshots(val mapper: ObjectMapper) {
         result.put("version",Math.addExact(version(target),1))
         return result
     }
+    fun patchEntry(item: ObjectNode, patch: JsonNode): ObjectNode {
+        val merged = merge(item, patch, setOf("name","brand","baseUnit","serving","amount","nutritionPer100"))
+        if (merged.path("baseUnit") != item.path("baseUnit") &&
+            (item.hasNonNull("serving") || merged.at("/amount/unit").asString() == "PIECE") &&
+            (!patch.has("serving") || !patch.has("nutritionPer100"))) invalid()
+        if (patch.has("nutritionPer100")) merged.put("canonicalCarbs",true)
+        return entry(entryInput(merged), text(item,"id"), version(merged), storedSource = true)
+    }
+
+    fun advanceChildVersions(meal: ObjectNode) {
+        fun advance(node: JsonNode) {
+            (node as ObjectNode).put("version", Math.addExact(version(node), 1L))
+        }
+        for (dish in meal.path("dishes")) {
+            advance(dish)
+            dish.path("items").forEach(::advance)
+        }
+    }
+
     fun entryInput(entry: JsonNode): ObjectNode = (entry.deepCopy() as ObjectNode).also {
         if (!it.path("canonicalCarbs").asBoolean(false)) {
             (it.get("nutritionPer100") as? ObjectNode)?.putNull("carbsG")

@@ -52,6 +52,7 @@ include(
     "backend:clients:progress",
     "backend:clients:identity",
     "backend:services:media",
+    "backend:clients:nutrition",
     "backend:clients:media",
     "backend:clients:recipe",
     "backend:services:meal_planner",

@@ -583,6 +583,11 @@ test("every Nutrition operation has a navigable flow and async continuations rea
     for (const step of details.flows.find(f => f.id === note.flowId).steps)
       assert.match(ui.markup(), new RegExp(`data-node="${step.node}"`));
   }
+  assert.equal(details.operationNotes.addRecipeToDiary.flowId, "nutrition-eaten");
+  assert.equal(details.operationNotes["nutrition:readNutritionPlanningDay"].flowId, "nutrition-planning-day");
+  const link = ui.data.events.find(e => e.type === "nutrition.plan_item_fact.changed");
+  assert.equal(link.subject, "cookie.events.nutrition.plan_item_fact.changed.v1");
+  assert.ok(link.consumers.includes("meal_planner"));
   const outbox = details.flows.find(f => f.id === "nutrition-outbox");
   assert.ok(outbox.nextFlows.includes("notification-snapshot-ingestion"));
   assert.ok(allFlows.some(f => f.id.startsWith("identity-") && f.nextFlows?.includes("nutrition-deletion")));
@@ -883,7 +888,7 @@ test("Recipe separates mobile, operator and delegated snapshot access", () => {
   assert.ok(recipe.some(op => op.originalOperationId === "updateCookingSessionStep" && op.visibility === "public"));
   assert.equal(recipe.filter(op => op.visibility === "operator").length, 21);
   assert.ok(recipe.some(op => op.originalOperationId === "revokeRecipeVersion" && op.visibility === "operator"));
-  assert.equal(ui.data.calls.find(edge => edge.caller === "nutrition" && edge.callee === "recipe").status, "provider_ready");
+  assert.equal(ui.data.calls.find(edge => edge.caller === "nutrition" && edge.callee === "recipe").status, "implemented");
   assert.ok(!ui.data.calls.some(edge => [edge.caller, edge.callee].sort().join("/") === "food_catalog/recipe"));
   const internal = recipe.find(op => op.originalOperationId === "resolveRecipeForNutrition");
   ui.navigate("#api?service=recipe&item=" + encodeURIComponent(internal.id));

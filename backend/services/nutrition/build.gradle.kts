@@ -8,8 +8,16 @@ plugins {
     alias(libs.plugins.openapi.generator)
 }
 
+// Include the typed Planner adapter only with the read contract, never a reservation client.
+val plannerRead = providers.fileContents(rootProject.layout.projectDirectory.file(
+    "contracts/openapi/internal/meal_planner.yaml")).asText.get().contains("operationId: getDiaryAssignment")
+
 dependencies {
+    implementation(project(":backend:clients:user"))
     implementation(project(":backend:clients:media"))
+    implementation(project(":backend:clients:recipe"))
+    if (plannerRead) implementation(project(":backend:clients:meal_planner"))
+    testImplementation(project(":backend:clients:nutrition"))
     implementation(project(":backend:platform:starter-web"))
     implementation(project(":backend:platform:starter-postgres"))
     implementation(project(":backend:platform:starter-messaging"))
@@ -32,8 +40,13 @@ dependencies {
     testImplementation("org.testcontainers:testcontainers-postgresql")
 }
 
+val generatedInternal = layout.buildDirectory.dir("generated/openapi/internal")
 val generatedPublic = layout.buildDirectory.dir("generated/openapi/public")
 val generatedRuntime = layout.buildDirectory.dir("generated/openapi/runtime")
+
+tasks.named("openApiGenerate") {
+    inputs.file(rootProject.file("contracts/openapi/public/recipe.yaml")).withPathSensitivity(PathSensitivity.RELATIVE)
+}
 
 openApiGenerate {
     generatorName.set("kotlin-spring")
@@ -97,12 +110,32 @@ tasks.register<GenerateTask>("generateRuntimeOpenApi") {
 
 sourceSets {
     main {
+        if (plannerRead) kotlin.srcDir("src/planner/kotlin")
+        kotlin.srcDir(generatedInternal.map { it.dir("src/main/kotlin") })
         kotlin.srcDir(generatedPublic.map { it.dir("src/main/kotlin") })
         kotlin.srcDir(generatedRuntime.map { it.dir("src/main/kotlin") })
     }
 }
 
+tasks.register<GenerateTask>("generateInternalOpenApi") {
+    generatorName.set("kotlin-spring")
+    cleanupOutput.set(true)
+    inputSpec.set(rootProject.layout.projectDirectory.file("contracts/openapi/internal/nutrition.yaml").asFile.absolutePath)
+    inputs.file(rootProject.layout.projectDirectory.file("contracts/openapi/public/nutrition.yaml"))
+    outputDir.set(generatedInternal.get().asFile.absolutePath)
+    packageName.set("com.cookie.nutrition.generated.internalapi")
+    apiPackage.set("com.cookie.nutrition.generated.internalapi.api")
+    modelPackage.set("com.cookie.nutrition.generated.internalapi.model")
+    globalProperties.set(mapOf("apis" to "", "models" to "", "supportingFiles" to "ApiUtil.kt"))
+    configOptions.set(mapOf(
+        "interfaceOnly" to "true", "skipDefaultInterface" to "true", "useTags" to "true",
+        "useSpringBoot4" to "true", "useJackson3" to "true", "useBeanValidation" to "false",
+        "requestMappingMode" to "api_interface", "dateLibrary" to "java8", "enumPropertyNaming" to "UPPERCASE",
+    ))
+}
+
 tasks.named("compileKotlin") {
+    dependsOn("generateInternalOpenApi")
     dependsOn(tasks.named("openApiGenerate"), tasks.named("generateRuntimeOpenApi"))
 }
 

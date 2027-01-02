@@ -103,6 +103,13 @@ erDiagram
     boolean singleton PK
     pg_lsn end_lsn
   }
+  creation_receipts {
+    uuid user_id PK
+    varchar operation PK
+    uuid idempotency_key PK
+    varchar request_hash
+    uuid result_id
+  }
   meal_dish_confirmations {
     uuid user_id
     uuid meal_id

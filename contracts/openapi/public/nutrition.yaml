@@ -1,10 +1,16 @@
 openapi: 3.0.3
 info:
   title: COOKie Nutrition Public API
-  version: 0.2.0
+  version: 0.3.0
   description: Diary, saved snapshots and hydration with optional Media attachments.
     Invalid attachments return 400 INVALID_MEDIA. Unavailable Media returns 503 on
-    attachment and degrades to missing links on read. Recipe import remains planned.
+    attachment and degrades to missing links on read. Recipe meals use a pinned server snapshot.
+    Food creation, edits and deletion require one of the last two opened diary dates.
+    A move requires both dates. Successful retries take precedence over this check.
+    Food dates follow User calendar openings, independently of the reported IANA zone.
+    Reject future instants with 400 FOOD_IN_FUTURE, mismatched dates with 400 DIARY_DATE_MISMATCH,
+    closed dates with 409 DIARY_DAY_CLOSED and an expired snapshot with 409 DIARY_WINDOW_CHANGED.
+    A missing verified calendar yields 503 DIARY_CALENDAR_UNAVAILABLE on writes.
 servers:
 - url: https://api.cookie.app/v1
   description: Production
@@ -16,12 +22,138 @@ tags:
 security:
 - accessToken: []
 paths:
+  /diary/recipe/preview:
+    post:
+      tags: [diary]
+      operationId: previewDiaryRecipe
+      summary: Рассчитать порцию без записи еды. Без consumedAmount используется количество источника.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DiaryRecipePreviewInput'}
+      responses:
+        '200':
+          description: Результат
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DiaryRecipePreview'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+        '403': {description: Account deleted or access denied}
+  /diary/recipe:
+    post:
+      tags: [diary]
+      operationId: addRecipeToDiary
+      summary: Записать съеденное. Нужны данные предварительного расчёта. Новый clientGeneratedId для добавки.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AddRecipeToDiaryInput'}
+      responses:
+        '201':
+          description: Новый факт
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RecipeDiaryFact'}
+        '200':
+          description: Повтор возвращает текущее состояние факта
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RecipeDiaryFact'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+        '403': {description: Account deleted or access denied}
+  /diary/dishes/{dishId}/recipe-amount:
+    patch:
+      tags: [diary]
+      operationId: updateDiaryRecipeAmount
+      summary: Исправить количество по прежнему снимку. Для переноса используйте updateMeal, для удаления deleteDish или deleteMeal.
+      parameters:
+      - name: dishId
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DiaryRecipeAmountPatch'}
+      responses:
+        '200':
+          description: Результат
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RecipeDiaryFact'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+        '403': {description: Account deleted or access denied}
+  /diary/plan-item-facts:
+    post:
+      tags: [diary]
+      operationId: listDiaryPlanItemFacts
+      summary: Получить все действующие записи владельца по назначениям независимо от даты.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DiaryPlanItemQuery'}
+      responses:
+        '200':
+          description: Результат
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/RecipeDiaryFact'}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+        '403': {description: Account deleted or access denied}
+  /saved-dishes/{savedDishId}/preview:
+    post:
+      tags: [diary]
+      operationId: previewSavedDish
+      summary: Рассчитать количество по версии сохранённого блюда.
+      parameters:
+      - name: savedDishId
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SavedDishPreviewInput'}
+      responses:
+        '200':
+          description: Результат
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SavedDishPreview'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+        '403': {description: Account deleted or access denied}
   /diary/days/{date}:
     get:
       tags:
       - diary
       operationId: getDiaryDay
       summary: Получить дневник за день
+      description: Если календарь временно недоступен, foodEditing отсутствует. Показывайте дневник только для чтения до обновления.
       parameters:
       - $ref: '#/components/parameters/DatePath'
       responses:
@@ -108,6 +240,7 @@ paths:
       tags:
       - diary
       operationId: updateMeal
+      description: При смене localDate увеличиваются также версии всех блюд и позиций приёма.
       summary: Изменить приём пищи (optimistic locking по version)
       requestBody:
         required: true
@@ -288,6 +421,9 @@ paths:
       - diary
       operationId: deleteDish
       summary: Удалить блюдо
+      description: >
+        Удаление последнего блюда удаляет и приём за один запрос.
+        Связь удалённого блюда с планом отзывается. Повтор удаления возвращает 404.
       parameters:
       - $ref: '#/components/parameters/IfMatchVersion'
       responses:
@@ -332,6 +468,8 @@ paths:
         сохраняет собственный снапшот и не обращается к Food Catalog при записи. Поле
         source используется только как provenance и не считается доверенным источником
         нутриентов.
+      parameters:
+      - $ref: '#/components/parameters/NutritionIdempotencyKey'
       requestBody:
         required: true
         content:
@@ -339,6 +477,12 @@ paths:
             schema:
               $ref: '#/components/schemas/FoodEntryInput'
       responses:
+        '200':
+          description: Повтор возвращает текущее состояние созданного объекта без новой записи и событий
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FoodEntry'
         '201':
           description: Запись создана со снапшотом нутриентов
           content:
@@ -423,6 +567,10 @@ paths:
       - diary
       operationId: deleteFoodEntry
       summary: Удалить запись о еде
+      description: >
+        Удаление последнего продукта удаляет обычное блюдо, а если другой еды
+        не осталось, то и приём. Блюда из рецепта без списка продуктов и продукты
+        с нулевой калорийностью считаются едой. Повтор удаления возвращает 404.
       parameters:
       - $ref: '#/components/parameters/IfMatchVersion'
       responses:
@@ -526,6 +674,8 @@ paths:
       - diary
       operationId: createSavedDish
       summary: Сохранить блюдо как шаблон
+      parameters:
+      - $ref: '#/components/parameters/NutritionIdempotencyKey'
       requestBody:
         required: true
         content:
@@ -533,6 +683,12 @@ paths:
             schema:
               $ref: '#/components/schemas/SavedDishInput'
       responses:
+        '200':
+          description: Повтор возвращает текущее состояние созданного объекта без новой записи и событий
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SavedDish'
         '201':
           description: Сохранённое блюдо создано
           content:
@@ -890,6 +1046,17 @@ paths:
       - $ref: '#/components/parameters/IfMatchVersion'
 components:
   parameters:
+    NutritionIdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: Новый UUID для каждого намеренного добавления. При потере ответа
+        повторите тот же запрос с тем же ключом. Ключ действует до удаления аккаунта
+        в рамках владельца и операции. Иное тело, другой адресат или удалённый результат
+        дают 409. Без ключа каждый успешный запрос создаёт новый объект.
+      schema:
+        type: string
+        pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
     Cursor:
       name: cursor
       in: query
@@ -961,6 +1128,124 @@ components:
           schema:
             $ref: '#/components/schemas/Error'
   schemas:
+    DiaryPortion:
+      type: object
+      additionalProperties: false
+      required: [value, unit]
+      properties:
+        value: {type: string, pattern: '^[0-9]{1,7}([.][0-9]{1,6})?$', description: Positive decimal up to 1000000.}
+        unit:
+          type: string
+          description: PLAN_FRACTION refers to the assigned amount. BATCH_FRACTION refers to the entire selected yield. Only measures returned by preview are accepted.
+    DiaryMeasure:
+      type: object
+      required: [unit]
+      properties:
+        unit: {type: string}
+        unitsPerServing: {type: string}
+        inputStep: {type: string}
+    DiaryRecipeSource:
+      type: object
+      additionalProperties: false
+      description: >
+        Choose exactly one of selection, cookingSessionId with cookingSessionVersion
+        (completed only), or historyDishId with historyVersion (independent copy).
+        For a plan pass planId, planRevision, planItemId, plannedCookId and plannedAmount together, with
+        selection or the explicitly chosen completed session. Omit the plan for other food.
+        The assignment ID and versioned selection are pinned. A newer week revision is
+        accepted only for the same item, cook, selection and planned amount.
+      properties:
+        selection: {$ref: './recipe.yaml#/components/schemas/RecipeSelection'}
+        cookingSessionId: {type: string, format: uuid}
+        cookingSessionVersion: {type: integer, format: int64, minimum: 1}
+        historyDishId: {type: string, format: uuid}
+        historyVersion: {type: integer, format: int64, minimum: 1}
+        planId: {type: string, format: uuid}
+        planRevision: {type: integer, format: int64, minimum: 1}
+        planItemId: {type: string, format: uuid}
+        plannedCookId: {type: string, format: uuid}
+        plannedAmount: {$ref: './recipe.yaml#/components/schemas/RecipeOutputAmount'}
+    DiaryRecipePreviewInput:
+      type: object
+      additionalProperties: false
+      required: [source]
+      properties:
+        source: {$ref: '#/components/schemas/DiaryRecipeSource'}
+        consumedAmount: {$ref: '#/components/schemas/DiaryPortion'}
+    DiaryRecipePreview:
+      type: object
+      required: [title, selection, basisYield, serving, measures, consumedAmount, nutrition, previewDigest]
+      properties:
+        title: {type: string}
+        selection: {$ref: './recipe.yaml#/components/schemas/RecipeSelection'}
+        basisYield: {$ref: './recipe.yaml#/components/schemas/RecipeOutputAmount'}
+        serving: {$ref: './recipe.yaml#/components/schemas/RecipeOutputAmount'}
+        measures: {type: array, items: {$ref: '#/components/schemas/DiaryMeasure'}}
+        consumedAmount: {$ref: '#/components/schemas/DiaryPortion'}
+        nutrition: {$ref: '#/components/schemas/Nutrition'}
+        previewDigest: {type: string, pattern: '^[a-f0-9]{64}$'}
+    AddRecipeToDiaryInput:
+      type: object
+      additionalProperties: false
+      required: [source, consumedAmount, previewDigest, clientGeneratedId, eatenAt, localDate, timezone]
+      properties:
+        source: {$ref: '#/components/schemas/DiaryRecipeSource'}
+        consumedAmount: {$ref: '#/components/schemas/DiaryPortion'}
+        previewDigest: {type: string, pattern: '^[a-f0-9]{64}$', description: Binds source and amount to the verified calculation. Refresh preview after a conflict.}
+        clientGeneratedId: {type: string, format: uuid}
+        eatenAt: {type: string, format: date-time}
+        localDate: {$ref: '#/components/schemas/DiaryLocalDate'}
+        timezone: {type: string}
+    DiaryRecipeAmountPatch:
+      type: object
+      additionalProperties: false
+      required: [version, consumedAmount]
+      properties:
+        version: {type: integer, format: int64, minimum: 1}
+        consumedAmount: {$ref: '#/components/schemas/DiaryPortion'}
+    DiaryPlanItemQuery:
+      type: object
+      additionalProperties: false
+      required: [planItemIds]
+      properties:
+        planItemIds: {type: array, minItems: 1, maxItems: 100, uniqueItems: true, items: {type: string, format: uuid}}
+    RecipeDiaryFact:
+      type: object
+      required: [mealId, dishId, version, title, selection, basisYield, serving, measures, consumedAmount, nutrition, eatenAt, localDate, timezone]
+      properties:
+        mealId: {type: string, format: uuid}
+        dishId: {type: string, format: uuid}
+        version: {type: integer, format: int64, minimum: 1, description: Dish version}
+        title: {type: string}
+        selection: {$ref: './recipe.yaml#/components/schemas/RecipeSelection'}
+        cookingSessionId: {type: string, format: uuid}
+        cookingSessionVersion: {type: integer, format: int64}
+        planId: {type: string, format: uuid}
+        planRevision: {type: integer, format: int64, minimum: 1}
+        planItemId: {type: string, format: uuid}
+        plannedCookId: {type: string, format: uuid}
+        plannedAmount: {$ref: './recipe.yaml#/components/schemas/RecipeOutputAmount'}
+        basisYield: {$ref: './recipe.yaml#/components/schemas/RecipeOutputAmount'}
+        serving: {$ref: './recipe.yaml#/components/schemas/RecipeOutputAmount'}
+        measures: {type: array, items: {$ref: '#/components/schemas/DiaryMeasure'}}
+        consumedAmount: {$ref: '#/components/schemas/DiaryPortion'}
+        nutrition: {$ref: '#/components/schemas/Nutrition'}
+        eatenAt: {type: string, format: date-time}
+        localDate: {$ref: '#/components/schemas/DiaryLocalDate'}
+        timezone: {type: string}
+    SavedDishPreviewInput:
+      type: object
+      additionalProperties: false
+      required: [expectedSavedDishVersion]
+      properties:
+        expectedSavedDishVersion: {type: integer, format: int64, minimum: 1}
+        multiplier: {type: string, description: Positive decimal. Defaults to one saved dish.}
+    SavedDishPreview:
+      type: object
+      required: [multiplier, nutrition]
+      properties:
+        multiplier: {type: string}
+        nutrition: {$ref: '#/components/schemas/Nutrition'}
     DiaryLocalDate:
       type: string
       format: date
@@ -993,9 +1278,17 @@ components:
       - eatenAt
       - timezone
       properties:
+        multiplier: {type: string, description: Positive decimal factor on saved amounts. Requires expectedSavedDishVersion. Defaults to one.}
         clientGeneratedId:
           type: string
           format: uuid
+        expectedSavedDishVersion:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Версия показанного шаблона. При несовпадении первой записи
+            сервер вернёт 409. Точный повтор проверяется раньше версии и наличия
+            шаблона. Старый клиент без поля копирует текущую версию.
         localDate:
           $ref: '#/components/schemas/DiaryLocalDate'
         eatenAt:
@@ -1003,7 +1296,28 @@ components:
           format: date-time
         timezone:
           type: string
-          description: IANA zone; localDate must match the timestamp in this zone.
+          description: Actual IANA zone of the meal. localDate follows the diary opening for eatenAt.
+    DiaryFoodOpening:
+      type: object
+      required: [localDate, openedAt, timezone]
+      properties:
+        localDate: {$ref: '#/components/schemas/DiaryLocalDate'}
+        openedAt: {type: string, format: date-time}
+        timezone: {type: string, description: Frozen calendar zone at opening.}
+    DiaryFoodEditing:
+      type: object
+      required: [editable, days, serverNow, refreshAt, awaitingOpening]
+      properties:
+        editable: {type: boolean, description: Whether the requested day is editable.}
+        serverNow: {type: string, format: date-time}
+        refreshAt: {type: string, format: date-time, description: Refresh by this instant and on any zone change.}
+        awaitingOpening: {type: boolean}
+        days:
+          type: array
+          description: Oldest first. The last opening at or before eatenAt determines localDate.
+          minItems: 1
+          maxItems: 2
+          items: {$ref: '#/components/schemas/DiaryFoodOpening'}
     DiaryDay:
       type: object
       required:
@@ -1013,6 +1327,8 @@ components:
       properties:
         date:
           $ref: '#/components/schemas/DiaryLocalDate'
+        foodEditing:
+          $ref: '#/components/schemas/DiaryFoodEditing'
         meals:
           type: array
           items:
@@ -1037,6 +1353,7 @@ components:
       - nutrition
       - version
       properties:
+        recipeFact: {$ref: '#/components/schemas/RecipeDiaryFact'}
         id:
           type: string
           format: uuid
@@ -1202,7 +1519,8 @@ components:
         Catalog, ручного ввода или AI, затем скорректировать до отправки. Nutrition
         валидирует значения, сохраняет снапшот и вычисляет nutrition для указанного
         amount без синхронного вызова Food Catalog. Для unit=PIECE нужно передать
-        serving.
+        serving. Для OPEN_FOOD_FACTS передайте barcode из 1–32 цифр ASCII, включая
+        ведущие нули. В исторических ответах возможны прежние произвольные коды.
       required:
       - source
       - name
@@ -1240,7 +1558,9 @@ components:
       type: object
       description: 'Частичное изменение сохранённого снапшота. source не меняется:
         он хранит происхождение первоначальных данных, а не их текущую редакцию. При
-        изменении amount, serving или nutritionPer100 Nutrition заново вычисляет nutrition.'
+        изменении amount, serving или nutritionPer100 Nutrition заново вычисляет nutrition.
+        При смене baseUnit для PIECE или при наличии сохранённой меры передайте
+        вместе serving и nutritionPer100.'
       required:
       - version
       minProperties: 2
@@ -1358,7 +1678,7 @@ components:
           maxItems: 50
         timezone:
           type: string
-          description: IANA zone; localDate must match the timestamp in this zone.
+          description: Actual IANA zone of the meal. localDate follows the diary opening for eatenAt.
       description: Exact retry by clientGeneratedId returns the current live record;
         changed payload or a deleted key returns 409.
     MealPatch:

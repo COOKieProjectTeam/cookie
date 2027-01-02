@@ -1,5 +1,11 @@
 package com.cookie.testing
 
+import com.nimbusds.jose.JOSEObjectType
+import com.nimbusds.jose.JWSAlgorithm
+import com.nimbusds.jose.JWSHeader
+import com.nimbusds.jose.crypto.ECDSASigner
+import com.nimbusds.jwt.JWTClaimsSet
+import com.nimbusds.jwt.SignedJWT
 import com.nimbusds.jose.jwk.Curve
 import com.nimbusds.jose.jwk.JWKSet
 import com.nimbusds.jose.jwk.gen.ECKeyGenerator
@@ -33,6 +39,8 @@ import java.security.SecureRandom
 import java.sql.Connection
 import java.sql.DriverManager
 import java.time.Duration
+import java.time.Instant
+import java.util.Date
 import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -86,10 +94,19 @@ abstract class ServiceProcesses {
         val healthKey = RSAKeyGenerator(2048).keyID("progress-test-health").generate()
         fun key(name: String, value: String) = Files.writeString(directory.resolve("$name.json"), value).toString()
         val receiptKeys = key("receipt-public", JWKSet(receipt.toPublicJWK()).toString())
+        val worker = ECKeyGenerator(Curve.P_256).keyID("test-health-workload").generate()
+        val issuer = "https://workloads.test"
         start("user", mapOf(
+            "COOKIE_WORKLOAD_ISSUER" to issuer,
+            "COOKIE_WORKLOAD_JWKS_PATH" to key("workload-public", JWKSet(worker.toPublicJWK()).toString()),
             "COOKIE_HEALTH_RECEIPT_VERIFICATION_KEYS" to receiptKeys,
             "COOKIE_HEALTH_ASSESSMENT_ENCRYPTION_KEYS" to key("health-public", JWKSet(healthKey.toPublicJWK()).toString()),
         ))
+        fun userCredential(subject: String) = SignedJWT(
+            JWSHeader.Builder(JWSAlgorithm.ES256).keyID(worker.keyID).type(JOSEObjectType("workload+jwt")).build(),
+            JWTClaimsSet.Builder().audience("user").issuer(issuer).subject(subject).jwtID(UUID.randomUUID().toString())
+                .issueTime(Date()).expirationTime(Date.from(Instant.now().plusSeconds(290))).build(),
+        ).also { it.sign(ECDSASigner(worker)) }.serialize()
         start("health", mapOf(
             "COOKIE_HEALTH_RECEIPT_VERIFICATION_KEYS" to receiptKeys,
             "COOKIE_HEALTH_RECEIPT_KEY_PATH" to key("receipt-private", receipt.toJSONString()),
@@ -97,7 +114,11 @@ abstract class ServiceProcesses {
         ))
         val keys = call("identity", "/v1/auth/jwks")
         expect(keys, 200)
-        start("nutrition", mapOf("COOKIE_IDENTITY_JWKS_PATH" to key("identity-public", keys.body())))
+        start("nutrition", mapOf(
+            "COOKIE_IDENTITY_JWKS_PATH" to key("identity-public", keys.body()),
+            "COOKIE_NUTRITION_USER_ORIGIN" to "http://127.0.0.1:" + ports.getValue("user"),
+            "COOKIE_NUTRITION_USER_TOKEN_PATH" to key("nutrition-user-token", userCredential("nutrition")),
+        ))
         start("progress")
     }
 
@@ -188,6 +209,9 @@ abstract class ServiceProcesses {
         assertThat(result.exitCode).withFailMessage("%s", result.stderr).isZero()
     }
 
+    // Retain both credentials when a test restarts Nutrition or starts a peer.
+    private var nutritionEnvironment: Map<String, String> = emptyMap()
+
     protected fun start(service: String, additions: Map<String, String> = emptyMap(), instance: String = service) {
         val port = ServerSocket(0).use { it.localPort }
         ports[instance] = port
@@ -198,7 +222,9 @@ abstract class ServiceProcesses {
             prefix + "DATABASE_PASSWORD" to RUNTIME_PASSWORD, "COOKIE_NATS_URL" to "nats://" + nats.host + ":" + nats.getMappedPort(4222),
             "COOKIE_IDENTITY_JWKS_URL" to "http://127.0.0.1:" + ports.getValue("identity") + "/v1/auth/jwks",
         )
-        launch(service, instance, env + additions)
+        if (service == "nutrition" && "COOKIE_NUTRITION_USER_ORIGIN" in additions) nutritionEnvironment = additions
+        val defaults = if (service == "nutrition") nutritionEnvironment else emptyMap()
+        launch(service, instance, env + defaults + additions)
         await().atMost(Duration.ofSeconds(90)).until {
             checkAlive()
             runCatching { call(instance, "/readyz").statusCode() == 200 }.getOrDefault(false)

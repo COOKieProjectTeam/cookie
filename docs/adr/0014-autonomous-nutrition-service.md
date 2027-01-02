@@ -31,10 +31,12 @@ have a five-second bound and never perform network calls. JSON arrays are
 bounded to 50 dishes and 100 items per dish; HTTP bodies are capped at 256 KiB.
 
 An explicit IANA timezone is required on meal/water creation and saved-dish
-consumption. It stays fixed for that record. The supplied localDate must match
-its instant in that zone. A move changes localDate and timestamp together and
-publishes both days. This refines the previously inactive roadmap contract;
-there are no deployed Nutrition clients to migrate. Water updates/deletes now
+consumption. It stays fixed for that record. Water uses the date in this zone.
+For food the confirmed User calendar determines localDate at the actual instant.
+Only the two most recent real openings accept changes. Future food is rejected.
+A move checks and publishes both days. See the [calendar and deployment
+rules](../../backend/services/nutrition/README.md#food-calendar).
+Water updates/deletes now
 also require an optimistic version. Source remains provenance; Nutrition does
 not call Food Catalog or claim to verify externally supplied nutrient values.
 
@@ -123,3 +125,19 @@ failures per item, preserve unacknowledged durable work and restore interruption
 Provisioning requires an unprivileged non-owner role; reject unsafe effective
 schema/table/column privileges and inherited/default grants instead of assuming
 that a direct REVOKE proves isolation. No production grants are changed here.
+
+## Additional creation receipts and stale edits (V004)
+
+Extending the original creation rules, addFoodEntry and createSavedDish accept
+an optional Idempotency-Key UUID. Store only owner, operation, key, canonical
+request digest (including destination), and result ID in the account-locked
+write transaction. Physical deletion of a template or child preserves its
+receipt until account deletion. A PostgreSQL trigger erases receipts when the
+account tombstone is inserted, including by a V003 deletion worker. A retry
+returns the current live object or conflicts if deleted. Unkeyed writes remain
+independent. The addDishToMeal namespace from ADR 0022 is unchanged.
+
+Moving a meal to another local date invalidates all embedded child versions.
+A new consumption can bind the displayed saved-dish version into its request
+hash. Check that version under the account lock after replay lookup. Omission
+preserves the original request hash and latest-template semantics.

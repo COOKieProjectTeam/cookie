@@ -194,6 +194,14 @@ class UserRuntimeIntegrationTest {
         assertThat(first.goal).isNull()
         assertThat(first.days.all { it.targets == null }).isTrue()
         val jwt = token(user)
+        val diary = client.call(workload("nutrition")) { it.getDiaryCalendar(jwt) }
+        assertThat(diary.accountId).isEqualTo(user)
+        assertThat(diary.days.last().localDate).isEqualTo(calendar.openDay)
+        assertThat(diary.days.last().timezone).isEqualTo(calendar.timezone)
+        assertThat(diary.refreshAt).isAfter(diary.observedAt)
+        checkError(403) { client.call(caller) { it.getDiaryCalendar(jwt) } }
+        checkError(403) { client.call(workload("nutrition")) { it.getDiaryCalendar(grant) } }
+        checkError(409) { client.call(workload("nutrition")) { it.getDiaryCalendar(token(id())) } }
         val publicWindow = PlanningWindow(user, start, window.weekEnd)
         val delegated = client.call(caller) { it.getUserPlanningContext(jwt, publicWindow) }
         assertThat(delegated.contextDigest).isEqualTo(first.contextDigest)

@@ -155,6 +155,17 @@ events:
     consumers: [progress]
     payload: [userId, event]
 
+  - type: nutrition.plan_item_fact.changed
+    version: 1
+    producer: nutrition
+    consumers: [meal_planner]
+    aggregate_type: dish
+    payload: [accountId, mealId, dishId, planItemId, plannedCookId, factVersion, eatenDate, dayVersion, active]
+    implementation_note: >-
+      Full state for the original assignment. The aggregate ID and version equal dishId and factVersion.
+      Moves also include previousDate and previousDayVersion. A deletion keeps the date and sets active=false.
+      Apply only the highest factVersion per owner and dish, even for removal before creation.
+
   - type: nutrition.media.attached
     version: 1
     producer: nutrition
@@ -215,7 +226,10 @@ events:
     consumers: [progress]
     local_date_range: 0001-01-01 through 9999-12-31 inclusive
     payload: [userId, localDate, nutritionTotals, mealCount, hasFoodEntries, zoneProvenance, sourceSeq]
-    implementation_note: mealCount includes empty meals. hasFoodEntries is true if any dish contains a food entry, including a zero-calorie entry. zoneProvenance covers only meals with food entries.
+    implementation_note: >-
+      mealCount and zoneProvenance cover meals with food entries or recipe facts, including zero-calorie food.
+      Removing the last dish deletes the meal. An empty day has mealCount=0, hasFoodEntries=false and EMPTY provenance.
+      Consumers must still accept older snapshots that counted empty meals.
     aggregate_version: positive monotonic version scoped to userId and localDate, survives empty days
 
   - type: nutrition.water.changed

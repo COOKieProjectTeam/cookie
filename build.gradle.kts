@@ -736,6 +736,8 @@ val validatePlannedOpenApi = tasks.register<ValidateTask>("validatePlannedOpenAp
     description = "Validate the non-active public API roadmap without using it for generation."
     inputSpec.set(layout.projectDirectory.file("contracts/openapi/planned.yaml").asFile.absolutePath)
     inputs.file(layout.projectDirectory.file("contracts/openapi/public/recipe.yaml")).withPathSensitivity(PathSensitivity.RELATIVE)
+    val nutritionSpec = layout.projectDirectory.file("contracts/openapi/public/nutrition.yaml")
+    inputs.file(nutritionSpec).withPathSensitivity(PathSensitivity.RELATIVE)
     doLast {
         val document = Yaml(SafeConstructor(LoaderOptions())).load<Map<String, Any?>>(inputSpec.get().asFile.readText())
         val visited = mutableSetOf<String>()
@@ -763,7 +765,6 @@ val validatePlannedOpenApi = tasks.register<ValidateTask>("validatePlannedOpenAp
         fun properties(name: String) = (schemas[name] as Map<*, *>)["properties"] as Map<*, *>
         fun units(name: String) = ((properties(name)["unit"] as Map<*, *>)["enum"] as List<*>).toSet()
         require(units("Amount") == setOf("G", "ML", "PIECE")) { "Invalid ingredient Amount units" }
-        require(units("OutputAmount") == setOf("SERVING", "PIECE")) { "Invalid recipe OutputAmount units" }
         fun checkAmount(owner: String, field: String, reference: String) {
             require((properties(owner)[field] as Map<*, *>)["\$ref"] == reference) {
                 "$owner.$field must use $reference"
@@ -773,7 +774,12 @@ val validatePlannedOpenApi = tasks.register<ValidateTask>("validatePlannedOpenAp
         for (field in listOf("requiredAmount", "haveDeduction", "extraAmount", "buyAmount")) {
             checkAmount("ShoppingListItem", field, "#/components/schemas/Amount")
         }
-        checkAmount("RecipeDiaryFact", "basisYield", "./public/recipe.yaml#/components/schemas/RecipeOutputAmount")
+        checkAmount("Dish", "recipeFact", "./public/nutrition.yaml#/components/schemas/RecipeDiaryFact")
+        val nutrition = Yaml(SafeConstructor(LoaderOptions())).load<Map<String, Any?>>(nutritionSpec.asFile.readText())
+        val active = (nutrition["components"] as Map<*, *>)["schemas"] as Map<*, *>
+        val fact = (active["RecipeDiaryFact"] as Map<*, *>)["properties"] as Map<*, *>
+        require((fact["basisYield"] as Map<*, *>)["\$ref"] == "./recipe.yaml#/components/schemas/RecipeOutputAmount")
+        require((fact["consumedAmount"] as Map<*, *>)["\$ref"] == "#/components/schemas/DiaryPortion")
         val unused = schemas.keys.filter { "#/components/schemas/$it" !in visited }
         require(unused.isEmpty()) { "Unused planned OpenAPI schemas: $unused; remove them or reference them from planned operations" }
     }

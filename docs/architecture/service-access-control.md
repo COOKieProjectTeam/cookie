@@ -346,8 +346,7 @@ A callee may ship a generated per-service client before the caller when a
 workload-restricted endpoint, delegated user validation and HTTP contract tests
 exist. The callee may use its own client in tests. Production dependencies
 require an implemented edge and explicit permission. Recipe resolves catalog
-selections and completed sessions for Nutrition. The diary consumer remains
-planned. The same distinction applies to Mobile BFF and Progress.
+selections and completed sessions for Nutrition. Nutrition uses the Recipe client and verifies workload and delegated owner credentials for planning reads. The distinction between provider and caller readiness still applies to Mobile BFF and Progress.
 
 ## Делегированное планирование
 

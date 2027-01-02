@@ -168,7 +168,14 @@ class FoodCatalogProcessE2eTest : ServiceProcesses() {
                     energy.set(-1)
                     cache.execInContainer("redis-cli","del","off:v2:card:00000001")
                     assertThat(food.getFoodByBarcode(code).status).isEqualTo(404)
-                    assertThat(api.getDiaryDay(date).body()).isEqualTo(day)
+                    val reread = api.getDiaryDay(date).body()
+                    val editing = requireNotNull(day.foodEditing)
+                    assertThat(editing.editable).isTrue()
+                    assertThat(editing.days.last().localDate).isEqualTo(date)
+                    // Only the observation time advances between these reads.
+                    val observed = requireNotNull(reread.foodEditing).serverNow
+                    assertThat(observed).isGreaterThanOrEqualTo(editing.serverNow)
+                    assertThat(reread).isEqualTo(day.copy(foodEditing=editing.copy(serverNow=observed)))
                     energy.set(80)
                     assertThat(food.getFoodByBarcode(code).status).isEqualTo(200)
                 }

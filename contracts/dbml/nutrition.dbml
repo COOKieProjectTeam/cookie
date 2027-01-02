@@ -72,7 +72,7 @@ Table rejected_events {
   rejected_at timestamptz [not null]
 }
 
-// Nutrition V002 Progress evidence and V003 confirmation receipts.
+// Nutrition V002 Progress evidence and V003/V004 confirmation receipts.
 Table progress_source_accounts {
   user_id uuid [pk]
   latest_seq bigint [not null]
@@ -140,6 +140,17 @@ Table progress_source_cuts {
 Table progress_wal_cursor {
   singleton boolean [pk]
   end_lsn pg_lsn [not null]
+}
+
+Table creation_receipts {
+  user_id uuid [not null]
+  operation varchar(32) [not null]
+  idempotency_key uuid [not null]
+  request_hash varchar(64) [not null]
+  result_id uuid [not null]
+  indexes {
+    (user_id, operation, idempotency_key) [pk]
+  }
 }
 
 Table meal_dish_confirmations {

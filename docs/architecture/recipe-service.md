@@ -12,7 +12,7 @@ The [HTTP failure contract](../../backend/services/recipe/README.md#http-failure
 Spring argument binding, early body rejection and application errors. Recipe returns a
 machine code and correlation ID. KMP selects messages locally. The Nutrition JVM client
 decodes the same schema inside its existing response size and time limits. It exposes
-no upstream body in its exception. Recipe still has no runtime Nutrition consumer.
+no upstream body in its exception. Nutrition calls Recipe for catalog selections and completed sessions.
 
 ## Editorial transaction
 
@@ -120,8 +120,7 @@ protects one active cook per account and card. Account deletion commits an inbox
 and aggregate deletion before ACK. See [recovery](../../backend/services/recipe/ops/recovery.md).
 
 Nutrition resolution requires ES256 workload authority for Nutrition and a separate delegated user.
-Its generated client has a five-second deadline and a 512 KiB ceiling. The internal call is provider_ready.
-No Nutrition runtime dependency, public diary route or automatic diary entry is introduced.
+Its generated client has a five-second deadline and a 512 KiB ceiling. Nutrition invokes this operation on explicit user requests. Completing a session alone creates no diary entry.
 
 
 ## Concurrency and evidence
