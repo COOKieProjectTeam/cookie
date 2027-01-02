@@ -48,7 +48,7 @@
       "description": "Проверяются подпись, точный issuer и единственный audience, iat/exp/nbf без clock skew; lifetime ≤24 h; sub/sid/jti — UUIDv7. Token-controlled jwk/jku/x5u и crit запрещены.",
       "source": {
         "path": "backend/platform/starter-web/src/main/kotlin/com/cookie/platform/web/security/IdentityAccessTokenVerifier.kt",
-        "line": 100
+        "line": 103
       }
     },
     {
@@ -704,7 +704,7 @@
           "detail": "Configured JWKS origin; cache300 s, background refresh240 s, общий cooldown30 s также при unknown kid. Запрос не выполняется для каждого API call.",
           "source": {
             "path": "backend/platform/starter-web/src/main/kotlin/com/cookie/platform/web/security/IdentityAccessTokenVerifier.kt",
-            "line": 107
+            "line": 110
           }
         },
         {
@@ -796,7 +796,7 @@
           "detail": "Configured JWKS origin; cache300 s, background refresh240 s, общий cooldown30 s также при unknown kid. Запрос не выполняется для каждого API call.",
           "source": {
             "path": "backend/platform/starter-web/src/main/kotlin/com/cookie/platform/web/security/IdentityAccessTokenVerifier.kt",
-            "line": 107
+            "line": 110
           }
         },
         {
@@ -869,7 +869,7 @@
           "detail": "Configured JWKS origin; cache300 s, background refresh240 s, общий cooldown30 s также при unknown kid. Запрос не выполняется для каждого API call.",
           "source": {
             "path": "backend/platform/starter-web/src/main/kotlin/com/cookie/platform/web/security/IdentityAccessTokenVerifier.kt",
-            "line": 107
+            "line": 110
           }
         },
         {
@@ -933,7 +933,7 @@
           "detail": "Configured JWKS origin; cache300 s, background refresh240 s, общий cooldown30 s также при unknown kid. Запрос не выполняется для каждого API call.",
           "source": {
             "path": "backend/platform/starter-web/src/main/kotlin/com/cookie/platform/web/security/IdentityAccessTokenVerifier.kt",
-            "line": 107
+            "line": 110
           }
         },
         {

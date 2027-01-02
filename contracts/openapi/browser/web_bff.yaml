@@ -1,0 +1,970 @@
+openapi: 3.0.3
+info:
+  title: Ritoma browser sessions and account management
+  version: 0.3.0
+  description: |
+    Same-origin HTTPS only. All responses are no-store. Never supply bearer or user headers.
+    The host selects the realm. Cookie values, tokens, retry keys and deletion capabilities
+    are not JavaScript credentials. Serialize reads and changes across tabs on the same origin.
+    Preserve Retry-After. Never replay a password, factor, challenge or mutation automatically.
+    Regenerate with ./gradlew :backend:services:web_bff:openApiGenerate generateTypeScriptBrowserClient.
+servers:
+  - url: /
+tags:
+  - name: browser
+    description: Operations on the current host, restricted by x-browser-realm
+paths:
+  /api/session:
+    get:
+      tags: [browser]
+      operationId: getBrowserSession
+      x-browser-realm: both
+      summary: Read or confirm the session and obtain a fresh CSRF proof
+      description: An anonymous read creates or reuses the login nonce. After login use this read within one minute to confirm delivery. Reading with the previous nonce instead cancels that pending login.
+      security:
+        - {}
+        - siteSession: []
+        - adminSession: []
+      responses:
+        '200':
+          $ref: '#/components/responses/Session'
+        '400': {$ref: '#/components/responses/Invalid'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/login:
+    post:
+      tags: [browser]
+      operationId: loginBrowser
+      x-browser-realm: both
+      summary: Sign in on the current host
+      description: An anonymous intent admits one login. A definitive credential refusal permits explicit retry. The site accepts email. Admin requires login and a fresh TOTP. Confirm delivery with GET /api/session.
+      security:
+        - siteNonce: []
+        - adminNonce: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/BrowserLogin'}
+      responses:
+        '200':
+          $ref: '#/components/responses/Session'
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/Unsupported'}
+        '429': {$ref: '#/components/responses/Limited'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/logout:
+    post:
+      tags: [browser]
+      operationId: logoutBrowser
+      x-browser-realm: both
+      summary: Revoke this session or cancel this login attempt
+      description: Invalidates access before replying. No Set-Cookie even for a late reply. Read session state again.
+      security:
+        - siteNonce: []
+        - adminNonce: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '204':
+          description: Completed
+        '400': {$ref: '#/components/responses/Invalid'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/activation/start:
+    post:
+      tags: [browser]
+      operationId: startBrowserActivation
+      x-browser-realm: admin
+      summary: Start one-time owner activation
+      description: No owner privileges. Never cache or forward provisioning data to third parties.
+      security:
+        - adminNonce: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/BrowserActivationStart'}
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BrowserActivationSetup'}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/Unsupported'}
+        '429': {$ref: '#/components/responses/Limited'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/activation/confirm:
+    post:
+      tags: [browser]
+      operationId: confirmBrowserActivation
+      x-browser-realm: admin
+      summary: Confirm TOTP enrollment without opening a session
+      description: Submit the code from the same anonymous browser context. Sign in separately with a new code.
+      security:
+        - adminNonce: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/BrowserActivationConfirmation'}
+      responses:
+        '204':
+          description: Completed
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/Unsupported'}
+        '429': {$ref: '#/components/responses/Limited'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/auth/config:
+    get:
+      tags: [browser]
+      operationId: getBrowserConfig
+      x-browser-realm: site
+      summary: Read current registration domain policy
+      security:
+        - {}
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BrowserIdentityConfig'}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/signup/start:
+    post:
+      tags: [browser]
+      operationId: startBrowserSignup
+      x-browser-realm: site
+      summary: Request an email challenge for registration
+      security:
+        - siteNonce: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/BrowserEmailChallengeStart'}
+      responses:
+        '202':
+          description: Neutral receipt. Does not imply message delivery or account existence.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BrowserEmailChallengeReceipt'}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/Unsupported'}
+        '429': {$ref: '#/components/responses/Limited'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/signup/complete:
+    post:
+      tags: [browser]
+      operationId: completeBrowserSignup
+      x-browser-realm: site
+      summary: Set the initial password after mailbox verification
+      description: An explicit submission in another browser is allowed. No automatic sign-in.
+      security:
+        - siteNonce: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/BrowserEmailSignupCompletion'}
+      responses:
+        '204':
+          description: Completed
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/Unsupported'}
+        '429': {$ref: '#/components/responses/Limited'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/password/reset/start:
+    post:
+      tags: [browser]
+      operationId: startBrowserPasswordReset
+      x-browser-realm: site
+      summary: Request an email challenge for password recovery
+      security:
+        - siteNonce: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/BrowserEmailChallengeStart'}
+      responses:
+        '202':
+          description: Neutral receipt. Does not imply message delivery or account existence.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BrowserEmailChallengeReceipt'}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/Unsupported'}
+        '429': {$ref: '#/components/responses/Limited'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/password/reset/complete:
+    post:
+      tags: [browser]
+      operationId: completeBrowserPasswordReset
+      x-browser-realm: site
+      summary: Reset a password after verification
+      description: An explicit submission in another browser is allowed. No automatic sign-in.
+      security:
+        - siteNonce: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/BrowserPasswordResetCompletion'}
+      responses:
+        '204':
+          description: Completed
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/Unsupported'}
+        '429': {$ref: '#/components/responses/Limited'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/account:
+    get:
+      tags: [browser]
+      operationId: getBrowserAccount
+      x-browser-realm: site
+      summary: Read the active account
+      security:
+        - siteSession: []
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BrowserCurrentAccount'}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/Limited'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/account/sessions:
+    get:
+      tags: [browser]
+      operationId: listBrowserSessions
+      x-browser-realm: site
+      summary: Read session families for this account
+      security:
+        - siteSession: []
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BrowserAccountSessions'}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/Limited'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/account/sessions/revoke:
+    post:
+      tags: [browser]
+      operationId: revokeBrowserSessions
+      x-browser-realm: site
+      summary: Revoke a single family or all families
+      security:
+        - siteSession: []
+          siteNonce: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/BrowserSessionRevocation'}
+      responses:
+        '204':
+          description: Completed
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/Unsupported'}
+        '429': {$ref: '#/components/responses/Limited'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/account/password/change:
+    post:
+      tags: [browser]
+      operationId: changeBrowserPassword
+      x-browser-realm: site
+      summary: Change password and invalidate all account sessions
+      security:
+        - siteSession: []
+          siteNonce: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/BrowserPasswordChange'}
+      responses:
+        '204':
+          description: Completed
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/Unsupported'}
+        '429': {$ref: '#/components/responses/Limited'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/account/email/change/start:
+    post:
+      tags: [browser]
+      operationId: startBrowserEmailChange
+      x-browser-realm: site
+      summary: Start changing the account address
+      security:
+        - siteSession: []
+          siteNonce: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/BrowserEmailChangeStart'}
+      responses:
+        '202':
+          description: Neutral receipt. Does not imply message delivery or account existence.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BrowserEmailChallengeReceipt'}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/Unsupported'}
+        '429': {$ref: '#/components/responses/Limited'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/account/email/change/pending:
+    get:
+      tags: [browser]
+      operationId: getBrowserEmailChanges
+      x-browser-realm: site
+      summary: Read outstanding challenges for this session
+      security:
+        - siteSession: []
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BrowserEmailChanges'}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/Limited'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/account/email/change/complete:
+    post:
+      tags: [browser]
+      operationId: completeBrowserEmailChange
+      x-browser-realm: site
+      summary: Confirm new address and invalidate all account sessions
+      security:
+        - siteSession: []
+          siteNonce: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/BrowserEmailChangeCompletion'}
+      responses:
+        '204':
+          description: Completed
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/Unsupported'}
+        '429': {$ref: '#/components/responses/Limited'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/account/2fa/setup:
+    post:
+      tags: [browser]
+      operationId: setupBrowserTwoFactor
+      x-browser-realm: site
+      summary: Start authenticator setup for this session
+      security:
+        - siteSession: []
+          siteNonce: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/BrowserTwoFactorSetupRequest'}
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BrowserTwoFactorSetup'}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/Unsupported'}
+        '429': {$ref: '#/components/responses/Limited'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/account/2fa/confirm:
+    post:
+      tags: [browser]
+      operationId: confirmBrowserTwoFactor
+      x-browser-realm: site
+      summary: Confirm setup, revoke other sessions and cancel email changes
+      security:
+        - siteSession: []
+          siteNonce: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/BrowserTwoFactorProof'}
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BrowserTwoFactorRecoveryCodes'}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/Unsupported'}
+        '429': {$ref: '#/components/responses/Limited'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/account/2fa/recovery-codes:
+    post:
+      tags: [browser]
+      operationId: rotateBrowserRecoveryCodes
+      x-browser-realm: site
+      summary: Invalidate all previous recovery codes and issue new codes
+      security:
+        - siteSession: []
+          siteNonce: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/BrowserTwoFactorProof'}
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BrowserTwoFactorRecoveryCodes'}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/Unsupported'}
+        '429': {$ref: '#/components/responses/Limited'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/account/2fa/disable:
+    post:
+      tags: [browser]
+      operationId: disableBrowserTwoFactor
+      x-browser-realm: site
+      summary: Disable client two-factor authentication
+      security:
+        - siteSession: []
+          siteNonce: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/BrowserTwoFactorProof'}
+      responses:
+        '204':
+          description: Completed
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/Unsupported'}
+        '429': {$ref: '#/components/responses/Limited'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/account/locale:
+    get:
+      tags: [browser]
+      operationId: getBrowserLocale
+      x-browser-realm: site
+      summary: Read only language and profile version
+      security:
+        - siteSession: []
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BrowserLocale'}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/Limited'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    patch:
+      tags: [browser]
+      operationId: updateBrowserLocale
+      x-browser-realm: site
+      summary: Persist an explicit language choice even when unchanged
+      description: A conflict requires a new read. Never replay a previous write with a different version.
+      security:
+        - siteSession: []
+          siteNonce: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/BrowserLocale'}
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BrowserLocale'}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/Unsupported'}
+        '429': {$ref: '#/components/responses/Limited'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/account/deletion/prepare:
+    post:
+      tags: [browser]
+      operationId: prepareBrowserDeletion
+      x-browser-realm: site
+      summary: Establish an independent HttpOnly receipt marker before requesting deletion
+      description: Does not delete the account. Confirm marker receipt by sending it back with the subsequent request.
+      security:
+        - siteSession: []
+          siteNonce: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '204':
+          description: The original browser is ready for a deletion request.
+          headers:
+            Set-Cookie: {$ref: '#/components/headers/ReceiptMarker'}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/Limited'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/account/deletion/request:
+    post:
+      tags: [browser]
+      operationId: requestBrowserDeletion
+      x-browser-realm: site
+      summary: Request account deletion with the original browser marker
+      description: The BFF retains the same key and status capability for a retry. After an uncertain response check status first. Never automatically resubmit credentials.
+      security:
+        - siteNonce: []
+          siteSession: []
+          receiptMarker: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/BrowserAccountDeletionRequest'}
+      responses:
+        '202':
+          description: Accepted
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BrowserDeletionAccepted'}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/Unsupported'}
+        '429': {$ref: '#/components/responses/Limited'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/deletion/status:
+    post:
+      tags: [browser]
+      operationId: getBrowserDeletionStatus
+      x-browser-realm: site
+      summary: Read deletion receipts from this browser after sign-out
+      description: Requires the independent marker and a CSRF proof. A failed or inconclusive lookup must not remove other receipts.
+      security:
+        - siteNonce: []
+          receiptMarker: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: Available receipts. When rate limited after a partial result, uncertain is true and Retry-After applies to subsequent lookups.
+          headers:
+            Set-Cookie: {$ref: '#/components/headers/ReceiptMarker'}
+            Retry-After: {$ref: '#/components/headers/RetryAfter'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BrowserDeletionStatus'}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/Limited'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+components:
+  securitySchemes:
+    siteSession: {type: apiKey, in: cookie, name: __Host-web}
+    adminSession: {type: apiKey, in: cookie, name: __Host-admin}
+    siteNonce: {type: apiKey, in: cookie, name: __Host-web-csrf}
+    adminNonce: {type: apiKey, in: cookie, name: __Host-admin-csrf}
+    receiptMarker: {type: apiKey, in: cookie, name: __Host-web-deletion}
+  parameters:
+    CsrfToken:
+      in: header
+      name: X-CSRF-Token
+      description: Proof from the latest session or login response, bound to this host and cookies
+      required: true
+      schema:
+        type: string
+        pattern: '^[A-Za-z0-9_-]{43}$'
+  headers:
+    ReceiptMarker:
+      description: Sets or renews the host-only __Host-web-deletion marker. Secure, HttpOnly, SameSite=Strict, Path=/, Max-Age=31536000.
+      schema: {type: string}
+    RetryAfter:
+      description: Minimum delay in seconds before retrying the affected operation
+      schema: {type: integer, minimum: 1}
+  responses:
+    Session:
+      description: Session status and the CSRF proof to use for subsequent mutations
+      headers:
+        Set-Cookie:
+          description: Host-only, Secure, HttpOnly, SameSite=Strict, Path=/ cookies when issued
+          schema: {type: string}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/BrowserSession'}
+    Invalid:
+      description: Invalid body, query or ambiguous cookies. Transport rejection can have an empty body.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/BrowserError'}
+    Unauthorized:
+      description: Credentials rejected, session inactive or second factor required. Distinguish by code.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/BrowserError'}
+    Forbidden:
+      description: Access, host, origin or CSRF check failed. Transport rejection can have an empty body.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/BrowserError'}
+    Conflict:
+      description: Stale proof, competing operation or outdated profile. Reread before continuing.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/BrowserError'}
+    TooLarge:
+      description: Request exceeds the operation limit
+    Unsupported:
+      description: Expected application/json
+    Limited:
+      description: Attempt temporarily rate limited
+      headers:
+        Retry-After: {$ref: '#/components/headers/RetryAfter'}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/BrowserError'}
+    Unavailable:
+      description: Temporary failure. A failed dependency check is not an explicit logout.
+      headers:
+        Retry-After: {$ref: '#/components/headers/RetryAfter'}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/BrowserError'}
+  schemas:
+    BrowserSession:
+      type: object
+      additionalProperties: false
+      required: [authenticated, csrfToken]
+      properties:
+        authenticated: {type: boolean}
+        csrfToken: {type: string, pattern: '^[A-Za-z0-9_-]{43}$'}
+    BrowserLogin:
+      type: object
+      description: Site requires email and forbids login. Admin requires login and a TOTP and forbids email.
+      additionalProperties: false
+      required: [password]
+      properties:
+        email: {type: string, minLength: 1}
+        password: {type: string, minLength: 1, maxLength: 1024, writeOnly: true}
+        login: {type: string, pattern: '^[a-z][a-z0-9._-]{2,63}$'}
+        secondFactor: {type: string, pattern: '^(?:[0-9]{6}|[A-Fa-f0-9]{32})$', writeOnly: true}
+    BrowserError:
+      type: object
+      description: Stable error identifier. Credentials and diagnostic payloads are never returned.
+      additionalProperties: false
+      required: [code]
+      properties:
+        code: {type: string}
+    BrowserActivationStart:
+      type: object
+      additionalProperties: false
+      required: [secret, password]
+      properties:
+        secret: {type: string, minLength: 43, maxLength: 43, writeOnly: true}
+        password: {type: string, description: 15 to 128 Unicode code points after NFC normalization, writeOnly: true}
+    BrowserActivationSetup:
+      type: object
+      additionalProperties: false
+      required: [totpUri, expiresAt]
+      properties:
+        totpUri: {type: string}
+        expiresAt: {type: string, format: date-time}
+    BrowserActivationConfirmation:
+      type: object
+      additionalProperties: false
+      required: [code]
+      properties:
+        code: {type: string, pattern: '^[0-9]{6}$', writeOnly: true}
+    BrowserIdentityConfig:
+      type: object
+      additionalProperties: false
+      required: [russianDomainsOnly]
+      properties:
+        russianDomainsOnly: {type: boolean}
+    BrowserEmailChallengeStart:
+      type: object
+      additionalProperties: false
+      required: [email]
+      properties:
+        email: {type: string, minLength: 1}
+        locale: {type: string, maxLength: 255}
+    BrowserEmailChallengeReceipt:
+      type: object
+      additionalProperties: false
+      required: [challengeId, expiresAt]
+      properties:
+        challengeId: {type: string, format: uuid}
+        expiresAt: {type: string, format: date-time}
+    BrowserEmailSignupCompletion:
+      type: object
+      additionalProperties: false
+      required: [challengeId, code, newPassword]
+      properties:
+        challengeId: {type: string, format: uuid}
+        code: {type: string, pattern: '^[0-9]{6}$', writeOnly: true}
+        newPassword: {type: string, minLength: 1, maxLength: 1024, writeOnly: true}
+    BrowserPasswordResetCompletion:
+      type: object
+      additionalProperties: false
+      required: [challengeId, code, newPassword]
+      properties:
+        challengeId: {type: string, format: uuid}
+        code: {type: string, pattern: '^[0-9]{6}$', writeOnly: true}
+        newPassword: {type: string, minLength: 1, maxLength: 1024, writeOnly: true}
+        secondFactor: {type: string, pattern: '^(?:[0-9]{6}|[A-Fa-f0-9]{32})$', writeOnly: true}
+    BrowserCurrentAccount:
+      type: object
+      additionalProperties: false
+      required: [id, email, twoFactorEnabled]
+      properties:
+        id: {type: string, format: uuid}
+        email: {type: string, minLength: 1}
+        twoFactorEnabled: {type: boolean}
+    BrowserAccountSession:
+      type: object
+      additionalProperties: false
+      required: [id, createdAt, lastActivityAt, expiresAt, current]
+      properties:
+        id: {type: string, format: uuid}
+        deviceId: {type: string, maxLength: 255}
+        createdAt: {type: string, format: date-time}
+        lastActivityAt: {type: string, format: date-time}
+        expiresAt: {type: string, format: date-time}
+        current: {type: boolean}
+    BrowserAccountSessions:
+      type: object
+      additionalProperties: false
+      required: [sessions]
+      properties:
+        sessions: {type: array, items: {$ref: '#/components/schemas/BrowserAccountSession'}}
+    BrowserSessionRevocation:
+      type: object
+      description: Exactly one target. Supply sessionId with all omitted or false, or all=true without sessionId. Explicit null for all is invalid.
+      additionalProperties: false
+      required: [currentPassword]
+      properties:
+        currentPassword: {type: string, minLength: 1, maxLength: 1024, writeOnly: true}
+        sessionId: {type: string, format: uuid}
+        all: {type: boolean}
+        secondFactor: {type: string, pattern: '^(?:[0-9]{6}|[A-Fa-f0-9]{32})$', writeOnly: true}
+    BrowserPasswordChange:
+      type: object
+      additionalProperties: false
+      required: [currentPassword, newPassword]
+      properties:
+        currentPassword: {type: string, minLength: 1, maxLength: 1024, writeOnly: true}
+        newPassword: {type: string, minLength: 1, maxLength: 1024, writeOnly: true}
+        secondFactor: {type: string, pattern: '^(?:[0-9]{6}|[A-Fa-f0-9]{32})$', writeOnly: true}
+    BrowserEmailChangeStart:
+      type: object
+      additionalProperties: false
+      required: [email, currentPassword]
+      properties:
+        email: {type: string, minLength: 1}
+        currentPassword: {type: string, minLength: 1, maxLength: 1024, writeOnly: true}
+        secondFactor: {type: string, pattern: '^(?:[0-9]{6}|[A-Fa-f0-9]{32})$', writeOnly: true}
+        locale: {type: string, maxLength: 255}
+    BrowserEmailChanges:
+      type: object
+      additionalProperties: false
+      required: [challenges]
+      properties:
+        challenges: {type: array, items: {$ref: '#/components/schemas/BrowserEmailChallengeReceipt'}}
+    BrowserEmailChangeCompletion:
+      type: object
+      additionalProperties: false
+      required: [challengeId, code]
+      properties:
+        challengeId: {type: string, format: uuid}
+        code: {type: string, pattern: '^[0-9]{6}$', writeOnly: true}
+    BrowserTwoFactorSetupRequest:
+      type: object
+      additionalProperties: false
+      required: [currentPassword]
+      properties:
+        currentPassword: {type: string, minLength: 1, maxLength: 1024, writeOnly: true}
+    BrowserTwoFactorSetup:
+      type: object
+      additionalProperties: false
+      required: [secret, provisioningUri, expiresAt]
+      properties:
+        secret: {type: string}
+        provisioningUri: {type: string}
+        expiresAt: {type: string, format: date-time}
+    BrowserTwoFactorProof:
+      type: object
+      additionalProperties: false
+      required: [currentPassword, secondFactor]
+      properties:
+        currentPassword: {type: string, minLength: 1, maxLength: 1024, writeOnly: true}
+        secondFactor: {type: string, pattern: '^(?:[0-9]{6}|[A-Fa-f0-9]{32})$', writeOnly: true}
+    BrowserTwoFactorRecoveryCodes:
+      type: object
+      additionalProperties: false
+      required: [recoveryCodes]
+      properties:
+        recoveryCodes: {type: array, minItems: 10, maxItems: 10, items: {type: string}}
+    BrowserLocale:
+      type: object
+      additionalProperties: false
+      required: [version, locale]
+      properties:
+        version: {type: integer, format: int64, minimum: 1}
+        locale: {type: string, pattern: '^(?:ru|en)$'}
+    BrowserAccountDeletionRequest:
+      type: object
+      additionalProperties: false
+      required: [currentPassword]
+      properties:
+        currentPassword: {type: string, minLength: 1, maxLength: 1024, writeOnly: true}
+        secondFactor: {type: string, pattern: '^(?:[0-9]{6}|[A-Fa-f0-9]{32})$', writeOnly: true}
+    BrowserDeletionAccepted:
+      type: object
+      additionalProperties: false
+      required: [deletionRequestId, status, requestedAt, statusAvailable]
+      properties:
+        deletionRequestId: {type: string, format: uuid}
+        status: {type: string, pattern: '^DELETION_PENDING$'}
+        requestedAt: {type: string, format: date-time}
+        statusAvailable: {type: boolean}
+    BrowserDeletionReceipt:
+      type: object
+      additionalProperties: false
+      required: [deletionRequestId, status, requestedAt]
+      properties:
+        deletionRequestId: {type: string, format: uuid}
+        status: {type: string, pattern: '^(?:DELETION_PENDING|DELETED)$'}
+        requestedAt: {type: string, format: date-time}
+        completedAt: {type: string, format: date-time}
+    BrowserDeletionStatus:
+      type: object
+      description: An unresolved lookup is inconclusive. Keep independent receipts when uncertain is true.
+      additionalProperties: false
+      required: [receipts, uncertain]
+      properties:
+        receipts: {type: array, items: {$ref: '#/components/schemas/BrowserDeletionReceipt'}}
+        uncertain: {type: boolean}

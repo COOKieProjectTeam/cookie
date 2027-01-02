@@ -43,5 +43,6 @@ ADR фиксируют долгоживущие технические реше�
 - [0025 — Meal Planner service](0025-meal-planner-service.md)
 - [0026 — Веб-приложения Ritoma](0026-frontend-architecture.md)
 - [0027 — Регистрация, управление доступом и завершение удаления](0027-identity-account-flows.md) (на ревью)
+- [0028 — Браузерные сессии Ritoma](0028-web-bff.md)
 - [0029 — Вход двух владельцев через Identity](0029-owner-authentication.md) (на ревью)
 - [0030 — Синхронное подтверждение целей и фоновая запись первого веса](0030-synchronous-goal-acceptance.md)

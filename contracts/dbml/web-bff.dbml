@@ -1,0 +1,131 @@
+// Flyway V001–V011 apply separately to web_bff_site and web_bff_admin.
+Table web_bff.store_binding {
+  singleton boolean [pk, default: true, note: 'Always true. Only the migration owner can write this row.']
+  realm text [not null, note: 'site or admin, matched against the current database name']
+  key_verifier text [not null, note: 'Realm, origin and key verifier, 43 URL-safe characters']
+}
+
+Table web_bff.login_intents {
+  nonce_hash text [pk, note: 'Digest of the anonymous nonce']
+  expires_at timestamptz [not null]
+  claimed_at timestamptz
+  session_hash text [note: 'Only until the browser acknowledges delivery or the attempt is cancelled']
+
+  indexes {
+    expires_at [name: 'login_intents_expiry']
+    session_hash [name: 'login_intents_delivery', unique, note: 'Partial index WHERE session_hash IS NOT NULL']
+  }
+}
+
+Table web_bff.sessions {
+  session_hash text [pk, note: '43-character digest of the opaque session cookie']
+  created_at timestamptz [not null]
+  account_id uuid
+  sid uuid
+  email_generation bigint [not null, default: 0]
+  access_cipher bytea [note: 'Cleared on local revocation']
+  refresh_cipher bytea [not null]
+  access_until timestamptz [not null]
+  expires_at timestamptz [not null]
+  pending_cipher bytea [note: 'Encrypted idempotency key for a pending refresh']
+  retry_at timestamptz
+  revoked_at timestamptz
+  claim_id uuid
+  lease_until timestamptz
+
+  indexes {
+    (account_id, sid) [name: 'sessions_principal']
+    expires_at [name: 'sessions_expiry']
+    (`COALESCE(retry_at, lease_until, revoked_at)`, session_hash) [name: 'sessions_logout_due', note: 'Partial index WHERE revoked_at IS NOT NULL']
+  }
+
+  checks {
+    `length(session_hash) = 43`
+    `(claim_id IS NULL) = (lease_until IS NULL)`
+    `(revoked_at IS NULL) = (access_cipher IS NOT NULL)`
+    `revoked_at IS NULL OR pending_cipher IS NULL`
+    `claim_id IS NULL OR pending_cipher IS NOT NULL OR revoked_at IS NOT NULL`
+    `retry_at IS NULL OR claim_id IS NULL`
+  }
+}
+
+Ref: web_bff.login_intents.session_hash > web_bff.sessions.session_hash [delete: cascade]
+
+Table web_bff.locale_commands {
+  session_hash text [not null, ref: > web_bff.sessions.session_hash]
+  locale text [not null]
+  profile_version bigint [not null]
+  command_key uuid [not null]
+  indexes {
+    (session_hash, locale) [pk]
+  }
+}
+
+Table web_bff.email_changes {
+  session_hash text [not null, ref: > web_bff.sessions.session_hash]
+  challenge_id uuid [not null]
+  expires_at timestamptz [not null]
+  indexes {
+    (session_hash, challenge_id) [pk]
+    expires_at [name: 'email_changes_expiry']
+  }
+}
+
+Table web_bff.activations {
+  nonce_hash text [pk]
+  activation_cipher bytea [not null]
+  unresolved_confirmations integer [not null, default: 0]
+  expires_at timestamptz [not null]
+}
+
+Table web_bff.receipt_limits {
+  scope_hash text [pk, note: 'Site-only keyed digest of the receipt lookup address']
+  expires_at timestamptz [not null]
+  indexes {
+    expires_at [name: 'receipt_limits_expiry']
+  }
+}
+
+Table web_bff.deletion_receipts {
+  receipt_id uuid [pk]
+  account_id uuid [note: 'Detached on acceptance or erasure']
+  browser_hash text [not null]
+  secret_cipher bytea [not null]
+  retry_key_cipher bytea
+  retry_at timestamptz
+  lease_until timestamptz
+  claim_id uuid
+  uncertain boolean [not null]
+  accepted boolean [not null]
+  created_at timestamptz [not null]
+  expires_at timestamptz [not null]
+  completed boolean [not null]
+  missing_since timestamptz
+  last_checked_at timestamptz
+  indexes {
+    (account_id, browser_hash) [unique]
+    (browser_hash, created_at) [name: 'deletion_browser']
+    expires_at [name: 'deletion_expiry']
+  }
+}
+
+Table web_bff.account_tombstones {
+  account_id uuid [pk]
+  deletion_request_id uuid [not null, unique]
+  deleted_at timestamptz [not null]
+}
+
+Table web_bff.inbox_events {
+  event_id uuid [pk]
+  processed_at timestamptz [not null]
+}
+
+Table web_bff.message_quarantine {
+  stream_sequence bigint [not null]
+  message_hash bytea [not null]
+  reason text [not null]
+  created_at timestamptz [not null]
+  indexes {
+    (stream_sequence, message_hash) [pk]
+  }
+}

@@ -5,6 +5,7 @@
 | Contract | Scope | Owner |
 |---|---|---|
 | `contracts/openapi/public/<service-id>.yaml` | Implemented public API of one service | Deployable service |
+| [`contracts/openapi/browser/web_bff.yaml`](../../contracts/openapi/browser/web_bff.yaml) | Same-origin site and admin API, isolated from the KMP bundle | Web BFF |
 | `build/generated/openapi/bundled/public.yaml` | Generated active mobile/gateway API | Repository build |
 | `contracts/openapi/planned.yaml` | Non-active API roadmap; never used for generation | Product architecture |
 | `contracts/openapi/runtime.yaml` | Operator/orchestrator-only per-component liveness/readiness | Each deployable component |
@@ -27,6 +28,10 @@ compiled from their OpenAPI contracts. Changing this requires separate
 generator properties/templates, not a global runtime prefix.
 
 ## Per-service ownership and bundle
+
+The browser contract has a separate descriptor field, `browser_openapi`, and
+its own generation tasks. Only the local gateway routes these operations.
+See [ADR 0028](../adr/0028-web-bff.md) for the session and hosting boundary.
 
 Each implemented service owns one public source contract named by `service-id`.
 Adding a file to `contracts/openapi/public/` requires a compiling generated
