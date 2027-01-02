@@ -36,8 +36,15 @@ ROOTS = {
     "progress": ("progress_accounts",),
     "recipe": ("recipe_account_state", "planned_start_attempts"),
     "user": ("profiles", "planning_constraints", "progress_source_accounts", "outbox_events"),
+    # Pending logins and email changes have ON DELETE CASCADE session FKs.
+    # Detached status receipts hold no account ID or session credentials.
+    "web_bff": ("sessions", "deletion_receipts"),
 }
 SIGNERS = ROOTS.keys() | {"media_storage"}
+
+
+def owner_database(owner):
+    return "web_bff_site" if owner == "web_bff" else owner
 
 
 def require(condition, reason):
@@ -62,6 +69,11 @@ def check_model(root=ROOT):
                         and name == path.parent.name, "unexpected owner descriptor")
                 consumers.add(name)
     require(consumers == ROOTS.keys(), "incomplete deletion ownership")
+    services = yaml.safe_load((root / "docs/architecture/model/services.yaml").read_text())
+    bff, = (item for item in services["services"] if item["id"] == "web_bff")
+    require(bff["instances"]["site"]["database"] == owner_database("web_bff")
+            and bff["instances"]["admin"]["database"] != owner_database("web_bff"),
+            "unexpected Web BFF database binding")
 
 
 def execute(sql):
@@ -80,12 +92,15 @@ def payload(args, owner, issued):
 
 
 def owner_sql(owner):
-    subject = "account_id" if owner in ("meal_planner", "media", "recipe") else "user_id"
+    subject = "account_id" if owner in ("meal_planner", "media", "recipe", "web_bff") else "user_id"
     column = "owner_id" if owner == "media" else subject
+    schema = "web_bff" if owner == "web_bff" else "public"
     checks = [
-        f"NOT EXISTS (SELECT FROM public.{table} WHERE {column} = t.{subject})"
+        f"NOT EXISTS (SELECT FROM {schema}.{table} WHERE {column} = t.{subject})"
         for table in ROOTS[owner]
     ]
+    if owner == "web_bff":
+        checks.append("EXISTS (SELECT FROM web_bff.store_binding WHERE realm = 'site')")
     if owner == "notification":
         # EMAIL jobs deliberately carry no account ID. Require all ciphertext
         # through deletion to have been scrubbed by the delivery worker.
@@ -100,7 +115,7 @@ def owner_sql(owner):
         RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER
         SET search_path = pg_catalog, pg_temp SET row_security = off AS $$
             SELECT EXISTS (
-                SELECT FROM public.account_tombstones t
+                SELECT FROM {schema}.account_tombstones t
                 WHERE t.{subject} = subject_id AND t.deletion_request_id = request_id
                   AND {" AND ".join(checks) or "true"}
             )
@@ -127,7 +142,7 @@ def attest(args):
         BEGIN READ ONLY;
         SET LOCAL statement_timeout = '15s';
         SELECT floor(extract(epoch FROM statement_timestamp()))::bigint
-        WHERE current_database() = '{owner}' AND NOT pg_is_in_recovery()
+        WHERE current_database() = '{owner_database(owner)}' AND NOT pg_is_in_recovery()
           AND session_user = '{owner}_erasure_reader'
           AND erasure_evidence_v2.{owner}_check('{args.account}', '{args.request}');
         COMMIT;

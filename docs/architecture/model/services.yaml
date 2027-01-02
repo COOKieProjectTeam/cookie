@@ -66,9 +66,10 @@ services:
     redis:
       - keyspace: rate_limit
         data: short-lived counters by IP, account and route
-    inbound: [mobile_client]
+    inbound: [mobile_client, browser]
     outbound:
       - mobile_bff
+      - web_bff
       - identity
       - user
       - food_catalog
@@ -88,6 +89,25 @@ services:
     purpose: aggregate domain APIs into mobile screen responses such as /today
     openapi_tags: [bff]
     synchronous_dependencies: [user, progress, recipe, nutrition]
+
+  - id: web_bff
+    name: Web BFF
+    kind: backend_for_frontend
+    runtime: kotlin_jvm
+    stateful: true
+    purpose: same-origin browser API and server-side sessions for the site and admin panel
+    openapi_tags: [browser]
+    dbml: contracts/dbml/web-bff.dbml
+    instances:
+      site: {database: web_bff_site}
+      admin: {database: web_bff_admin}
+    publishes: []
+    consumes: [account.deletion.requested]
+    synchronous_dependencies: [identity, user]
+    implementation_note: >-
+      Isolated hosts, stores, keys and cookies. Site uses public Identity and User operations
+      and acknowledges erasure. Admin requires the separate internal owner contract and workload key.
+      Synthetic login is restricted to a local site without live providers.
 
   - id: identity
     name: Identity Service
@@ -283,16 +303,9 @@ services:
     synchronous_dependencies: [identity, user, recipe]
     planned_synchronous_dependencies: [shopping, nutrition]
 
-  - id: web_bff
-    name: Web BFF
-    kind: backend_for_frontend
-    runtime: kotlin_jvm
-    stateful: true
-    purpose: isolated browser sessions for the site and admin hosts
-    openapi_tags: []
-    planned_synchronous_dependencies: [identity, user]
-
 external_systems:
+  - id: browser
+    name: Browser
   - id: mobile_client
     name: Kotlin Multiplatform mobile client
   - id: open_food_facts

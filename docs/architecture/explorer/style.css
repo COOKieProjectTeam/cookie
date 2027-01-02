@@ -57,3 +57,5 @@
 }
 
 .pill.provider_ready { background:#fff1cf; color:#724615; }
+.service-dot.web_bff { background:#386aab }
+.diagram-node:is(.web_bff,.web_bff_admin) rect { stroke:#668dc1 }

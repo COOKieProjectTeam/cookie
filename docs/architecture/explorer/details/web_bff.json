@@ -1,0 +1,1823 @@
+{
+  "serviceId": "web_bff",
+  "facts": [
+    {
+      "id": "web-bff-contract",
+      "label": "Контракт браузера",
+      "value": "OpenAPI 0.3.0",
+      "description": "Сайт и панель обращаются к /api на своём HTTPS-хосте. Ответы запрещено кешировать. Мобильный клиент эти маршруты не использует.",
+      "source": {
+        "path": "contracts/openapi/browser/web_bff.yaml",
+        "line": 4
+      }
+    },
+    {
+      "id": "web-bff-hosts",
+      "label": "Локальный вход по HTTPS",
+      "value": "site.localhost:8443 · admin.localhost:8443",
+      "description": "На хосте опубликован только порт 127.0.0.1:8443. У сайта и панели отдельные экземпляры приложения, сетевые подключения к PostgreSQL и тома данных. В production этот маршрут отсутствует.",
+      "source": {
+        "path": "deploy/docker/web-bff.compose.yaml",
+        "line": 89
+      }
+    },
+    {
+      "id": "web-bff-isolation",
+      "label": "Имена cookie и ключи",
+      "value": "__Host-web · __Host-admin",
+      "description": "У каждого экземпляра свой origin, ключ и сессионная cookie. Деморежим доступен только на локальном сайте. Настройки демовхода и Identity несовместимы.",
+      "source": {
+        "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/SessionConfiguration.kt",
+        "line": 51
+      }
+    },
+    {
+      "id": "web-bff-binding",
+      "label": "Привязка базы к экземпляру",
+      "value": "Имя БД · realm · проверочное значение",
+      "description": "Владелец схемы фиксирует в store_binding тип приложения и проверочное значение, зависящее от ключа и origin. Если они или имя БД не совпадают с настройками реплики, запуск останавливается.",
+      "source": {
+        "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/StoreBinding.kt",
+        "line": 55
+      }
+    },
+    {
+      "id": "web-bff-secret",
+      "label": "Что хранит сервер",
+      "value": "SHA-256 · AES-GCM",
+      "description": "Для поиска служит хеш непрозрачной cookie с привязкой к типу приложения и origin. При шифровании токенов и ключа повтора учитываются также сессия и назначение поля.",
+      "source": {
+        "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/SessionSecrets.kt",
+        "line": 28
+      }
+    },
+    {
+      "id": "web-bff-cookie",
+      "label": "Параметры cookie",
+      "value": "Secure · HttpOnly · SameSite=Strict",
+      "description": "Обе cookie действуют только на текущем хосте и пути /. Вход заменяет их. Выход отзывает доступ на сервере и возвращает 204 без Set-Cookie.",
+      "source": {
+        "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/http/BrowserSecurity.kt",
+        "line": 28
+      }
+    },
+    {
+      "id": "web-bff-csrf",
+      "label": "Защита POST и PATCH",
+      "value": "Origin + X-CSRF-Token",
+      "description": "Web BFF сверяет точный Origin и подтверждение для текущих cookie. Если браузер прислал Sec-Fetch-Site, допускается только same-origin. Заголовки авторизации браузера отклоняются.",
+      "source": {
+        "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/http/BrowserSecurity.kt",
+        "line": 86
+      }
+    },
+    {
+      "id": "web-bff-fetch",
+      "label": "Таймаут браузерного клиента",
+      "value": "15 с на каждый fetch",
+      "description": "Клиент из tools/frontend/browser обращается только к своему origin и отклоняет перенаправления. Ожидание блокировки между вкладками в таймаут fetch не входит.",
+      "source": {
+        "path": "tools/frontend/browser/session.ts",
+        "line": 84
+      }
+    },
+    {
+      "id": "web-bff-limit",
+      "label": "Размер запроса",
+      "value": "JSON до 8192 байт",
+      "description": "Ограничение применяется к операциям с телом. GET, выход, подготовка удаления и проверка его статуса выполняются без тела. Параметры query запрещены.",
+      "source": {
+        "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/http/BrowserSecurity.kt",
+        "line": 40
+      }
+    },
+    {
+      "id": "web-bff-fields",
+      "label": "Поля входа",
+      "value": "Пароль 1–1024 символа",
+      "description": "Сайт принимает email и при необходимости второй фактор. Панель требует логин из 3–64 знаков и шестизначный код TOTP. Длина пароля измеряется в кодовых точках Unicode.",
+      "source": {
+        "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/http/BrowserController.kt",
+        "line": 39
+      }
+    },
+    {
+      "id": "web-bff-intent",
+      "label": "Одноразовая попытка входа",
+      "value": "До 15 минут",
+      "description": "При доступном входе nonce связан с записью в PostgreSQL. Его можно получить повторно. Одна попытка может создать только одну сессию. При активации владельца срок для завершения настройки отдельно продлевается.",
+      "source": {
+        "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/LoginIntents.kt",
+        "line": 44
+      }
+    },
+    {
+      "id": "web-bff-ack",
+      "label": "Подтверждение входа",
+      "value": "1 минута после выдачи сессии",
+      "description": "GET с новой сессионной cookie подтверждает вход. Чтение со старым анонимным nonce отменяет неподтверждённый вход. Если срок подтверждения истёк, доступ закрывается.",
+      "source": {
+        "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/LoginIntents.kt",
+        "line": 82
+      }
+    },
+    {
+      "id": "web-bff-ttl",
+      "label": "Сроки только для демовхода",
+      "value": "Доступ до 5 минут · сессия до 8 часов",
+      "description": "Тестовый провайдер работает внутри процесса без сетевого вызова Identity. Срок доступа ограничен остатком срока действия refresh-токена.",
+      "source": {
+        "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/IdentitySessions.kt",
+        "line": 57
+      }
+    },
+    {
+      "id": "web-bff-lifetime",
+      "label": "Как считается срок при обновлении",
+      "value": "От начала попытки по часам PostgreSQL",
+      "description": "Время ожидания ответа входит в срок действия. Обновление может сократить срок сессии, но не продлить его. При исчерпанном сроке семейства доступ закрывается.",
+      "source": {
+        "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/SessionStore.kt",
+        "line": 170
+      }
+    },
+    {
+      "id": "web-bff-lease",
+      "label": "Кто может завершить обновление",
+      "value": "Аренда на 15 с",
+      "description": "Транзакция сохраняет идентификатор попытки и зашифрованный ключ повтора. После истечения аренды другая реплика может взять ту же работу. Она использует исходный refresh-токен и прежний ключ.",
+      "source": {
+        "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/SessionStore.kt",
+        "line": 136
+      }
+    },
+    {
+      "id": "web-bff-contention",
+      "label": "Параллельное чтение сессии",
+      "value": "До 5 проверок · ожидание 25, 50, 100, 200 мс",
+      "description": "Пока другая реплика обновляет токены, запрос повторяет чтение с паузами. Если сессия всё ещё занята, клиент получает 503 и Retry-After на 1 с.",
+      "source": {
+        "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/SessionService.kt",
+        "line": 61
+      }
+    },
+    {
+      "id": "web-bff-retry",
+      "label": "Временный отказ провайдера",
+      "value": "По умолчанию 2 с",
+      "description": "При временном отказе обновление и отзыв откладываются до retry_at в PostgreSQL. Эту отметку видят все реплики. Тестовый провайдер работает внутри приложения.",
+      "source": {
+        "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/IdentitySessions.kt",
+        "line": 20
+      }
+    },
+    {
+      "id": "web-bff-decrypt",
+      "label": "Ошибка расшифровки",
+      "value": "Повтор через 60 с",
+      "description": "Если расшифровка не удалась, чтение возвращает 503 с Retry-After. Перед началом обновления сервис проверяет refresh-токен. При отзыве он откладывает повтор, сохраняя запрет на доступ.",
+      "source": {
+        "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/SessionSecrets.kt",
+        "line": 64
+      }
+    },
+    {
+      "id": "web-bff-cleanup",
+      "label": "Фоновая обработка",
+      "value": "30 с после прохода · до 32 отзывов",
+      "description": "За проход сервис удаляет до 500 истёкших попыток входа и до 100 строк на таблицу для сессий, почтовых запросов, активаций и квитанций. Сайт также удаляет до 100 истёкших ограничений опроса. Затем обрабатывается очередь отзыва.",
+      "source": {
+        "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/SessionService.kt",
+        "line": 101
+      }
+    },
+    {
+      "id": "web-bff-order",
+      "label": "Порядок отзыва",
+      "value": "Сначала записи с более ранним сроком обработки",
+      "description": "Для отзыва реплика выбирает только записи своего провайдера по наличию связанного аккаунта. Очередь учитывает retry_at, для брошенной попытки — конец аренды, для остальных записей — время отзыва.",
+      "source": {
+        "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/SessionStore.kt",
+        "line": 216
+      }
+    },
+    {
+      "id": "web-bff-pg",
+      "label": "Пул и таймауты PostgreSQL",
+      "value": "Пул до 12 соединений · ожидание 2 с",
+      "description": "Настройки приложения по умолчанию. Проверка соединения до 1 с, подключение до 2 с, чтение сокета до 10 с. Лимит SQL-запроса 5 с, ожидание блокировки до 2 с.",
+      "source": {
+        "path": "backend/services/web_bff/src/main/resources/application.yaml",
+        "line": 13
+      }
+    },
+    {
+      "id": "web-bff-probes",
+      "label": "Проверки экземпляра",
+      "value": "/healthz · /readyz",
+      "description": "Проверка /healthz не обращается к БД. Для /readyz требуются верная привязка базы и ограниченные права web_bff_app. Обе проверки закрыты на Caddy.",
+      "source": {
+        "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/runtime/SystemController.kt",
+        "line": 19
+      }
+    },
+    {
+      "id": "web-bff-upstream",
+      "label": "Подключение сайта к Identity и User",
+      "value": "Соединение 2 с · запрос 5 с",
+      "description": "Назначения заданы конфигурацией. Перенаправления отключены. Клиент ограничивает размер ответа для списка сессий до 512 КиБ, для остальных вызовов до 64 КиБ.",
+      "source": {
+        "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/Upstream.kt",
+        "line": 70
+      }
+    },
+    {
+      "id": "web-bff-status",
+      "label": "Ошибки зависимостей",
+      "value": "429 и 503 · Retry-After",
+      "description": "Сайт и панель сохраняют Retry-After для 429 и 5xx при получении заголовков, даже если тело ответа оборвалось. Без заголовка пауза для 429 составляет 1 с, при ошибке сервера 2 с.",
+      "source": {
+        "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/Upstream.kt",
+        "line": 52
+      }
+    },
+    {
+      "id": "web-bff-active",
+      "label": "Проверка сессии у провайдера",
+      "value": "До трёх сверок",
+      "description": "При чтении статуса, перед запросом в User и для всех действий владельцев Web BFF проверяет сессию в Identity. Повторное чтение в БД исключает использование уже заменённого токена. При неопределённом результате запрос завершается с 503.",
+      "source": {
+        "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/SessionService.kt",
+        "line": 51
+      }
+    },
+    {
+      "id": "web-bff-tabs",
+      "label": "Смена пользователя между вкладками",
+      "value": "Web Locks · повторное чтение",
+      "description": "Под общей блокировкой вкладок координатор перечитывает текущую сессию. При изменении статуса или подтверждения он отменяет отправку команды. BroadcastChannel сообщает только о необходимости перечитать состояние.",
+      "source": {
+        "path": "tools/frontend/browser/session.ts",
+        "line": 275
+      }
+    },
+    {
+      "id": "web-bff-owners",
+      "label": "Доступ панели к Identity",
+      "value": "web_bff_admin · audience identity",
+      "description": "Клиент панели для каждого запроса подписывает служебный JWT со сроком до одной минуты. Сайт не имеет закрытого ключа панели. В деморежиме вход в панель запрещён.",
+      "source": {
+        "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/IdentityOwners.kt",
+        "line": 55
+      }
+    },
+    {
+      "id": "web-bff-activation",
+      "label": "Активация владельца",
+      "value": "Резерв на 20 с",
+      "description": "Панель продлевает срок nonce как минимум до 15 минут и резервирует попытку перед вызовом Identity. Полученный идентификатор активации хранится в зашифрованном виде до expiresAt. Подтверждение TOTP не создаёт сессию.",
+      "source": {
+        "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/OwnerSessions.kt",
+        "line": 29
+      }
+    },
+    {
+      "id": "web-bff-marker",
+      "label": "Проверка удаления",
+      "value": "__Host-web-deletion · 365 дней",
+      "description": "Непрозрачная HttpOnly cookie нужна для повторного запроса и получения квитанций после выхода. Подготовка удаления и проверка статуса продлевают срок cookie. В другом браузере статус недоступен.",
+      "source": {
+        "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/http/BrowserController.kt",
+        "line": 172
+      }
+    },
+    {
+      "id": "web-bff-receipt",
+      "label": "Лимит квитанций",
+      "value": "До 12 записей на браузер",
+      "description": "При подготовке запроса PostgreSQL блокирует изменение квоты для этого браузера. Каждой паре аккаунта и браузера соответствуют собственные зашифрованные секрет проверки и ключ повтора. При исчерпании квоты сервис отвечает 429.",
+      "source": {
+        "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/DeletionOperations.kt",
+        "line": 39
+      }
+    },
+    {
+      "id": "web-bff-receipt-retry",
+      "label": "Повтор запроса удаления",
+      "value": "Аренда на 15 с",
+      "description": "После 429 Web BFF сохраняет исходные ключ и секрет, а также время разрешённого повтора. При неопределённом результате сначала проверяет статус в Identity. Пароль и второй фактор повторно вводит пользователь.",
+      "source": {
+        "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/DeletionOperations.kt",
+        "line": 66
+      }
+    },
+    {
+      "id": "web-bff-receipt-poll",
+      "label": "Получение статусов",
+      "value": "Окно запуска запросов 6 с",
+      "description": "Проверки идут последовательно. Отдельный 503 позволяет продолжить опрос. При 429 сайт прекращает опрос, возвращает уже полученные статусы с Retry-After и сохраняет паузу в PostgreSQL для всех реплик по адресу клиента.",
+      "source": {
+        "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/DeletionOperations.kt",
+        "line": 212
+      }
+    },
+    {
+      "id": "web-bff-consumer",
+      "label": "Подписка на удаление",
+      "value": "AckWait 60 с · до 100 без ACK",
+      "description": "Только сайт читает account.deletion.requested из COOKIE_EVENTS через web-bff-site-deletion-v1. Нужны явные подтверждения, повторная доставка без ограничения числа попыток и режим DeliverAll.",
+      "source": {
+        "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/messaging/SiteDeletionConsumer.kt",
+        "line": 68
+      }
+    },
+    {
+      "id": "web-bff-delivery",
+      "label": "Чтение сообщений",
+      "value": "До 20 сообщений · ожидание 1 с",
+      "description": "После успешной транзакции потребитель отправляет ACK. Повреждённые сообщения сначала попадают в карантин. Временный сбой приводит к NAK с задержкой и случайным разбросом до 300 с.",
+      "source": {
+        "path": "backend/platform/starter-messaging/src/main/kotlin/com/cookie/platform/messaging/JetStreamPullConsumer.kt",
+        "line": 48
+      }
+    },
+    {
+      "id": "web-bff-retention",
+      "label": "Срок хранения квитанции",
+      "value": "До 395 дней · 30 дней после завершения",
+      "description": "Для незавершённых запросов срок продлевается при использовании маркера. Подтверждённое завершение фиксирует срок от даты удаления. Однократный ответ 404 не стирает квитанцию.",
+      "source": {
+        "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/DeletionOperations.kt",
+        "line": 138
+      }
+    },
+    {
+      "id": "web-bff-owner-http",
+      "label": "Закрытый API владельцев",
+      "value": "Соединение 2 с · запрос 5 с",
+      "description": "Клиент разрешает только POST к /internal/v1/owners/ без query. Верхняя граница ответа 8192 байта. Сессионный токен остаётся на сервере и не обновляется.",
+      "source": {
+        "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/IdentityOwners.kt",
+        "line": 66
+      }
+    },
+    {
+      "id": "web-bff-marker-race",
+      "label": "Параллельная подготовка удаления",
+      "value": "Один маркер на исходную сессию",
+      "description": "Если cookie ещё нет, первый маркер вычисляется на сервере из хеша сессии и ключа. Параллельные ответы этой сессии устанавливают одинаковое значение. Существующий маркер сохраняется при смене аккаунта.",
+      "source": {
+        "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/SessionSecrets.kt",
+        "line": 35
+      }
+    },
+    {
+      "id": "web-bff-uncertain",
+      "label": "Потерянный ответ на подтверждение",
+      "value": "Ручной повтор или новый вход",
+      "description": "Перед отправкой TOTP панель фиксирует попытку. Однозначный отказ снимает только её. Если процесс остановился после подтверждения в Identity, владелец может войти с паролем и свежим кодом.",
+      "source": {
+        "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/OwnerSessions.kt",
+        "line": 62
+      }
+    },
+    {
+      "id": "web-bff-cooldown",
+      "label": "Ограничение повторов во вкладке",
+      "value": "По команде и активной сессии",
+      "description": "После 429 или временного сбоя координатор соблюдает Retry-After. Задержка команды одного аккаунта не блокирует такое же действие в новой сессии другого пользователя. Сервер самостоятельно ограничивает частоту запросов.",
+      "source": {
+        "path": "tools/frontend/browser/session.ts",
+        "line": 267
+      }
+    },
+    {
+      "id": "web-bff-locale-key",
+      "label": "Повтор изменения языка",
+      "value": "Ключ на сессию, язык и версию",
+      "description": "После 429, 503 и неполного ответа User повтор получает прежний Idempotency-Key. Успешная запись требует проверки аккаунта, версии и языка. Чтение профиля снимает завышенную версию ранее сохранённой команды.",
+      "source": {
+        "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/AccountOperations.kt",
+        "line": 58
+      }
+    },
+    {
+      "id": "web-bff-receipt-order",
+      "label": "Порядок опроса",
+      "value": "Сначала непроверенные заявки",
+      "description": "Квитанции с самым ранним временем проверки идут первыми. PostgreSQL сохраняет время перед сетевым вызовом. Медленный ответ по одной заявке не задерживает другие при каждом повторе.",
+      "source": {
+        "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/DeletionOperations.kt",
+        "line": 204
+      }
+    }
+  ],
+  "flows": [
+    {
+      "id": "web-bff-session",
+      "title": "Проверка сессии сайта",
+      "description": "Браузер может запросить статус до входа. Для активного сеанса Web BFF обновляет токены на сервере и при подключённом Identity сверяет доступ к аккаунту.",
+      "operationIds": [
+        "web_bff:getBrowserSession"
+      ],
+      "steps": [
+        {
+          "node": "browser",
+          "label": "Согласовать GET /api/session между вкладками",
+          "detail": "Браузерный клиент ждёт общей блокировки Web Locks для этого origin. Даже чтение может изменить cookie со случайным значением nonce.",
+          "source": {
+            "path": "tools/frontend/browser/session.ts",
+            "line": 129
+          }
+        },
+        {
+          "node": "web_gateway",
+          "label": "Проверить маршрут",
+          "detail": "Локальный Caddy принимает только GET для пути проверки сессии и направляет запрос в экземпляр своего хоста.",
+          "source": {
+            "path": "deploy/docker/web-bff.Caddyfile",
+            "line": 36
+          }
+        },
+        {
+          "node": "web_bff",
+          "label": "Проверить контекст запроса",
+          "detail": "Сервис сверяет Host, проверяет Origin и Sec-Fetch-Site при наличии. Запросы со сторонними заголовками идентификации отклоняются.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/http/BrowserSecurity.kt",
+            "line": 84
+          }
+        },
+        {
+          "node": "web_bff_db",
+          "label": "Подтвердить полученную сессию",
+          "detail": "Если пришла новая сессионная cookie, сервис удаляет связанную попытку. В течение минуты это подтверждает вход, позже — отзывает доступ. После подтверждения старый анонимный nonce не может отменить вход.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/LoginIntents.kt",
+            "line": 105
+          }
+        },
+        {
+          "node": "web_bff_db",
+          "label": "Найти активную сессию сайта",
+          "detail": "Для корректной cookie сервис ищет строку по хешу. PostgreSQL проверяет срок после захвата блокировки. Истёкшие и отозванные строки исключены.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/SessionStore.kt",
+            "line": 107
+          }
+        },
+        {
+          "node": "identity",
+          "label": "Сверить активность",
+          "detail": "В режиме Identity Web BFF читает аккаунт с серверным токеном и сверяет идентификатор. При отказе INVALID_ACCESS_TOKEN сервис исключает устаревшие данные сессии.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/Upstream.kt",
+            "line": 159
+          }
+        },
+        {
+          "node": "web_bff_db",
+          "label": "Подготовить анонимный вход",
+          "detail": "Сервис повторно использует свободную попытку. Если старый nonce относится к начатому входу, сервис отменяет его. После ожидания блокировки отдельный UPDATE в той же транзакции отзывает уже выданную сессию. Затем сервис создаёт новую попытку на 15 минут.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/LoginIntents.kt",
+            "line": 35
+          }
+        },
+        {
+          "node": "web_bff",
+          "label": "Вернуть статус и подтверждение",
+          "detail": "Сервис устанавливает cookie для nonce только при смене значения и возвращает csrfToken, связанный с текущими cookie. Без действующей сессии authenticated=false.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/http/BrowserController.kt",
+            "line": 28
+          }
+        }
+      ],
+      "nextFlows": [
+        "web-bff-cleanup"
+      ]
+    },
+    {
+      "id": "web-bff-login",
+      "title": "Вход на сайт",
+      "description": "В режиме Identity сайт проверяет почту, пароль и второй фактор пользователя. Автономный режим поддерживает только тестовые данные. Токены остаются в Web BFF.",
+      "operationIds": [
+        "web_bff:loginBrowser"
+      ],
+      "steps": [
+        {
+          "node": "browser",
+          "label": "Передать данные входа",
+          "detail": "POST /api/login содержит JSON и заголовок X-CSRF-Token с подтверждением из GET /api/session. Cookie для проверки отправляется браузером.",
+          "source": {
+            "path": "contracts/openapi/browser/web_bff.yaml",
+            "line": 40
+          }
+        },
+        {
+          "node": "web_gateway",
+          "label": "Выбрать экземпляр сайта",
+          "detail": "Caddy направляет разрешённый запрос для site.localhost во внутренний HTTP-сервис site.",
+          "source": {
+            "path": "deploy/docker/web-bff.Caddyfile",
+            "line": 53
+          }
+        },
+        {
+          "node": "web_bff",
+          "label": "Проверить источник и подтверждение",
+          "detail": "Сервис проверяет Host, Origin и X-CSRF-Token с учётом cookie. Если сессия уже активна, контроллер возвращает 409.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/http/BrowserSecurity.kt",
+            "line": 89
+          }
+        },
+        {
+          "node": "web_bff_db",
+          "label": "Занять попытку входа",
+          "detail": "До вызова провайдера PostgreSQL атомарно устанавливает claimed_at. Если попытка уже занята, отменена или истекла, сервис отвечает 409 и не отправляет пароль повторно.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/LoginIntents.kt",
+            "line": 55
+          }
+        },
+        {
+          "node": "identity",
+          "label": "Проверить данные входа",
+          "detail": "При подключённом Identity только Web BFF передаёт email, пароль и при необходимости второй фактор в /v1/auth/email/login. В автономном режиме этот шаг заменяет встроенный демопровайдер.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/Upstream.kt",
+            "line": 155
+          }
+        },
+        {
+          "node": "web_bff",
+          "label": "Проверить ответ Identity",
+          "detail": "Сервис проверяет токен с помощью ключей JWKS, сверяет идентификатор аккаунта с ответом на вход и извлекает идентификатор сессии.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/Upstream.kt",
+            "line": 137
+          }
+        },
+        {
+          "node": "web_bff_db",
+          "label": "Создать запись",
+          "detail": "Web BFF связывает хеш cookie и зашифрованные токены с аккаунтом и сессией Identity. Сроки отсчитываются от начала попытки. При истекшем сроке действия refresh-токена запись не создаётся.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/SessionStore.kt",
+            "line": 91
+          }
+        },
+        {
+          "node": "web_bff_db",
+          "label": "Закрепить сессию за попыткой",
+          "detail": "В той же транзакции сервис связывает сессию с попыткой на минуту. При отмене входа или истечении срока попытки либо доступа сервис сохраняет ещё действующий refresh-токен для отзыва и отвечает 409.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/LoginIntents.kt",
+            "line": 82
+          }
+        },
+        {
+          "node": "web_bff",
+          "label": "Выдать две cookie",
+          "detail": "Успешный ответ устанавливает сессионную cookie и новый случайный идентификатор для CSRF. В теле остаются только authenticated и csrfToken.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/http/BrowserController.kt",
+            "line": 46
+          }
+        },
+        {
+          "node": "browser",
+          "label": "Проверить получение cookie",
+          "detail": "В течение минуты под общей блокировкой вкладок клиент повторяет GET /api/session. Для успеха нужны authenticated=true и тот же новый csrfToken, который пришёл при входе.",
+          "source": {
+            "path": "tools/frontend/browser/session.ts",
+            "line": 227
+          }
+        },
+        {
+          "node": "browser",
+          "label": "Если ответ потерялся",
+          "detail": "При потере ответа на POST клиент запрашивает статус без повторной отправки пароля. С новой сессионной cookie сервер подтверждает вход, со старым анонимным nonce отменяет его. Клиент сообщает об ошибке исходного запроса.",
+          "source": {
+            "path": "tools/frontend/browser/session.ts",
+            "line": 220
+          }
+        }
+      ],
+      "nextFlows": [
+        "web-bff-cleanup"
+      ]
+    },
+    {
+      "id": "web-bff-admin",
+      "title": "Активация и вход владельца",
+      "description": "Панель использует служебную авторизацию и закрытые операции Identity для двух владельцев. В базовом деморежиме вход закрыт. Сессии сайта не дают доступа к панели.",
+      "operationIds": [
+        "web_bff:getBrowserSession",
+        "web_bff:loginBrowser",
+        "web_bff:logoutBrowser",
+        "web_bff:startBrowserActivation",
+        "web_bff:confirmBrowserActivation"
+      ],
+      "steps": [
+        {
+          "node": "web_gateway",
+          "label": "Направить запрос в панель",
+          "detail": "Хост admin.localhost связан со своим экземпляром Web BFF.",
+          "source": {
+            "path": "deploy/docker/web-bff.Caddyfile",
+            "line": 65
+          }
+        },
+        {
+          "node": "web_bff_admin",
+          "label": "Проверить режим входа",
+          "detail": "В деморежиме панель всегда сообщает об отсутствии сессии. Попытка входа отклоняется с 403. Дополнительные маршруты активации без подключения Identity недоступны.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/http/BrowserSecurity.kt",
+            "line": 88
+          }
+        },
+        {
+          "node": "web_bff_admin",
+          "label": "Разрешить операции только с отдельным клиентом",
+          "detail": "Реальная панель не запускается без клиента Identity для владельцев. Для вызова активации нужен анонимный CSRF, текущая сессия блокирует запрос.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/SessionConfiguration.kt",
+            "line": 65
+          }
+        },
+        {
+          "node": "identity",
+          "label": "Проверить авторизацию панели",
+          "detail": "Сгенерированный клиент панели формирует запрос активации. Только служебный JWT панели разрешает вызов закрытой операции Identity. Данные клиента сайта в этот запрос не входят.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/IdentityOwners.kt",
+            "line": 85
+          }
+        },
+        {
+          "node": "web_bff_admin_db",
+          "label": "Зарезервировать активацию",
+          "detail": "Для одноразового секрета и нового пароля Web BFF резервирует незанятый nonce. При успехе сохраняет зашифрованный идентификатор активации. Браузер получает URI настройки TOTP и срок действия.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/OwnerSessions.kt",
+            "line": 45
+          }
+        },
+        {
+          "node": "web_bff_admin",
+          "label": "Подтвердить TOTP",
+          "detail": "Включённая панель использует nonce браузера для поиска активации и передаёт код провайдеру. При успехе удаляет запись. Ответ 204 не выдаёт сессию.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/OwnerSessions.kt",
+            "line": 70
+          }
+        },
+        {
+          "node": "web_bff_admin_db",
+          "label": "Разрешить повтор после неопределённого ответа",
+          "detail": "Пока подтверждение не отправлялось или все попытки отклонены, вход с тем же nonce заблокирован. Неподтверждённый результат допускает отдельный вход со свежим кодом. Решение о доступе остаётся за Identity.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/LoginIntents.kt",
+            "line": 64
+          }
+        },
+        {
+          "node": "web_bff_admin",
+          "label": "Войти отдельным запросом",
+          "detail": "Панель требует логин, пароль и свежий TOTP. Ввод почты вместо логина отклоняется. Успешный вход подтверждается через GET /api/session на хосте панели.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/http/BrowserController.kt",
+            "line": 33
+          }
+        },
+        {
+          "node": "identity",
+          "label": "Выдать сессию владельца",
+          "detail": "Панель получает отдельный токен владельца со сроком действия. Web BFF шифрует его и использует также для отложенного выхода. Обновление токена владельца запрещено.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/IdentityOwners.kt",
+            "line": 98
+          }
+        },
+        {
+          "node": "web_bff_admin",
+          "label": "Проверять доступ и завершить сеанс",
+          "detail": "При проверке панели Web BFF сверяет владельца и срок действия через закрытый API Identity. При выходе токен отзывается отдельной операцией.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/IdentityOwners.kt",
+            "line": 102
+          }
+        }
+      ]
+    },
+    {
+      "id": "web-bff-logout",
+      "title": "Выход и отзыв сессии",
+      "description": "Выход закрывает текущую сессию или отменяет начатый вход. Клиент проверяет новое состояние после ответа.",
+      "operationIds": [
+        "web_bff:logoutBrowser"
+      ],
+      "steps": [
+        {
+          "node": "browser",
+          "label": "Запросить POST /api/logout",
+          "detail": "Клиент отправляет X-CSRF-Token и cookie текущего хоста без тела запроса. Для отмены неподтверждённого входа он использует исходное анонимное подтверждение без предварительного GET.",
+          "source": {
+            "path": "tools/frontend/browser/session.ts",
+            "line": 179
+          }
+        },
+        {
+          "node": "web_gateway",
+          "label": "Передать запрос",
+          "detail": "В локальной конфигурации Caddy разрешает выход для обоих хостов по POST.",
+          "source": {
+            "path": "deploy/docker/web-bff.Caddyfile",
+            "line": 40
+          }
+        },
+        {
+          "node": "web_bff",
+          "label": "Сверить подтверждение",
+          "detail": "Кроме точного Origin требуется подтверждение, вычисленное для текущих cookie. Старое подтверждение после нового входа не подходит.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/http/BrowserSecurity.kt",
+            "line": 105
+          }
+        },
+        {
+          "node": "web_bff_db",
+          "label": "Отменить незавершённый вход",
+          "detail": "Сервис удаляет попытку по хешу nonce. Если сессия уже выдана, но ответ ещё в пути, сервис отзывает именно её. В остальных случаях он ищет сессию по переданной cookie.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/SessionStore.kt",
+            "line": 192
+          }
+        },
+        {
+          "node": "web_bff_db",
+          "label": "Закрыть доступ одной транзакцией",
+          "detail": "Сервис отмечает время отзыва, удаляет данные доступа и незавершённой ротации. Новый идентификатор попытки исключает позднее обновление. Зашифрованный refresh остаётся для отзыва у провайдера.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/SessionStore.kt",
+            "line": 200
+          }
+        },
+        {
+          "node": "web_bff",
+          "label": "Обработать отзыв после фиксации",
+          "detail": "Web BFF передаёт провайдеру прежний refresh-токен. При временной ошибке откладывает повтор в базе сессий. Автономный провайдер не выполняет сетевого вызова.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/SessionService.kt",
+            "line": 91
+          }
+        },
+        {
+          "node": "identity",
+          "label": "Отозвать сессию сайта",
+          "detail": "Если подключён Identity, отзыв идёт через /v1/auth/logout. Сервис считает отказ из-за уже недействительного refresh-токена окончанием работы.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/Upstream.kt",
+            "line": 174
+          }
+        },
+        {
+          "node": "web_bff",
+          "label": "Ответить 204 без Set-Cookie",
+          "detail": "Даже при отсутствии активной сессии сервис возвращает 204. Запоздалый ответ не стирает cookie более позднего входа.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/http/BrowserController.kt",
+            "line": 53
+          }
+        },
+        {
+          "node": "browser",
+          "label": "Перечитать состояние",
+          "detail": "Клиент запрашивает GET /api/session для получения актуального статуса и CSRF-токена. При сбое достаточно повторить чтение. Вкладки получают сигнал об изменении через BroadcastChannel.",
+          "source": {
+            "path": "tools/frontend/browser/session.ts",
+            "line": 244
+          }
+        }
+      ],
+      "nextFlows": [
+        "web-bff-cleanup"
+      ]
+    },
+    {
+      "id": "web-bff-refresh",
+      "title": "Обновление сессии при чтении",
+      "description": "Реплики координируют попытки через PostgreSQL. Web BFF обращается к провайдеру после фиксации транзакции. Для сайта с Identity обновление выполняется по исходному ключу повтора.",
+      "operationIds": [
+        "web_bff:getBrowserSession"
+      ],
+      "steps": [
+        {
+          "node": "web_bff_db",
+          "label": "Закрепить попытку за репликой",
+          "detail": "Под блокировкой сервис проверяет аренду и время следующей попытки. Он расшифровывает refresh-токен до записи новой попытки, сохраняет прежний ключ повтора или создаёт его впервые.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/SessionStore.kt",
+            "line": 127
+          }
+        },
+        {
+          "node": "web_bff",
+          "label": "Обновить токены",
+          "detail": "Провайдеру передаются исходный refresh-токен и сохранённый ключ. При окончательном отказе сервис удаляет запись своей попытки. При временной ошибке фиксирует время следующей попытки.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/SessionService.kt",
+            "line": 75
+          }
+        },
+        {
+          "node": "identity",
+          "label": "Повторить ротацию с прежним ключом",
+          "detail": "В режиме Identity провайдер получает прежний refresh-токен и Idempotency-Key. Ответ INVALID_REFRESH_TOKEN завершает попытку, при временном сбое сервис откладывает повтор.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/Upstream.kt",
+            "line": 166
+          }
+        },
+        {
+          "node": "web_bff_db",
+          "label": "Принять результат только действующей попытки",
+          "detail": "После блокировки сервис проверяет срок сессии, отсутствие отзыва и идентификатор попытки. Сроки ограничены оставшимся временем семейства refresh-токенов. Если истёк только доступ, новый refresh-токен сохраняется для следующего обновления.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/SessionStore.kt",
+            "line": 172
+          }
+        },
+        {
+          "node": "web_bff",
+          "label": "Перечитать состояние при смене исполнителя",
+          "detail": "Если другая реплика уже завершила обновление, проигравшая попытка возвращается к проверке сессии. Это исключает ошибочное разрешение на повторный вход.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/SessionService.kt",
+            "line": 66
+          }
+        }
+      ]
+    },
+    {
+      "id": "web-bff-cleanup",
+      "title": "Очистка и повторный отзыв",
+      "description": "Фоновая задача работает в каждом экземпляре со своей БД. Для отзыва достаточно состояния сессии в PostgreSQL.",
+      "operationIds": [],
+      "steps": [
+        {
+          "node": "web_bff",
+          "label": "Запустить проход",
+          "detail": "После завершения предыдущего прохода сервис ждёт 30 секунд. За проход обрабатывает до 32 запросов на отзыв.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/SessionService.kt",
+            "line": 101
+          }
+        },
+        {
+          "node": "web_bff_db",
+          "label": "Удалить истёкшие попытки входа",
+          "detail": "Сервис выбирает до 500 истёкших записей login_intents, пропуская заблокированные строки. В той же транзакции он отзывает доступ по неподтверждённым сессиям и оставляет их в очереди отзыва.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/LoginIntents.kt",
+            "line": 120
+          }
+        },
+        {
+          "node": "web_bff_db",
+          "label": "Освободить места для новых операций",
+          "detail": "Задача удаляет истёкшие попытки активации, подтверждения смены почты и квитанции. Ограничение применяется отдельно к каждой таблице.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/SessionStore.kt",
+            "line": 229
+          }
+        },
+        {
+          "node": "web_bff_db",
+          "label": "Удалить истёкшие сессии",
+          "detail": "За проход удаляются до 100 сессий с истёкшим сроком. FOR UPDATE SKIP LOCKED позволяет не ждать строки, которыми заняты другие транзакции.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/SessionStore.kt",
+            "line": 234
+          }
+        },
+        {
+          "node": "web_bff_db",
+          "label": "Забрать следующий отзыв",
+          "detail": "Сервис выбирает одну отозванную сессию с наступившим сроком обработки. Очередь упорядочена по времени повтора, окончания аренды или первого отзыва, при совпадении — по хешу сессии.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/SessionStore.kt",
+            "line": 216
+          }
+        },
+        {
+          "node": "web_bff",
+          "label": "Завершить или отложить отзыв",
+          "detail": "После успеха или окончательного отказа удаляется запись своей попытки. При временном сбое сервис откладывает отзыв, при ошибке расшифровки ждёт 60 с.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/SessionService.kt",
+            "line": 93
+          }
+        }
+      ]
+    },
+    {
+      "id": "web-bff-live",
+      "title": "Проверка процесса",
+      "description": "Проверку вызывает оператор напрямую внутри сети компонента.",
+      "operationIds": [
+        "web_bff:getLiveness"
+      ],
+      "steps": [
+        {
+          "node": "web_bff",
+          "label": "Ответить на /healthz",
+          "detail": "Работающий процесс возвращает 200. Обработчик liveness не запрашивает PostgreSQL.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/runtime/SystemController.kt",
+            "line": 16
+          }
+        }
+      ]
+    },
+    {
+      "id": "web-bff-ready",
+      "title": "Готовность базы сессий",
+      "description": "Проверка выполняется отдельно в каждом экземпляре. Caddy не проксирует служебные маршруты.",
+      "operationIds": [
+        "web_bff:getReadiness"
+      ],
+      "steps": [
+        {
+          "node": "web_bff_db",
+          "label": "Закрепить базу за сайтом или панелью",
+          "detail": "Миграция от имени владельца проверяет имя базы, создаёт привязку к realm и ключу при первом запуске и отклоняет несовместимую привязку при повторном.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/StoreBinding.kt",
+            "line": 43
+          }
+        },
+        {
+          "node": "web_bff",
+          "label": "Проверить базу до начала работы",
+          "detail": "При несовпадении привязки или прав приложение останавливается до запуска обработки сессий и фоновых задач.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/SessionConfiguration.kt",
+            "line": 60
+          }
+        },
+        {
+          "node": "web_bff_db",
+          "label": "Проверить права и структуру",
+          "detail": "Web BFF сверяет доступ к таблицам сессий, подтверждений, языка и квитанций, необходимые столбцы и действующие триггеры. Только сайт может читать и добавлять записи в журнал обработки удаления.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/StoreBinding.kt",
+            "line": 73
+          }
+        },
+        {
+          "node": "web_bff",
+          "label": "Ответить на /readyz",
+          "detail": "При недоступности базы, несовпадении имени, realm или проверочного значения ключа либо нарушении ограничений роли экземпляр возвращает 503.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/runtime/SystemController.kt",
+            "line": 19
+          }
+        }
+      ]
+    },
+    {
+      "id": "web-bff-mail",
+      "title": "Регистрация и восстановление пароля",
+      "description": "Операции сайта с подтверждением по почте. Клиент отправляет код только по явной команде пользователя.",
+      "operationIds": [
+        "web_bff:getBrowserConfig",
+        "web_bff:startBrowserSignup",
+        "web_bff:completeBrowserSignup",
+        "web_bff:startBrowserPasswordReset",
+        "web_bff:completeBrowserPasswordReset"
+      ],
+      "steps": [
+        {
+          "node": "browser",
+          "label": "Сверить контекст команды",
+          "detail": "Координатор проверяет статус и CSRF текущей вкладки под блокировкой. Он не повторяет отправку кода или пароля без команды пользователя.",
+          "source": {
+            "path": "tools/frontend/browser/session.ts",
+            "line": 270
+          }
+        },
+        {
+          "node": "web_gateway",
+          "label": "Пропустить только маршруты сайта",
+          "detail": "Caddy принимает операции регистрации и восстановления пароля только на site.localhost.",
+          "source": {
+            "path": "deploy/docker/web-bff.Caddyfile",
+            "line": 41
+          }
+        },
+        {
+          "node": "web_bff",
+          "label": "Прочитать параметры Identity",
+          "detail": "GET /api/auth/config возвращает настройки Identity в формате браузерного контракта.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/http/BrowserController.kt",
+            "line": 74
+          }
+        },
+        {
+          "node": "identity",
+          "label": "Создать запрос на подтверждение",
+          "detail": "Web BFF вызывает начало регистрации или сброса пароля. Получатель и язык уходят в Identity. Ответ 202 содержит идентификатор и срок действия. Доставка письма происходит асинхронно.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/http/BrowserController.kt",
+            "line": 83
+          }
+        },
+        {
+          "node": "web_bff",
+          "label": "Завершить регистрацию",
+          "detail": "Браузер передаёт данные подтверждения и пароль. Identity создаёт аккаунт. Успешный ответ 204 не создаёт сессию Web BFF.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/http/BrowserController.kt",
+            "line": 86
+          }
+        },
+        {
+          "node": "web_bff",
+          "label": "Либо завершить сброс пароля",
+          "detail": "Подтверждение может относиться к другому аккаунту. Активность текущей сессии будет сверена с Identity при следующей проверке.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/http/BrowserController.kt",
+            "line": 93
+          }
+        }
+      ],
+      "nextFlows": [
+        "identity-outbox"
+      ]
+    },
+    {
+      "id": "web-bff-account",
+      "title": "Аккаунт, пароль и активные сессии",
+      "description": "Identity управляет сессиями всех устройств. После успешного отзыва сайт очищает свои локальные записи.",
+      "operationIds": [
+        "web_bff:getBrowserAccount",
+        "web_bff:listBrowserSessions",
+        "web_bff:revokeBrowserSessions",
+        "web_bff:changeBrowserPassword"
+      ],
+      "steps": [
+        {
+          "node": "web_bff",
+          "label": "Проверить сессию сайта",
+          "detail": "Web BFF получает серверный токен. При INVALID_ACCESS_TOKEN он исключает недействительное состояние, не раскрывая токен браузеру.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/http/BrowserController.kt",
+            "line": 69
+          }
+        },
+        {
+          "node": "identity",
+          "label": "Загрузить данные аккаунта",
+          "detail": "Для профиля Web BFF сверяет идентификатор из Identity с текущей сессией. Отдельная операция запрашивает список сессий.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/AccountOperations.kt",
+            "line": 19
+          }
+        },
+        {
+          "node": "web_bff",
+          "label": "Выбрать область отзыва",
+          "detail": "Для одной сессии укажите sessionId и опустите all либо передайте false. Для всех передайте только all=true. Явный null запрещён. Локальные записи удаляются после успеха в Identity.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/AccountOperations.kt",
+            "line": 109
+          }
+        },
+        {
+          "node": "identity",
+          "label": "Изменить пароль по запросу",
+          "detail": "При успешной смене пароля в Identity сайт также закрывает все ранее созданные локальные сессии аккаунта.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/http/BrowserController.kt",
+            "line": 130
+          }
+        },
+        {
+          "node": "web_bff_db",
+          "label": "Учитывать время начала операции",
+          "detail": "Массовый отзыв ограничен сессиями, созданными до начала операции. Действительность более позднего входа проверяет Identity.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/AccountOperations.kt",
+            "line": 118
+          }
+        }
+      ]
+    },
+    {
+      "id": "web-bff-email",
+      "title": "Смена почты в нескольких вкладках",
+      "description": "Web BFF хранит отдельные ещё не истёкшие запросы в пределах сессии. Окончательное решение о действительности кода принимает Identity.",
+      "operationIds": [
+        "web_bff:startBrowserEmailChange",
+        "web_bff:getBrowserEmailChanges",
+        "web_bff:completeBrowserEmailChange"
+      ],
+      "steps": [
+        {
+          "node": "browser",
+          "label": "Сверить сессию перед отправкой",
+          "detail": "Вкладки одного хоста разделяют блокировку Web Locks. Изменение сессии требует нового осознанного действия пользователя.",
+          "source": {
+            "path": "tools/frontend/browser/session.ts",
+            "line": 275
+          }
+        },
+        {
+          "node": "identity",
+          "label": "Начать смену почты",
+          "detail": "Web BFF запрашивает подтверждение для нового адреса. Только после 202 он сохраняет идентификатор запроса и его срок.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/AccountOperations.kt",
+            "line": 78
+          }
+        },
+        {
+          "node": "web_bff_db",
+          "label": "Проверить сессию при записи",
+          "detail": "Поздний ответ принимается только для ещё действующей сессии с тем же email_generation. Отказ другой попытки не удаляет успешные запросы.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/AccountOperations.kt",
+            "line": 82
+          }
+        },
+        {
+          "node": "web_bff_db",
+          "label": "Показать доступные подтверждения",
+          "detail": "Сервис возвращает неистёкшие запросы этой сессии, сначала с наиболее поздним сроком действия. Адреса и пароли в таблицу запросов не попадают.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/AccountOperations.kt",
+            "line": 91
+          }
+        },
+        {
+          "node": "web_bff",
+          "label": "Завершить смену почты",
+          "detail": "При успешном подтверждении Identity сайт закрывает локальные сессии пользователя, существовавшие в начале операции.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/http/BrowserController.kt",
+            "line": 124
+          }
+        }
+      ],
+      "nextFlows": [
+        "identity-outbox"
+      ]
+    },
+    {
+      "id": "web-bff-factor",
+      "title": "Второй фактор клиента",
+      "description": "Сайт передаёт подтверждения в Identity. Владелец панели активируется отдельно.",
+      "operationIds": [
+        "web_bff:setupBrowserTwoFactor",
+        "web_bff:confirmBrowserTwoFactor",
+        "web_bff:rotateBrowserRecoveryCodes",
+        "web_bff:disableBrowserTwoFactor"
+      ],
+      "steps": [
+        {
+          "node": "web_bff",
+          "label": "Начать настройку TOTP",
+          "detail": "Сайт передаёт запрос пользователя в Identity и возвращает данные настройки для подтверждения фактора.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/http/BrowserController.kt",
+            "line": 136
+          }
+        },
+        {
+          "node": "identity",
+          "label": "Проверить второй фактор",
+          "detail": "При успешном подтверждении Identity выдаёт резервные коды. Web BFF передаёт их браузеру без сохранения в БД.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/AccountOperations.kt",
+            "line": 97
+          }
+        },
+        {
+          "node": "web_bff_db",
+          "label": "Сбросить старые подтверждения",
+          "detail": "Web BFF увеличивает email_generation, удаляет прежние попытки смены почты и остальные предшествующие сессии. Сессия настройки сохраняется.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/AccountOperations.kt",
+            "line": 99
+          }
+        },
+        {
+          "node": "web_bff",
+          "label": "Обновить резервные коды или отключить фактор",
+          "detail": "Для каждого действия требуется новая явная команда с подтверждением. Ротация возвращает коды, отключение завершается без тела ответа.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/http/BrowserController.kt",
+            "line": 144
+          }
+        }
+      ]
+    },
+    {
+      "id": "web-bff-locale",
+      "title": "Выбор языка сайта",
+      "description": "Из всего профиля User браузер получает только язык и версию. Явный выбор отправляется даже при совпадении с языком по умолчанию.",
+      "operationIds": [
+        "web_bff:getBrowserLocale",
+        "web_bff:updateBrowserLocale"
+      ],
+      "steps": [
+        {
+          "node": "browser",
+          "label": "Отправить явный выбор",
+          "detail": "Координатор отправляет и версию, и язык. Сравнение со значением по умолчанию не отменяет PATCH.",
+          "source": {
+            "path": "tools/frontend/browser/session.ts",
+            "line": 546
+          }
+        },
+        {
+          "node": "identity",
+          "label": "Сверить действительность сессии",
+          "detail": "Перед запросом в User Web BFF проверяет текущую сессию через Identity, поскольку User проверяет токен локально.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/http/BrowserController.kt",
+            "line": 111
+          }
+        },
+        {
+          "node": "web_bff",
+          "label": "Проверить входящие данные",
+          "detail": "Допустимы только ru и en. Версия должна быть положительной. Операция чтения не меняет профиль.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/AccountOperations.kt",
+            "line": 24
+          }
+        },
+        {
+          "node": "web_bff_db",
+          "label": "Зафиксировать ключ команды",
+          "detail": "Для PATCH Web BFF сохраняет Idempotency-Key. Если ответ потерялся, другая реплика найдёт прежний ключ по сессии, языку и версии профиля.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/AccountOperations.kt",
+            "line": 53
+          }
+        },
+        {
+          "node": "user",
+          "label": "Прочитать или обновить профиль",
+          "detail": "Вызов идёт на фиксированный /v1/me/profile. Серверный токен передаётся только в межсервисном запросе.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/Upstream.kt",
+            "line": 90
+          }
+        },
+        {
+          "node": "web_bff",
+          "label": "Проверить владельца профиля",
+          "detail": "Web BFF сверяет userId с аккаунтом сессии и возвращает язык и версию. Конфликт версии не вызывает автоматического повтора команды.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/AccountOperations.kt",
+            "line": 42
+          }
+        }
+      ]
+    },
+    {
+      "id": "web-bff-delete",
+      "title": "Удаление аккаунта и повтор после сбоя",
+      "description": "Браузер заранее получает отдельную cookie. Ключ повтора и секрет статуса генерируются и сохраняются только на сервере.",
+      "operationIds": [
+        "web_bff:prepareBrowserDeletion",
+        "web_bff:requestBrowserDeletion"
+      ],
+      "steps": [
+        {
+          "node": "browser",
+          "label": "Разделить подготовку и команду",
+          "detail": "Под общей блокировкой вкладок координатор дожидается ответа на подготовку. Ошибка на этом этапе исключает отправку необратимой команды.",
+          "source": {
+            "path": "tools/frontend/browser/session.ts",
+            "line": 561
+          }
+        },
+        {
+          "node": "web_bff",
+          "label": "Установить маркер браузера",
+          "detail": "Если корректной cookie ещё нет, Web BFF выдаёт её в ответ на подготовку. Запрос удаления без маркера блокируется.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/http/BrowserController.kt",
+            "line": 154
+          }
+        },
+        {
+          "node": "web_bff_db",
+          "label": "Найти или создать квитанцию",
+          "detail": "Один аккаунт и браузер используют прежние ключ и секрет. Аренда ограничивает одновременное исполнение команды. При неопределённом исходе сервис сначала проверяет статус прежней попытки.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/DeletionOperations.kt",
+            "line": 47
+          }
+        },
+        {
+          "node": "identity",
+          "label": "Запросить удаление",
+          "detail": "Для Identity сервер дополняет пароль и второй фактор пользователя секретом проверки и ключом повтора. При 429 или временном сбое сохраняет исходные данные для явного повтора.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/DeletionOperations.kt",
+            "line": 154
+          }
+        },
+        {
+          "node": "web_bff_db",
+          "label": "Закрыть доступ после принятия",
+          "detail": "Web BFF очищает сессии аккаунта. Когда Identity допускает проверку статуса, сервис отделяет квитанцию от аккаунта и удаляет ключ повтора.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/DeletionOperations.kt",
+            "line": 173
+          }
+        }
+      ],
+      "nextFlows": [
+        "identity-outbox",
+        "web-bff-erasure",
+        "web-bff-receipts"
+      ]
+    },
+    {
+      "id": "web-bff-receipts",
+      "title": "Статусы удаления в исходном браузере",
+      "description": "Доступны после выхода, в исходном браузере сайта. Сбой по одной заявке не отменяет проверку остальных.",
+      "operationIds": [
+        "web_bff:getBrowserDeletionStatus"
+      ],
+      "steps": [
+        {
+          "node": "web_bff",
+          "label": "Проверить состояние сайта",
+          "detail": "Запрос POST требует CSRF. При активной сессии сервис отвечает 403. Без отдельного маркера браузера проверка также запрещена.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/http/BrowserController.kt",
+            "line": 164
+          }
+        },
+        {
+          "node": "web_bff_db",
+          "label": "Найти записи по хешу маркера",
+          "detail": "В выборку входят принятые заявки и заявки с неопределённым исходом. Секреты расшифровываются только на сервере.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/DeletionOperations.kt",
+            "line": 203
+          }
+        },
+        {
+          "node": "web_bff_db",
+          "label": "Выровнять очередь проверок",
+          "detail": "Перед запросом сервис записывает время проверки. При повторном запросе первыми пойдут квитанции, которые ещё не проверялись или дольше других ждали проверки.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/DeletionOperations.kt",
+            "line": 83
+          }
+        },
+        {
+          "node": "identity",
+          "label": "Проверить каждую квитанцию",
+          "detail": "Identity получает секрет одной заявки. Если удаление завершилось, срок локального хранения этой записи ограничивается 30 днями от завершения.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/DeletionOperations.kt",
+            "line": 135
+          }
+        },
+        {
+          "node": "web_bff",
+          "label": "Собрать частичный результат",
+          "detail": "После 429 опрос останавливается. Если уже получены результаты, ответ 200 сохраняет их и передаёт Retry-After. Без результата возвращается 429. Если все проверки временно недоступны, ответ 503 учитывает наибольшую задержку.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/session/DeletionOperations.kt",
+            "line": 228
+          }
+        }
+      ]
+    },
+    {
+      "id": "web-bff-erasure",
+      "title": "Очистка данных сайта по событию Identity",
+      "description": "Очистка применяется и к удалению, начатому вне сайта. Панель не получает это событие.",
+      "operationIds": [],
+      "steps": [
+        {
+          "node": "identity",
+          "label": "Зафиксировать запрос удаления",
+          "detail": "Identity публикует account.deletion.requested после фиксации запроса. Для доставки на сайт выделена отдельная подписка.",
+          "source": {
+            "path": "docs/architecture/model/events.yaml",
+            "line": 47
+          }
+        },
+        {
+          "node": "nats",
+          "label": "Доставить сообщение только сайту",
+          "detail": "Сайт проверяет настройки подписки. Незавершённое сообщение может прийти повторно. Включение локального создания подписки разрешено только в dev и test.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/messaging/SiteDeletionConsumer.kt",
+            "line": 66
+          }
+        },
+        {
+          "node": "web_bff",
+          "label": "Проверить событие",
+          "detail": "Потребитель сверяет тип, версию, источник, идентификатор аккаунта и полезную нагрузку. Некорректное сообщение попадает в карантин с хешем вместо исходных данных.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/messaging/SiteDeletion.kt",
+            "line": 37
+          }
+        },
+        {
+          "node": "web_bff_db",
+          "label": "Обработать событие один раз",
+          "detail": "В одной транзакции сервис берёт блокировку аккаунта, фиксирует event_id во входящем журнале и сохраняет запрет на новые записи этого аккаунта.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/messaging/SiteDeletion.kt",
+            "line": 59
+          }
+        },
+        {
+          "node": "web_bff_db",
+          "label": "Удалить персональные связи",
+          "detail": "Сессии и зависимые попытки удаляются, а из квитанций исключаются идентификатор аккаунта и ключ повтора. Использование отдельного маркера для проверки статуса сохраняется.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/kotlin/com/cookie/web_bff/messaging/SiteDeletion.kt",
+            "line": 80
+          }
+        },
+        {
+          "node": "web_bff_db",
+          "label": "Отклонить поздние записи",
+          "detail": "Триггеры при записи сессий и квитанций используют ту же блокировку аккаунта и проверяют запрет, чтобы опоздавший вход не вернул данные удалённого аккаунта.",
+          "source": {
+            "path": "backend/services/web_bff/src/main/resources/db/migration/V007__site_account_erasure.sql",
+            "line": 52
+          }
+        },
+        {
+          "node": "nats",
+          "label": "Подтвердить только после фиксации",
+          "detail": "После обработки или записи в карантин потребитель отправляет ACK. При временной ошибке он запрашивает повторную доставку с задержкой.",
+          "source": {
+            "path": "backend/platform/starter-messaging/src/main/kotlin/com/cookie/platform/messaging/JetStreamPullConsumer.kt",
+            "line": 81
+          }
+        }
+      ]
+    }
+  ],
+  "operationNotes": {
+    "web_bff:getBrowserSession": {
+      "flowId": "web-bff-session",
+      "factIds": [
+        "web-bff-contract",
+        "web-bff-fetch",
+        "web-bff-cookie",
+        "web-bff-intent",
+        "web-bff-ack",
+        "web-bff-ttl",
+        "web-bff-lifetime",
+        "web-bff-lease",
+        "web-bff-contention",
+        "web-bff-retry",
+        "web-bff-decrypt",
+        "web-bff-active"
+      ],
+      "notes": [
+        "Ответ содержит текущий статус сессии и csrfToken. У сайта и панели независимые подтверждения. При выключенной авторизации панель всегда возвращает authenticated=false."
+      ]
+    },
+    "web_bff:loginBrowser": {
+      "flowId": "web-bff-login",
+      "factIds": [
+        "web-bff-isolation",
+        "web-bff-fetch",
+        "web-bff-limit",
+        "web-bff-fields",
+        "web-bff-csrf",
+        "web-bff-intent",
+        "web-bff-ack",
+        "web-bff-ttl",
+        "web-bff-secret",
+        "web-bff-owners",
+        "web-bff-upstream"
+      ],
+      "notes": [
+        "Перед входом запросите /api/session на том же хосте. В течение минуты после входа повторите GET и сверьте новое подтверждение с ответом на POST.",
+        "На сайте нужен email. В панели владельца нужны логин и TOTP. В деморежиме вход в панель закрыт."
+      ]
+    },
+    "web_bff:logoutBrowser": {
+      "flowId": "web-bff-logout",
+      "factIds": [
+        "web-bff-fetch",
+        "web-bff-cookie",
+        "web-bff-csrf",
+        "web-bff-cleanup",
+        "web-bff-order",
+        "web-bff-retry",
+        "web-bff-decrypt"
+      ],
+      "notes": [
+        "Ответ 204 не меняет cookie. Для следующей операции перечитайте /api/session. Если чтение не удалось, повторите только GET."
+      ]
+    },
+    "web_bff:getLiveness": {
+      "flowId": "web-bff-live",
+      "factIds": [
+        "web-bff-probes"
+      ],
+      "notes": []
+    },
+    "web_bff:getReadiness": {
+      "flowId": "web-bff-ready",
+      "factIds": [
+        "web-bff-binding",
+        "web-bff-probes",
+        "web-bff-pg"
+      ],
+      "notes": []
+    },
+    "web_bff:startBrowserActivation": {
+      "flowId": "web-bff-admin",
+      "factIds": [
+        "web-bff-owners",
+        "web-bff-activation",
+        "web-bff-isolation",
+        "web-bff-csrf",
+        "web-bff-owner-http"
+      ],
+      "notes": [
+        "Только хост панели с включённым провайдером владельцев. Операция не открывает сессию."
+      ]
+    },
+    "web_bff:confirmBrowserActivation": {
+      "flowId": "web-bff-admin",
+      "factIds": [
+        "web-bff-owners",
+        "web-bff-activation",
+        "web-bff-isolation",
+        "web-bff-csrf",
+        "web-bff-owner-http",
+        "web-bff-uncertain"
+      ],
+      "notes": [
+        "Только хост панели с включённым провайдером владельцев. Операция не открывает сессию."
+      ]
+    },
+    "web_bff:getBrowserConfig": {
+      "flowId": "web-bff-mail",
+      "factIds": [
+        "web-bff-upstream",
+        "web-bff-status"
+      ],
+      "notes": [
+        "Параметры регистрации и ограничения задаёт Identity."
+      ]
+    },
+    "web_bff:startBrowserSignup": {
+      "flowId": "web-bff-mail",
+      "factIds": [
+        "web-bff-tabs",
+        "web-bff-csrf",
+        "web-bff-upstream",
+        "web-bff-status"
+      ],
+      "notes": [
+        "Получение идентификатора запроса ещё не означает создание аккаунта."
+      ]
+    },
+    "web_bff:completeBrowserSignup": {
+      "flowId": "web-bff-mail",
+      "factIds": [
+        "web-bff-tabs",
+        "web-bff-csrf",
+        "web-bff-upstream",
+        "web-bff-status"
+      ],
+      "notes": [
+        "После подтверждения почты требуется отдельный вход."
+      ]
+    },
+    "web_bff:startBrowserPasswordReset": {
+      "flowId": "web-bff-mail",
+      "factIds": [
+        "web-bff-tabs",
+        "web-bff-csrf",
+        "web-bff-upstream",
+        "web-bff-status"
+      ],
+      "notes": [
+        "Подтвердите действие кодом из письма."
+      ]
+    },
+    "web_bff:completeBrowserPasswordReset": {
+      "flowId": "web-bff-mail",
+      "factIds": [
+        "web-bff-tabs",
+        "web-bff-csrf",
+        "web-bff-active"
+      ],
+      "notes": [
+        "После смены пароля перечитайте состояние текущей сессии."
+      ]
+    },
+    "web_bff:getBrowserAccount": {
+      "flowId": "web-bff-account",
+      "factIds": [
+        "web-bff-active",
+        "web-bff-upstream",
+        "web-bff-status"
+      ],
+      "notes": [
+        "При несовпадении идентификатора аккаунта ответ не выдаётся."
+      ]
+    },
+    "web_bff:listBrowserSessions": {
+      "flowId": "web-bff-account",
+      "factIds": [
+        "web-bff-active",
+        "web-bff-upstream"
+      ],
+      "notes": [
+        "Список предоставляет Identity."
+      ]
+    },
+    "web_bff:revokeBrowserSessions": {
+      "flowId": "web-bff-account",
+      "factIds": [
+        "web-bff-tabs",
+        "web-bff-csrf",
+        "web-bff-active"
+      ],
+      "notes": [
+        "Укажите либо одну сессию, либо все сессии. При отзыве своей сессии запросите новое состояние."
+      ]
+    },
+    "web_bff:changeBrowserPassword": {
+      "flowId": "web-bff-account",
+      "factIds": [
+        "web-bff-tabs",
+        "web-bff-csrf",
+        "web-bff-active"
+      ],
+      "notes": [
+        "После смены пароля войдите заново."
+      ]
+    },
+    "web_bff:startBrowserEmailChange": {
+      "flowId": "web-bff-email",
+      "factIds": [
+        "web-bff-tabs",
+        "web-bff-csrf",
+        "web-bff-upstream",
+        "web-bff-status"
+      ],
+      "notes": [
+        "Отказ в новой попытке сохраняет ранее выданные идентификаторы."
+      ]
+    },
+    "web_bff:getBrowserEmailChanges": {
+      "flowId": "web-bff-email",
+      "factIds": [
+        "web-bff-tabs",
+        "web-bff-active"
+      ],
+      "notes": [
+        "В ответе только запросы текущей сессии. Срок и наличие записи не гарантируют действительность кода."
+      ]
+    },
+    "web_bff:completeBrowserEmailChange": {
+      "flowId": "web-bff-email",
+      "factIds": [
+        "web-bff-tabs",
+        "web-bff-csrf",
+        "web-bff-active"
+      ],
+      "notes": [
+        "Выберите исходный challengeId. После успеха требуется повторный вход."
+      ]
+    },
+    "web_bff:setupBrowserTwoFactor": {
+      "flowId": "web-bff-factor",
+      "factIds": [
+        "web-bff-tabs",
+        "web-bff-csrf",
+        "web-bff-upstream"
+      ],
+      "notes": [
+        "Защитите полученные параметры настройки TOTP от сохранения в журналах."
+      ]
+    },
+    "web_bff:confirmBrowserTwoFactor": {
+      "flowId": "web-bff-factor",
+      "factIds": [
+        "web-bff-tabs",
+        "web-bff-csrf",
+        "web-bff-active"
+      ],
+      "notes": [
+        "После подтверждения сохраните полученные резервные коды."
+      ]
+    },
+    "web_bff:rotateBrowserRecoveryCodes": {
+      "flowId": "web-bff-factor",
+      "factIds": [
+        "web-bff-tabs",
+        "web-bff-csrf",
+        "web-bff-status"
+      ],
+      "notes": [
+        "Браузер получает новый набор резервных кодов."
+      ]
+    },
+    "web_bff:disableBrowserTwoFactor": {
+      "flowId": "web-bff-factor",
+      "factIds": [
+        "web-bff-tabs",
+        "web-bff-csrf",
+        "web-bff-active"
+      ],
+      "notes": [
+        "После отключения перечитайте состояние аккаунта."
+      ]
+    },
+    "web_bff:getBrowserLocale": {
+      "flowId": "web-bff-locale",
+      "factIds": [
+        "web-bff-active",
+        "web-bff-upstream"
+      ],
+      "notes": [
+        "Перечитайте актуальную версию перед изменением языка."
+      ]
+    },
+    "web_bff:updateBrowserLocale": {
+      "flowId": "web-bff-locale",
+      "factIds": [
+        "web-bff-tabs",
+        "web-bff-csrf",
+        "web-bff-active",
+        "web-bff-status",
+        "web-bff-locale-key"
+      ],
+      "notes": [
+        "При конфликте версии получите текущее состояние и подтвердите выбор повторно."
+      ]
+    },
+    "web_bff:prepareBrowserDeletion": {
+      "flowId": "web-bff-delete",
+      "factIds": [
+        "web-bff-marker",
+        "web-bff-csrf",
+        "web-bff-active",
+        "web-bff-marker-race"
+      ],
+      "notes": [
+        "Дождитесь получения cookie перед отправкой команды."
+      ]
+    },
+    "web_bff:requestBrowserDeletion": {
+      "flowId": "web-bff-delete",
+      "factIds": [
+        "web-bff-marker",
+        "web-bff-receipt",
+        "web-bff-receipt-retry",
+        "web-bff-tabs",
+        "web-bff-cooldown"
+      ],
+      "notes": [
+        "После 429 выждите Retry-After. При потере ответа перечитайте состояние и проверьте доступные квитанции до новой команды."
+      ]
+    },
+    "web_bff:getBrowserDeletionStatus": {
+      "flowId": "web-bff-receipts",
+      "factIds": [
+        "web-bff-marker",
+        "web-bff-receipt",
+        "web-bff-receipt-poll",
+        "web-bff-csrf",
+        "web-bff-retention",
+        "web-bff-receipt-order"
+      ],
+      "notes": [
+        "Список относится к браузеру. При частичном результате сохраните прежние квитанции и учтите Retry-After перед повторной проверкой."
+      ]
+    }
+  }
+}

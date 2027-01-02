@@ -247,6 +247,10 @@ abstract class ValidateServiceDescriptorsTask : DefaultTask() {
     @get:PathSensitive(PathSensitivity.RELATIVE)
     val publicContracts: ConfigurableFileCollection = project.objects.fileCollection()
 
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    val browserContracts: ConfigurableFileCollection = project.objects.fileCollection()
+
     @get:InputFile
     @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val serviceModel: RegularFileProperty
@@ -311,9 +315,11 @@ abstract class ValidateServiceDescriptorsTask : DefaultTask() {
             }
         }
 
-        val contracts = publicContracts.files.associateBy { it.nameWithoutExtension }
-        require(contracts.size == publicContracts.files.size) { "Duplicate public contract service id" }
-        val descriptorIdsWithPublicContracts = linkedSetOf<String>()
+        val contracts = (publicContracts.files + browserContracts.files).associateBy { it.nameWithoutExtension }
+        require(contracts.size == publicContracts.files.size + browserContracts.files.size) {
+            "Browser and public contracts must have distinct owners"
+        }
+        val descriptorIdsWithContracts = linkedSetOf<String>()
         val descriptorIds = linkedSetOf<String>()
 
         descriptorFiles.forEach { descriptorFile ->
@@ -345,17 +351,17 @@ abstract class ValidateServiceDescriptorsTask : DefaultTask() {
                 requiredString(descriptor["database"], "$context database")
             }
 
-            descriptor["public_openapi"]?.let { publicOpenApiValue ->
-                val publicOpenApi = stringMap(publicOpenApiValue, "$context public_openapi")
-                require(publicOpenApi.keys == setOf("source")) {
-                    "$context public_openapi supports only the source field"
+            for (scope in listOf("public", "browser")) {
+                val field = "${scope}_openapi"
+                val spec = descriptor[field]?.let { stringMap(it, "$context $field") } ?: continue
+                val expectedSource = "contracts/openapi/$scope/$id.yaml"
+                require(spec == mapOf("source" to expectedSource)) {
+                    "$context $field must contain only source=$expectedSource"
                 }
-                val expectedPublicSource = "contracts/openapi/public/$id.yaml"
-                require(publicOpenApi["source"] == expectedPublicSource) {
-                    "$context public_openapi.source must be $expectedPublicSource"
+                val contractFile = contracts[id] ?: error("$context has no active $scope OpenAPI contract")
+                require(contractFile.parentFile.name == scope && descriptorIdsWithContracts.add(id)) {
+                    "$context $field does not match the contract scope"
                 }
-                val contractFile = contracts[id] ?: error("$context has no active public OpenAPI contract")
-                descriptorIdsWithPublicContracts += id
                 validateContractOwnership(
                     yaml = yaml,
                     contractFile = contractFile,
@@ -406,8 +412,8 @@ abstract class ValidateServiceDescriptorsTask : DefaultTask() {
             }
         }
 
-        require(contracts.keys == descriptorIdsWithPublicContracts) {
-            "Active public contracts ${contracts.keys} and descriptors $descriptorIdsWithPublicContracts differ"
+        require(contracts.keys == descriptorIdsWithContracts) {
+            "Active public/browser contracts ${contracts.keys} and descriptors $descriptorIdsWithContracts differ"
         }
     }
 
@@ -493,6 +499,7 @@ abstract class ValidateServiceDescriptorsTask : DefaultTask() {
             "stateful",
             "database",
             "public_openapi",
+            "browser_openapi",
             "runtime_openapi",
             "operator_openapi",
             "internal_openapi",
@@ -541,6 +548,7 @@ abstract class ValidateOpenApiGenerationConfigTask : DefaultTask() {
             "public_services" to "contracts/openapi/public/{service-id}.yaml",
             "public_bundle" to "build/generated/openapi/bundled/public.yaml",
             "public_roadmap" to "contracts/openapi/planned.yaml",
+            "browser" to "contracts/openapi/browser/web_bff.yaml",
             "runtime" to "contracts/openapi/runtime.yaml",
             "operator_service_contracts" to "contracts/openapi/operator/{service-id}.yaml",
             "internal_service_contracts" to "contracts/openapi/internal/{service-id}.yaml",
@@ -578,11 +586,18 @@ abstract class ValidateOpenApiGenerationConfigTask : DefaultTask() {
             "output" to "build/generated/openapi/typescript",
         ), "typescript_public_client")
 
-        val targetsById = allTargets - "typescript_public_client"
+        val browserClient = allTargets.getValue("typescript_browser_client")
+        expect(browserClient, webClient + mapOf(
+            "id" to "typescript_browser_client", "source" to "browser", "output" to "build/generated/openapi/browser",
+        ), "typescript_browser_client")
+        val targetsById = allTargets - setOf("typescript_public_client", "typescript_browser_client")
         expect(targetsById.keys, setOf(
+            "kotlin_browser_transport",
             "kotlin_operator_transport", "kotlin_server_transport", "kotlin_runtime_probes", "kmp_public_client", "kotlin_internal_clients",
         ), "target ids")
         val server = targetsById.getValue("kotlin_server_transport")
+        val browserServer = targetsById.getValue("kotlin_browser_transport")
+        expect(browserServer, server + mapOf("id" to "kotlin_browser_transport", "source" to "browser"), "browser transport")
         val operator = targetsById.getValue("kotlin_operator_transport")
         expect(operator, server + mapOf("id" to "kotlin_operator_transport", "source" to "operator_service_contracts"), "operator transport")
         val runtime = targetsById.getValue("kotlin_runtime_probes")
@@ -667,6 +682,11 @@ abstract class ValidateOpenApiGenerationConfigTask : DefaultTask() {
             validateTask(":backend:services:$serviceId:openApiGenerate", server, contract, "$output/public")
             validateTask(":backend:services:$serviceId:generateRuntimeOpenApi", runtime, source("runtime"), "$output/runtime")
         }
+        val browserOutput = "backend/services/web_bff/build/generated/openapi"
+        expect(serviceOutputs["web_bff"], browserOutput, "browser generated_output_pattern")
+        validateTask(":backend:services:web_bff:openApiGenerate", browserServer, source("browser"), "$browserOutput/browser")
+        validateTask(":backend:services:web_bff:generateRuntimeOpenApi", runtime, source("runtime"), "$browserOutput/runtime")
+        validateTask(":generateTypeScriptBrowserClient", browserClient, source("browser"), browserClient.getValue("output").toString())
         validateTask(":generateTypeScriptPublicClient", webClient,
             source("public_bundle"), webClient.getValue("output").toString())
         validateTask(":generateKmpPublicClient", client,
@@ -771,6 +791,7 @@ val validateServiceDescriptors = tasks.register<ValidateServiceDescriptorsTask>(
     dependsOn(validateOpenApiGenerationConfig)
     descriptors.from(fileTree("backend/services") { include("*/service.yaml") })
     publicContracts.from(fileTree("contracts/openapi/public") { include("*.yaml") })
+    browserContracts.from(fileTree("contracts/openapi/browser") { include("*.yaml") })
     serviceModel.set(layout.projectDirectory.file("docs/architecture/model/services.yaml"))
     eventModel.set(layout.projectDirectory.file("docs/architecture/model/events.yaml"))
     runtimeContract.set(layout.projectDirectory.file("contracts/openapi/runtime.yaml"))
@@ -781,7 +802,7 @@ abstract class ValidateInternalAccessPolicies : DefaultTask() {
     abstract val contracts: ConfigurableFileCollection
 
     @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE)
-    abstract val publicContracts: ConfigurableFileCollection
+    abstract val externalContracts: ConfigurableFileCollection
 
     @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val operatorContracts: ConfigurableFileCollection
@@ -811,7 +832,13 @@ abstract class ValidateInternalAccessPolicies : DefaultTask() {
         val edges = calls.associateBy { (it["caller"] as String) to (it["callee"] as String) }
         require(edges.size == calls.size) { "Duplicate caller/callee in sync-calls.yaml" }
         val services = descriptors.files.associate { file -> read(file).let { it["id"] to it } }
-        val ids = publicContracts.files.flatMap { file -> operations(read(file)).map { it.second["operationId"] } }.toMutableSet()
+        val ids = mutableSetOf<String>()
+        for (file in externalContracts.files) {
+            for ((_, operation) in operations(read(file))) {
+                val id = operation["operationId"] as String
+                require(ids.add(id)) { "Duplicate external operationId $id" }
+            }
+        }
         require(operatorContracts.files.map { it.nameWithoutExtension }.toSet() ==
             services.filterValues { it.containsKey("operator_openapi") }.keys)
         for (file in operatorContracts.files) {
@@ -920,7 +947,7 @@ val validateInternalAccessPolicies = tasks.register<ValidateInternalAccessPolici
     description = "Validate internal API workload permissions and callers against the service graph."
     operatorContracts.from(fileTree("contracts/openapi/operator") { include("*.yaml") })
     contracts.from(fileTree("contracts/openapi/internal") { include("*.yaml") })
-    publicContracts.from(fileTree("contracts/openapi/public") { include("*.yaml") })
+    externalContracts.from(fileTree("contracts/openapi") { include("public/*.yaml", "browser/*.yaml") })
     descriptors.from(fileTree("backend/services") { include("*/service.yaml") })
     graph.set(layout.projectDirectory.file("docs/architecture/model/sync-calls.yaml"))
 }
@@ -978,6 +1005,16 @@ tasks.register<GenerateTask>("generateTypeScriptPublicClient") {
     cleanupOutput.set(true)
     inputSpec.set(bundledPublicSpec)
     outputDir.set(layout.buildDirectory.dir("generated/openapi/typescript"))
+}
+
+tasks.register<GenerateTask>("generateTypeScriptBrowserClient") {
+    group = "openapi tools"
+    description = "Generate the same-origin browser client from the isolated Web BFF contract."
+    dependsOn(validateOpenApiGenerationConfig, ":backend:services:web_bff:openApiValidate")
+    generatorName.set("typescript-fetch")
+    cleanupOutput.set(true)
+    inputSpec.set(layout.projectDirectory.file("contracts/openapi/browser/web_bff.yaml"))
+    outputDir.set(layout.buildDirectory.dir("generated/openapi/browser"))
 }
 
 tasks.register("compileKmpPublicClient") {

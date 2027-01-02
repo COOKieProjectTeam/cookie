@@ -385,10 +385,10 @@
       "id": "identity-erasure",
       "label": "Завершение удаления",
       "value": "Ожидание от 24 часов · квитанция 30 дней",
-      "description": "Требуются подписанные подтверждения девяти владельцев БД, включая Meal Planner, и отдельная проверка хранилища Media.",
+      "description": "Требуются подписанные подтверждения десяти владельцев БД, включая сайт Web BFF, и отдельная проверка хранилища Media. База административной панели в проверку не входит.",
       "source": {
-        "path": "backend/services/identity/ops/README.md",
-        "line": 135
+        "path": "backend/services/identity/src/main/resources/db/migration/V016__require_web_bff_site_erasure.sql",
+        "line": 15
       }
     }
   ],
@@ -406,7 +406,7 @@
       ],
       "steps": [
         {
-          "node": "web_bff",
+          "node": "web_bff_admin",
           "label": "Внутренний вызов",
           "detail": "Владелец передаёт одноразовый секрет и новый пароль через административный экземпляр Web BFF.",
           "source": {
@@ -925,6 +925,7 @@
         "media-deletion",
         "recipe-account-deletion",
         "food-catalog-deletion",
+        "web-bff-erasure",
         "identity-receipt"
       ]
     },

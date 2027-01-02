@@ -59,6 +59,7 @@ ci: {
     "backend/services/*/service.yaml",
     "backend/services/*/src/main/resources/db/migration/**",
     "docs/architecture/model/events.yaml",
+    "docs/architecture/model/services.yaml",
     "deploy/production/scripts/postgres-init-identity.sh"
   ],
   "descriptor_outputs": ["service_contracts"]

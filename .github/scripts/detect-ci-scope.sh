@@ -328,6 +328,10 @@ while IFS= read -r -d '' path; do
   esac
 
   case "$path" in
+    contracts/openapi/browser/web_bff.yaml)
+      service_contracts=true
+      typescript_client=true
+      ;;
     contracts/openapi/public/*)
       if [[ "$path" == contracts/openapi/public/recipe.yaml || "$path" == contracts/openapi/public/nutrition.yaml ]]; then planned_openapi=true; fi
       service_contracts=true
@@ -423,9 +427,11 @@ while IFS= read -r -d '' path; do
       ;;
   esac
 
-  if [[ "$path" == "tools/frontend/tsconfig.client.json" ]]; then
-    typescript_client=true
-  fi
+  case "$path" in
+    tools/frontend/tsconfig.client.json | tools/frontend/tsconfig.browser-client.json | tools/frontend/browser/*)
+      typescript_client=true
+      ;;
+  esac
 
   if [[ "$unmapped_component" == "true" ]]; then
     unmapped_paths+=("$path")
@@ -494,6 +500,7 @@ if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
     printf '| %s | %s |\n' frontend "$frontend"
     printf '| %s | %s |\n' typescript_client "$typescript_client"
     printf '| %s | %s |\n' platform "$platform"
+    printf '| %s | %s |\n' web_bff "$web_bff"
     printf '| %s | %s |\n' identity "$identity"
     printf '| %s | %s |\n' notification "$notification"
     printf '| %s | %s |\n' notification_image "$notification_image"

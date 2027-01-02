@@ -1,0 +1,66 @@
+{
+    admin off
+    auto_https disable_redirects
+    servers {
+        strict_sni_host on
+    }
+    log {
+        exclude http.log.error
+    }
+}
+
+(browser) {
+    tls internal
+    header Cache-Control "no-store"
+    handle @reads {
+        import upstream {args[0]}
+    }
+    handle @writes {
+        import upstream {args[0]}
+    }
+    respond 404
+}
+
+(upstream) {
+    reverse_proxy {args[0]}:8090 {
+        # The local gateway is the only external hop. Never forward a browser's IP assertion.
+        header_up X-Forwarded-For {remote_host}
+        header_up -Forwarded
+        header_up -X-Real-IP
+    }
+}
+
+https://site.localhost {
+    @reads {
+        method GET
+        path /api/session /api/auth/config /api/account /api/account/sessions /api/account/email/change/pending /api/account/locale
+    }
+    @writes {
+        method POST
+        path /api/login /api/logout
+        path /api/signup/start /api/signup/complete /api/password/reset/start /api/password/reset/complete
+        path /api/account/sessions/revoke /api/account/password/change /api/account/email/change/start /api/account/email/change/complete
+        path /api/account/2fa/setup /api/account/2fa/confirm /api/account/2fa/recovery-codes /api/account/2fa/disable
+        path /api/account/deletion/prepare /api/account/deletion/request /api/deletion/status
+    }
+    @locale {
+        method PATCH
+        path /api/account/locale
+    }
+    handle @locale {
+        import upstream site
+    }
+    import browser site
+}
+
+https://admin.localhost {
+    @reads {
+        method GET
+        path /api/session
+    }
+    @writes {
+        method POST
+        path /api/login /api/logout /api/activation/start /api/activation/confirm
+    }
+    import browser admin
+}
