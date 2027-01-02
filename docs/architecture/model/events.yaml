@@ -259,7 +259,7 @@ events:
     version: 1
     producer: nutrition
     consumers: [progress]
-    payload: [userId, endLsn, boundary, beforeSeq, throughSeq]
+    payload: [userId, endLsn, boundary, beforeSeq, throughSeq, markerSeq]
 
   - type: nutrition.progress_fact.replayed
     version: 1

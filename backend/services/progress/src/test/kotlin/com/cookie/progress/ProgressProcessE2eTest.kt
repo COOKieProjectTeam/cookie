@@ -141,7 +141,7 @@ class ProgressProcessE2eTest : ServiceProcesses() {
             val row = json(call("progress", dayPath, token))
             assertThat(row.path("projectionState").known().stringValue()).isEqualTo("READY")
             assertThat(row.path("achievement").path("outcome").asString("")).isEqualTo("OUT_OF_TARGET")
-            assertThat(row.path("streak").path("current").known().longValue()).isZero()
+            assertThat(row.path("streak").path("current").known().longValue()).isEqualTo(1)
             assertThat(notificationSnapshot(account, day).path("calories").path("unlimitedCalories").known().booleanValue()).isFalse()
             assertThat(warnings(account)).isOne()
             assertThat(notificationCount("""SELECT count(*) FROM delivery_jobs j JOIN reminder_occurrences o
@@ -199,6 +199,8 @@ class ProgressProcessE2eTest : ServiceProcesses() {
             val row = json(call("progress", dayPath, token))
             assertThat(row.path("goal").path("state").asString()).isEqualTo("NO_CALORIE_GOAL")
             assertThat(row.path("achievement").path("outcome").asString()).isEqualTo("NOT_APPLICABLE")
+            assertThat(row.path("streak").path("current").known().longValue()).isEqualTo(1)
+            assertThat(row.path("streak").path("best").known().longValue()).isEqualTo(1)
             assertThat(row.path("facts").path("caloriesKcal").asString().toBigDecimal()).isEqualByComparingTo(kcal + extra)
             assertThat(row.path("facts").path("waterMl").intValue()).isEqualTo(target)
             val snapshot = notificationSnapshot(account, day)
@@ -220,7 +222,7 @@ class ProgressProcessE2eTest : ServiceProcesses() {
             "amount" to mapOf("value" to 100, "unit" to "G"), "nutritionPer100" to nutrition)
         expect(call("nutrition", "/v1/diary/meals", token, "POST", mapOf(
             "clientGeneratedId" to UUID.randomUUID(), "localDate" to day.toString(),
-            "eatenAt" to day.atStartOfDay().toInstant(ZoneOffset.UTC).toString(), "timezone" to "UTC",
+            "eatenAt" to Instant.now().truncatedTo(ChronoUnit.MICROS).toString(), "timezone" to "UTC",
             "dishes" to listOf(mapOf("name" to "Test meal", "items" to listOf(item))),
         )), 201)
     }

@@ -42,7 +42,7 @@ internal class ProgressSystem(private val db: JdbcTemplate, private val tokens: 
 
     override fun getReadiness(): ResponseEntity<ProbeStatus> {
         val ready = runCatching {
-            db.queryForObject("SELECT EXISTS(SELECT 1 FROM progress_accounts,source_cuts,day_results WHERE false)", Boolean::class.java) == false &&
+            db.queryForObject("SELECT EXISTS(SELECT diary_pending FROM calendar_days,source_cuts,day_results,diary_fences WHERE false)", Boolean::class.java) == false &&
                 tokens.ready() && gate.ready()
         }.getOrDefault(false)
         return ResponseEntity.status(if (ready) 200 else 503)

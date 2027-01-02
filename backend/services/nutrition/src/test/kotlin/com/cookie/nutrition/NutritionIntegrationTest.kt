@@ -565,6 +565,7 @@ class NutritionIntegrationTest {
         val proof = events(u).single { it.path("event_type").asString() == "nutrition.progress_cut.confirmed" }.path("payload")
         assertThat(proof.path("beforeSeq").longValue()).isEqualTo(1)
         assertThat(proof.path("throughSeq").longValue()).isEqualTo(1)
+        assertThat(proof.path("markerSeq").longValue()).isEqualTo(2)
         val emptyProof = events(empty).single { it.path("event_type").asString() == "nutrition.progress_cut.confirmed" }.path("payload")
         assertThat(emptyProof.path("throughSeq").longValue()).isZero()
         assertThat(count(lost, "progress_source_cuts")).isZero()

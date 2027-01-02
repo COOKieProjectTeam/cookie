@@ -19,6 +19,12 @@ internal class NutritionProgressEvents(private val jdbc: JdbcTemplate, private v
                 "firstSeq" to evidence.firstSeq, "lastSeq" to evidence.lastSeq, "committedAt" to evidence.committedAt.toString(),
             )
             is ProgressEvidence.Cut -> mapOf(
+                // Unlike the wall-clock cut, this prefix includes an admitted write
+                // which held the account lock across the boundary. Stable on replay.
+                "markerSeq" to jdbc.queryForObject(
+                    "SELECT expected_seq FROM progress_commit_markers WHERE user_id=? AND boundary=?",
+                    Long::class.java, evidence.userId, evidence.boundary.atOffset(java.time.ZoneOffset.UTC),
+                ),
                 "boundary" to evidence.boundary.toString(), "beforeSeq" to evidence.beforeSeq, "throughSeq" to evidence.throughSeq,
             )
         }

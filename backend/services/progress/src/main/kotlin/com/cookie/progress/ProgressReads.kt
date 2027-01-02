@@ -3,6 +3,7 @@ package com.cookie.progress
 import com.cookie.progress.domain.DayOutcome
 import com.cookie.progress.domain.FoodFacts
 import com.cookie.progress.domain.GoalBand
+import com.cookie.progress.domain.Streak
 import com.cookie.progress.domain.assessDay
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectMapper
@@ -92,12 +93,13 @@ internal class ProgressReads(
         val open = calendar.active(user)
         if (open?.state == "OPEN" && now < checkNotNull(open.closesAt)) return open.date
         val profile = store.latest(user, PROFILE, user.toString())
-        return now.atZone(profile?.payload?.zone("timezone") ?: ZoneOffset.UTC).toLocalDate()
+        val local = now.atZone(profile?.payload?.zone("timezone") ?: ZoneOffset.UTC).toLocalDate()
+        return maxOf(local, calendar.lastOpened(user)?.date ?: local)
     }
 
     private fun views(user: UUID, from: LocalDate, to: LocalDate): List<View> {
         val calendars = calendar.days(user, from, to).associateBy(CalendarDay::date)
-        val confirmations = calendar.confirmations(user, from, to)
+        val confirmations = calendar.confirmations(user, from, to).toMutableMap()
         val facts = latestDayFacts(user, from, to).associateBy { it.kind to it.key }
         val weights = dailyWeights(allWeights(user)).associateBy(Weight::date)
         val revisions = store.history(user, GOAL).map { GoalRevision(it.first) }.associateBy { it.source.sequence }
@@ -108,17 +110,30 @@ internal class ProgressReads(
             { row, _ -> row.getObject(1, LocalDate::class.java) }, user).singleOrNull()
         val profileKnown = store.latest(user, PROFILE, user.toString()) != null
         val gap = listOf("user", "nutrition").any { store.cursor(user, it) < store.highEvidence(user, it) }
-        val (streak, lastDate) = calendar.streak(user)
+        val (baseline, lastDate) = calendar.streak(user)
         val current = currentDate(user)
         val active = calendar.active(user)
         val closing = active?.state == "CLOSING" || active?.closesAt?.let { clock.instant() >= it } == true
+        // Fold the complete editable suffix even for a request about a single day.
+        // Never feed an earlier preview (including its best) back into the base.
+        val pending = calendar.pending(user, from, to)
+        val waiting = calendar.waitingForFence(user)
+        val latestClosed = if (active == null) pending.lastOrNull()?.date else null
+        var streak = baseline
+        for (day in pending) {
+            val result = calendar.assessClosed(user, day, streak, null, day.date == latestClosed)
+            confirmations[day.date] = result
+            streak = Streak(result.after, maxOf(streak.best, checkNotNull(result.after)))
+        }
         val liveDate = active?.date
         val liveGoal = if (active != null && !closing) {
             calendar.chooseGoal(user, active, store.cursor(user, "user"), minOf(checkNotNull(active.closesAt), clock.instant().plusNanos(1)))
         } else null
         val liveFood = liveDate?.let { store.latest(user, FOOD, it.toString()) }.food()
         val liveAssessment = liveDate?.let { assessDay(liveFood, liveGoal?.nutrition, calendar.cheatDay(user, it)) }
-        val provisional = if (gap || closing) null else if (liveAssessment != null) streak.provisional(liveAssessment) else streak.confirmed
+        val awaiting = gap || closing || !profileKnown || waiting || (active == null && latestClosed != current)
+        val provisional = if (awaiting) null else liveAssessment?.let(streak::provisional) ?: streak.confirmed ?: 0L
+        val latestCredit = liveAssessment?.credit ?: confirmations[latestClosed]?.result?.credit ?: 0
         return from.datesUntil(to.plusDays(1)).map { date ->
             val day = calendars[date]
             val closed = confirmations[date]
@@ -129,8 +144,8 @@ internal class ProgressReads(
             val food = facts[FOOD to dayKey].food()
             val water = facts[WATER to dayKey]?.payload
             val activity = facts[ACTIVITY to dayKey]?.payload?.takeUnless { it.bool("deleted") }
-            val cheat = day?.state != "TRAVEL_SKIPPED" &&
-                facts[OVERRIDE to dayKey]?.payload?.path("override")?.asString("") == "CHEAT_DAY"
+            val cheat = closed?.cheatDay ?: (day?.state != "TRAVEL_SKIPPED" &&
+                facts[OVERRIDE to dayKey]?.payload?.path("override")?.asString("") == "CHEAT_DAY")
             val row = Facts(food, water?.count("totalMl")?.toInt() ?: 0,
                 water?.path("lastConsumedAt")?.isString == true, activity?.path("steps")?.takeIf(JsonNode::isNumber)?.intValue(),
                 activity?.quantity("activeKcal"))
@@ -141,16 +156,17 @@ internal class ProgressReads(
                 firstDate != null && date < firstDate -> "BEFORE_TRACKING"
                 else -> "UPCOMING"
             }
-            val stale = !profileKnown || gap || state == "CLOSING" || (closing && date == current && day == null)
+            val stale = !profileKnown || gap || (waiting && closed?.final != true) || state == "CLOSING" || (closing && date == current && day == null)
             val achievement = when {
-                closed != null -> mapOf("stage" to "FINAL", "outcome" to closed.result.outcome.name,
+                closed != null && !closed.final && stale -> null
+                closed != null -> mapOf("stage" to if (closed.final) "FINAL" else "PROVISIONAL", "outcome" to closed.result.outcome.name,
                     "credit" to closed.result.credit, "macrosMet" to closed.result.macrosMet,
                     "streakBefore" to closed.before, "streakAfter" to closed.after,
                     "goalRevisionAtClose" to goal?.version, "cheatDayAtClose" to closed.cheatDay,
                     "caloriesKcalAtClose" to closed.facts.path("nutritionTotals").path("calories").exact()?.toPlainString())
                 day?.state == "OPEN" && !stale && liveAssessment != null -> mapOf(
                     "stage" to "PROVISIONAL", "outcome" to liveAssessment.outcome.name, "credit" to liveAssessment.credit,
-                    "macrosMet" to liveAssessment.macrosMet, "streakBefore" to if (liveGoal?.nutrition?.gradable == true) streak.confirmed ?: 0 else null,
+                    "macrosMet" to liveAssessment.macrosMet, "streakBefore" to (streak.confirmed ?: 0L),
                     "streakAfter" to provisional,
                 )
                 else -> null
@@ -168,10 +184,10 @@ internal class ProgressReads(
                         "waterMl" to row.water, "hasWaterEntries" to row.hasWater, "steps" to row.steps,
                         "activeKcal" to row.activeKcal?.toPlainString(), "weight" to weights[date]?.dto()),
                     "achievement" to achievement, "streak" to mapOf(
-                        "state" to if (closing || !profileKnown || gap) "AWAITING_SOURCE"
-                            else if (provisional == null) "NOT_APPLICABLE" else "APPLICABLE",
-                        "current" to provisional, "provisionalCredit" to if (closing || gap) 0 else liveAssessment?.credit ?: 0,
-                        "confirmedBest" to streak.best, "lastConfirmed" to lastDate,
+                        "state" to if (awaiting) "AWAITING_SOURCE" else "APPLICABLE",
+                        "current" to provisional, "provisionalCredit" to if (awaiting) 0 else latestCredit,
+                        "best" to provisional?.let { maxOf(streak.best, it) },
+                        "confirmedBest" to baseline.best, "lastConfirmed" to lastDate,
                     ),
                 ), row, closed, state == "TRAVEL_SKIPPED",
             )

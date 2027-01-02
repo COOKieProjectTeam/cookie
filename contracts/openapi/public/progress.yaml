@@ -179,14 +179,22 @@ components:
       additionalProperties: false
       required: [stage, outcome, credit]
       properties:
-        stage: {type: string, enum: [PROVISIONAL, FINAL]}
+        stage:
+          type: string
+          enum: [PROVISIONAL, FINAL]
+          description: A closed day remains PROVISIONAL for diary credit until the second subsequent real opening is certified.
         outcome:
           type: string
           enum: [MACROS_MET, CHEAT_DAY_FROZEN, CHEAT_DAY_CREDIT, OUT_OF_TARGET, INSUFFICIENT_DATA, NOT_APPLICABLE]
           description: >-
             CHEAT_DAY_FROZEN preserves the current and best streaks with zero credit.
             macrosMet records the observed result independently. CHEAT_DAY_CREDIT is historical only.
-        credit: {type: integer, format: int32, minimum: 0}
+        credit:
+          type: integer
+          format: int32
+          minimum: 0
+          maximum: 1
+          description: One for an ordinary day with food, independent of macro outcome or goal availability. Historical credits are preserved.
         macrosMet: {type: boolean, nullable: true}
         streakBefore: {type: integer, format: int64, minimum: 0, nullable: true}
         streakAfter: {type: integer, format: int64, minimum: 0, nullable: true}
@@ -201,7 +209,8 @@ components:
         state: {type: string, enum: [APPLICABLE, NOT_APPLICABLE, AWAITING_SOURCE]}
         current: {type: integer, format: int64, minimum: 0, nullable: true}
         provisionalCredit: {type: integer, format: int32, minimum: 0}
-        confirmedBest: {type: integer, format: int64, minimum: 0}
+        best: {type: integer, format: int64, minimum: 0, nullable: true, description: Includes both editable days and can decrease after corrections.}
+        confirmedBest: {type: integer, format: int64, minimum: 0, description: Best through lastConfirmed excluding editable days.}
         lastConfirmed: {type: string, format: date, nullable: true}
     ProgressRangeResponse:
       type: object
@@ -220,7 +229,11 @@ components:
         travelSkippedDays: {type: integer, format: int32, minimum: 0}
         outcomes: {$ref: '#/components/schemas/ProgressOutcomes'}
         markedCheatDays: {type: integer, format: int32, minimum: 0}
-        creditedDays: {type: integer, format: int32, minimum: 0}
+        creditedDays:
+          type: integer
+          format: int32
+          minimum: 0
+          description: Closed dates with credit at the latest complete prefix. Provisional while any included day awaits its sources or final diary credit.
         nutrients: {$ref: '#/components/schemas/ProgressNutrients'}
         macroComposition: {$ref: '#/components/schemas/ProgressMacroComposition'}
         water: {$ref: '#/components/schemas/ProgressWaterSummary'}

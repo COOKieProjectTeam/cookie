@@ -152,15 +152,16 @@ class ProgressPersistenceTest {
         food(user, date.toString(), 1, 1, calories = "2000.000", protein = "100")
         group(user, "nutrition", 1, 1, "2026-11-18T20:59:58Z", "0/B101")
         calendar.run(user, boundary.plusSeconds(6))
-        val result = calendar.confirmed(user, date)!!
+        assertNull(calendar.confirmed(user, date))
+        val result = calendar.assessClosed(user, calendar.day(user, date)!!, calendar.streak(user).first, null, false)
         assertEquals("MACROS_MET", result.result.outcome.name)
         assertEquals(1L, result.after)
         assertEquals("2490.000", store.latest(user, "nutrition.day.changed", date.toString()).food().calories!!.toPlainString())
         assertEquals("2000.000", result.facts.path("nutritionTotals").quantity("calories")!!.toPlainString())
         calendar.run(user, boundary.plusSeconds(7))
-        assertEquals(1L, calendar.streak(user).first.best)
+        assertEquals(0L, calendar.streak(user).first.best)
         assertEquals(date.plusDays(1), calendar.active(user)?.date)
-        assertEquals(1L, calendar.confirmed(user, date)?.after)
+        assertNull(calendar.confirmed(user, date))
     }
 
     @Test
@@ -201,7 +202,7 @@ class ProgressPersistenceTest {
             calendar.run(user, boundary.plusSeconds(2))
             val settled = row().path("achievement")
             assertEquals("PROVISIONAL", preview.path("stage").stringValue())
-            assertEquals("FINAL", settled.path("stage").stringValue())
+            assertEquals("PROVISIONAL", settled.path("stage").stringValue())
             val length = if (remove) 8L else 7L
             for (result in listOf(preview, settled)) {
                 assertEquals(if (remove) "MACROS_MET" else "CHEAT_DAY_FROZEN", result.path("outcome").stringValue())
@@ -210,11 +211,22 @@ class ProgressPersistenceTest {
                 assertEquals(7L, result.path("streakBefore").longValue())
                 assertEquals(length, result.path("streakAfter").longValue())
             }
-            assertEquals(length, calendar.streak(user).first.best)
+            assertEquals(7L, calendar.streak(user).first.best)
+            assertEquals(length, row().path("streak").path("best").longValue())
             val summary = mapper.valueToTree<tools.jackson.databind.JsonNode>(reads.range(user, date, date)).path("summary")
             assertEquals(1, summary.path("closedFoodDays").intValue())
             assertEquals(if (remove) 1 else 0, summary.path("creditedDays").intValue())
             assertEquals(if (remove) 0 else 1, summary.path("outcomes").path("CHEAT_DAY_FROZEN").intValue())
+            val third = boundary.plusSeconds(86400)
+            cut(user, "user", third, seq, seq, "0/D106")
+            cut(user, "nutrition", third, 1, 1, "0/D107", 1)
+            repeat(2) { calendar.run(user, third.plusSeconds(1)) }
+            assertEquals("FINAL", row().path("achievement").string("stage"))
+            assertEquals(length, calendar.confirmed(user, date)?.after)
+            assertEquals(length, calendar.streak(user).first.best)
+            assertTrue(calendar.confirmed(user, date)?.result?.macrosMet == true)
+            // The empty ordinary day is a real opening and breaks the chain.
+            assertEquals(0L, row().path("streak").path("current").longValue())
         }
     }
 
@@ -241,6 +253,12 @@ class ProgressPersistenceTest {
         assertNull(calendar.active(user))
         val reads = ProgressReads(store, calendar, Clock.fixed(berlinOpening.minusSeconds(1), java.time.ZoneOffset.UTC), mapper)
         assertNull(reads.weights(user, date, date)["targetWeightKg"])
+        food(user, date.toString(), 1, 1, calories = "0")
+        group(user, "nutrition", 1, 1, boundary.plusSeconds(10).toString(), "0/C103")
+        val repeated = mapper.valueToTree<tools.jackson.databind.JsonNode>(reads.today(user))
+        assertEquals(date.toString(), repeated.string("date"))
+        assertEquals(1L, repeated.path("streak").path("current").longValue())
+        assertNull(calendar.confirmed(user, date))
         cut(user, "user", berlinOpening, 3, 3, "0/C104")
         calendar.run(user, berlinOpening.plusSeconds(1))
         val next = calendar.active(user)!!
@@ -286,7 +304,7 @@ class ProgressPersistenceTest {
             calendar.run(user, after)
             assertEquals(nextDate, calendar.active(user)?.date)
             assertEquals(to, calendar.active(user)?.zone?.id)
-            assertEquals(1L, calendar.confirmed(user, date)?.after)
+            assertNull(calendar.confirmed(user, date))
             if (nextDate > date.plusDays(1)) {
                 assertEquals("TRAVEL_SKIPPED", calendar.day(user, date.plusDays(1))?.state)
                 assertNull(calendar.confirmed(user, date.plusDays(1)))
@@ -296,12 +314,13 @@ class ProgressPersistenceTest {
                 val skipped = readings.day(user, date.plusDays(1))
                 assertEquals(false, skipped["cheatDay"])
                 assertNull(skipped["achievement"])
-                assertEquals(1L, calendar.streak(user).first.confirmed)
+                assertNull(calendar.streak(user).first.confirmed)
             }
             val today = mapper.valueToTree<tools.jackson.databind.JsonNode>(readings.today(user))
             assertEquals("1900", today.path("facts").path("caloriesKcal").asString())
             assertEquals(2L, today.path("streak").path("current").asLong())
-            assertEquals(1L, today.path("streak").path("confirmedBest").asLong())
+            assertEquals(0L, today.path("streak").path("confirmedBest").asLong())
+            assertEquals(2L, today.path("streak").path("best").longValue())
         }
     }
 
@@ -654,8 +673,8 @@ class ProgressPersistenceTest {
         cut(user, "nutrition", boundary, 1, 1, "0/A113")
         cut(user, "user", boundary, 4, 4, "0/A114")
         calendar.run(user, boundary)
-        assertEquals("NOT_APPLICABLE", calendar.confirmed(user, date)?.result?.outcome?.name)
-        assertEquals(3L, calendar.confirmed(user, date)?.goalSequence)
+        assertEquals("NOT_APPLICABLE", view().path("achievement").string("outcome"))
+        assertEquals(3L, calendar.day(user, date)?.goalSequence)
         receive(user, "account.deletion.requested", "identity", data = mapOf(
             "accountId" to user, "deletionRequestId" to UUID.randomUUID(), "requestedAt" to boundary))
         receive(user, "health.goal.changed", "health", revision = 4, data = mapOf("nutritionGoalVersion" to paused))
@@ -693,6 +712,145 @@ class ProgressPersistenceTest {
         assertTrue(warnings.path("low").isNull && warnings.path("high").isNull)
     }
 
+    @Test
+    fun `the diary follows v3 food presence and moves atomically with a retractable record`() {
+        val user = UUID.randomUUID()
+        val date = LocalDate.parse("2026-11-18")
+        val end = Instant.parse("2026-11-18T21:00:00Z")
+        val clock = Clock.fixed(end.plusSeconds(600), java.time.ZoneOffset.UTC)
+        val calendar = ProgressCalendar(store, mapper, clock, ProgressNotificationSnapshots(store, mapper)::emit)
+        val reads = ProgressReads(store, calendar, clock, mapper)
+        fun view(date: LocalDate) = mapper.valueToTree<tools.jackson.databind.JsonNode>(reads.day(user, date))
+        receive(user, "user.profile.updated", "user", revision = 1, data = mapOf(
+            "sourceSeq" to 1, "timezone" to "Europe/Moscow", "baseline" to true, "hasAcceptedGoal" to false, "goalRevision" to 0,
+        ))
+        group(user, "user", 1, 1, "2026-11-18T09:00:00Z", "0/A000")
+        store.jdbc.update("UPDATE progress_accounts SET confirmed_streak=7,confirmed_best=7 WHERE user_id=?", user)
+        calendar.run(user, end.minusSeconds(500))
+        fun today() = mapper.valueToTree<tools.jackson.databind.JsonNode>(reads.today(user))
+        val before = ProgressReads(store, calendar, Clock.fixed(end.minusSeconds(1), java.time.ZoneOffset.UTC), mapper)
+        fun current() = mapper.valueToTree<tools.jackson.databind.JsonNode>(before.today(user)).path("streak").path("current").longValue()
+        val states = mutableListOf(current())
+        for ((i, present) in listOf(true, true, true, false, true).withIndex()) {
+            val seq = i + 1L
+            val eventId = UUID.randomUUID()
+            repeat(2) { food(user, date.toString(), seq, seq, id = eventId, calories = "0", hasFoodEntries = present) }
+            group(user, "nutrition", seq, seq, end.minusSeconds(100 - seq).toString(), "0/A00$seq")
+            states += current()
+        }
+        assertEquals(listOf(7L, 8L, 8L, 8L, 7L, 8L), states)
+        cut(user, "user", end, 1, 1, "0/A009")
+        cut(user, "nutrition", end, 5, 5, "0/A010", 5)
+        repeat(2) { calendar.run(user) }
+        assertEquals(8L, today().path("streak").path("current").longValue())
+        assertEquals("NOT_APPLICABLE", view(date).path("achievement").string("outcome"))
+        val next = date.plusDays(1).toString()
+        group(user, "nutrition", 6, 7, end.plusSeconds(2).toString(), "0/A011")
+        food(user, next, 7, 1, calories = "0")
+        assertEquals("AWAITING_SOURCE", today().path("streak").string("state"))
+        assertTrue(today().path("streak").path("current").isNull)
+        food(user, date.toString(), 6, 6, calories = "0", hasFoodEntries = false)
+        fun checkStreak(length: Long, best: Long) {
+            val row = today().path("streak")
+            assertEquals(length, row.path("current").longValue())
+            assertEquals(best, row.path("best").longValue())
+            assertEquals(7L, row.path("confirmedBest").longValue())
+        }
+        checkStreak(1, 7)
+        calendar.run(user)
+        fun version() = store.jdbc.queryForObject("SELECT version FROM notification_versions WHERE user_id=? AND local_date=?",
+            Long::class.java, user, date.plusDays(1))
+        val initial = version()
+        for ((i, present) in listOf(true, false, true).withIndex()) {
+            val seq = i + 8L
+            fun snapshot() = food(user, date.toString(), seq, seq - 1, calories = "0", hasFoodEntries = present)
+            fun commit() = group(user, "nutrition", seq, seq, end.plusSeconds(seq).toString(), "0/A1$seq")
+            if (present) snapshot() else commit()
+            calendar.run(user)
+            assertEquals(initial, version(), "a pending earlier snapshot must not clear today's reminders")
+            if (present) commit() else snapshot()
+            calendar.run(user)
+            if (present) checkStreak(9, 9) else checkStreak(1, 7)
+            assertEquals(initial, version(), "yesterday's edit must not republish today's reminders")
+        }
+        assertEquals(8L, view(date).path("achievement").path("streakAfter").longValue())
+        assertEquals(8L, today().path("achievement").path("streakBefore").longValue())
+    }
+
+    @Test
+    fun `14 skips 15 and only opening 17 seals 14 after the complete admitted prefix`() {
+        val user = UUID.randomUUID()
+        val day = LocalDate.parse("2026-11-14")
+        val second = Instant.parse("2026-11-15T10:00:00Z")
+        val third = second.plusSeconds(86400)
+        val clock = Clock.fixed(third.plusSeconds(60), java.time.ZoneOffset.UTC)
+        val calendar = ProgressCalendar(store, mapper, clock)
+        val reads = ProgressReads(store, calendar, clock, mapper)
+        fun today() = mapper.valueToTree<tools.jackson.databind.JsonNode>(reads.today(user))
+        fun profile(seq: Long, zone: String) = receive(user, "user.profile.updated", "user", revision = seq, data = mapOf(
+            "sourceSeq" to seq, "timezone" to zone, "baseline" to (seq == 1L), "hasAcceptedGoal" to false, "goalRevision" to 0,
+        ))
+        profile(1, "Pacific/Honolulu")
+        group(user, "user", 1, 1, "2026-11-14T11:00:00Z", "0/B001")
+        calendar.run(user, second.minusSeconds(600))
+        profile(2, "Pacific/Kiritimati")
+        group(user, "user", 2, 2, second.minusSeconds(1).toString(), "0/B002")
+        cut(user, "user", second, 2, 2, "0/B003")
+        cut(user, "nutrition", second, 0, 0, "0/B004", 1)
+        repeat(2) { calendar.run(user, second.plusSeconds(1)) }
+        assertEquals("TRAVEL_SKIPPED", calendar.day(user, day.plusDays(1))?.state)
+        assertEquals(day.plusDays(2), calendar.active(user)?.date)
+        assertNull(calendar.confirmed(user, day))
+        assertEquals(1L, store.highEvidence(user, "nutrition"))
+        assertEquals(0L, store.cursor(user, "nutrition"))
+        food(user, day.toString(), 1, 1, calories = "0", mixed = true)
+        group(user, "nutrition", 1, 1, second.plusSeconds(30).toString(), "0/B003")
+        val view = ProgressReads(store, calendar, Clock.fixed(second.plusSeconds(60), java.time.ZoneOffset.UTC), mapper)
+        val row = mapper.valueToTree<tools.jackson.databind.JsonNode>(view.today(user))
+        assertEquals(0L, row.path("facts").path("mealCount").longValue())
+        assertEquals(1L, row.path("streak").path("current").longValue())
+        assertEquals(0, row.path("streak").path("provisionalCredit").intValue())
+        cut(user, "user", third, 2, 2, "0/B006")
+        // A legacy cut is sufficient to close 16, never to settle 14.
+        cut(user, "nutrition", third, 1, 1, "0/B009")
+        repeat(2) { calendar.run(user) }
+        assertEquals(day.plusDays(3), calendar.active(user)?.date)
+        assertNull(calendar.confirmed(user, day))
+        repeat(2) { cut(user, "nutrition", third, 1, 1, "0/B009", 3) }
+        calendar.run(user)
+        assertEquals("AWAITING_SOURCE", today().path("streak").string("state"))
+        assertTrue(store.jdbc.queryForObject("""SELECT EXISTS(SELECT FROM outbox_events WHERE user_id=?
+            AND subject='cookie.events.progress.nutrition_replay.requested.v1'
+            AND envelope->'payload'->>'lastSeq'='3')""", Boolean::class.java, user)!!)
+        // The last move was admitted before 17 opened, committed after, delivered in reverse.
+        group(user, "nutrition", 2, 3, third.plusMillis(2).toString(), "0/B008")
+        food(user, day.plusDays(2).toString(), 3, 1, calories = "0")
+        calendar.run(user)
+        assertNull(calendar.confirmed(user, day))
+        food(user, day.toString(), 2, 2, calories = "0", hasFoodEntries = false)
+        repeat(2) { calendar.run(user) }
+        val final = calendar.confirmed(user, day)!!
+        assertEquals(0, final.result.credit)
+        assertEquals(0L, final.after)
+        assertEquals(day, calendar.streak(user).second)
+        assertEquals(1L, today().path("streak").path("current").longValue())
+        assertEquals(0, today().path("streak").path("provisionalCredit").intValue())
+        assertEquals("FINAL", mapper.valueToTree<tools.jackson.databind.JsonNode>(reads.day(user, day)).path("achievement").string("stage"))
+        food(user, day.toString(), 4, 3, calories = "50")
+        group(user, "nutrition", 4, 4, third.plusSeconds(10).toString(), "0/B010")
+        calendar.run(user)
+        assertEquals(final, calendar.confirmed(user, day))
+        assertThrows(DataAccessException::class.java) {
+            store.jdbc.update("UPDATE diary_fences SET marker_seq=4 WHERE user_id=?", user)
+        }
+        receive(user, "account.deletion.requested", "identity", data = mapOf(
+            "accountId" to user, "deletionRequestId" to UUID.randomUUID(), "requestedAt" to third.plusSeconds(100)))
+        cut(user, "nutrition", third, 1, 1, "0/B009", 3)
+        assertNull(store.marker(user, third))
+        assertNull(calendar.confirmed(user, day))
+        assertTrue(calendar.pending(user, day, day.plusDays(3)).isEmpty())
+    }
+
     private fun userBaseline(user: UUID) {
         receive(user, "user.profile.updated", "user", revision = 1, data = mapOf(
             "sourceSeq" to 1, "timezone" to "Europe/Moscow", "baseline" to true, "hasAcceptedGoal" to false, "goalRevision" to 0,
@@ -715,9 +873,10 @@ class ProgressPersistenceTest {
             data = mapOf("firstSeq" to first, "lastSeq" to last, "committedAt" to at, "endLsn" to lsn))
     }
 
-    private fun cut(user: UUID, owner: String, at: Instant, before: Long, through: Long, lsn: String) {
+    private fun cut(user: UUID, owner: String, at: Instant, before: Long, through: Long, lsn: String, marker: Long? = null) {
+        val fields = mapOf("boundary" to at.toString(), "beforeSeq" to before, "throughSeq" to through, "endLsn" to lsn)
         receive(user, "$owner.progress_cut.confirmed", owner,
-            data = mapOf("boundary" to at.toString(), "beforeSeq" to before, "throughSeq" to through, "endLsn" to lsn))
+            data = if (marker == null) fields else fields + ("markerSeq" to marker))
     }
 
     private fun food(

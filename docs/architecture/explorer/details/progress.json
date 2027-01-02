@@ -8,17 +8,17 @@
       "description": "Сводки используют только закрытые дни и считают покрытие отдельно по каждой метрике.",
       "source": {
         "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/ProgressReads.kt",
-        "line": 248
+        "line": 264
       }
     },
     {
       "id": "progress-cut",
       "label": "Подтверждение границы",
       "value": "User + Nutrition",
-      "description": "PostgreSQL фиксирует момент открытия и двухстороннее доказательство полноты перед необратимым зачётом.",
+      "description": "Закрытие суток фиксирует цель и читдэй. Для окончательного зачёта ранее открытого дня Progress ждёт маркер Nutrition и полные группы событий.",
       "source": {
         "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/Calendar.kt",
-        "line": 113
+        "line": 115
       }
     },
     {
@@ -48,7 +48,7 @@
       "description": "Для открытого дня новая приостановка Health сразу отключает прежнюю цель. Подтверждённый срез дня опирается на упорядоченные копии версий Health в календарном журнале User.",
       "source": {
         "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/Calendar.kt",
-        "line": 194
+        "line": 252
       }
     }
   ],
@@ -87,7 +87,7 @@
           "detail": "Общая блокировка аккаунта защищает проекцию от гонки с удалением.",
           "source": {
             "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/ProgressReads.kt",
-            "line": 84
+            "line": 85
           }
         },
         {
@@ -96,7 +96,16 @@
           "detail": "Для полностью пропущенной даты читдэй не действует. У открытого дня предварительная оценка сохраняет серию при действующей отметке.",
           "source": {
             "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/ProgressReads.kt",
-            "line": 132
+            "line": 147
+          }
+        },
+        {
+          "node": "progress",
+          "label": "Пересчитать серию и рекорд",
+          "detail": "К подтверждённому результату добавляются два последних открывшихся дня. Удаление последней записи за сегодня возвращает вчерашнюю длину. Исправление вчерашнего дня меняет оба результата.",
+          "source": {
+            "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/ProgressReads.kt",
+            "line": 123
           }
         }
       ],
@@ -137,15 +146,15 @@
           "detail": "При перелёте используется уже открытая календарная дата до её границы.",
           "source": {
             "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/ProgressReads.kt",
-            "line": 92
+            "line": 93
           }
         }
       ]
     },
     {
       "id": "progress-close",
-      "title": "Финализация календарного дня",
-      "description": "Финальный исход создаётся один раз после подтверждения обеих границ.",
+      "title": "Закрытие суток и зачёт за ведение дневника",
+      "description": "КБЖУ остаются статистикой на момент закрытия. Обычный день с записью еды даёт один зачёт, даже если у продукта нулевая калорийность или у пользователя нет цели.",
       "steps": [
         {
           "node": "progress",
@@ -153,7 +162,7 @@
           "detail": "Планировщик переводит дату в CLOSING.",
           "source": {
             "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/Calendar.kt",
-            "line": 111
+            "line": 113
           }
         },
         {
@@ -162,7 +171,7 @@
           "detail": "Адресованные запросы идут в Nutrition и User, повтор доставляет нужные сохранённые факты.",
           "source": {
             "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/Calendar.kt",
-            "line": 272
+            "line": 351
           }
         },
         {
@@ -177,10 +186,37 @@
         {
           "node": "progress",
           "label": "Сохранить серию",
-          "detail": "При применимой цели читдэй сохраняет текущую и лучшую серии с нулевым зачётом. Фактическое выполнение КБЖУ остаётся в статистике. Снятие до закрытия возвращает обычную оценку.",
+          "detail": "Читдэй сохраняет текущую и лучшую серии с нулевым зачётом. Фактическое выполнение КБЖУ остаётся в статистике. Снятие до закрытия возвращает обычную оценку.",
           "source": {
             "path": "backend/services/progress/domain/src/main/kotlin/com/cookie/progress/domain/Achievements.kt",
-            "line": 80
+            "line": 78
+          }
+        },
+        {
+          "node": "progress",
+          "label": "Проверить следующее открытие",
+          "detail": "Только третья реально открытая дата выводит первую из окна. Повтор даты и TRAVEL_SKIPPED не сдвигают окно.",
+          "source": {
+            "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/Calendar.kt",
+            "line": 298
+          }
+        },
+        {
+          "node": "nutrition",
+          "label": "Подтвердить принятые правки",
+          "detail": "Под блокировкой аккаунта Nutrition сохраняет номер последнего события. Маркер учитывает принятую до открытия правку даже при позднем завершении транзакции.",
+          "source": {
+            "path": "backend/services/nutrition/src/main/kotlin/com/cookie/nutrition/NutritionProgressEvents.kt",
+            "line": 24
+          }
+        },
+        {
+          "node": "progress",
+          "label": "Дождаться переноса целиком",
+          "detail": "Progress проверяет непрерывность групп до маркера и позицию WAL. Повторно запрашивает недостающие записи.",
+          "source": {
+            "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/Calendar.kt",
+            "line": 208
           }
         },
         {
@@ -189,7 +225,7 @@
           "detail": "Результат, защита от повторов и рекорд записываются одной транзакцией.",
           "source": {
             "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/Calendar.kt",
-            "line": 161
+            "line": 222
           }
         }
       ],
@@ -208,13 +244,13 @@
           "detail": "В nutrition.water.changed v1 поле hourlyConsumptionMl необязательно. Если оно есть, Progress сверяет порядок отметок, число часов с записями и сумму объёмов с totalMl. Одному такому часу соответствуют одна или две отметки в hourlyConsumptionTimes.",
           "source": {
             "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/ProgressInbox.kt",
-            "line": 228
+            "line": 230
           }
         },
         {
           "node": "progress",
           "label": "Взять объём воды из Nutrition",
-          "detail": "Для расчёта цели используется totalMl из последнего снимка дня. Пока есть пробелы в событиях или зона дня не согласуется с данными, consumedMl остаётся null. Почасовые отметки Notification получает напрямую из Nutrition.",
+          "detail": "Для расчёта цели используется totalMl из последнего полного снимка дня. Неполная правка этой даты или расхождение зон делают объём неизвестным. Пересчёт вчерашней серии не меняет снимок за сегодня.",
           "source": {
             "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/ProgressNotificationSnapshots.kt",
             "line": 26
@@ -226,7 +262,7 @@
           "detail": "При известных объёме и цели Progress складывает суммы по часам UTC. В water.reminderSuppressionFrom попадает первая отметка первого часа, к концу которого набрана цель. Двухчасовая пауза после первой записи уже покрывает остаток этого часа. Если цель ещё не достигнута или почасовых сумм нет, поле отсутствует.",
           "source": {
             "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/ProgressNotificationSnapshots.kt",
-            "line": 53
+            "line": 64
           }
         },
         {
@@ -321,7 +357,7 @@
           "detail": "Progress проверяет владельца, версию события и формат целей питания и воды. Повтор учитывается один раз под блокировкой аккаунта.",
           "source": {
             "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/ProgressInbox.kt",
-            "line": 135
+            "line": 137
           }
         },
         {
@@ -330,7 +366,7 @@
           "detail": "Событие Health об отзыве рекомендаций блокирует прежнюю цель без ожидания календарного журнала. Изменение воды само по себе её не возвращает.",
           "source": {
             "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/Calendar.kt",
-            "line": 194
+            "line": 252
           }
         },
         {
@@ -339,7 +375,7 @@
           "detail": "Для точечного ориентира дневник показывает разницу с известным фактом. При отсутствии еды или неизвестном количестве разница не вычисляется. Для диапазонов и односторонних границ доступно сравнение без зачёта.",
           "source": {
             "path": "backend/services/progress/src/main/kotlin/com/cookie/progress/ProgressReads.kt",
-            "line": 226
+            "line": 242
           }
         },
         {

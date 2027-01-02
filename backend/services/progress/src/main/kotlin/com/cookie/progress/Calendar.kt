@@ -13,6 +13,7 @@ import com.cookie.progress.domain.GoalKind
 import com.cookie.progress.domain.NutritionGoal
 import com.cookie.progress.domain.Streak
 import com.cookie.progress.domain.assessDay
+import com.cookie.progress.domain.diaryCredit
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectMapper
 import java.math.BigDecimal
@@ -24,7 +25,7 @@ import java.util.UUID
 
 internal data class CalendarDay(
     val date: LocalDate, val zone: ZoneId, val state: String, val openedAt: Instant?, val closesAt: Instant?,
-    val profileSequence: Long, val goalSequence: Long?,
+    val profileSequence: Long, val goalSequence: Long?, val diaryBoundary: Instant? = null,
 )
 
 internal data class GoalRevision(val source: SourceFact) {
@@ -55,7 +56,7 @@ internal fun SourceFact?.food(): FoodFacts {
 
 internal data class ConfirmedDay(
     val result: Achievement, val before: Long?, val after: Long?, val userCut: Long,
-    val goalSequence: Long?, val cheatDay: Boolean, val facts: JsonNode,
+    val goalSequence: Long?, val cheatDay: Boolean, val facts: JsonNode, val final: Boolean = true,
 )
 
 internal class ProgressCalendar(
@@ -91,6 +92,7 @@ internal class ProgressCalendar(
                 val actual = store.cursor(user, owner)
                 requestReplay(user, owner, actual, store.highEvidence(user, owner), now)
             }
+            settleOldest(user, now)
             var day = active(user)
             if (day == null) {
                 day = openNext(user, now)
@@ -115,7 +117,7 @@ internal class ProgressCalendar(
                 due(user, now.plusSeconds(2), now)
                 return@executeWithoutResult
             }
-            close(user, day, nutrition, profile)
+            close(user, day, profile)
             due(user, now, now)
         }
     }
@@ -150,25 +152,81 @@ internal class ProgressCalendar(
         user,
     ).singleOrNull() ?: (Streak() to null)
 
-    private fun close(user: UUID, day: CalendarDay, nutrition: SourceCut, profile: SourceCut) {
-        val goal = chooseGoal(user, day, profile.before, nutrition.boundary, certifiedOnly = true)
-        val fact = store.latest(user, "nutrition.day.changed", day.date.toString(), nutrition.before)
-        val cheatDay = cheatDay(user, day.date, profile.before)
-        val assessment = assessDay(fact.food(), goal?.nutrition, cheatDay)
-        val previous = streak(user).first
-        val settled = previous.close(assessment)
-        db.update(
-            """INSERT INTO day_results VALUES (?,?,?,?,?,?,?,?,?,?,?,?::jsonb)""",
-            user, day.date, assessment.outcome.name, goal?.source?.sequence, cheatDay, assessment.macrosMet,
-            assessment.credit, if (goal?.nutrition?.gradable == true) previous.confirmed ?: 0L else null,
-            settled.confirmed, nutrition.before, profile.before, fact?.payload?.toString() ?: "{}",
-        )
-        db.update("UPDATE calendar_days SET state='CLOSED',goal_seq=? WHERE user_id=? AND local_date=?", goal?.source?.sequence, user, day.date)
-        db.update("""UPDATE progress_accounts SET confirmed_streak=?,confirmed_best=?,last_confirmed_date=?,
-               first_goal_applied=first_goal_applied OR ? WHERE user_id=?""",
-            settled.confirmed, settled.best, day.date, goal?.calculated == true, user,
-        )
+    // The calendar and reminder cut still happens at midnight. The immutable
+    // source cuts retain the exact macro inputs until the streak is settled.
+    private fun close(user: UUID, day: CalendarDay, profile: SourceCut) {
+        val goal = chooseGoal(user, day, profile.before, profile.boundary, certifiedOnly = true)
+        db.update("""UPDATE calendar_days SET state='CLOSED',goal_seq=?,diary_pending=true
+            WHERE user_id=? AND local_date=?""", goal?.source?.sequence, user, day.date)
+        if (goal?.calculated == true) db.update("UPDATE progress_accounts SET first_goal_applied=true WHERE user_id=?", user)
         publish(user, day.copy(state = "CLOSED", goalSequence = goal?.source?.sequence), profile.before)
+    }
+
+    fun waitingForFence(user: UUID): Boolean = db.queryForObject("""SELECT EXISTS(SELECT 1 FROM calendar_days
+        WHERE user_id=? AND diary_pending AND diary_boundary IS NOT NULL)""", Boolean::class.java, user) == true
+
+    fun pending(user: UUID, from: LocalDate, to: LocalDate): List<CalendarDay> = db.query(
+        """SELECT * FROM calendar_days WHERE user_id=? AND diary_pending
+           AND (diary_boundary IS NULL OR local_date BETWEEN ? AND ?) ORDER BY local_date""", dayRow, user, from, to,
+    )
+
+    fun lastOpened(user: UUID): CalendarDay? = db.query(
+        "SELECT * FROM calendar_days WHERE user_id=? AND opened_at IS NOT NULL ORDER BY local_date DESC LIMIT 1",
+        dayRow, user,
+    ).singleOrNull()
+
+    fun assessClosed(user: UUID, day: CalendarDay, base: Streak, through: Long?, latest: Boolean): ConfirmedDay {
+        val end = checkNotNull(day.closesAt)
+        val profile = checkNotNull(store.cut(user, "user", end))
+        val nutrition = checkNotNull(store.cut(user, "nutrition", end))
+        val goal = day.goalSequence?.let { seq ->
+            db.query("SELECT * FROM source_facts WHERE user_id=? AND owner='user' AND source_seq=?",
+                store.factRow, user, seq).single().let(::GoalRevision)
+        }
+        val mark = cheatDay(user, day.date, profile.before)
+        val atClose = store.latest(user, "nutrition.day.changed", day.date.toString(), nutrition.before)
+        val intake = store.latest(user, "nutrition.day.changed", day.date.toString(), through)
+        val result = assessDay(atClose.food(), goal?.nutrition, mark).copy(credit = diaryCredit(intake.food(), mark))
+        val after = if (latest) base.provisional(result) else base.close(result).confirmed
+        return ConfirmedDay(result, base.confirmed ?: 0L, after, profile.before, day.goalSequence, mark,
+            atClose?.payload ?: mapper.createObjectNode(), final = through != null)
+    }
+
+    // Only the oldest unsettled row may advance the immutable account baseline.
+    // A missing fence does not hold up openings, goal selection or notifications.
+    private fun settleOldest(user: UUID, now: Instant) {
+        val day = db.query("""SELECT * FROM calendar_days WHERE user_id=? AND diary_pending
+            ORDER BY local_date LIMIT 1""", dayRow, user).singleOrNull() ?: return
+        val boundary = day.diaryBoundary ?: return
+        val cut = certifiedCut(user, "nutrition", boundary, now) ?: return
+        val marker = store.marker(user, boundary)
+        if (marker == null) {
+            requestCut(user, "nutrition", boundary, now)
+            return
+        }
+        val cursor = store.cursor(user, "nutrition")
+        if (cursor < marker) {
+            requestReplay(user, "nutrition", cursor, marker, now)
+            return
+        }
+        // The Nutrition marker is serialized by the same account lock as admission.
+        // Never accept a prefix splitting a move or crossing the marker's WAL position.
+        val verified = db.queryForObject("""SELECT coalesce(max(last_seq) FILTER (WHERE end_lsn < ?::pg_lsn),0)=?
+                AND count(*) FILTER (WHERE first_seq<=? AND end_lsn >= ?::pg_lsn)=0
+            FROM source_groups WHERE user_id=? AND owner='nutrition'""",
+            Boolean::class.java, cut.endLsn, marker, marker, cut.endLsn, user)
+        if (verified != true) return
+        val base = streak(user).first
+        val closed = assessClosed(user, day, base, marker, latest = false)
+        val atClose = checkNotNull(store.cut(user, "nutrition", checkNotNull(day.closesAt)))
+        db.update("""INSERT INTO day_results(user_id,local_date,outcome,goal_seq,cheat_day,macros_met,credit,
+            streak_before,streak_after,nutrition_before_seq,user_before_seq,facts,diary_boundary)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?::jsonb,?)""",
+            user, day.date, closed.result.outcome.name, day.goalSequence, closed.cheatDay, closed.result.macrosMet,
+            closed.result.credit, closed.before, closed.after, atClose.before, closed.userCut, closed.facts.toString(), boundary.sqlTime())
+        db.update("UPDATE calendar_days SET diary_pending=false WHERE user_id=? AND local_date=?", user, day.date)
+        db.update("""UPDATE progress_accounts SET confirmed_streak=?,confirmed_best=?,last_confirmed_date=? WHERE user_id=?""",
+            closed.after, base.close(closed.result).best, day.date, user)
     }
 
     fun chooseGoal(
@@ -237,6 +295,9 @@ internal class ProgressCalendar(
                     db.update("""INSERT INTO calendar_days(user_id,local_date,zone_id,state,profile_seq)
                         VALUES (?,?,?,'TRAVEL_SKIPPED',?) ON CONFLICT DO NOTHING""", user, skipped, profile.zone.id, profile.seq)
                 }
+                db.update("""UPDATE calendar_days SET diary_boundary=? WHERE user_id=? AND diary_pending
+                    AND diary_boundary IS NULL AND local_date<?""", start.sqlTime(), user, previous.date)
+                settleOldest(user, now)
                 return open(user, date, profile, start)
             }
             val profileNow = profiles.last()
@@ -269,8 +330,7 @@ internal class ProgressCalendar(
     private fun certifiedCut(user: UUID, owner: String, boundary: Instant, now: Instant): SourceCut? {
         val cut = store.cut(user, owner, boundary)
         if (cut == null) {
-            if (store.pendingRequest(user, "$owner:cut:$boundary", now)) store.enqueue(user, "progress.${owner}_cut.requested", 1,
-                "progress_source", user.toString(), mapper.valueToTree(mapOf("userId" to user, "boundary" to boundary.toString())))
+            requestCut(user, owner, boundary, now)
             return null
         }
         val cursor = store.cursor(user, owner)
@@ -287,6 +347,11 @@ internal class ProgressCalendar(
         return cut.takeIf { verified }
     }
 
+    private fun requestCut(user: UUID, owner: String, boundary: Instant, now: Instant) {
+        if (store.pendingRequest(user, "$owner:cut:$boundary", now)) store.enqueue(user, "progress.${owner}_cut.requested", 1,
+            "progress_source", user.toString(), mapper.valueToTree(mapOf("userId" to user, "boundary" to boundary.toString())))
+    }
+
     private fun requestReplay(user: UUID, owner: String, from: Long, expected: Long, now: Instant) {
         if (from >= expected || !store.pendingRequest(user, "$owner:replay:$from", now)) return
         store.enqueue(user, "progress.${owner}_replay.requested", 1, "progress_source", user.toString(),
@@ -295,14 +360,18 @@ internal class ProgressCalendar(
 
     private fun due(user: UUID, at: Instant?, now: Instant) {
         val gap = OWNERS.any { store.cursor(user, it) < store.highEvidence(user, it) }
-        val next = if (gap) minOf(at ?: Instant.MAX, now.plusSeconds(2)) else at
+        val next = when {
+            gap -> minOf(at ?: Instant.MAX, now.plusSeconds(2))
+            waitingForFence(user) -> minOf(at ?: Instant.MAX, now.plusSeconds(30))
+            else -> at
+        }
         db.update("UPDATE progress_accounts SET next_due_at=? WHERE user_id=?", next?.sqlTime(), user)
     }
 
     private val dayRow = org.springframework.jdbc.core.RowMapper { row, _ ->
         CalendarDay(row.getObject("local_date", LocalDate::class.java), ZoneId.of(row.getString("zone_id")),
             row.getString("state"), row.instant("opened_at"), row.instant("closes_at"), row.getLong("profile_seq"),
-            row.getObject("goal_seq", Long::class.javaObjectType))
+            row.getObject("goal_seq", Long::class.javaObjectType), row.instant("diary_boundary"))
     }
 
     companion object { private val OWNERS = listOf("user", "nutrition") }

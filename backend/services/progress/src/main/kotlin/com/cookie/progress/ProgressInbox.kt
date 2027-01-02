@@ -19,7 +19,7 @@ internal data class SourceFact(
 )
 
 internal data class SourceGroup(val owner: String, val first: Long, val last: Long, val at: Instant, val endLsn: String)
-internal data class SourceCut(val owner: String, val boundary: Instant, val before: Long, val through: Long, val endLsn: String)
+internal data class SourceCut(val owner: String, val boundary: Instant, val before: Long, val through: Long, val endLsn: String, val marker: Long? = null)
 
 internal class InvalidProgressEvent(val reason: String) : RuntimeException(reason)
 
@@ -86,7 +86,9 @@ internal class ProgressInbox(private val store: ProgressStore, private val mappe
                     val before = payload.count("beforeSeq")
                     val through = payload.count("throughSeq")
                     require(through >= before)
-                    Cut(SourceCut(owner, payload.instant("boundary"), before, through, payload.lsn()))
+                    val marker = if (owner == "nutrition" && payload.has("markerSeq")) payload.count("markerSeq") else null
+                    require(marker == null || marker >= through)
+                    Cut(SourceCut(owner, payload.instant("boundary"), before, through, payload.lsn(), marker))
                 }
                 "progress_fact.replayed" -> {
                     val original = payload.path("event")

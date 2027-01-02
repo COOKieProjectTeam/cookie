@@ -102,21 +102,25 @@ abstract class ServiceProcesses {
             "COOKIE_HEALTH_RECEIPT_VERIFICATION_KEYS" to receiptKeys,
             "COOKIE_HEALTH_ASSESSMENT_ENCRYPTION_KEYS" to key("health-public", JWKSet(healthKey.toPublicJWK()).toString()),
         ))
-        val jwt = SignedJWT(
+        fun userCredential(subject: String) = SignedJWT(
             JWSHeader.Builder(JWSAlgorithm.ES256).keyID(worker.keyID).type(JOSEObjectType("workload+jwt")).build(),
-            JWTClaimsSet.Builder().audience("user").issuer(issuer).subject("health").jwtID(UUID.randomUUID().toString())
+            JWTClaimsSet.Builder().audience("user").issuer(issuer).subject(subject).jwtID(UUID.randomUUID().toString())
                 .issueTime(Date()).expirationTime(Date.from(Instant.now().plusSeconds(290))).build(),
         ).also { it.sign(ECDSASigner(worker)) }.serialize()
         start("health", mapOf(
             "COOKIE_HEALTH_USER_ORIGIN" to "http://127.0.0.1:" + ports.getValue("user"),
-            "COOKIE_HEALTH_USER_TOKEN_PATH" to key("health-user-token", jwt),
+            "COOKIE_HEALTH_USER_TOKEN_PATH" to key("health-user-token", userCredential("health")),
             "COOKIE_HEALTH_RECEIPT_VERIFICATION_KEYS" to receiptKeys,
             "COOKIE_HEALTH_RECEIPT_KEY_PATH" to key("receipt-private", receipt.toJSONString()),
             "COOKIE_HEALTH_ASSESSMENT_DECRYPTION_KEYS" to key("health-private", JWKSet(healthKey).toString(false)),
         ))
         val keys = call("identity", "/v1/auth/jwks")
         expect(keys, 200)
-        start("nutrition", mapOf("COOKIE_IDENTITY_JWKS_PATH" to key("identity-public", keys.body())))
+        start("nutrition", mapOf(
+            "COOKIE_IDENTITY_JWKS_PATH" to key("identity-public", keys.body()),
+            "COOKIE_NUTRITION_USER_ORIGIN" to "http://127.0.0.1:" + ports.getValue("user"),
+            "COOKIE_NUTRITION_USER_TOKEN_PATH" to key("nutrition-user-token", userCredential("nutrition")),
+        ))
         start("progress")
     }
 

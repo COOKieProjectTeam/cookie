@@ -2,20 +2,30 @@
 
 Progress owns diary, weight and achievement projections in its PostgreSQL
 database. See [ADR 0017](../../../docs/adr/0017-progress-day-boundaries.md)
-for commit evidence, ownership and calendar semantics.
+for commit evidence, ownership and calendar semantics. Follow
+[ADR 0033](../../../docs/adr/0033-diary-streak.md) for the two-opening
+window, the required Nutrition admission checks and marker rollout.
 
 - Inbox and projections commit together under an account lock. A source's
   sequence advances across complete commit groups only.
-- A delayed event may correct a displayed fact after closing. A confirmed
-  result remains immutable and counts once per account and calendar date.
-- With an applicable goal, a cheat day freezes both streaks even if all
+- One ordinary diary date earns one credit iff its latest complete Nutrition
+  v3 snapshot has `hasFoodEntries`. A zero-calorie item counts. Water, plans,
+  cooking and numeric targets do not decide the streak. A move changes both
+  dates together. Removing today's last item restores yesterday's length.
+- Calendar close pins the goal, intake for macro statistics and cheat mark.
+  The last two actual openings remain correctable for streaks. A repeat or
+  travel skip never advances that window. At the third opening, certify the
+  Nutrition marker prefix including admitted writes and persist the oldest
+  result and streak base once. Gaps suspend scoring until replay catches up.
+  Older results (including pre-upgrade rows) are never reopened.
+- A cheat day freezes both streaks even if all
   macros are met. The preview and final result report `CHEAT_DAY_FROZEN`,
   zero credit and the observed `macrosMet` value. Removing the mark before
   the certified closing boundary restores ordinary scoring. A date proven
   `TRAVEL_SKIPPED` has no effective mark or achievement and preserves the
   streak. User owns the corresponding monthly allowance.
 - Previously closed `CHEAT_DAY_CREDIT` results retain their original credit.
-  Apply V005 and upgrade readers before resuming the calendar worker. Older
+  Apply V005 and V006 and upgrade readers before resuming the calendar worker. Older
   readers cannot decode the new outcome. Do not remove the expanded check
   constraint or rewrite history during recovery.
 - Health owns goal versions. User journals the Health snapshots without
@@ -26,7 +36,7 @@ for commit evidence, ownership and calendar semantics.
 - A direct Health suspension disables the previous recommendation and calorie
   warnings immediately for the open day. Only a certified newer applicable
   revision can restore it. A water-only change cannot restore a stopped goal.
-- Missing targets, personal references and point targets award no credits and
+- Missing targets, personal references and point targets have no macro score and
   cause no calorie warnings. The API reports signed point differences only
   for known intake. Water never affects calorie or achievement evaluation.
 - Each committed broker message has one receipt per stream position and
