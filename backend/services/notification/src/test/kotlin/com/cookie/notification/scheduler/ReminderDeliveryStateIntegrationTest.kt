@@ -41,6 +41,7 @@ import java.sql.Timestamp
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
@@ -157,6 +158,75 @@ class ReminderDeliveryStateIntegrationTest {
 
         assertThat(jdbc.queryForList("SELECT user_id FROM delivery_jobs", UUID::class.java))
             .containsExactlyInAnyOrder(dbOnly, staleHint, redisOnly)
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = [15, 14]) // The preceding open day may be the 14th after a skipped date.
+    fun `backdated meals keep FOOD anchored to the latest actual meal`(previousDay: Int) {
+        val today = clock.get().atZone(ZoneOffset.UTC).toLocalDate().plusMonths(1).withDayOfMonth(16)
+        fun at(day: LocalDate, hour: Int) = day.atTime(hour, 0).toInstant(ZoneOffset.UTC)
+        val previous = today.withDayOfMonth(previousDay)
+        clock.set(at(today, 14))
+        val user = user(food = true, water = false)
+        val lunch = UUID.randomUUID()
+        val other = UUID.randomUUID()
+        fun expectDeadline(hour: Int) {
+            scheduler.process(user)
+            assertThat(jdbc.queryForObject("SELECT due_at FROM reminder_deadlines", Timestamp::class.java)!!.toInstant())
+                .isEqualTo(at(today, hour))
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM delivery_jobs", Long::class.java)).isZero()
+        }
+
+        meal(user, lunch, at(today, 13), 1)
+        expectDeadline(17)
+        clock.set(at(today, 15))
+        meal(user, other, at(previous, 19), 1)
+        expectDeadline(17)
+        clock.set(at(today, 16))
+        meal(user, other, at(today, 15), 2)
+        expectDeadline(19)
+        meal(user, other, at(previous, 20), 3)
+        expectDeadline(17)
+        meal(user, other, at(today, 15), 2) // Delayed replay of the move into today.
+        expectDeadline(17)
+
+        clock.set(at(today, 17))
+        scheduler.process(user)
+        val job = deliveries.claim(2).single()
+        assertThat(job.kind).isEqualTo("FOOD")
+        val id = requireNotNull(job.occurrenceId)
+        assertThat(jdbc.queryForObject("SELECT cycle_key FROM reminder_occurrences WHERE id=?", String::class.java, id))
+            .endsWith(":$lunch")
+        assertThat(eligibility.isEligible(user, job.kind, id, clock.get())).isTrue()
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = [15, 14])
+    fun `a previous day overage cannot trigger or sustain today's calorie warning`(previousDay: Int) {
+        val today = clock.get().atZone(ZoneOffset.UTC).toLocalDate().plusMonths(1).withDayOfMonth(16)
+        val previous = today.withDayOfMonth(previousDay)
+        clock.set(today.atTime(14, 0).toInstant(ZoneOffset.UTC))
+        val kind = ReminderKind.CALORIES_EXCEEDED
+        val user = dailyUser(kind)
+        dailyCondition(user, kind, eligible = true, version = 5, date = previous)
+        scheduler.process(user)
+        assertThat(jdbc.queryForObject("SELECT version FROM event_projections WHERE kind='PROGRESS' AND entity_id=?",
+            Long::class.java, "UTC:$previous")).isEqualTo(5)
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM delivery_jobs", Long::class.java)).isZero()
+
+        dailyCondition(user, kind, eligible = true, version = 1)
+        scheduler.process(user)
+        val job = deliveries.claim(2).single()
+        assertThat(job.kind).isEqualTo(kind.name)
+        val id = requireNotNull(job.occurrenceId)
+        assertThat(eligibility.isEligible(user, job.kind, id, clock.get())).isTrue()
+
+        dailyCondition(user, kind, eligible = false, version = 2)
+        dailyCondition(user, kind, eligible = true, version = 6, date = previous)
+        dailyCondition(user, kind, eligible = true, version = 1)
+        assertThat(eligibility.isEligible(user, job.kind, id, clock.get())).isFalse()
+        scheduler.process(user)
+        assertThat(deliveries.claim(1)).isEmpty()
     }
 
     @Test
@@ -454,7 +524,10 @@ class ReminderDeliveryStateIntegrationTest {
         return user
     }
 
-    private fun dailyCondition(user: UUID, kind: ReminderKind, eligible: Boolean, version: Int) {
+    private fun dailyCondition(
+        user: UUID, kind: ReminderKind, eligible: Boolean, version: Int,
+        date: LocalDate = clock.get().atZone(ZoneOffset.UTC).toLocalDate()
+    ) {
         val type: String
         val aggregate: String
         val payload: Map<String, Any?>
@@ -472,7 +545,7 @@ class ReminderDeliveryStateIntegrationTest {
             } else {
                 if (eligible) 2199 else 2200
             }
-            payload = mapOf("userId" to user, "localDate" to clock.get().atZone(ZoneOffset.UTC).toLocalDate().toString(),
+            payload = mapOf("userId" to user, "localDate" to date.toString(),
                 "timezone" to "UTC", "calories" to mapOf("consumed" to consumed, "low" to 2200, "high" to 2400,
                     "goalState" to "RANGE", "goalId" to user, "goalRevision" to 1, "cheatDay" to false),
                 "water" to mapOf("consumedMl" to null, "targetMl" to null))
