@@ -88,3 +88,17 @@ broker redelivery and increments `notification.inbox.recovery.failures` without
 aborting healthy independent fetched messages. Quarantine must commit before
 its ACK. Interruption stops traversal and preserves the thread flag; it is not
 converted into an ordinary retry or a poison decision.
+
+## Settings write guarantees
+
+- GET returns the account's current positive version. Only a verified subject
+  can change its settings. Deletion blocks even previously accepted commands.
+- PATCH requires one UUID Idempotency-Key per user intent and If-Match-Version
+  from the observed settings. A new accepted intent consumes that version even
+  if its values already match. Conflicting writes cannot both commit.
+- An exact retry returns the **current** settings without changing the version,
+  scheduling baselines, deadline generation or pending deliveries. Reusing the
+  key with another patch or version, or sending a stale new intent, returns
+  409 with current settings. Refresh and obtain a new user decision before retrying.
+- Command recognition, partial merge and schedule updates commit together.
+  A rollback leaves the key available. Account deletion removes command history.

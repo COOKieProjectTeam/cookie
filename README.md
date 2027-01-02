@@ -89,8 +89,9 @@ Identity, Notification и Mailpit. Identity публикует compact JWE; Noti
 HTTPS-обработчик. При смене адреса код вводится вручную в действующей сессии.
 
 Notification предоставляет `/v1/notifications/devices` и
-`/v1/notifications/settings`. JWT подписывает Identity; первым PATCH настроек
-клиент явно указывает IANA timezone. Redis хранит только восстанавливаемый индекс;
+`/v1/notifications/settings`. JWT подписывает Identity. Перед изменением клиент
+читает `version` через GET и передаёт её в `If-Match-Version` вместе с UUID
+намерения в `Idempotency-Key`. Для запуска расписания укажите часовой пояс IANA. Redis хранит только восстанавливаемый индекс;
 его потеря не теряет расписание. Правила напоминаний, ограничения будущих producer
 интеграций и SMTP UNKNOWN описаны в [Notification architecture](docs/architecture/notification.md).
 

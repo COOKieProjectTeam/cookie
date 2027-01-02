@@ -8,6 +8,7 @@ import com.cookie.notification.domain.RegisterDevice
 import com.cookie.notification.domain.SettingsPatch
 import com.cookie.notification.messaging.NotificationEventHandler
 import com.cookie.notification.persistence.JdbcNotificationRepository
+import com.cookie.notification.persistence.updateSettings
 import com.cookie.notification.scheduler.ProjectedPushEligibility
 import com.cookie.platform.web.BoundedHttpExchange
 import com.cookie.notification.security.VerificationPayloadDecryptor
@@ -64,7 +65,7 @@ class PushSubmissionIntegrationTest {
         val dataSource = DriverManagerDataSource(postgres.jdbcUrl, postgres.username, postgres.password)
         Flyway.configure().dataSource(dataSource).load().migrate()
         jdbc = JdbcTemplate(dataSource)
-        jdbc.update("""TRUNCATE delivery_attempts,delivery_jobs,settings,push_devices,account_tombstones,
+        jdbc.update("""TRUNCATE delivery_attempts,delivery_jobs,settings_commands,settings,push_devices,account_tombstones,
             reminder_occurrences,reminder_deadlines,event_projections,inbox_events""")
         val manager = DataSourceTransactionManager(dataSource)
         transactions = TransactionTemplate(manager).apply { timeout = 5 }

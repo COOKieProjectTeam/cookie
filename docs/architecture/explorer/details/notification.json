@@ -38,7 +38,7 @@
       "description": "Контроллер требует Bearer без whitespace внутри токена и берёт userId только из результата проверки JWT sub.",
       "source": {
         "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/transport/NotificationsController.kt",
-        "line": 92
+        "line": 106
       }
     },
     {
@@ -48,7 +48,7 @@
       "description": "Проверяются подпись, точный issuer и единственный audience, iat/exp/nbf без clock skew; lifetime ≤24 h; sub/sid/jti — UUIDv7. Token-controlled jwk/jku/x5u и crit запрещены.",
       "source": {
         "path": "backend/platform/starter-web/src/main/kotlin/com/cookie/platform/web/security/IdentityAccessTokenVerifier.kt",
-        "line": 100
+        "line": 103
       }
     },
     {
@@ -98,7 +98,7 @@
       "description": "FCM-токен для iOS и Android содержит до 4096 символов без управляющих знаков. Регистр значим. Триггер хранит SHA-256 для уникального индекса, а при переносе сервис сверяет и сам токен. Повторная регистрация обновляет ревизию и отключает прежнюю привязку. После V006 для старых привязок APNs требуется повторная регистрация с FCM-токеном.",
       "source": {
         "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/persistence/JdbcNotificationRepository.kt",
-        "line": 94
+        "line": 118
       }
     },
     {
@@ -108,7 +108,7 @@
       "description": "Для новой регистрации нужен один сегмент пути из 1–255 разрешённых символов ASCII. Значения . и .., слеши, проценты и параметры пути запрещены. Сохраните PushDevice.id из ответа, чтобы снять регистрацию по UUID, в том числе для старого deviceId со слешем.",
       "source": {
         "path": "backend/services/notification/domain/src/main/kotlin/com/cookie/notification/domain/NotificationModels.kt",
-        "line": 74
+        "line": 84
       }
     },
     {
@@ -128,7 +128,7 @@
       "description": "Поля сливаются частично; timezone нельзя очистить null. Пустой PATCH/раздел, неизвестные поля, null и coercion отвергаются. Время — HH:mm.",
       "source": {
         "path": "backend/services/notification/domain/src/main/kotlin/com/cookie/notification/domain/NotificationModels.kt",
-        "line": 32
+        "line": 33
       }
     },
     {
@@ -138,17 +138,17 @@
       "description": "Первое timezone и повторное включение food/water начинают соответствующий inactivity baseline с текущего времени БД. Смена уже заданной timezone не сбрасывает elapsed inactivity.",
       "source": {
         "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/persistence/JdbcNotificationRepository.kt",
-        "line": 30
+        "line": 54
       }
     },
     {
       "id": "notification-locale",
       "label": "Язык push",
       "value": "актуальные настройки; ru fallback",
-      "description": "Событие user.profile.updated меняет язык по умолчанию, пока пользователь не установит его через PATCH настроек.",
+      "description": "Событие user.profile.updated меняет язык по умолчанию до явного выбора через PATCH. Смена языка повышает версию настроек.",
       "source": {
-        "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/messaging/NotificationEventHandler.kt",
-        "line": 87
+        "path": "backend/services/notification/src/main/resources/db/migration/V012__settings_commands.sql",
+        "line": 27
       }
     },
     {
@@ -178,7 +178,7 @@
       "description": "dirty() увеличивает generation и ставит due_at=min(old,new). Redis вызывается только после commit; ошибка индекса не превращает успешную мутацию в HTTP 500.",
       "source": {
         "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/persistence/JdbcNotificationRepository.kt",
-        "line": 131
+        "line": 155
       }
     },
     {
@@ -605,7 +605,7 @@
       "id": "notification-http-errors",
       "label": "Ошибки API",
       "value": "400 /401 /403 /404 /413 /503",
-      "description": "Invalid input400; invalid JWT401; deleted account403; missing own device404; body limit413; DB/transaction/unusable keys503 с Retry-After:1. Ответы controller/advice и settings/device имеют no-store; body-limit filter413 этот header не устанавливает.",
+      "description": "Invalid input400; invalid JWT401; deleted account403; missing own device404; конфликт настроек 409 с текущей версией; body limit413; DB/transaction/unusable keys503 с Retry-After:1. Ответы controller/advice и settings/device имеют no-store; body-limit filter413 этот header не устанавливает.",
       "source": {
         "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/transport/ApiExceptionHandler.kt",
         "line": 27
@@ -695,7 +695,7 @@
           "detail": "Ровно один Bearer; ES256 at+jwt, issuer/audience/expiry и UUIDv7 sub/sid/jti. userId=verified sub. Невалидный token401, недоступный пригодный keyset503.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/transport/NotificationsController.kt",
-            "line": 92
+            "line": 106
           }
         },
         {
@@ -704,7 +704,7 @@
           "detail": "Configured JWKS origin; cache300 s, background refresh240 s, общий cooldown30 s также при unknown kid. Запрос не выполняется для каждого API call.",
           "source": {
             "path": "backend/platform/starter-web/src/main/kotlin/com/cookie/platform/web/security/IdentityAccessTokenVerifier.kt",
-            "line": 107
+            "line": 110
           }
         },
         {
@@ -713,7 +713,7 @@
           "detail": "Максимальный размер тела 16 КиБ. Допускаются только platform, deviceId и token. Для IOS и ANDROID нужен FCM-токен до 4096 символов без управляющих знаков. Новый deviceId должен помещаться в один сегмент пути. Ошибка в полях даёт 400.",
           "source": {
             "path": "backend/services/notification/domain/src/main/kotlin/com/cookie/notification/domain/NotificationModels.kt",
-            "line": 78
+            "line": 88
           }
         },
         {
@@ -722,7 +722,7 @@
           "detail": "Advisory lock account, запрет tombstone, lazy settings. IOS и ANDROID передают opaque case-sensitive FCM token; общий lock FCM/token отключает прежнего active owner и upsert(user_id,device_id) устанавливает новый token/revision. Trigger-maintained SHA-256 даёт bounded unique index; полная строка тоже проверяется при переносе.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/persistence/JdbcNotificationRepository.kt",
-            "line": 94
+            "line": 118
           }
         },
         {
@@ -731,7 +731,7 @@
           "detail": "due_at становится не позднее текущего времени, generation увеличивается; commit сохраняет device и deadline атомарно.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/persistence/JdbcNotificationRepository.kt",
-            "line": 133
+            "line": 157
           }
         },
         {
@@ -740,7 +740,7 @@
           "detail": "ZADD userId:generation только после commit; ошибка Redis переносится на PostgreSQL fallback/rebuild и не меняет успешный HTTP результат.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/persistence/JdbcNotificationRepository.kt",
-            "line": 136
+            "line": 160
           }
         },
         {
@@ -749,7 +749,7 @@
           "detail": "PushDevice возвращает поля id, deviceId, platform, token и enabled. В пределах аккаунта обновление того же deviceId сохраняет UUID регистрации. Снять привязку можно по любому из двух идентификаторов.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/transport/NotificationsController.kt",
-            "line": 74
+            "line": 86
           }
         }
       ]
@@ -787,7 +787,7 @@
           "detail": "Ровно один Bearer; ES256 at+jwt, issuer/audience/expiry и UUIDv7 sub/sid/jti. userId=verified sub. Невалидный token401, недоступный пригодный keyset503.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/transport/NotificationsController.kt",
-            "line": 92
+            "line": 106
           }
         },
         {
@@ -796,7 +796,7 @@
           "detail": "Configured JWKS origin; cache300 s, background refresh240 s, общий cooldown30 s также при unknown kid. Запрос не выполняется для каждого API call.",
           "source": {
             "path": "backend/platform/starter-web/src/main/kotlin/com/cookie/platform/web/security/IdentityAccessTokenVerifier.kt",
-            "line": 107
+            "line": 110
           }
         },
         {
@@ -805,7 +805,7 @@
           "detail": "Сервис блокирует аккаунт и проверяет, не удалён ли он. DELETE ограничен user_id из JWT и ищет device_id или серверный id. Для чужой и отсутствующей записи ответ одинаковый, 404. Срок в Redis остаётся прежним.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/persistence/JdbcNotificationRepository.kt",
-            "line": 115
+            "line": 139
           }
         },
         {
@@ -823,7 +823,7 @@
           "detail": "После удаления сервис отвечает без тела. Повторный DELETE для той же отсутствующей регистрации вернёт 404.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/transport/NotificationsController.kt",
-            "line": 88
+            "line": 93
           }
         }
       ]
@@ -834,7 +834,7 @@
       "operationIds": [
         "getNotificationSettings"
       ],
-      "description": "GET lazily materializes defaults в PostgreSQL; это не означает запуск reminders до первой timezone.",
+      "description": "GET возвращает настройки и их версию. Для нового аккаунта сервис сохраняет значения по умолчанию. Расписание ждёт явного выбора часового пояса.",
       "steps": [
         {
           "node": "mobile_client",
@@ -860,7 +860,7 @@
           "detail": "Ровно один Bearer; ES256 at+jwt, issuer/audience/expiry и UUIDv7 sub/sid/jti. userId=verified sub. Невалидный token401, недоступный пригодный keyset503.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/transport/NotificationsController.kt",
-            "line": 92
+            "line": 106
           }
         },
         {
@@ -869,7 +869,7 @@
           "detail": "Configured JWKS origin; cache300 s, background refresh240 s, общий cooldown30 s также при unknown kid. Запрос не выполняется для каждого API call.",
           "source": {
             "path": "backend/platform/starter-web/src/main/kotlin/com/cookie/platform/web/security/IdentityAccessTokenVerifier.kt",
-            "line": 107
+            "line": 110
           }
         },
         {
@@ -878,16 +878,16 @@
           "detail": "Account advisory lock; tombstone→403; INSERT settings ON CONFLICT DO NOTHING и SELECT settings. GET не создаёт deadline и не пишет Redis.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/persistence/JdbcNotificationRepository.kt",
-            "line": 25
+            "line": 26
           }
         },
         {
           "node": "mobile_client",
-          "label": "200 settings, Cache-Control:no-store",
-          "detail": "timezone отсутствует до явного PATCH; ru default, food240 min, weigh08:00, quiet23:00–08:00, все switches true.",
+          "label": "200 · Настройки и версия",
+          "detail": "Начальная версия равна 1. Клиент передаёт полученную версию в If-Match-Version при изменении настроек. Ответ нельзя кешировать.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/transport/NotificationsController.kt",
-            "line": 37
+            "line": 39
           }
         }
       ]
@@ -898,12 +898,12 @@
       "operationIds": [
         "updateNotificationSettings"
       ],
-      "description": "PATCH принимает только переданные поля. Timezone и locale в Notification settings — явные пользовательские настройки.",
+      "description": "Каждое решение пользователя получает отдельный ключ. При потере ответа клиент повторяет запрос с тем же ключом, версией и полями.",
       "steps": [
         {
           "node": "mobile_client",
           "label": "PATCH /settings",
-          "detail": "HTTPS /v1/notifications; access JWT в Authorization: Bearer. Владелец не передаётся в JSON.",
+          "detail": "Клиент передаёт Bearer, UUID намерения в Idempotency-Key и версию прочитанных настроек в If-Match-Version.",
           "source": {
             "path": "contracts/openapi/public/notification.yaml",
             "line": 149
@@ -924,7 +924,7 @@
           "detail": "Ровно один Bearer; ES256 at+jwt, issuer/audience/expiry и UUIDv7 sub/sid/jti. userId=verified sub. Невалидный token401, недоступный пригодный keyset503.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/transport/NotificationsController.kt",
-            "line": 92
+            "line": 106
           }
         },
         {
@@ -933,25 +933,34 @@
           "detail": "Configured JWKS origin; cache300 s, background refresh240 s, общий cooldown30 s также при unknown kid. Запрос не выполняется для каждого API call.",
           "source": {
             "path": "backend/platform/starter-web/src/main/kotlin/com/cookie/platform/web/security/IdentityAccessTokenVerifier.kt",
-            "line": 107
+            "line": 110
           }
         },
         {
           "node": "notification",
-          "label": "Strict JSON и merge patch",
-          "detail": "16 KiB; отвергаются null, unknown fields, coercion, пустой patch/section. IANA timezone, ru/en, HH:mm, food1..10080 min.",
+          "label": "Проверить заголовки и поля",
+          "detail": "Оба заголовка обязательны. Сервис отклоняет пустые разделы, неизвестные поля, null и неверные типы данных. Размер тела ограничен 16 КиБ.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/transport/NotificationsController.kt",
-            "line": 40
+            "line": 42
           }
         },
         {
           "node": "notification_db",
-          "label": "Сохранить settings и baselines",
-          "detail": "Под account lock: merge, первое timezone устанавливает schedulingStartedAt и food/water baselines; re-enable сбрасывает свой baseline; explicit locale помечается overridden.",
+          "label": "Распознать повтор и проверить версию",
+          "detail": "Под блокировкой аккаунта сервис проверяет удаление и ищет команду по ключу. Точный повтор возвращает 200 с текущими настройками. Другие данные под тем же ключом или устаревшая версия новой команды дают 409. В обоих случаях расписание остаётся прежним.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/persistence/JdbcNotificationRepository.kt",
-            "line": 30
+            "line": 38
+          }
+        },
+        {
+          "node": "notification_db",
+          "label": "Записать команду и настройки",
+          "detail": "Одна транзакция сохраняет ключ с отпечатком полей, повышает версию и применяет только переданные изменения. Первый часовой пояс запускает расписание. Повторное включение напоминаний о еде или воде меняет начало соответствующего интервала.",
+          "source": {
+            "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/persistence/JdbcNotificationRepository.kt",
+            "line": 48
           }
         },
         {
@@ -960,7 +969,7 @@
           "detail": "Смена зоны пересчитывает срок до местной полуночи. Смена зоны или тихих часов возвращает отложенные по причине QUIET_HOURS задания на проверку. Для возобновлённого задания причина берётся из последней попытки. Задержки провайдера сохраняются.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/persistence/JdbcNotificationRepository.kt",
-            "line": 47
+            "line": 57
           }
         },
         {
@@ -969,18 +978,21 @@
           "detail": "ZSET ускоряет пересчёт; падение Redis компенсируется PG sweep30 s и bounded rebuild60 s.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/persistence/JdbcNotificationRepository.kt",
-            "line": 136
+            "line": 160
           }
         },
         {
           "node": "mobile_client",
-          "label": "200 merged settings + no-store",
-          "detail": "Возвращается полная актуальная форма настроек, не только patch.",
+          "label": "Вернуть актуальные настройки",
+          "detail": "В ответах 200 и 409 есть версия и запрет кеширования. После конфликта клиент показывает актуальные настройки и ждёт нового решения пользователя.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/transport/NotificationsController.kt",
-            "line": 64
+            "line": 74
           }
         }
+      ],
+      "nextFlows": [
+        "notification-reminder-delivery"
       ]
     },
     {
@@ -1414,7 +1426,7 @@
         {
           "node": "notification_db",
           "label": "Удалить данные под блокировкой аккаунта",
-          "detail": "В одной транзакции сервис сохраняет постоянную отметку удаления и очищает устройства, настройки, проекции, расписание, задания и историю попыток. Только после фиксации обработчик разрешает ACK.",
+          "detail": "Транзакция сохраняет отметку удаления и очищает устройства, настройки с историей команд, проекции, расписание, задания и историю попыток. ACK разрешён после фиксации.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/messaging/NotificationEventHandler.kt",
             "line": 97
@@ -1426,7 +1438,7 @@
           "detail": "Handler записывает dedup и игнорирует mutation для tombstoned account; repository transactions отвечают ACCOUNT_DELETED403. Tombstone не истекает.",
           "source": {
             "path": "backend/services/notification/src/main/kotlin/com/cookie/notification/persistence/JdbcNotificationRepository.kt",
-            "line": 147
+            "line": 171
           }
         },
         {
@@ -1516,7 +1528,7 @@
     },
     "getNotificationSettings": {
       "notes": [
-        "GET /v1/notifications/settings lazily создаёт default settings под account lock.",
+        "GET возвращает текущую версию настроек. Для нового аккаунта она равна 1.",
         "200 + Cache-Control:no-store; timezone отсутствует до первого явного PATCH, scheduled push пока paused.",
         "ru default; all types enabled, food240 min, water2 h, weigh08:00, quiet23:00–08:00. GET не dirty-ит schedule."
       ],
@@ -1524,7 +1536,8 @@
     },
     "updateNotificationSettings": {
       "notes": [
-        "PATCH /v1/notifications/settings с частичным nested merge; null/unknown fields/coercion/empty patch/empty section→400.",
+        "Для PATCH нужны UUID в Idempotency-Key и версия из GET в If-Match-Version. Без них сервис вернёт 400.",
+        "Точный повтор возвращает 200 с текущими настройками без записи. При конфликте ключа или версии клиент получает 409 с актуальными настройками.",
         "timezone — IANA; locale ru/en; food.inactiveForMinutes1..10080; weighIn.time и quietHours — HH:mm.",
         "Первое timezone и re-enable food/water задают текущий baseline. Последующая смена timezone пересчитывает local schedules, не сбрасывая inactivity.",
         "В одной transaction settings+generation deadline; afterCommit Redis hint. 200 полные merged settings/no-store."

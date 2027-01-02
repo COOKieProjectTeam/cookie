@@ -28,6 +28,7 @@ data class NotificationSettings(
     val locale: String = "ru",
     val schedulingStartedAt: Instant? = null,
     val mealPlannerEnabled: Boolean = true,
+    val version: Long = 1,
 ) {
     fun apply(patch: SettingsPatch, now: Instant): NotificationSettings {
         patch.timezone?.let {
@@ -36,6 +37,7 @@ data class NotificationSettings(
         patch.foodInactiveMinutes?.let { if (it !in 1..10080) throw InvalidNotificationInput("food interval must be 1..10080 minutes") }
         patch.locale?.let { if (it !in setOf("ru", "en")) throw InvalidNotificationInput("locale must be ru or en") }
         return copy(
+            version = version + 1,
             waterEnabled = patch.waterEnabled ?: waterEnabled,
             foodEnabled = patch.foodEnabled ?: foodEnabled,
             foodInactiveMinutes = patch.foodInactiveMinutes ?: foodInactiveMinutes,
@@ -49,6 +51,14 @@ data class NotificationSettings(
             locale = patch.locale ?: locale,
             schedulingStartedAt = schedulingStartedAt ?: if (patch.timezone != null) now else null,
         )
+    }
+}
+
+class SettingsConflict(val current: NotificationSettings) : RuntimeException("Settings conflict")
+
+data class SettingsCommand(val key: UUID, val expectedVersion: Long, val patch: SettingsPatch) {
+    init {
+        if (expectedVersion < 1 || patch == SettingsPatch()) throw InvalidNotificationInput("Invalid settings command")
     }
 }
 

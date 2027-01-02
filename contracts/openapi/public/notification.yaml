@@ -148,6 +148,29 @@ paths:
         - accessToken: []
       operationId: updateNotificationSettings
       summary: Частично обновить настройки уведомлений
+      description: >-
+        Read version with GET before editing. Send exactly one of each header.
+        Retry a lost response with the same account, key, version and partial patch.
+        A recognized retry returns the current settings without writing. Each new
+        accepted intent advances the version even if values already match.
+        On conflict show the current settings and obtain a new user decision
+        before sending a fresh key and version. Missing headers are invalid.
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: A new UUID per user intent, scoped to this account.
+          schema:
+            type: string
+            format: uuid
+        - name: If-Match-Version
+          in: header
+          required: true
+          description: Version observed before this edit.
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
       requestBody:
         required: true
         content:
@@ -162,7 +185,16 @@ paths:
         "503":
           $ref: "#/components/responses/NotificationUnavailable"
         "200":
-          description: Обновлённые настройки
+          description: Текущие настройки после применения команды или её повтора
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NotificationNoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotificationSettings"
+        "409":
+          description: Stale version or key reused with different input. Returns current settings.
           headers:
             Cache-Control:
               $ref: "#/components/headers/NotificationNoStore"
@@ -309,8 +341,13 @@ components:
         Scheduled push stays disabled until timezone is explicitly set.
         mealPlanner.enabled controls menu readiness and generation failure alerts.
         The first menu also requires a separate opt-in in Meal Planner.
-      required: [water, food, weighIn, goalWarning, mealPlanner, quietHours, locale]
+      required: [version, water, food, weighIn, goalWarning, mealPlanner, quietHours, locale]
       properties:
+        version:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Account settings revision for If-Match-Version.
         timezone:
           type: string
           description: IANA timezone. Omitted until explicitly configured; null cannot clear it.

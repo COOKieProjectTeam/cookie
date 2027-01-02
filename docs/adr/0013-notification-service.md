@@ -77,6 +77,12 @@ does not subscribe directly to User goal/override changes or read domain data
 over HTTP. Day snapshots carry their timezone; a mismatched timezone/date or
 unknown goal suppresses goal-dependent notifications rather than assuming zero.
 The Notification settings API owns its scheduling timezone.
+Settings writes require both an account-scoped command key and the observed
+version. A key alone cannot detect an independent stale edit. A version alone
+cannot identify a committed write after a lost response. PostgreSQL retains
+a digest receipt with the settings until account deletion, so retries return
+current state without repeating schedule changes. See the
+[settings protocol](../architecture/notification.md#editing-settings-across-devices).
 
 Notification discovers Identity's public signing keys at a fixed configured JWKS
 origin with verified TLS and bounded caching. This public, unauthenticated

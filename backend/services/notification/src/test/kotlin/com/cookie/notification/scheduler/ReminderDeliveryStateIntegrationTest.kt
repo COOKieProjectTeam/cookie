@@ -1,12 +1,19 @@
 package com.cookie.notification.scheduler
 
+import com.cookie.notification.config.DeliveryProperties
+import com.cookie.notification.delivery.DeliveryMetrics
+import com.cookie.notification.delivery.DeliveryWorker
+import com.cookie.notification.delivery.FcmPushSender
 import com.cookie.notification.delivery.JdbcDeliveryRepository
+import com.cookie.notification.delivery.VerificationSender
 import com.cookie.notification.domain.DevicePlatform
 import com.cookie.notification.domain.RegisterDevice
 import com.cookie.notification.domain.ReminderKind
 import com.cookie.notification.domain.SettingsPatch
 import com.cookie.notification.messaging.NotificationEventHandler
 import com.cookie.notification.persistence.JdbcNotificationRepository
+import com.cookie.notification.persistence.updateSettings
+import com.cookie.notification.security.VerificationPayloadDecryptor
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry
 import org.assertj.core.api.Assertions.assertThat
 import org.flywaydb.core.Flyway
@@ -20,6 +27,7 @@ import org.junit.jupiter.params.provider.ValueSource
 import org.mockito.Mockito.doAnswer
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.spy
+import org.mockito.Mockito.verifyNoInteractions
 import org.springframework.data.redis.core.StringRedisTemplate
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.datasource.DataSourceTransactionManager
@@ -30,8 +38,10 @@ import org.testcontainers.junit.jupiter.Testcontainers
 import org.testcontainers.postgresql.PostgreSQLContainer
 import tools.jackson.databind.json.JsonMapper
 import java.sql.Timestamp
+import java.time.Clock
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
@@ -57,7 +67,7 @@ class ReminderDeliveryStateIntegrationTest {
         val source = DriverManagerDataSource(postgres.jdbcUrl, postgres.username, postgres.password)
         Flyway.configure().dataSource(source).load().migrate()
         jdbc = JdbcTemplate(source)
-        jdbc.execute("""TRUNCATE delivery_attempts,delivery_jobs,settings,push_devices,inbox_events,
+        jdbc.execute("""TRUNCATE delivery_attempts,delivery_jobs,settings_commands,settings,push_devices,inbox_events,
             event_projections,reminder_deadlines,reminder_occurrences,account_tombstones,message_quarantine""")
         val manager = DataSourceTransactionManager(source)
         val tx = TransactionTemplate(manager)
@@ -148,6 +158,138 @@ class ReminderDeliveryStateIntegrationTest {
 
         assertThat(jdbc.queryForList("SELECT user_id FROM delivery_jobs", UUID::class.java))
             .containsExactlyInAnyOrder(dbOnly, staleHint, redisOnly)
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = [15, 14]) // The preceding open day may be the 14th after a skipped date.
+    fun `backdated meals keep FOOD anchored to the latest actual meal`(previousDay: Int) {
+        val today = clock.get().atZone(ZoneOffset.UTC).toLocalDate().plusMonths(1).withDayOfMonth(16)
+        fun at(day: LocalDate, hour: Int) = day.atTime(hour, 0).toInstant(ZoneOffset.UTC)
+        val previous = today.withDayOfMonth(previousDay)
+        clock.set(at(today, 14))
+        val user = user(food = true, water = false)
+        val lunch = UUID.randomUUID()
+        val other = UUID.randomUUID()
+        fun expectDeadline(hour: Int) {
+            scheduler.process(user)
+            assertThat(jdbc.queryForObject("SELECT due_at FROM reminder_deadlines", Timestamp::class.java)!!.toInstant())
+                .isEqualTo(at(today, hour))
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM delivery_jobs", Long::class.java)).isZero()
+        }
+
+        meal(user, lunch, at(today, 13), 1)
+        expectDeadline(17)
+        clock.set(at(today, 15))
+        meal(user, other, at(previous, 19), 1)
+        expectDeadline(17)
+        clock.set(at(today, 16))
+        meal(user, other, at(today, 15), 2)
+        expectDeadline(19)
+        meal(user, other, at(previous, 20), 3)
+        expectDeadline(17)
+        meal(user, other, at(today, 15), 2) // Delayed replay of the move into today.
+        expectDeadline(17)
+
+        clock.set(at(today, 17))
+        scheduler.process(user)
+        val job = deliveries.claim(2).single()
+        assertThat(job.kind).isEqualTo("FOOD")
+        val id = requireNotNull(job.occurrenceId)
+        assertThat(jdbc.queryForObject("SELECT cycle_key FROM reminder_occurrences WHERE id=?", String::class.java, id))
+            .endsWith(":$lunch")
+        assertThat(eligibility.isEligible(user, job.kind, id, clock.get())).isTrue()
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = [15, 14])
+    fun `a previous day overage cannot trigger or sustain today's calorie warning`(previousDay: Int) {
+        val today = clock.get().atZone(ZoneOffset.UTC).toLocalDate().plusMonths(1).withDayOfMonth(16)
+        val previous = today.withDayOfMonth(previousDay)
+        clock.set(today.atTime(14, 0).toInstant(ZoneOffset.UTC))
+        val kind = ReminderKind.CALORIES_EXCEEDED
+        val user = dailyUser(kind)
+        dailyCondition(user, kind, eligible = true, version = 5, date = previous)
+        scheduler.process(user)
+        assertThat(jdbc.queryForObject("SELECT version FROM event_projections WHERE kind='PROGRESS' AND entity_id=?",
+            Long::class.java, "UTC:$previous")).isEqualTo(5)
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM delivery_jobs", Long::class.java)).isZero()
+
+        dailyCondition(user, kind, eligible = true, version = 1)
+        scheduler.process(user)
+        val job = deliveries.claim(2).single()
+        assertThat(job.kind).isEqualTo(kind.name)
+        val id = requireNotNull(job.occurrenceId)
+        assertThat(eligibility.isEligible(user, job.kind, id, clock.get())).isTrue()
+
+        dailyCondition(user, kind, eligible = false, version = 2)
+        dailyCondition(user, kind, eligible = true, version = 6, date = previous)
+        dailyCondition(user, kind, eligible = true, version = 1)
+        assertThat(eligibility.isEligible(user, job.kind, id, clock.get())).isFalse()
+        scheduler.process(user)
+        assertThat(deliveries.claim(1)).isEmpty()
+    }
+
+    @Test
+    fun `deleting the latest meal restores the previous FOOD timer and cancels stale pushes despite replay`() {
+        val day = nextDay(clock.get())
+        fun at(hour: Long) = day.plusSeconds(hour * 3600)
+        clock.set(at(17))
+        val user = user(food = true, water = false) // Active since 09:00 UTC, four hours of inactivity.
+        val settings = repository.settings(user)
+        val lunch = UUID.randomUUID()
+        val dinner = UUID.randomUUID()
+        meal(user, lunch, at(13), 1)
+        meal(user, dinner, at(17), 1)
+        scheduler.process(user)
+        assertThat(jdbc.queryForObject("SELECT due_at FROM reminder_deadlines", Timestamp::class.java)!!.toInstant())
+            .isEqualTo(at(21))
+
+        clock.set(at(21))
+        fun claimFood(cycle: String, scheduled: Instant) = deliveries.claim(2).single().also { job ->
+            assertThat(job.kind).isEqualTo("FOOD")
+            val id = requireNotNull(job.occurrenceId)
+            assertThat(jdbc.queryForObject("SELECT cycle_key FROM reminder_occurrences WHERE id=?", String::class.java, id))
+                .isEqualTo("${at(9)}:$cycle")
+            val scheduledAt = jdbc.queryForObject("SELECT scheduled_at FROM reminder_occurrences WHERE id=?",
+                Timestamp::class.java, id)!!.toInstant()
+            assertThat(scheduledAt).isEqualTo(scheduled)
+            assertThat(eligibility.isEligible(user, job.kind, id, clock.get())).isTrue()
+        }
+
+        scheduler.process(user)
+        val stale = claimFood(dinner.toString(), at(21))
+        val deletion = UUID.randomUUID()
+        meal(user, dinner, null, 3, deletion)
+        scheduler.process(user)
+        val restored = claimFood(lunch.toString(), at(17))
+        meal(user, dinner, null, 3, deletion) // Broker redelivery.
+        meal(user, dinner, null, 3) // Same version in a distinct envelope.
+        meal(user, dinner, at(17), 2) // Delayed update must not resurrect dinner.
+        scheduler.process(user)
+        assertThat(deliveries.claim(1)).isEmpty()
+        assertThat(eligibility.isEligible(user, restored.kind, requireNotNull(restored.occurrenceId), clock.get())).isTrue()
+
+        val fcm = mock(FcmPushSender::class.java)
+        val worker = DeliveryWorker(deliveries, mock(VerificationPayloadDecryptor::class.java),
+            mock(VerificationSender::class.java), fcm, eligibility, Clock.fixed(clock.get(), ZoneOffset.UTC),
+            DeliveryProperties(), DeliveryMetrics(jdbc, registry))
+        try {
+            worker.process(stale)
+            meal(user, lunch, null, 2)
+            scheduler.process(user)
+            claimFood("initial", at(13)) // No meals left, so count from activation at 09:00.
+            worker.process(restored)
+            verifyNoInteractions(fcm)
+            for (job in listOf(stale, restored)) {
+                assertThat(jdbc.queryForObject("SELECT status FROM delivery_jobs WHERE id=?", String::class.java, job.id))
+                    .isEqualTo("CANCELLED")
+            }
+            scheduler.process(user)
+            assertThat(deliveries.claim(1)).isEmpty()
+            assertThat(repository.settings(user)).isEqualTo(settings)
+        } finally {
+            worker.close()
+        }
     }
 
     @Test
@@ -382,7 +524,10 @@ class ReminderDeliveryStateIntegrationTest {
         return user
     }
 
-    private fun dailyCondition(user: UUID, kind: ReminderKind, eligible: Boolean, version: Int) {
+    private fun dailyCondition(
+        user: UUID, kind: ReminderKind, eligible: Boolean, version: Int,
+        date: LocalDate = clock.get().atZone(ZoneOffset.UTC).toLocalDate()
+    ) {
         val type: String
         val aggregate: String
         val payload: Map<String, Any?>
@@ -400,7 +545,7 @@ class ReminderDeliveryStateIntegrationTest {
             } else {
                 if (eligible) 2199 else 2200
             }
-            payload = mapOf("userId" to user, "localDate" to clock.get().atZone(ZoneOffset.UTC).toLocalDate().toString(),
+            payload = mapOf("userId" to user, "localDate" to date.toString(),
                 "timezone" to "UTC", "calories" to mapOf("consumed" to consumed, "low" to 2200, "high" to 2400,
                     "goalState" to "RANGE", "goalId" to user, "goalRevision" to 1, "cheatDay" to false),
                 "water" to mapOf("consumedMl" to null, "targetMl" to null))
@@ -413,14 +558,19 @@ class ReminderDeliveryStateIntegrationTest {
             "payload" to payload)))
     }
 
-    private fun meal(user: UUID, meal: UUID, eatenAt: Instant, version: Int) {
-        val type = "nutrition.meal.updated"
-        val wireVersion = if (type == "progress.day.updated") 2 else 1
-        events.handle("cookie.events.$type.v$wireVersion", mapper.writeValueAsBytes(mapOf(
-            "event_id" to UUID.randomUUID(), "event_type" to type, "event_version" to wireVersion,
-            "producer" to NotificationEventHandler.PRODUCERS.getValue(type), "aggregate_type" to "meal",
+    private fun meal(user: UUID, meal: UUID, eatenAt: Instant?, version: Int, eventId: UUID = UUID.randomUUID()) {
+        val type = when {
+            eatenAt == null -> "nutrition.meal.deleted"
+            version == 1 -> "nutrition.meal.created"
+            else -> "nutrition.meal.updated"
+        }
+        val payload = mutableMapOf<String, Any>("userId" to user, "mealId" to meal)
+        if (eatenAt != null) payload["eatenAt"] = eatenAt.toString()
+        events.handle("cookie.events.$type.v1", mapper.writeValueAsBytes(mapOf(
+            "event_id" to eventId, "event_type" to type, "event_version" to 1,
+            "producer" to "nutrition", "aggregate_type" to "meal",
             "aggregate_id" to meal, "aggregate_version" to version, "occurred_at" to clock.get().toString(),
-            "payload" to mapOf("userId" to user, "mealId" to meal, "eatenAt" to eatenAt.toString()))))
+            "payload" to payload)))
     }
 
     companion object {

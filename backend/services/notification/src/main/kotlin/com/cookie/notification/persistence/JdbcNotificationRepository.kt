@@ -8,6 +8,7 @@ import org.springframework.stereotype.Repository
 import org.springframework.transaction.support.TransactionTemplate
 import org.springframework.transaction.support.TransactionSynchronization
 import org.springframework.transaction.support.TransactionSynchronizationManager
+import java.security.MessageDigest
 import java.sql.ResultSet
 import java.sql.Timestamp
 import java.time.Instant
@@ -27,12 +28,24 @@ class JdbcNotificationRepository(
         readSettings(userId)!!
     }
 
-    override fun updateSettings(userId: UUID, patch: SettingsPatch): NotificationSettings = transaction(userId) {
+    override fun updateSettings(userId: UUID, command: SettingsCommand): NotificationSettings = transaction(userId) {
         ensureSettings(userId)
         val old = readSettings(userId)!!
+        // The account lock covers command lookup, version check, merge and schedule writes.
+        // Look up a committed intent first, even if a later edit has advanced the version.
+        val patch = command.patch
+        val hash = patch.fingerprint()
+        val replay = jdbc.query("""SELECT expected_version = ? AND patch_hash = ? FROM settings_commands
+            WHERE user_id = ? AND command_id = ?""",
+            { rs, _ -> rs.getBoolean(1) }, command.expectedVersion, hash, userId, command.key).singleOrNull()
+        if (replay == true) return@transaction old
+        if (replay == false || old.version != command.expectedVersion) throw SettingsConflict(old)
+
         val now = now()
         val updated = old.apply(patch, now)
-        jdbc.update("""UPDATE settings SET water_enabled=?,food_enabled=?,food_inactive_minutes=?,weigh_enabled=?,weigh_time=?,
+        jdbc.update("""INSERT INTO settings_commands(user_id, command_id, expected_version, patch_hash)
+            VALUES (?, ?, ?, ?)""", userId, command.key, command.expectedVersion, hash)
+        jdbc.update("""UPDATE settings SET version=version+1,water_enabled=?,food_enabled=?,food_inactive_minutes=?,weigh_enabled=?,weigh_time=?,
             goal_warning_enabled=?,meal_planner_enabled=?,quiet_start=?,quiet_end=?,timezone=?,locale=?,locale_overridden=(locale_overridden OR ?),scheduling_started_at=?,
             food_started_at=CASE WHEN ? THEN ? ELSE food_started_at END,
             water_started_at=CASE WHEN ? THEN ? ELSE water_started_at END,updated_at=? WHERE user_id=?""",
@@ -53,6 +66,17 @@ class JdbcNotificationRepository(
         }
         dirty(userId,now)
         updated
+    }
+
+    // Stable field order and explicit absence. Preserve this encoding for existing commands
+    // when adding fields. No raw request, historical preferences or response are stored.
+    private fun SettingsPatch.fingerprint(): ByteArray {
+        val fields = listOf(waterEnabled, foodEnabled, foodInactiveMinutes, weighEnabled, weighTime,
+            goalWarningEnabled, mealPlannerEnabled, quietStart, quietEnd, timezone, locale)
+        val canonical = fields.joinToString("") { value ->
+            value?.toString()?.let { "${it.length}:$it" } ?: "-"
+        }
+        return MessageDigest.getInstance("SHA-256").digest(canonical.toByteArray())
     }
 
     private fun reconcileDailyExpiry(userId: UUID, zone: ZoneId, now: Instant) {
@@ -152,5 +176,6 @@ class JdbcNotificationRepository(
     private fun mapSettings(rs: ResultSet,row: Int) = NotificationSettings(
         rs.getObject("user_id",UUID::class.java),rs.getBoolean("water_enabled"),rs.getBoolean("food_enabled"),rs.getInt("food_inactive_minutes"),
         rs.getBoolean("weigh_enabled"),rs.getObject("weigh_time",LocalTime::class.java),rs.getBoolean("goal_warning_enabled"),
-        rs.getObject("quiet_start",LocalTime::class.java),rs.getObject("quiet_end",LocalTime::class.java),rs.getString("timezone"),rs.getString("locale"),rs.getTimestamp("scheduling_started_at")?.toInstant(),rs.getBoolean("meal_planner_enabled"))
+        rs.getObject("quiet_start",LocalTime::class.java),rs.getObject("quiet_end",LocalTime::class.java),rs.getString("timezone"),rs.getString("locale"),rs.getTimestamp("scheduling_started_at")?.toInstant(),rs.getBoolean("meal_planner_enabled"),
+        rs.getLong("version"))
 }
