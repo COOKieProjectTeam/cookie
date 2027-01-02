@@ -100,7 +100,7 @@ class NotificationCoreIntegrationTest {
         assertThat(repository.settings(user)).isEqualTo(observed.copy(locale = "en", version = 2))
         val stale = SettingsCommand(UUID.randomUUID(), observed.version, SettingsPatch(locale = "ru"))
         assertThatThrownBy { repository.updateSettings(user, stale) }.isInstanceOf(SettingsConflict::class.java)
-        val explicit = repository.changeSettings(user, SettingsPatch(locale = "en"))
+        val explicit = repository.updateSettings(user, SettingsPatch(locale = "en"))
         profile(3, "ru")
         assertThat(repository.settings(user)).isEqualTo(explicit)
     }
@@ -498,7 +498,7 @@ class NotificationCoreIntegrationTest {
     }
     private fun readyUser():UUID {
         val user=UUID.randomUUID()
-        repository.changeSettings(user,SettingsPatch(timezone="UTC",quietStart=java.time.LocalTime.MIDNIGHT,quietEnd=java.time.LocalTime.MIDNIGHT))
+        repository.updateSettings(user,SettingsPatch(timezone="UTC",quietStart=java.time.LocalTime.MIDNIGHT,quietEnd=java.time.LocalTime.MIDNIGHT))
         repository.registerDevice(user,RegisterDevice(DevicePlatform.IOS,"device","token-${UUID.randomUUID()}"))
         return user
     }

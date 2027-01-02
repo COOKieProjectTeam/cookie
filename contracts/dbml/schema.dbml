@@ -1489,7 +1489,7 @@ Ref: progress_day_results.(user_id, local_date) > progress_calendar_days.(user_i
 //////////////////////////////////////////////////////////////////////////
 
 // COOKie — Notification Service PostgreSQL schema.
-// Mirrors V001__notification_core.sql through V011__settings_commands.sql.
+// Mirrors V001__notification_core.sql through V012__settings_commands.sql.
 // Cross-service identifiers are logical references only, never foreign keys.
 
 Table notification_account_tombstones as NotificationAccountTombstones {

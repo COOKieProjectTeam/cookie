@@ -61,7 +61,7 @@ user action. Never automatically rebase a stale action. Each accepted action
 advances the version once, even when values already match. An actual change to
 the default locale from User also advances it. Delivery timestamps have no effect.
 
-Migration V011 starts existing rows at version 1 without resetting schedules.
+Migration V012 starts existing rows at version 1 without resetting schedules.
 The same transaction records the account-scoped command UUID, expected version
 and digest of normalized patch fields. Receipts live until settings are deleted
 by account erasure. The runtime can select and insert receipts only. The key
@@ -280,7 +280,7 @@ append-only; Flyway history and future tables receive no runtime grants.
 Quarantine payload metadata is immutable to runtime: it can insert the allowlisted
 columns and delete only records older than 30 days, enforced by row-level security.
 The separately authorized `notification_replay` role may update only replay
-bookkeeping columns. Provisioning reapplies the V008 policy and V011 receipt grants.
+bookkeeping columns. Provisioning reapplies the V008 policy and V012 receipt grants.
 
 Production runtime and operator replay have Flyway disabled and receive no
 schema-owner credential. The candidate image runs an isolated migration process

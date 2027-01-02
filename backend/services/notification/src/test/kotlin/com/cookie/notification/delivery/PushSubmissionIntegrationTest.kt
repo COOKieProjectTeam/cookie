@@ -8,7 +8,7 @@ import com.cookie.notification.domain.RegisterDevice
 import com.cookie.notification.domain.SettingsPatch
 import com.cookie.notification.messaging.NotificationEventHandler
 import com.cookie.notification.persistence.JdbcNotificationRepository
-import com.cookie.notification.persistence.changeSettings
+import com.cookie.notification.persistence.updateSettings
 import com.cookie.notification.scheduler.ProjectedPushEligibility
 import com.cookie.platform.web.BoundedHttpExchange
 import com.cookie.notification.security.VerificationPayloadDecryptor
@@ -105,7 +105,7 @@ class PushSubmissionIntegrationTest {
                     "transfer" -> notifications.registerDevice(UUID.randomUUID(), RegisterDevice(DevicePlatform.ANDROID, "new-installation", token))
                     "delete" -> deleteAccount(user)
                     "unregisterById" -> notifications.unregisterDeviceByRegistrationId(user, requireNotNull(job.deviceId))
-                    "disable" -> notifications.changeSettings(user, SettingsPatch(foodEnabled = false))
+                    "disable" -> notifications.updateSettings(user, SettingsPatch(foodEnabled = false))
                 }
             }
         }
@@ -134,7 +134,7 @@ class PushSubmissionIntegrationTest {
             "delete" -> deleteAccount(user)
             "unregister" -> notifications.unregisterDevice(user, "installation")
             "unregisterById" -> notifications.unregisterDeviceByRegistrationId(user, requireNotNull(job.deviceId))
-            "disable" -> notifications.changeSettings(user, SettingsPatch(foodEnabled = false))
+            "disable" -> notifications.updateSettings(user, SettingsPatch(foodEnabled = false))
         }
         worker(eligibility).process(job)
         assertThat(requests.get()).isZero()
@@ -312,7 +312,7 @@ class PushSubmissionIntegrationTest {
     private fun createJob(user: UUID, token: String, kind: String = "FOOD", platform: DevicePlatform = DevicePlatform.ANDROID): DeliveryJob {
         val baseline = Instant.now().minus(Duration.ofHours(6))
         val device = notifications.registerDevice(user, RegisterDevice(platform, "installation", token)).device
-        notifications.changeSettings(user, SettingsPatch(timezone = "UTC", quietStart = LocalTime.MIDNIGHT, quietEnd = LocalTime.MIDNIGHT))
+        notifications.updateSettings(user, SettingsPatch(timezone = "UTC", quietStart = LocalTime.MIDNIGHT, quietEnd = LocalTime.MIDNIGHT))
         jdbc.update("""UPDATE settings SET scheduling_started_at=?,food_started_at=?,water_started_at=? WHERE user_id=?""",
             Timestamp.from(baseline), Timestamp.from(baseline), Timestamp.from(baseline), user)
         val storedBaseline = jdbc.queryForObject("SELECT food_started_at FROM settings WHERE user_id=?", Timestamp::class.java, user)!!.toInstant()

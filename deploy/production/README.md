@@ -342,13 +342,13 @@ before rollout. Explicit `--notification` targets must support the isolated
 `migrate` entrypoint introduced with this bundle; do not target a pre-isolation
 image with that command. Automatic journal recovery can restore the previous
 runtime without this entrypoint because it disables Flyway and skips migration.
-For V011, coordinate the settings client upgrade with the server cutover.
+For V012, coordinate the settings client upgrade with the server cutover.
 Require GET `version` before editing, and send both `Idempotency-Key` and
 `If-Match-Version`. Old clients without these headers receive 400. Do not retry
 pending legacy edits with a new key. Obtain a fresh user decision.
-After V011 an automatic rollback to the previous image leaves settings PATCH
+After V012 an automatic rollback to the previous image leaves settings PATCH
 unavailable (503). The database rejects that image's unversioned merge,
-while profile locale changes still advance the version. Restore a V011-aware
+while profile locale changes still advance the version. Restore a V012-aware
 image before resuming edits. Do not remove the guard or command history.
 
 Rolling back the image after V006 does not reactivate old iOS

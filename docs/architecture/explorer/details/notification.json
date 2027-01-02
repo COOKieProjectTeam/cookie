@@ -147,7 +147,7 @@
       "value": "актуальные настройки; ru fallback",
       "description": "Событие user.profile.updated меняет язык по умолчанию до явного выбора через PATCH. Смена языка повышает версию настроек.",
       "source": {
-        "path": "backend/services/notification/src/main/resources/db/migration/V011__settings_commands.sql",
+        "path": "backend/services/notification/src/main/resources/db/migration/V012__settings_commands.sql",
         "line": 27
       }
     },
