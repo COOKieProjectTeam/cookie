@@ -1,5 +1,7 @@
 # ADR 0017 — Progress day boundaries and achievements
 
+> Изменения в части владения целями, подтверждения и источника данных для потребителей описаны в [ADR 0031](0031-health-goals.md).
+
 Status: accepted for the Progress implementation. Initial implementation uses
 the head of Health PR #45, `f83bc8414cc819234b870cc7676cf550c2bfcc1a`, as
 the base for a dependent PR. Before retargeting to main, compare the merged
@@ -21,10 +23,10 @@ projection with a separately verified user context.
 - Diary and override dates run from 0001-01-01 through 9999-12-31, inclusive.
   Nutrition and User reject commands outside this range before assigning a
   source sequence, so every accepted date can be consumed and replayed.
-- A day can earn once with all four known macros in their inclusive ranges
-  (or below a carb cap) and food present, or with an applicable cheat day.
-  Activity and hydration do not participate. Confirmed absence of a calorie
-  goal makes the streak inapplicable. An unconfirmed baseline is pending.
+- [ADR 0033](0033-diary-streak.md) separates diary credit from macro
+  statistics. One ordinary day with food earns one credit, with or without a
+  goal. A cheat day freezes the streak ([ADR 0032](0032-cheat-days-and-travel.md)).
+  Previously confirmed results remain immutable.
 - The first complete goal can apply immediately within the open day,
   including to meals already present. Later accepted revisions take effect at
   eligible openings in source-revision order. The signed Health preview
@@ -36,7 +38,7 @@ projection with a separately verified user context.
   snapshots. A closed day's read considers only User revisions certified at close.
 - Closing uses the snapshots committed strictly before the fixed boundary.
   A write started before midnight and committed after midnight changes the
-  live facts only. The next opening may use changes committed exactly at the
+  live facts and may still change diary credit. The next opening may use changes committed exactly at the
   boundary. Historical facts and immutable closing results have separate
   storage and can diverge after correction.
 
@@ -83,8 +85,9 @@ new empty slot. See the PostgreSQL
 
 Progress waits for complete groups through both cursors and the preceding
 closing result before finalizing. Until then it exposes closing/pending state.
-The unique account/date result, streak, and resulting outbox write commit
-together under the account lock. Retrying any message or worker step must
+Calendar close and the notification snapshot share a transaction. The
+unique account/date result and streak commit together under the same lock
+after the second subsequent opening and the Nutrition marker proof (ADR 0033). Retrying any message or worker step must
 have the same semantic effect as running it once.
 
 ## Isolation and verification

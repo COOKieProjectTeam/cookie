@@ -1,0 +1,131 @@
+openapi: 3.0.3
+info:
+  title: COOKie Health planning goals
+  version: 1.0.0
+servers:
+- url: /
+tags:
+- name: healthPlanning
+  description: Effective nutrition targets for one authorized week, without measurements or profile details
+paths:
+  /internal/v1/planning/goals:
+    post:
+      operationId: getHealthPlanningGoals
+      summary: Read dated nutrition goals for the authenticated owner
+      tags: [healthPlanning]
+      security: [{workloadIdentity: []}]
+      x-cookie-permission: health.planning.goals
+      x-cookie-user-context: required
+      x-cookie-planning-grant: forbidden
+      parameters:
+      - name: X-Cookie-User-Token
+        in: header
+        required: true
+        schema: {type: string}
+      - name: traceparent
+        in: header
+        schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/GoalWindow'}
+      responses:
+        '200':
+          description: Goals for the seven specified dates
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/HealthPlanningGoals'}
+        '400': {description: Malformed request}
+        '401': {description: Invalid workload}
+        '403': {description: Denied}
+        '404': {description: Account unavailable}
+        '413': {description: Request too large}
+        '503': {description: Temporarily unavailable}
+  /internal/v1/planning-jobs/goals:
+    post:
+      operationId: getScheduledHealthPlanningGoals
+      summary: Read dated nutrition goals for a scheduled job
+      tags: [healthPlanning]
+      security: [{workloadIdentity: []}]
+      x-cookie-permission: health.planning.scheduled
+      x-cookie-user-context: forbidden
+      x-cookie-planning-grant: required
+      parameters:
+      - name: X-Cookie-Planning-Grant
+        in: header
+        required: true
+        schema: {type: string}
+      - name: traceparent
+        in: header
+        schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ScheduledGoalWindow'}
+      responses:
+        '200':
+          description: Goals for the seven specified dates
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/HealthPlanningGoals'}
+        '400': {description: Malformed request}
+        '401': {description: Invalid workload}
+        '403': {description: Denied}
+        '404': {description: Account unavailable}
+        '413': {description: Request too large}
+        '503': {description: Temporarily unavailable}
+components:
+  securitySchemes:
+    workloadIdentity: {type: http, scheme: bearer, bearerFormat: JWT}
+  schemas:
+    GoalWindow:
+      type: object
+      additionalProperties: false
+      required: [accountId, weekStart, weekEnd]
+      properties:
+        accountId: {type: string, format: uuid}
+        weekStart: {type: string, format: date}
+        weekEnd: {type: string, format: date}
+    ScheduledGoalWindow:
+      type: object
+      additionalProperties: false
+      required: [accountId, weekStart, weekEnd, jobId, cycleId]
+      properties:
+        accountId: {type: string, format: uuid}
+        jobId: {type: string, format: uuid}
+        cycleId: {type: string, format: uuid}
+        weekStart: {type: string, format: date}
+        weekEnd: {type: string, format: date}
+    HealthPlanningGoals:
+      type: object
+      required: [accountId, hasAcceptedGoal, days]
+      properties:
+        accountId: {type: string, format: uuid}
+        hasAcceptedGoal: {type: boolean}
+        days:
+          type: array
+          minItems: 7
+          maxItems: 7
+          items: {$ref: '#/components/schemas/HealthPlanningDay'}
+    HealthPlanningDay:
+      type: object
+      description: An omitted goal applies to no other date and never authorizes generation.
+      required: [localDate]
+      properties:
+        localDate: {type: string, format: date}
+        goal: {$ref: '#/components/schemas/HealthPlanningTargets'}
+    HealthPlanningTargets:
+      type: object
+      required: [revision, outcome, effectiveFrom]
+      properties:
+        id: {type: string, format: uuid}
+        revision: {type: integer, format: int64, minimum: 1}
+        effectiveFrom: {type: string, format: date}
+        outcome: {type: string, enum: [CALCULATED, NO_CALORIE_GOAL, LEGACY_POINT, PAUSED]}
+        calories: {$ref: '../public/health.yaml#/components/schemas/HealthNutritionTarget'}
+        proteinG: {$ref: '../public/health.yaml#/components/schemas/HealthNutritionTarget'}
+        fatG: {$ref: '../public/health.yaml#/components/schemas/HealthNutritionTarget'}
+        carbsG: {$ref: '../public/health.yaml#/components/schemas/HealthNutritionTarget'}
+        fiberG: {$ref: '../public/health.yaml#/components/schemas/HealthNutritionTarget'}

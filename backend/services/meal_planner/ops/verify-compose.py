@@ -17,7 +17,7 @@ for role in ("api", "worker", "publisher"):
     for mount in service.get("volumes", []):
         assert mount["read_only"] and not mount["source"].endswith((".jwk", ".key"))
     if role != "publisher":
-        for key in ("COOKIE_MEALPLANNER_USERORIGIN", "COOKIE_MEALPLANNER_RECIPEORIGIN", "COOKIE_PLANNER_FIXTURE_ORIGIN"):
+        for key in ("COOKIE_MEALPLANNER_USERORIGIN", "COOKIE_MEALPLANNER_HEALTHORIGIN", "COOKIE_MEALPLANNER_RECIPEORIGIN", "COOKIE_PLANNER_FIXTURE_ORIGIN"):
             assert env[key].startswith("https://planning-tls:")
 for name in ("recipe-api", "planning-user", "planning-health", "planning-issuer", "planning-workloads", "planning-user-capture"):
     assert not services[name].get("ports")
@@ -29,12 +29,14 @@ assert user_migration.get("condition") == "service_completed_successfully" and u
 )
 for service in (health, user):
     env = service["environment"]
-    assert env["COOKIE_HEALTH_RECEIPT_VERIFICATION_KEYS"] == "/public/receipts.json"
     assert not any(key.startswith("COOKIE_USER_ASSESSMENT_") for key in env)
     assert any(v["target"] == "/public" and v["read_only"] for v in service["volumes"])
 assert health["environment"]["COOKIE_HEALTH_RECEIPT_KEY_PATH"] == "/receipts.jwk"
 assert health["environment"]["COOKIE_HEALTH_ASSESSMENT_DECRYPTION_KEYS"] == "/health-assessment.jwks"
-assert user["environment"]["COOKIE_HEALTH_ASSESSMENT_ENCRYPTION_KEYS"] == "/public/health-assessment.json"
+assert health["environment"]["COOKIE_HEALTH_RECEIPT_VERIFICATION_KEYS"] == "/public/receipts.json"
+assert health["environment"]["COOKIE_HEALTH_USER_TOKEN_PATH"] == "/tokens/user"
+assert health["environment"]["COOKIE_HEALTH_USER_ORIGIN"] == "https://planning-tls:8444"
+assert not any(key.startswith("COOKIE_HEALTH_") for key in user["environment"])
 for target in ("/receipts.jwk", "/health-assessment.jwks"):
     assert any(v["target"] == target and v["read_only"] for v in health["volumes"])
 assert not any(v["source"].endswith((".jwk", ".jwks")) for v in user["volumes"])

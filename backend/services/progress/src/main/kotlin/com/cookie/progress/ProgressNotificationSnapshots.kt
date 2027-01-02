@@ -17,8 +17,11 @@ internal class ProgressNotificationSnapshots(private val store: ProgressStore, p
         }
         val hydration = store.history(user, "user.hydration_goal.changed", userThrough).map { it.first }.hydrationTarget(day.date)
         val override = store.latest(user, "user.goal_override.changed", date)?.payload
-        val calories = goal?.nutrition?.calories
-        val pending = listOf("nutrition", "user").any { store.cursor(user, it) < store.highEvidence(user, it) }
+        // Notification v2 only represents genuine calorie ranges. References,
+        // suspended goals and point values never become artificial intervals.
+        val calories = goal?.nutrition?.takeIf { it.gradable }?.calories
+            ?.takeIf { it.kind == com.cookie.progress.domain.GoalKind.RANGE }
+        val pending = store.cursor(user, "user") < store.highEvidence(user, "user") || pendingIntake(user, date)
         val caloriesKnown = !pending && food != null && food.bool("hasFoodEntries") && food.belongsTo(zone)
         val waterKnown = !pending && water != null && water.belongsTo(zone)
         val payload = mapper.valueToTree<JsonNode>(mapOf(
@@ -45,6 +48,17 @@ internal class ProgressNotificationSnapshots(private val store: ProgressStore, p
             { row, _ -> row.getLong(1) }, user, day.date, zone, payload.toString(),
         ).singleOrNull() ?: return
         store.enqueue(user, "progress.day.updated", 2, "progress_day", "$user:$date:$zone", payload, version)
+    }
+
+    private fun pendingIntake(user: UUID, date: String): Boolean {
+        val cursor = store.cursor(user, "nutrition")
+        if (store.highEvidence(user, "nutrition") <= cursor) return false
+        // A commit marker by itself carries no date. Keep the last complete
+        // snapshots until a change to this date is known. A pending move
+        // touching today suppresses intake until both halves are available.
+        return store.jdbc.queryForObject("""SELECT EXISTS(SELECT 1 FROM source_facts
+            WHERE user_id=? AND owner='nutrition' AND source_seq>? AND entity_key=?)""",
+            Boolean::class.java, user, cursor, date) == true
     }
 
     private fun JsonNode.reminderSuppressionFrom(target: Long): String? {

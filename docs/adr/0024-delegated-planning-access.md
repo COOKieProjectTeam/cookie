@@ -1,5 +1,7 @@
 # Delegated planning access
 
+> Изменения в части владения целями, подтверждения и источника данных для потребителей описаны в [ADR 0031](0031-health-goals.md).
+
 Status: Accepted
 
 User owns the effective calendar, mandatory exclusions and accepted goals. Recipe owns reviewed configurations.

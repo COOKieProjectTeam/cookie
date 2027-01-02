@@ -8,6 +8,12 @@ The authoritative behavior and event contracts are documented in
 [Notification architecture](../../../docs/architecture/notification.md) and
 [ADR 0013](../../../docs/adr/0013-notification-service.md).
 The public contract is [notification.yaml](../../../contracts/openapi/public/notification.yaml).
+V011 turns water reminders off by default for new settings. Existing settings
+remain unchanged. Water prompts are optional recording reminders. Neither
+their wording nor frequency depends on how much is left. Progress sends
+no calorie thresholds for personal references, points or withdrawn goals.
+A replacement snapshot cancels eligibility even for an already queued job.
+
 Run commands below from the repository root.
 
 ```bash

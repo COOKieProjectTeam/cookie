@@ -25,6 +25,8 @@ class MealPlannerProperties {
     var fixtureOrigin = ""
     var fixtureCredential = ""
     var mode = "api"
+    var healthOrigin = ""
+    var healthWorkloadPath = ""
     var userOrigin = ""
     var recipeOrigin = ""
     var userWorkloadPath = ""

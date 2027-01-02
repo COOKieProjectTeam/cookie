@@ -34,6 +34,7 @@ messaging:
     - {type: nutrition.progress_commit.recorded, version: 1}
     - {type: nutrition.progress_cut.confirmed, version: 1}
     - {type: nutrition.progress_fact.replayed, version: 1}
+    - {type: health.goal.changed, version: 1}
     - {type: health.activity.changed, version: 2}
     - {type: health.weight.changed, version: 2}
     - {type: health.connection_summary.changed, version: 1}

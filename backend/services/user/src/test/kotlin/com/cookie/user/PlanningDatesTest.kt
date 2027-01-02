@@ -25,10 +25,10 @@ class PlanningDatesTest {
         val week = GoalPolicy.week(zones, goals, start)
         val result = mapper.valueToTree<JsonNode>(planningDates(start, day, week, mapOf(today.plusDays(1) to 5L)))
         val dates = result.path("days").toList()
-        assertThat(result.path("goal").asString()).isEqualTo("new")
+        assertThat(result.has("goal")).isFalse()
         assertThat(dates).hasSize(7)
-        assertThat(dates.filter { it.has("targets") }).containsExactly(dates[2])
-        assertThat(dates[2].path("targets").asString()).isEqualTo("previous")
+        assertThat(week[today]?.goal).isEqualTo("previous")
+        assertThat(dates.none { it.has("targets") }).isTrue()
         assertThat(dates[2].path("calendarState").asString()).isEqualTo("OPEN")
         assertThat(dates[3].path("cheatDay").asBoolean()).isTrue()
         assertThat(dates[3].path("overrideRevision").longValue()).isEqualTo(5L)
@@ -53,10 +53,10 @@ class PlanningDatesTest {
         val start = today.plusDays(1)
         val week = GoalPolicy.week(zones, goals, start)
         val result = mapper.valueToTree<JsonNode>(planningDates(start, localDay, week, emptyMap()))
-        assertThat(result.path("goal").asString()).isEqualTo("new")
+        assertThat(result.has("goal")).isFalse()
         val dates = result.path("days").toList()
-        assertThat(dates.filter { it.has("targets") }).containsExactly(dates.first())
-        assertThat(dates.first().path("targets").asString()).isEqualTo("previous")
+        assertThat(week[start]?.goal).isEqualTo("previous")
+        assertThat(dates.none { it.has("targets") }).isTrue()
         assertThat(dates.first().path("calendarState").asString()).isEqualTo("FUTURE")
     }
 
@@ -65,13 +65,15 @@ class PlanningDatesTest {
         val result = mapper.valueToTree<JsonNode>(planningDates(today, day, dates, emptyMap()))
         assertThat(result.has("goal")).isFalse()
         assertThat(result.path("days")[0].has("targets")).isFalse()
-        assertThat(result.path("days")[1].path("targets").asString()).isEqualTo("future")
+        assertThat(result.path("days")[1].has("targets")).isFalse()
     }
 
     @Test fun travelAndClosedWindowsDoNotExposeGoals() {
         val dates = (0L..6L).associate { today.plusDays(it) to ProjectedDate("shared", it == 6L) }
-        val result = mapper.valueToTree<JsonNode>(planningDates(today, day, dates, emptyMap()))
-        assertThat(result.path("goal").asString()).isEqualTo("shared")
+        val result = mapper.valueToTree<JsonNode>(planningDates(today, day, dates, mapOf(today.plusDays(6) to 8L)))
+        assertThat(result.path("days")[6].path("cheatDay").asBoolean()).isFalse()
+        assertThat(result.path("days")[6].path("overrideRevision").asLong()).isZero()
+        assertThat(result.has("goal")).isFalse()
         assertThat(result.path("days")[6].path("calendarState").asString()).isEqualTo("TRAVEL_SKIPPED")
         assertThat(result.path("days").none { it.has("targets") }).isTrue()
         val closed = day.copy(date = today.plusDays(7))

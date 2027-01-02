@@ -2,6 +2,8 @@ package com.cookie.health.persistence
 
 import com.cookie.health.HealthFailure
 import com.cookie.health.domain.AssessmentPolicy
+import com.cookie.health.domain.WeightReading
+import com.cookie.health.domain.WeightPolicy
 import org.springframework.jdbc.core.RowMapper
 import org.springframework.stereotype.Component
 import tools.jackson.databind.JsonNode
@@ -33,6 +35,8 @@ class HealthMeasurements(val db: HealthDatabase, val mapper: ObjectMapper, priva
         val deleted: Boolean,
         val measurementOffsetMinutes: Int? = null,
         val measurementLocalDate: LocalDate? = null,
+        val confirmed: Boolean = false,
+        val unintentionalLoss: Boolean? = null,
     )
 
     private val weightRow = RowMapper<Weight> { row, _ ->
@@ -40,7 +44,8 @@ class HealthMeasurements(val db: HealthDatabase, val mapper: ObjectMapper, priva
             row.getBigDecimal("value_kg"), row.getLong("version"), row.getString("source"),
             row.getObject("connection_id", UUID::class.java), row.getBoolean("deleted"),
             row.getObject("measurement_offset_minutes", Int::class.javaObjectType),
-            row.getObject("measurement_local_date", LocalDate::class.java))
+            row.getObject("measurement_local_date", LocalDate::class.java),
+            row.getBoolean("confirmed"), row.getObject("unintentional_loss", Boolean::class.javaObjectType))
     }
 
     fun <T : Any> read(user: UUID, action: () -> T): T = db.forAccount(user, action = action)
@@ -94,7 +99,7 @@ class HealthMeasurements(val db: HealthDatabase, val mapper: ObjectMapper, priva
         val next = if (rows.size > limit) items.last().let {
             Base64.getUrlEncoder().withoutPadding().encodeToString("$filter|${it.measuredAt}|${it.measurementId}".toByteArray(UTF_8))
         } else null
-        json(mapOf("items" to items.map(::publicWeight), "nextCursor" to next))
+        json(mapOf("items" to items.map { publicWeight(user, it) }, "nextCursor" to next))
     }
 
     fun addManual(user: UUID, key: UUID, weight: BigDecimal, time: OffsetDateTime, offset: Int): JsonNode =
@@ -103,7 +108,7 @@ class HealthMeasurements(val db: HealthDatabase, val mapper: ObjectMapper, priva
             val record = Weight(UUID.randomUUID(), time, weight, 1, "MANUAL", null, false,
                 offset, measurementDate(time, offset))
             insert(user, record)
-            publicWeight(record)
+            publicWeight(user, record)
         }
 
     fun editManual(user: UUID, id: UUID, expected: Long, key: UUID, value: BigDecimal?, time: OffsetDateTime?, offset: Int?): JsonNode =
@@ -119,12 +124,12 @@ class HealthMeasurements(val db: HealthDatabase, val mapper: ObjectMapper, priva
             if (previous.valueKg?.compareTo(weight) == 0 && previous.measuredAt?.toInstant() == measuredAt.toInstant() &&
                 previous.measurementOffsetMinutes == placeOffset
             ) {
-                return@command publicWeight(previous)
+                return@command publicWeight(user, previous)
             }
             val updated = previous.copy(valueKg = weight, measuredAt = measuredAt, version = previous.version + 1,
-                measurementOffsetMinutes = placeOffset, measurementLocalDate = placeDate)
+                measurementOffsetMinutes = placeOffset, measurementLocalDate = placeDate, confirmed = false, unintentionalLoss = null)
             update(user, updated)
-            publicWeight(updated)
+            publicWeight(user, updated)
         }
 
     fun deleteManual(user: UUID, id: UUID, expected: Long, key: UUID) {
@@ -162,15 +167,15 @@ class HealthMeasurements(val db: HealthDatabase, val mapper: ObjectMapper, priva
 
     fun update(user: UUID, weight: Weight) {
         jdbc.update("""UPDATE weight_measurements SET value_kg=?,measured_at=?,version=?,deleted=?,
-            measurement_offset_minutes=?,measurement_local_date=? WHERE user_id=? AND id=?""",
+            measurement_offset_minutes=?,measurement_local_date=?,confirmed=?,unintentional_loss=? WHERE user_id=? AND id=?""",
             weight.valueKg, weight.measuredAt, weight.version, weight.deleted,
-            weight.measurementOffsetMinutes, weight.measurementLocalDate, user, weight.measurementId)
+            weight.measurementOffsetMinutes, weight.measurementLocalDate, weight.confirmed, weight.unintentionalLoss, user, weight.measurementId)
         weightEvent(user, weight)
     }
 
     fun delete(user: UUID, weight: Weight): Weight =
         weight.copy(valueKg = null, measuredAt = null, deleted = true, version = weight.version + 1,
-            measurementOffsetMinutes = null, measurementLocalDate = null).also { update(user, it) }
+            measurementOffsetMinutes = null, measurementLocalDate = null, confirmed = false, unintentionalLoss = null).also { update(user, it) }
 
     fun measurementDate(time: OffsetDateTime, offsetMinutes: Int): LocalDate {
         if (offsetMinutes !in -1080..1080) invalid("measurementOffsetMinutes")
@@ -184,7 +189,39 @@ class HealthMeasurements(val db: HealthDatabase, val mapper: ObjectMapper, priva
         if (time.toInstant() > clock.instant() || time.year !in 1..9999 || time.nano % 1000 != 0) invalid("measuredAt")
     }
 
-    private fun publicWeight(weight: Weight): JsonNode = json(mapOf(
+    fun confirm(user: UUID, id: UUID, version: Long, key: UUID, loss: Boolean?): JsonNode =
+        command(user, "weight-confirm:$id", key, listOf(version, loss)) {
+            val current = jdbc.query("""SELECT w.* FROM weight_measurements w LEFT JOIN connections c
+                ON c.user_id=w.user_id AND c.id=w.connection_id WHERE w.user_id=? AND w.id=? AND NOT w.deleted
+                AND (c.id IS NULL OR c.status IN ('ACTIVE','DISCONNECTED'))""", weightRow, user, id).singleOrNull() ?: missing()
+            if (version != current.version) conflict("VERSION_CONFLICT")
+            val confirmed = current.copy(confirmed = true, version = version + 1, unintentionalLoss = loss)
+            update(user, confirmed)
+            publicWeight(user, confirmed)
+        }
+
+    fun readings(user: UUID): List<WeightReading> = jdbc.query(
+        """SELECT w.* FROM weight_measurements w LEFT JOIN connections c ON c.user_id=w.user_id AND c.id=w.connection_id
+           WHERE w.user_id=? AND NOT w.deleted AND (c.id IS NULL OR c.status IN ('ACTIVE','DISCONNECTED'))
+           ORDER BY w.measured_at,w.id""", weightRow, user,
+    ).map { it.reading() }
+
+    private fun Weight.reading() = WeightReading(requireNotNull(valueKg), requireNotNull(measuredAt).toInstant(),
+        measurementLocalDate ?: measuredAt.toLocalDate(), confirmed, unintentionalLoss)
+
+    private fun suspect(user: UUID, weight: Weight): Boolean {
+        if (weight.confirmed) return false
+        val previous = jdbc.query(
+            """SELECT w.* FROM weight_measurements w LEFT JOIN connections c ON c.user_id=w.user_id AND c.id=w.connection_id
+               WHERE w.user_id=? AND NOT w.deleted AND (c.id IS NULL OR c.status IN ('ACTIVE','DISCONNECTED'))
+               AND (w.measured_at,w.id)<(?,?) ORDER BY w.measured_at DESC,w.id DESC LIMIT 1""",
+            weightRow, user, weight.measuredAt, weight.measurementId,
+        ).singleOrNull()
+        return WeightPolicy.suspect(previous?.reading(), weight.reading())
+    }
+
+    private fun publicWeight(user: UUID, weight: Weight): JsonNode = json(mapOf(
+        "confirmed" to weight.confirmed, "needsVerification" to suspect(user, weight),
         "measurementId" to weight.measurementId, "measuredAt" to weight.measuredAt, "valueKg" to weight.valueKg,
         "version" to weight.version, "source" to weight.source, "connectionId" to weight.connectionId,
         "measurementLocalDate" to weight.measurementLocalDate,

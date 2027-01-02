@@ -1,5 +1,7 @@
 # ADR 0016 — Health data, nutrition assessment and goal acceptance
 
+> Изменения в части владения целями, подтверждения и источника данных для потребителей описаны в [ADR 0031](0031-health-goals.md).
+
 Status: accepted. [ADR 0030](0030-synchronous-goal-acceptance.md) supersedes
 the acceptance protocol and its rollout. The assessment policy remains in effect.
 

@@ -82,6 +82,8 @@ Table weight_measurements as HealthWeights {
   source text [not null]
   connection_id uuid
   external_id text
+  confirmed boolean [not null]
+  unintentional_loss boolean
   first_weight boolean [not null, note: 'At most one per user, including deleted rows']
   version bigint [not null]
   value_kg numeric(5,2)
@@ -158,3 +160,26 @@ Ref: HealthDayVersions.(user_id, connection_id) > HealthConnections.(user_id, id
 Ref: HealthWeights.(user_id, connection_id) > HealthConnections.(user_id, id)
 Ref: HealthBatches.(user_id, connection_id) > HealthConnections.(user_id, id)
 Ref: HealthPurges.(user_id, connection_id) > HealthConnections.(user_id, id)
+
+Table goal_versions as HealthGoals {
+  user_id uuid [not null]
+  kind text [not null]
+  revision bigint [not null]
+  command_seq bigint
+  effective_from date [not null]
+  recorded_at timestamptz [not null]
+  document jsonb [not null]
+  assessment jsonb
+  indexes {
+    (user_id,kind,revision) [pk]
+    (user_id,command_seq,kind) [unique]
+  }
+}
+
+Table goal_reviews as HealthGoalReviews {
+  user_id uuid [pk]
+  due_at timestamptz [not null]
+  measurement_version bigint [not null]
+  import_pending boolean [not null]
+  imported boolean [not null]
+}

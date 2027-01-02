@@ -1,6 +1,5 @@
 package com.cookie.user.persistence
 
-import com.cookie.contracts.assessment.AssessmentWire
 import com.cookie.platform.messaging.EventEnvelope
 import com.cookie.platform.postgres.ProgressSourceJournal
 import com.cookie.user.application.UserStore
@@ -72,7 +71,13 @@ class JdbcUserStore(val jdbc: JdbcTemplate, val transactions: TransactionTemplat
         requireNotNull(transactions.execute {
             lock(userId); checkAccess(until); active(userId)
             ensure(key.version() == 4 && key.variant() == 2)
-            val fingerprint = MessageDigest.getInstance("SHA-256").digest(canonical(mapper.valueToTree(input)).toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+            val fingerprintInput = mapper.valueToTree<JsonNode>(input)
+            // Preserve the exact pre-cutover fingerprint when replaying earlier PATCHes.
+            if (input is ProfileChange && fingerprintInput is ObjectNode) {
+                if (input.sex == null) fingerprintInput.remove("sex")
+                if (input.birthDate == null) fingerprintInput.remove("birthDate")
+            }
+            val fingerprint = MessageDigest.getInstance("SHA-256").digest(canonical(fingerprintInput).toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
             val previous = jdbc.query(
                 "SELECT fingerprint,response::text FROM idempotency_commands WHERE user_id=? AND operation=? AND key=?",
                 { rs, _ -> rs.getString(1) to rs.getString(2) }, userId, operation, key,
@@ -114,10 +119,21 @@ class JdbcUserStore(val jdbc: JdbcTemplate, val transactions: TransactionTemplat
     override fun update(userId: UUID,key: UUID,value: ProfileChange): Profile = command(userId,key,"profile",value,Profile::class.java) {
         val old = loadProfile(userId)
         if(old.version != value.version) throw UserFailure("VERSION_CONFLICT",409)
-        jdbc.update("""UPDATE profiles SET height_cm=COALESCE(?,height_cm),activity_level=COALESCE(?,activity_level),
+        val today = LocalDate.now(clock.withZone(ZoneId.of(value.timezone ?: old.timezone)))
+        (value.birthDate ?: old.birthDate)?.let {
+            ensure(it.year in 1..9999 && it <= today)
+            if (it.plusYears(14) > today) throw UserFailure("MINIMUM_AGE", 403)
+        }
+        // Old special profiles remain readable. Changing unrelated preferences must
+        // neither silently clear them nor opt a new account into such a regime.
+        value.dietPreferences?.let { requested ->
+            val special = setOf(DietType.HIGH_PROTEIN, DietType.LOW_CARB, DietType.KETO)
+            if ((requested - old.dietPreferences).any { it in special }) throw UserFailure("BALANCED_ONLY", 400)
+        }
+        jdbc.update("""UPDATE profiles SET sex=COALESCE(?,sex),birth_date=COALESCE(?,birth_date),height_cm=COALESCE(?,height_cm),activity_level=COALESCE(?,activity_level),
             timezone=COALESCE(?,timezone),locale=COALESCE(?,locale),profile_version=profile_version+1,
             aggregate_version=aggregate_version+1,updated_at=now() WHERE user_id=?""",
-            value.heightCm,value.activityLevel?.name,value.timezone,value.locale,userId)
+            value.sex?.name,value.birthDate,value.heightCm,value.activityLevel?.name,value.timezone,value.locale,userId)
         value.dietPreferences?.let { values ->
             jdbc.update("DELETE FROM diet_preferences WHERE user_id=?",userId)
             values.forEach { jdbc.update("INSERT INTO diet_preferences VALUES (?,?)",userId,it.name) }
@@ -127,7 +143,8 @@ class JdbcUserStore(val jdbc: JdbcTemplate, val transactions: TransactionTemplat
             values.forEach { jdbc.update("INSERT INTO allergies VALUES (?,?)",userId,it.name) }
         }
         val updated = loadProfile(userId)
-        val changed = listOfNotNull(value.heightCm?.let { "heightCm" },value.activityLevel?.let { "activityLevel" },
+        val changed = listOfNotNull(value.sex?.let { "sex" }, value.birthDate?.let { "birthDate" },
+            value.heightCm?.let { "heightCm" },value.activityLevel?.let { "activityLevel" },
             value.timezone?.let { "timezone" },value.locale?.let { "locale" },value.dietPreferences?.let { "dietPreferences" },value.allergies?.let { "allergies" })
         profileEvent(updated,changed)
         updated
@@ -138,7 +155,7 @@ class JdbcUserStore(val jdbc: JdbcTemplate, val transactions: TransactionTemplat
             "onboardingCompleted" to profile.onboardingCompleted, "baseline" to ("created" in changed),
             "goalRevision" to jdbc.queryForObject("SELECT goal_revision FROM profiles WHERE user_id=?", Long::class.java, profile.userId),
             "hasAcceptedGoal" to jdbc.queryForObject(
-                "SELECT EXISTS(SELECT 1 FROM accepted_goal_versions WHERE user_id=?)", Boolean::class.java, profile.userId,
+                "SELECT onboarding_completed AND goal_revision > 0 FROM profiles WHERE user_id=?", Boolean::class.java, profile.userId,
             )))
     fun event(userId: UUID,type: String,version: Long,payload: Any,wireVersion: Int = 1) {
         val id = newId()
@@ -157,13 +174,6 @@ class JdbcUserStore(val jdbc: JdbcTemplate, val transactions: TransactionTemplat
         EventEnvelope(id, type, wireVersion, occurred, "user", "user", userId.toString(), payload, version)
 
     internal fun insertOutbox(id: UUID, userId: UUID, type: String, version: Long, wireVersion: Int, occurred: Instant, payload: JsonNode) {
-        // Check the bytes UserPublisher sends, including metadata, while acceptance can still roll back.
-        if (type == AssessmentWire.INITIAL_WEIGHT) {
-            val message = envelope(id, userId, type, version, wireVersion, occurred, payload)
-            if (mapper.writeValueAsBytes(message).size > AssessmentWire.MAX_INITIAL_WEIGHT_BYTES) {
-                throw UserFailure("SERVICE_UNAVAILABLE", 503)
-            }
-        }
         jdbc.update("""INSERT INTO outbox_events(event_id,user_id,event_type,aggregate_version,event_version,occurred_at,payload)
              VALUES (?,?,?,?,?,?,?::jsonb)""", id, userId, type, version, wireVersion,
             occurred.atOffset(ZoneOffset.UTC), mapper.writeValueAsString(payload))
@@ -175,24 +185,30 @@ class JdbcUserStore(val jdbc: JdbcTemplate, val transactions: TransactionTemplat
         val timezone = jdbc.queryForObject("SELECT timezone FROM profiles WHERE user_id=?",String::class.java,userId)!!
         return LocalDate.now(clock.withZone(ZoneId.of(timezone)))
     }
+    internal fun requireArchiveCurrent(user: UUID) {
+        if (jdbc.queryForObject("""SELECT health_goal_seq>0 OR EXISTS
+                (SELECT FROM pending_health_changes WHERE user_id=?) FROM profiles WHERE user_id=?""",
+                Boolean::class.java, user, user) == true) throw UserFailure("GOAL_MOVED_TO_HEALTH", 409)
+    }
+
     override fun hydration(userId: UUID) = read(userId) {
+        requireArchiveCurrent(userId)
         jdbc.query("SELECT * FROM hydration_goal_versions WHERE user_id=? AND effective_from<=? ORDER BY effective_from DESC,revision DESC LIMIT 1",
             { r,_ -> HydrationGoal(r.getObject("id",UUID::class.java),r.getObject("effective_from",LocalDate::class.java),r.getLong("revision"),r.getInt("target_ml")) },userId,today(userId))
             .singleOrNull() ?: throw UserFailure("GOAL_NOT_FOUND",404)
     }
     override fun setHydration(userId: UUID,key: UUID,targetMl: Int): HydrationGoal = command(userId,key,"hydration",targetMl,HydrationGoal::class.java) {
-        val revision = jdbc.queryForObject("UPDATE profiles SET hydration_revision=hydration_revision+1 WHERE user_id=? RETURNING hydration_revision",Long::class.java,userId)!!
-        val goal=HydrationGoal(newId(),today(userId),revision,targetMl)
-        jdbc.update("INSERT INTO hydration_goal_versions(id,user_id,revision,effective_from,target_ml,source) VALUES (?,?,?,?,?,'MANUAL')",
-            goal.id,userId,goal.revision,goal.effectiveFrom,targetMl)
-        event(userId,"user.hydration_goal.changed",bump(userId),mapOf("userId" to userId,"targetMl" to targetMl,
-            "effectiveFrom" to goal.effectiveFrom, "id" to goal.id, "revision" to goal.revision))
-        goal
+        throw UserFailure("GOAL_MOVED_TO_HEALTH", 409)
     }
 
     private val slots = CheatMonthSlots(this)
 
-    override fun cheatDays(userId: UUID, month: YearMonth, until: Instant) = read(userId, until) { slots.list(userId, month) }
+    override fun cheatDays(userId: UUID, month: YearMonth, until: Instant) = requireNotNull(transactions.execute {
+        lock(userId)
+        checkAccess(until)
+        active(userId)
+        slots.list(userId, month)
+    })
 
     override fun createCheatDay(userId: UUID, key: UUID, date: LocalDate, until: Instant) =
         changeCheatDay(userId, key, "create-cheat-day", until, target = date)

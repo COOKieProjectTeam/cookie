@@ -92,7 +92,7 @@ Table calendar_days {
 Table day_results {
   user_id uuid [not null]
   local_date date [not null]
-  outcome text [not null]
+  outcome text [not null, note: 'CHEAT_DAY_FROZEN preserves the streak with zero credit. CHEAT_DAY_CREDIT is historical only.']
   goal_seq bigint
   cheat_day boolean [not null]
   macros_met boolean

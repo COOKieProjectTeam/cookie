@@ -35,7 +35,7 @@ ADR 0003–0022, имеют приоритет над более старым с
 9. `observability.md` — правила наблюдаемости.
 10. `notification.md` — reminder rules, contracts and delivery guarantees.
 11. `service-platform.md` — стандартная оболочка и lifecycle Kotlin-сервиса.
-12. [ADR 0016](../adr/0016-health-data-service.md) и [ADR 0030](../adr/0030-synchronous-goal-acceptance.md) — расчёт Health, синхронное подтверждение цели в User и фоновая запись первого веса.
+12. [ADR 0031](../adr/0031-health-goals.md) — профиль в User, расчёт, подтверждение целей и первый вес в Health, передача данных в Planner и Progress.
 13. `miro-snapshot.md` — происхождение модели и найденные расхождения.
 14. `../adr/` — причины принятых решений.
 
@@ -70,6 +70,12 @@ ADR 0003–0022, имеют приоритет над более старым с
   `messaging.md`. Начальный single-VM production topology зафиксирован ADR 0012;
   Notification consumer/delivery policy and production expansion are fixed in
   ADR 0013. Target HA topology and telemetry backends remain `TBD`.
+
+[ADR 0032](../adr/0032-cheat-days-and-travel.md) описывает синхронизацию IANA-зоны телефона,
+заморозку серии и возврат места в лимите User при полностью пропущенной дате.
+
+[ADR 0033](../adr/0033-diary-streak.md) разделяет закрытие суток и окончательный
+зачёт за дневник после двух следующих открытий.
 
 ## Updating the model
 

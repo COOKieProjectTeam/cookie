@@ -31,7 +31,7 @@ internal fun PlannerContext.presentDays(cards:List<MealPlanDay>, item:(MealPlanI
 /** Immutable checks obtained before locking. Calendar and receipts use the same local projection. */
 internal class PlanPresentation(private val context:PlannerContext, private val pins:Map<UUID,Boolean>) {
     fun project(days:List<MealPlanDay>,cooks:List<PlannedCook>,entries:List<Entry>,now:Instant):PresentedPlan {
-        val week=context.week()
+        val week=context.week(requireGoals = false)
         val slots=days.flatMap { it.items }.associateBy { it.planItemId }
         val groups=entries.groupBy { it.cook }
         val byCook=cooks.associateBy { it.plannedCookId }

@@ -5,6 +5,13 @@ import com.cookie.meal_planner.generated.model.PlanningMeal
 import com.cookie.meal_planner.generated.model.PlanningPreferences
 import com.cookie.meal_planner.integration.PlannerContext
 import com.cookie.meal_planner.integration.week
+import com.cookie.meal_planner.integration.withHealthGoals
+import com.cookie.meal_planner.domain.WeeklySolver
+import com.cookie.health.client.generated.model.HealthPlanningDay
+import com.cookie.health.client.generated.model.HealthPlanningGoals
+import com.cookie.health.client.generated.model.HealthPlanningTargets
+import com.cookie.health.client.generated.model.HealthNutritionTarget as HealthTarget
+import tools.jackson.databind.json.JsonMapper
 import com.cookie.user.client.generated.model.*
 import com.cookie.user.client.generated.model.PlanningDay.CalendarState.*
 import org.assertj.core.api.Assertions.assertThat
@@ -73,5 +80,63 @@ class PlanningGoalsTest {
         days[2] = days[2].copy(calendarState = CLOSED)
         assertThat(assertThrows<MealPlannerFailure> { context(days).week() }.code)
             .isEqualTo("DEPENDENCY_UNAVAILABLE")
+    }
+
+    private val mapper = JsonMapper.builder().findAndAddModules().build()
+    private val point = HealthTarget(HealthTarget.Kind.POINT, center = 2200.toBigDecimal())
+    private val upper = HealthTarget(HealthTarget.Kind.UPPER_LIMIT, high = 100.toBigDecimal())
+    private val healthGoal = HealthPlanningTargets(3, today, HealthPlanningTargets.Outcome.CALCULATED,
+        calories = point, proteinG = upper, fatG = upper, carbsG = upper)
+    private val health = HealthPlanningGoals(account, true, dates.map {
+        HealthPlanningDay(it.localDate, healthGoal.takeIf { _ -> it.localDate >= today })
+    })
+
+    @Test fun delayedOnboardingProjectionDoesNotBlockHealthButOldUserGoalsAreDiscarded() {
+        val old = context(dates.map { it.copy(targets = goal) })
+        val profile = old.user.copy(onboardingCompleted = false,
+            safety = old.user.safety.copy(restrictions = listOf("GLUTEN_FREE"), allergies = listOf("MILK")))
+        val merged = profile.withHealthGoals(health, mapper)
+        val week = old.copy(user = merged).week()
+        assertThat(merged.goal).isNull()
+        assertThat(week.restrictions).containsExactly("GLUTEN_FREE")
+        assertThat(week.allergies).containsExactly("MILK")
+        assertThat(week.days[2].skip).isFalse()
+        val energy = week.days[2].targets.first()
+        assertThat(energy.center).isEqualTo(2200.toBigDecimal())
+        assertThat(energy.low).isNull()
+        assertThat(energy.high).isNull()
+        assertThat(energy.contains(2243.toBigDecimal())).isTrue()
+        assertThat(energy.deviation(2243.toBigDecimal())).isLessThan(energy.deviation(2400.toBigDecimal()))
+        val revised = health.copy(days = health.days.map {
+            if (it.localDate == today) it.copy(goal = healthGoal.copy(revision = 4)) else it
+        })
+        assertThat(profile.withHealthGoals(revised, mapper).contextDigest).isNotEqualTo(merged.contextDigest)
+    }
+
+    @Test fun missingPausedOrNonNumericDateAllowsManualUseOnly() {
+        val old = context(dates.map { it.copy(targets = goal) })
+        for (blocked in listOf(null, HealthPlanningTargets.Outcome.NO_CALORIE_GOAL, HealthPlanningTargets.Outcome.PAUSED)) {
+            val withheld = health.copy(days = health.days.map {
+                if (it.localDate == today) it.copy(goal = blocked?.let { state -> HealthPlanningTargets(4, today, state) }) else it
+            })
+            val current = old.copy(user = old.user.withHealthGoals(withheld, mapper))
+            assertThat(assertThrows<MealPlannerFailure> { current.week() }.code).isEqualTo("NO_CALORIE_GOAL")
+            val manual = current.week(requireGoals = false)
+            assertThat(manual.days[1].manualOnly).isTrue()
+            assertThat(manual.days[1].targets).isEmpty()
+            assertThat(WeeklySolver().solve(manual, emptyList(), 1L).error).isEqualTo("NO_CALORIE_GOAL")
+        }
+    }
+
+    @Test fun rejectsCrossAccountDatesGapsAndFutureRevisions() {
+        val old = context(dates).user
+        val wrongDay = health.days.toMutableList().apply { set(2, get(1)) }
+        val future = health.days.toMutableList().apply {
+            set(1, get(1).copy(goal = healthGoal.copy(effectiveFrom = today.plusDays(1))))
+        }
+        for (invalid in listOf(health.copy(accountId = UUID.randomUUID()), health.copy(days = wrongDay),
+            health.copy(days = future), health.copy(days = health.days.dropLast(1)), health.copy(hasAcceptedGoal = false))) {
+            assertThrows<IllegalArgumentException> { old.withHealthGoals(invalid, mapper) }
+        }
     }
 }

@@ -19,7 +19,7 @@ internal data class SourceFact(
 )
 
 internal data class SourceGroup(val owner: String, val first: Long, val last: Long, val at: Instant, val endLsn: String)
-internal data class SourceCut(val owner: String, val boundary: Instant, val before: Long, val through: Long, val endLsn: String)
+internal data class SourceCut(val owner: String, val boundary: Instant, val before: Long, val through: Long, val endLsn: String, val marker: Long? = null)
 
 internal class InvalidProgressEvent(val reason: String) : RuntimeException(reason)
 
@@ -86,7 +86,9 @@ internal class ProgressInbox(private val store: ProgressStore, private val mappe
                     val before = payload.count("beforeSeq")
                     val through = payload.count("throughSeq")
                     require(through >= before)
-                    Cut(SourceCut(owner, payload.instant("boundary"), before, through, payload.lsn()))
+                    val marker = if (owner == "nutrition" && payload.has("markerSeq")) payload.count("markerSeq") else null
+                    require(marker == null || marker >= through)
+                    Cut(SourceCut(owner, payload.instant("boundary"), before, through, payload.lsn(), marker))
                 }
                 "progress_fact.replayed" -> {
                     val original = payload.path("event")
@@ -118,6 +120,7 @@ internal class ProgressInbox(private val store: ProgressStore, private val mappe
         val aggregate = when (type) {
             "nutrition.day.changed" -> "nutrition_day" to "$user:$key"
             "nutrition.water.changed" -> "water_day" to "$user:$key"
+            "health.goal.changed" -> "health_goal" to user.toString()
             "health.activity.changed" -> "activity_day" to "$user:$key"
             "health.weight.changed" -> "weight_measurement" to key
             "health.connection_summary.changed" -> "health_connections" to key
@@ -131,20 +134,14 @@ internal class ProgressInbox(private val store: ProgressStore, private val mappe
                 payload.bool("hasAcceptedGoal")
                 payload.count("goalRevision")
             }
-            "user.goal.changed" -> {
-                val goal = payload.path("nutritionGoalVersion")
-                goal.uuid("id")
-                goal.positive("revision")
-                goal.date("effectiveFrom")
-                require(goal.string("outcome") in setOf("CALCULATED", "NO_CALORIE_GOAL"))
-                if (goal.string("outcome") == "CALCULATED") {
-                    goal.checkBand("calories", setOf("RANGE"), positiveLow = true)
-                    goal.checkBand("proteinG", setOf("RANGE"))
-                    goal.checkBand("fatG", setOf("RANGE"))
-                    goal.checkBand("carbsG", setOf("RANGE", "UPPER_LIMIT"))
-                    if (goal.path("fiberG").isObject) goal.checkBand("fiberG", setOf("AT_LEAST"))
-                }
+            "health.goal.changed" -> {
+                val nutrition = payload.path("nutritionGoalVersion")
+                val hydration = payload.path("hydrationGoalVersion")
+                require(nutrition.isObject || hydration.isObject)
+                if (nutrition.isObject) nutrition.checkGoal()
+                if (hydration.isObject) hydration.checkHydration()
             }
+            "user.goal.changed" -> payload.path("nutritionGoalVersion").checkGoal()
             "user.goal_override.changed" -> {
                 require(payload.has("override") && (payload.path("override").isNull || payload.string("override") == "CHEAT_DAY"))
                 if (event.positive("event_version") == 3L) {
@@ -154,12 +151,7 @@ internal class ProgressInbox(private val store: ProgressStore, private val mappe
                         (payload.path("previousOverride").isNull || payload.string("previousOverride") == "CHEAT_DAY"))
                 } else require(!payload.has("validBefore") && !payload.has("previousOverride"))
             }
-            "user.hydration_goal.changed" -> {
-                payload.date("effectiveFrom")
-                payload.uuid("id")
-                payload.positive("revision")
-                require(payload.count("targetMl") in 1..Int.MAX_VALUE.toLong())
-            }
+            "user.hydration_goal.changed" -> payload.checkHydration()
             "nutrition.day.changed" -> {
                 val mealCount = payload.count("mealCount")
                 val hasFood = payload.bool("hasFoodEntries")
@@ -201,7 +193,7 @@ internal class ProgressInbox(private val store: ProgressStore, private val mappe
         private val factTypes = setOf(
             "nutrition.day.changed.v3", "nutrition.water.changed.v1", "user.profile.updated.v1",
             "user.goal.changed.v2", "user.goal_override.changed.v2", "user.goal_override.changed.v3", "user.hydration_goal.changed.v1",
-            "health.activity.changed.v2", "health.weight.changed.v2", "health.connection_summary.changed.v1",
+            "health.goal.changed.v1", "health.activity.changed.v2", "health.weight.changed.v2", "health.connection_summary.changed.v1",
         )
         val subjects = (factTypes + "account.deletion.requested.v1" +
             listOf("user", "nutrition").flatMap {
@@ -262,6 +254,27 @@ internal fun JsonNode.waterHours(): List<WaterHour> {
     }.also { require(it.sumOf(WaterHour::volumeMl) == count("totalMl")) }
 }
 
+private fun JsonNode.checkHydration() {
+    date("effectiveFrom")
+    uuid("id")
+    positive("revision")
+    require(path("targetMl").isNull || count("targetMl") in 1..Int.MAX_VALUE.toLong())
+}
+
+private fun JsonNode.checkGoal() {
+    uuid("id")
+    positive("revision")
+    date("effectiveFrom")
+    require(string("outcome") in setOf("CALCULATED", "NO_CALORIE_GOAL", "PAUSED"))
+    if (has("personalOnly")) bool("personalOnly")
+    if (string("outcome") == "CALCULATED") {
+        val kinds = setOf("RANGE", "POINT", "UPPER_LIMIT", "AT_LEAST")
+        checkBand("calories", kinds, positiveLow = true)
+        for (field in listOf("proteinG", "fatG", "carbsG")) checkBand(field, kinds)
+        if (path("fiberG").isObject) checkBand("fiberG", kinds)
+    }
+}
+
 private fun JsonNode.checkBand(field: String, allowed: Set<String>, positiveLow: Boolean = false) {
     val band = path(field)
     val kind = band.string("kind")
@@ -274,7 +287,12 @@ private fun JsonNode.checkBand(field: String, allowed: Set<String>, positiveLow:
             require(high >= low && (!positiveLow || low.signum() > 0))
             if (band.path("center").isNumber) require(decimal("center") in low..high)
         }
+        "POINT" -> {
+            require(!band.path("low").isNumber && !band.path("high").isNumber)
+            val center = decimal("center")
+            require(!positiveLow || center.signum() > 0)
+        }
         "UPPER_LIMIT" -> decimal("high")
-        else -> decimal("low")
+        "AT_LEAST" -> decimal("low")
     }
 }

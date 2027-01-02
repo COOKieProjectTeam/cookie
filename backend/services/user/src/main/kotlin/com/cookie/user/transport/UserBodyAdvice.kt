@@ -29,10 +29,11 @@ class UserBodyAdvice(mapper:ObjectMapper):RequestBodyAdviceAdapter() {
         if(tree==null || !tree.isObject) invalid()
         val permitted=when(parameter.method?.name) {
             "updateIngredientExclusions" -> setOf("expectedRevision","excludedIngredientIds")
+            "getHealthProfile" -> setOf("accountId","includeHistory","afterRevision")
             "getUserPlanningContext" -> setOf("accountId","weekStart","weekEnd")
             "getScheduledUserPlanningContext" -> setOf("accountId","weekStart","weekEnd","jobId","cycleId")
             "getPlanningCalendarContext" -> setOf("accountId","subscriptionPeriodId")
-            "updateProfile" -> setOf("version","heightCm","activityLevel","timezone","locale","dietPreferences","allergies")
+            "updateProfile" -> setOf("version","sex","birthDate","heightCm","activityLevel","timezone","locale","dietPreferences","allergies")
             "completeOnboarding", "acceptNutritionAssessment" -> setOf("receipt","input")
             "moveCheatDay" -> setOf("targetDate","expectedRevision")
             "createCheatDay" -> setOf("localDate")
@@ -50,7 +51,9 @@ class UserBodyAdvice(mapper:ObjectMapper):RequestBodyAdviceAdapter() {
                 "input" -> AssessmentWire.validInput(v)
                 "version","expectedRevision","targetMl" -> v.isIntegralNumber && v.canConvertToLong()
                 "heightCm" -> v.isNumber && ProfileChange.validHeight(v.decimalValue())
-                "localDate","targetDate" -> v.isString && v.stringValue().matches(Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}"))
+                "afterRevision" -> v.isIntegralNumber && v.canConvertToLong() && v.longValue() >= 0
+                "includeHistory" -> v.isBoolean
+                "birthDate","localDate","targetDate" -> v.isString && v.stringValue().matches(Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}"))
                 "dietPreferences","allergies" -> v.isArray && v.size()<=20 && v.all { it.isString } && v.toList().map { it.stringValue() }.distinct().size==v.size()
                 else -> v.isString && v.stringValue().length<=100
             }

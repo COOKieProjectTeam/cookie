@@ -31,6 +31,8 @@ management:
         exclude: "*"
 cookie:
   health:
+    user-origin: ${COOKIE_HEALTH_USER_ORIGIN:}
+    user-token-path: ${COOKIE_HEALTH_USER_TOKEN_PATH:}
     jwks-url: ${COOKIE_IDENTITY_JWKS_URL:https://api.cookie.app/v1/auth/jwks}
     issuer: ${COOKIE_IDENTITY_ISSUER:https://api.cookie.app}
     audience: ${COOKIE_IDENTITY_AUDIENCE:cookie-api}

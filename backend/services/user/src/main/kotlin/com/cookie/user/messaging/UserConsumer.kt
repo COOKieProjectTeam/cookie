@@ -4,6 +4,7 @@ import com.cookie.platform.messaging.JetStreamPullConsumer
 import com.cookie.platform.messaging.ProgressSourceRequest
 import com.cookie.user.config.UserProperties
 import com.cookie.user.persistence.JdbcUserStore
+import com.cookie.user.persistence.HealthGoalEvents
 import com.cookie.user.persistence.LifecycleEvents
 import com.cookie.user.persistence.InvalidUserEvent
 import com.cookie.user.persistence.UserProgressEvents
@@ -20,6 +21,7 @@ class UserConsumer(broker: UserBroker, private val properties: UserProperties,
     private val recoveryFailures = registry.counter("cookie.user.inbox.recovery.failures")
     private val processed = registry.counter("cookie.user.inbox.processed")
     private val quarantined = registry.counter("cookie.user.inbox.quarantined")
+    private val goals = HealthGoalEvents(store)
     private val progress = UserProgressEvents(store)
     private val progressSubjects = ProgressSourceRequest.subjects("user")
     private val runner = JetStreamPullConsumer(
@@ -28,6 +30,7 @@ class UserConsumer(broker: UserBroker, private val properties: UserProperties,
         durable = LifecycleEvents.CONSUMER,
         handle = {
             when (it.subject) {
+                HealthGoalEvents.SUBJECT -> goals.handle(it.data)
                 in progressSubjects -> progress.handle(it.subject, it.data)
                 else -> events.handle(it.subject, it.data)
             }

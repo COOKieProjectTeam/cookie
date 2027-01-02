@@ -7,6 +7,7 @@
   "max_deliver": -1,
   "filter_subjects": [
     "cookie.events.account.activated.v1",
+    "cookie.events.user.profile.updated.v1",
     "cookie.events.account.deletion.requested.v1"
   ]
 }

@@ -3,6 +3,7 @@ package com.cookie.meal_planner.domain
 /** Independent of search state. Also run after reconstructing the exact Recipe response. */
 object PlanValidator {
     fun valid(input: WeekInput, menu: Menu): Boolean {
+        if (input.days.any { it.manualOnly }) return false
         val rows = menu.allocations
         if (rows.size != input.slots.size || rows.map { it.slot }.toSet() != input.slots.toSet()) return false
         if (menu.cooks.map { it.candidate.recipeId }.distinct().size != menu.cooks.size) return false

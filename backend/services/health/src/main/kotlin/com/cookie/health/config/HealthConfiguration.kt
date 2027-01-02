@@ -18,6 +18,12 @@ import java.time.Duration
 
 @ConfigurationProperties("cookie.health")
 class HealthProperties {
+    var workloadIssuer = ""
+    var workloadJwksPath = ""
+    var planningIssuer = ""
+    var planningJwksPath = ""
+    var userOrigin = ""
+    var userTokenPath = ""
     var jwksUrl = "https://api.cookie.app/v1/auth/jwks"
     var issuer = "https://api.cookie.app"
     var audience = "cookie-api"

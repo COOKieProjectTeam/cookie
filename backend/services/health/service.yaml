@@ -6,8 +6,28 @@ database: health
 public_openapi:
   source: contracts/openapi/public/health.yaml
 runtime_openapi: contracts/openapi/runtime.yaml
+internal_openapi:
+  source: contracts/openapi/internal/health.yaml
+access:
+  http:
+  - id: health-planning-goals
+    contract: internal
+    operations: [getHealthPlanningGoals]
+    permission: health.planning.goals
+    exposure: internal
+    authentication: {workload_identity: required, user_context: required, planning_grant: forbidden}
+    callers: [{service: meal_planner}]
+  - id: health-planning-scheduled
+    contract: internal
+    operations: [getScheduledHealthPlanningGoals]
+    permission: health.planning.scheduled
+    exposure: internal
+    authentication: {workload_identity: required, user_context: forbidden, planning_grant: required}
+    callers: [{service: meal_planner}]
 messaging:
   publishes:
+    - type: health.goal.changed
+      version: 1
     - type: health.weight.changed
       version: 2
     - type: health.connection_summary.changed
@@ -15,13 +35,15 @@ messaging:
     - type: health.activity.changed
       version: 2
   consumes:
+    - type: user.profile.updated
+      version: 1
     - type: user.initial_weight.requested
       version: 1
     - type: account.deletion.requested
       version: 1
     - type: account.activated
       version: 1
-synchronous_dependencies: [identity]
+synchronous_dependencies: [identity, user]
 infrastructure_dependencies: [postgresql, nats_jetstream, identity_jwks]
 probes:
   liveness: /healthz
@@ -30,6 +52,12 @@ ci: {
   "check": "health",
   "image": null,
   "runtime_inputs": [
+    "backend/clients/user/**",
+    "backend/contracts/planning-access/**",
+    "backend/contracts/calendar-policy/**",
+    "contracts/openapi/internal/user.yaml",
+    "contracts/openapi/internal/health.yaml",
+    "contracts/openapi/public/user.yaml",
     "backend/contracts/health-assessment/**",
     "backend/platform/starter-web/**",
     "backend/platform/starter-postgres/**",
@@ -39,6 +67,8 @@ ci: {
     "contracts/openapi/generation.yaml"
   ],
   "test_inputs": [
+    "backend/clients/health/**",
+    "docs/architecture/model/sync-calls.yaml",
     "build-logic/*/CookieKotlinMultiplatformPlugin.kt",
     "apps/mobile/shared/src/commonMain/**",
     "apps/mobile/shared/src/jvmMain/**",

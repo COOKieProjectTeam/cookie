@@ -34,6 +34,18 @@ class ReminderPlannerTest {
         assertThat(ReminderPlanner.isEligible(edited,old.kind,old.cycle,old.scheduledAt,noon)).isFalse()
         assertThat(ReminderPlanner.plan(edited,noon).nextWakeup).isEqualTo(noon.plusSeconds(10800))
     }
+    @Test fun `water reminders require a separate preference and never speed up with target size`() {
+        val settings = NotificationSettings(UUID.randomUUID(), timezone = "UTC", schedulingStartedAt = start, weighEnabled = false)
+        assertThat(settings.waterEnabled).isFalse()
+        val enabled = state().copy(settings = settings.apply(SettingsPatch(waterEnabled = true, foodEnabled = false), noon),
+            waterStartedAt = noon)
+        for (target in listOf(null, 1500, 20000)) {
+            val plan = enabled.copy(progress = listOf(progress(null, water = 1, waterGoal = target)))
+            assertThat(ReminderPlanner.plan(plan, noon).due).isEmpty()
+            assertThat(ReminderPlanner.plan(plan, noon).nextWakeup).isEqualTo(noon.plusSeconds(7200))
+        }
+    }
+
     @Test fun `water starts two hours after latest record and coalesces overdue ticks`() {
         val initial=state().let { it.copy(settings=it.settings.copy(foodEnabled=false,waterEnabled=true)) }
         val overdue=ReminderPlanner.plan(initial,noon)
@@ -85,6 +97,17 @@ class ReminderPlannerTest {
         assertThat(ReminderPlanner.plan(initial.copy(progress=listOf(progress(2199,target=2200)),emitted=setOf(OccurrenceKey(under.kind,under.cycle))),evening).due).isEmpty()
         assertThat(ReminderPlanner.plan(initial.copy(progress=listOf(progress(2199,target=2200))),evening.plusSeconds(86400)).due).isEmpty()
     }
+    @Test fun `a withdrawn range also invalidates a queued calorie warning`() {
+        val evening = Instant.parse("2026-09-17T20:00:00Z")
+        val enabled = state().let { it.copy(settings = it.settings.copy(foodEnabled = false, goalWarningEnabled = true)) }
+        for (consumed in listOf(1600, 2500)) {
+            val warning = ReminderPlanner.plan(enabled.copy(progress = listOf(progress(consumed))), evening).due.single()
+            val noRange = enabled.copy(progress = listOf(progress(consumed, target = null)))
+            assertThat(ReminderPlanner.plan(noRange, evening).due).isEmpty()
+            assertThat(ReminderPlanner.isEligible(noRange, warning.kind, warning.cycle, warning.scheduledAt, evening)).isFalse()
+        }
+    }
+
     @Test fun `late crossing is eligible even after an in-range snapshot at eight`() {
         val evening=Instant.parse("2026-09-17T20:00:00Z")
         val initial=state().let { it.copy(settings=it.settings.copy(foodEnabled=false,goalWarningEnabled=true)) }

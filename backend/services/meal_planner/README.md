@@ -18,7 +18,7 @@ Read 1–31 inclusive dates with GET /v1/meal-plans?from=…&to=…. Each week c
 days and their cooks, with preparation times and an optional public photo. Check missingDays and jobs
 for outstanding work. Use recalculationAvailable before offering a remaining-day recalculation.
 Multi-week reads retry once when User override revisions differ. Expect 409 INPUT_CHANGED
-if the retry still disagrees and 503 when User is unavailable. A single week can still return
+if the retry still disagrees and 503 when User or Health is unavailable. A single week can still return
 the menu without a current cheat-day marker.
 The scheduler starts the first and subsequent weeks automatically. POST /v1/meal-plans/{planId}/regenerate
 accepts an expected revision and explicit confirmation. No caller-supplied generation dates are accepted.
@@ -45,6 +45,24 @@ with the current expectedRevision. Pass the selected selection and servingCount 
 Follow nextCursor even on an empty search page. Restart the search if the filters or catalog change.
 POST /v1/meal-plan-ingredients/preview accepts from and to alone. Its planVersions can fence a later request.
 
+## Health goals
+
+For interactive requests Health requires the delegated access token. A scheduled
+job needs a separate health.planning.scheduled grant with audience health, bound
+to the job, cycle, account and inclusive seven-day window. Each call uses a
+meal_planner workload token scoped to Health. No tokens enter stored inputs.
+A 5-second call deadline includes the 2-second connect timeout. The client
+rejects redirects and responses over 512 KiB. Failed calls do not authorize
+generation. Retry follows the existing bounded job policy.
+
+Every new context discards goal fields from older User versions. The current
+Health response contributes to the digest checked again before publication.
+A delayed User completion event cannot prevent generation after Health accepts
+a goal. Missing, paused and personal-only targets disable automatic generation
+and shuffling for the affected dates. Existing meals, manual editing and
+mandatory allergy and ingredient checks stay available. Published snapshots
+keep the expanded format for historical reads.
+
 ## Solver
 
 The domain uses half servings, exact per-allocation nutrition from Recipe and a single growable
@@ -70,10 +88,13 @@ operator paths, internal operations and issuer endpoints. The three Planner role
 and /healthz on port 8090 inside the deployment network. Check migration and provisioning exit
 codes before enabling traffic. The publisher does not need grant material or User access.
 
-The overlay uses isolated PostgreSQL databases, Health and User WAL capture.
-Public /v1/health and /v1/me routes share the local TLS listener. Only Health signs
-receipts and decrypts initial weight requests. The Planner receives
-only the accepted goal through User. The first run creates an
+The overlay uses isolated PostgreSQL databases and User WAL capture.
+Public /v1/health and /v1/me routes share the local TLS listener. Planner reads
+calendar and exclusions from User, nutrition targets by date from Health. Both
+API and worker require COOKIE_MEALPLANNER_HEALTHORIGIN and
+COOKIE_MEALPLANNER_HEALTHWORKLOADPATH. Refresh the dev credentials and recreate
+the workload issuer, TLS proxy and callers together when upgrading the overlay.
+The first run creates an
 empty manifest under .cache/meal-planner/manifest/periods.json. Use the separate
 [fixture format](../../tools/planning-fixture/README.md) with a test Identity account, completed
 User onboarding, accepted targets and reviewed Recipe configurations. Only supply Pro state and its

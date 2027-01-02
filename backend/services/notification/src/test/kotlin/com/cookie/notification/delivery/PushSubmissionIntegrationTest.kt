@@ -311,7 +311,7 @@ class PushSubmissionIntegrationTest {
     private fun createJob(user: UUID, token: String, kind: String = "FOOD", platform: DevicePlatform = DevicePlatform.ANDROID): DeliveryJob {
         val baseline = Instant.now().minus(Duration.ofHours(6))
         val device = notifications.registerDevice(user, RegisterDevice(platform, "installation", token)).device
-        notifications.updateSettings(user, SettingsPatch(timezone = "UTC", quietStart = LocalTime.MIDNIGHT, quietEnd = LocalTime.MIDNIGHT))
+        notifications.updateSettings(user, SettingsPatch(timezone = "UTC", waterEnabled = kind == "WATER", quietStart = LocalTime.MIDNIGHT, quietEnd = LocalTime.MIDNIGHT))
         jdbc.update("""UPDATE settings SET scheduling_started_at=?,food_started_at=?,water_started_at=? WHERE user_id=?""",
             Timestamp.from(baseline), Timestamp.from(baseline), Timestamp.from(baseline), user)
         val storedBaseline = jdbc.queryForObject("SELECT food_started_at FROM settings WHERE user_id=?", Timestamp::class.java, user)!!.toInstant()

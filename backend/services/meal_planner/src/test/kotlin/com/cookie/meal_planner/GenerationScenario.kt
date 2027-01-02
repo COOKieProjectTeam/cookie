@@ -71,6 +71,8 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
     @Volatile private var calendarOffline = false
     @Volatile private var missingProfile = checkpoint=="PROFILE"
     @Volatile private var contextOffline = false
+    @Volatile private var healthOffline = false
+    @Volatile private var withoutNumbers = false
     private val holdRequest = java.util.concurrent.atomic.AtomicBoolean()
     private val grantRequested = java.util.concurrent.CountDownLatch(1)
     private val resumeRequest = java.util.concurrent.CountDownLatch(1)
@@ -110,21 +112,29 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
     private val trace="00-11111111111111111111111111111111-2222222222222222-01"
     private val traced=java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     @Volatile private var markerForWeek: ((LocalDate) -> Int)?=null
+    private fun healthGoals(start: LocalDate): Any {
+        val energy=if (revisedGoal) 110 else if (checkpoint=="STORAGE" || checkpoint=="PRESENTATION") 200 else 100
+        val range=mapOf("low" to energy,"center" to energy,"high" to energy,"kind" to "RANGE")
+        val upper=mapOf("high" to 100,"kind" to "UPPER_LIMIT")
+        val targets=mapOf("outcome" to "CALCULATED","effectiveFrom" to today.toString(),"revision" to if (revisedGoal) 2 else 1,
+            "calories" to range,"proteinG" to upper,"fatG" to upper,"carbsG" to upper)
+        return mapOf("accountId" to account, "hasAcceptedGoal" to true,
+            "days" to List(7) { i -> buildMap<String, Any> {
+                put("localDate", start.plusDays(i.toLong()))
+                if (!withoutNumbers) put("goal", targets)
+            } })
+    }
+
     private fun context(start:LocalDate): Any {
         val markedDay=markerForWeek?.invoke(start) ?: this.markedDay
         val openDay=LocalDate.parse(calendar["openDay"].toString())
         val revision=if (changedSecondWeek && start!=this.start) 2 else 1
-        val energy=if (revisedGoal) 110 else if (checkpoint=="STORAGE" || checkpoint=="PRESENTATION") 200 else 100
-        val range=mapOf("low" to energy,"center" to energy,"high" to energy,"kind" to "RANGE")
-        val upper=mapOf("high" to 100,"kind" to "UPPER_LIMIT")
-        val targets=mapOf("outcome" to "CALCULATED","effectiveFrom" to today.toString(),"revision" to 1,
-            "calories" to range,"proteinG" to upper,"fatG" to upper,"carbsG" to upper)
         val planningRevision=revision+markerRevision-1
         val safety=mapOf("accountId" to account,"planningRevision" to planningRevision,"restrictions" to emptyList<String>(),
             "allergies" to (if(revision==2) listOf("MILK") else emptyList()),"excludedIngredientIds" to profileExclusions)
-        return mapOf("accountId" to account,"profileVersion" to revision,"planningRevision" to planningRevision,"goalRevision" to 1,
-            "overrideRevision" to markerRevision,"contextDigest" to (if(revisedGoal) "v2" else "v1")+calendar["openDay"]+markerRevision,"onboardingCompleted" to true,"calendar" to calendar,
-            "safety" to safety,"dietPreferences" to emptyList<String>(), "goal" to targets,
+        return mapOf("accountId" to account,"profileVersion" to revision,"planningRevision" to planningRevision,"goalRevision" to 0,
+            "overrideRevision" to markerRevision,"contextDigest" to "v1"+calendar["openDay"]+markerRevision,"onboardingCompleted" to false,"calendar" to calendar,
+            "safety" to safety,"dietPreferences" to emptyList<String>(),
             "days" to List(7) { i ->
                 val date=start.plusDays(i.toLong())
                 val state=when {
@@ -247,7 +257,8 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
                     }
                     mapOf("token" to signed)
                 }
-                (path.endsWith("/calendar") && calendarOffline) || (path.endsWith("/context") && contextOffline) -> {
+                (path.endsWith("/calendar") && calendarOffline) || (path.endsWith("/context") && contextOffline) ||
+                    (path.endsWith("/goals") && healthOffline) -> {
                     statusCode=503
                     mapOf("code" to "UNAVAILABLE","message" to "Temporarily unavailable")
                 }
@@ -256,6 +267,18 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
                     mapOf("code" to "PROFILE_INCOMPLETE","message" to "No profile")
                 }
                 path.endsWith("/calendar") -> calendar
+                path.endsWith("/goals") -> {
+                    val headers=exchange.requestHeaders
+                    check(headers.getFirst("Authorization") == "Bearer synthetic-token")
+                    if (path.contains("/planning-jobs/")) {
+                        val grant = SignedJWT.parse(headers.getFirst("X-Cookie-Planning-Grant")).jwtClaimsSet
+                        check(grant.audience == listOf("health") && grant.getStringListClaim("scope") == listOf("health.planning.scheduled"))
+                        check(headers.getFirst("X-Cookie-User-Token") == null)
+                    } else {
+                        check(headers.getFirst("X-Cookie-User-Token") == token && headers.getFirst("X-Cookie-Planning-Grant") == null)
+                    }
+                    healthGoals(LocalDate.parse(mapper.readTree(exchange.requestBody).path("weekStart").asString()))
+                }
                 path.endsWith("/context") -> context(LocalDate.parse(mapper.readTree(exchange.requestBody).path("weekStart").asString()))
                 path.endsWith("/pins") -> mapOf("revision" to "r1","allowed" to
                     mapper.readTree(exchange.requestBody).path("cooks").toList().map { !revoked })
@@ -293,7 +316,8 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
                 "--server.port=0","--spring.datasource.url=$jdbcUrl","--spring.datasource.username=meal_planner_app",
                 "--spring.datasource.password=test-only-runtime",prefix+"messaging-enabled=false",
                 prefix+"jwks-url=$origin/v1/auth/jwks",prefix+"fixture-origin=$origin",prefix+"fixture-credential=$secret",
-                prefix+"user-origin=$origin",prefix+"recipe-origin=$origin",
+                prefix+"user-origin=$origin",prefix+"recipe-origin=$origin",prefix+"health-origin=$origin",
+                prefix+"health-workload-path="+dir.resolve("workload"),
                 prefix+"user-workload-path="+dir.resolve("workload"),prefix+"recipe-workload-path="+dir.resolve("workload"),
                 prefix+"workload-issuer=https://workers.test",prefix+"workload-jwks-path="+dir.resolve("internal.json"),
                 prefix+"planning-jwks-path="+dir.resolve("grant.json"),prefix+"planning-issuer=https://planning.fixture.test"
@@ -359,7 +383,7 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
         action()
     }
 
-    fun flags()=listOf("fixture-credential=$secret","user-workload-path="+dir.resolve("workload"),
+    fun flags()=listOf("fixture-credential=$secret","health-workload-path="+dir.resolve("workload"),"user-workload-path="+dir.resolve("workload"),
         "recipe-workload-path="+dir.resolve("workload"),"workload-issuer=https://workers.test",
         "workload-jwks-path="+dir.resolve("internal.json"),"planning-jwks-path="+dir.resolve("grant.json"),
         "planning-issuer=https://planning.fixture.test")
@@ -482,6 +506,17 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
             check((contextOutage as? MealPlannerFailure)?.code=="DEPENDENCY_UNAVAILABLE")
             check(calendar().path("missingDays").all { it.path("reason").asString()=="NO_PLAN" })
             contextOffline=false
+            healthOffline=true
+            val healthOutage=runCatching { schedule() }.exceptionOrNull()
+            check((healthOutage as? MealPlannerFailure)?.code=="DEPENDENCY_UNAVAILABLE")
+            check(calendar().path("missingDays").all { it.path("reason").asString()=="NO_PLAN" })
+            healthOffline=false
+            withoutNumbers=true
+            check(schedule()==null)
+            val waiting=calendar()
+            check(waiting.path("jobs").isEmpty && waiting.path("missingDays").size()==7)
+            check(waiting.path("missingDays").all { it.path("reason").asString()=="WAITING_FOR_INPUT" })
+            withoutNumbers=false
             check(schedule()!=null)
             return
         }
@@ -596,7 +631,7 @@ class GenerationScenario(private val jdbcUrl: String,private val sql: JdbcTempla
             }
             "TRACE" -> {
                 plan(uri.substringAfterLast('/'))
-                check(traced.containsAll(listOf("context","pins"))) { traced.toString() }
+                check(traced.containsAll(listOf("context","goals","pins"))) { traced.toString() }
             }
             "FRACTION" -> {
                 val item=plan(uri.substringAfterLast('/')).path("days").first().path("items").first().path("planItemId").asString()

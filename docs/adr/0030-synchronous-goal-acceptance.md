@@ -1,5 +1,7 @@
 # ADR 0030 — Synchronous goal acceptance and asynchronous initial weight
 
+> Изменения в части владения целями, подтверждения и источника данных для потребителей описаны в [ADR 0031](0031-health-goals.md).
+
 Status: accepted. Supersedes the acceptance protocol in [ADR 0016](0016-health-data-service.md).
 
 ## Context

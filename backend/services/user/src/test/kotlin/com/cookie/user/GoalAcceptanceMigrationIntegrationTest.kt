@@ -1,8 +1,6 @@
 package com.cookie.user
 
 import com.cookie.contracts.assessment.AssessmentWire
-import com.cookie.user.config.AssessmentKeys
-import com.cookie.user.config.UserProperties
 import com.cookie.user.persistence.GoalAcceptanceService
 import com.cookie.user.persistence.JdbcUserStore
 import com.cookie.user.security.IdentityTokens
@@ -19,7 +17,6 @@ import org.junit.jupiter.api.Test
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.datasource.DataSourceTransactionManager
 import org.springframework.jdbc.datasource.DriverManagerDataSource
-import org.springframework.mock.env.MockEnvironment
 import org.springframework.transaction.support.TransactionTemplate
 import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
@@ -80,6 +77,12 @@ class GoalAcceptanceMigrationIntegrationTest {
             VALUES (?,?,'user.goal_assessment.requested',3,'{}'::jsonb)""", store.newId(), account)
         assertThatThrownBy { migrate() }.hasStackTraceContaining("Drain pending assessments")
         owner.update("UPDATE outbox_events SET published_at=now() WHERE event_type='user.goal_assessment.requested'")
+        Flyway.configure().dataSource(source).target("9").load().migrate()
+        assertThat(probes.getReadiness().statusCode.value()).isEqualTo(503)
+        owner.update("""INSERT INTO outbox_events(event_id,user_id,event_type,aggregate_version,payload)
+            VALUES (?,?,'user.initial_weight.requested',4,'{}'::jsonb)""", store.newId(), account)
+        assertThatThrownBy { migrate() }.hasStackTraceContaining("Drain unpublished initial weight")
+        owner.update("UPDATE outbox_events SET published_at=now() WHERE event_type='user.initial_weight.requested'")
         migrate()
         owner.execute("SELECT user_apply_runtime_grants()")
         assertThat(probes.getReadiness().statusCode.value()).isEqualTo(200)
@@ -88,8 +91,11 @@ class GoalAcceptanceMigrationIntegrationTest {
             UUID::class.java, account, goalId)).isEqualTo(receipt)
         assertThatThrownBy { store.jdbc.update("UPDATE accepted_goal_versions SET receipt_id=gen_random_uuid()") }
             .isInstanceOf(org.springframework.dao.DataAccessException::class.java)
-        val keys = AssessmentKeys(UserProperties(), MockEnvironment().apply { setActiveProfiles("test") })
-        val service = GoalAcceptanceService(store, keys)
+        val archived = com.cookie.user.persistence.AcceptedGoalHistory(store).frozenPage(account, 0)
+        val snapshot = mapper.readTree((archived["legacyGoals"] as List<*>).single().toString())
+        assertThat(snapshot.path("effectiveFrom").isString).isTrue()
+        assertThat(snapshot.path("policyVersion").asString()).isEqualTo("test")
+        val service = GoalAcceptanceService(store)
         val replay = service.accept(account, key, "INITIAL", "preview", input)
         assertThat(replay.properties().map { it.key }).containsExactlyInAnyOrder(
             "onboardingCompleted", "outcome", "reason", "goalRevision", "hydrationRevision")
@@ -97,7 +103,7 @@ class GoalAcceptanceMigrationIntegrationTest {
         assertThat(replay.path("goalRevision").longValue()).isOne()
         assertThatThrownBy { service.accept(account, priorKey, "INITIAL", "preview", input) }.hasMessage("NEEDS_NEW_PREVIEW")
         assertThat(owner.queryForObject("SELECT count(*) FROM outbox_events WHERE event_type=?",
-            Int::class.java, AssessmentWire.INITIAL_WEIGHT)).isZero()
+            Int::class.java, AssessmentWire.INITIAL_WEIGHT)).isOne()
     }
 
     companion object { @Container @JvmStatic val postgres = PostgreSQLContainer("postgres:18-alpine") }

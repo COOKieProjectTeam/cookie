@@ -126,7 +126,7 @@ services:
     name: User Service
     kind: domain_service
     stateful: true
-    purpose: profile, onboarding state, persisted nutrition and hydration goals, allergies, diet, mandatory ingredient exclusions, versioned goals and conditional calendar overrides
+    purpose: profile, onboarding projection, allergies, diet, mandatory ingredient exclusions, calendar overrides and Health calendar event relay
     synchronous_dependencies: [identity]
     openapi_tags: [profile, ingredientExclusions]
     dbml: contracts/dbml/user.dbml
@@ -135,11 +135,10 @@ services:
       - user.goal.changed
       - user.goal_override.changed
       - user.hydration_goal.changed
-      - user.initial_weight.requested
       - user.progress_commit.recorded
       - user.progress_cut.confirmed
       - user.progress_fact.replayed
-    consumes: [account.activated, account.deletion.requested, progress.user_cut.requested, progress.user_replay.requested]
+    consumes: [account.activated, account.deletion.requested, progress.user_cut.requested, progress.user_replay.requested, health.goal.changed]
 
   - id: food_catalog
     name: Food Catalog Service
@@ -211,15 +210,16 @@ services:
     name: Health Data Service
     kind: domain_service
     stateful: true
-    purpose: domain activity and weight data synchronized from platform health providers and calculation of suggested nutrition/hydration targets; never operational probes
+    purpose: measurements, activity, assessment, accepted nutrition and voluntary water goals, immutable history and safety rechecks
     openapi_tags: [health]
-    synchronous_dependencies: [identity]
+    synchronous_dependencies: [identity, user]
     dbml: contracts/dbml/health.dbml
     publishes:
+      - health.goal.changed
       - health.activity.changed
       - health.weight.changed
       - health.connection_summary.changed
-    consumes: [account.activated, account.deletion.requested, user.initial_weight.requested]
+    consumes: [account.activated, account.deletion.requested, user.initial_weight.requested, user.profile.updated]
     external_dependencies: [apple_healthkit, android_health_connect]
 
   - id: progress
@@ -243,6 +243,7 @@ services:
       - nutrition.progress_commit.recorded
       - nutrition.progress_cut.confirmed
       - nutrition.progress_fact.replayed
+      - health.goal.changed
       - health.activity.changed
       - health.weight.changed
       - health.connection_summary.changed
@@ -299,7 +300,7 @@ services:
     dbml: contracts/dbml/meal-planner.dbml
     consumes: [account.deletion.requested, user.profile.updated]
     publishes: [meal.plan.notification.changed]
-    synchronous_dependencies: [identity, user, recipe]
+    synchronous_dependencies: [identity, user, health, recipe]
     planned_synchronous_dependencies: [shopping, nutrition]
 
 external_systems:

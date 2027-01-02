@@ -101,7 +101,7 @@ internal class PurchasePreviewController(
             // Week digests contain different dates. The underlying safety snapshot must agree.
             if (profile!=null && profile!=context.safety) conflict("INPUT_CHANGED")
             profile=context.safety
-            val safety=context.week()
+            val safety=context.week(requireGoals = false)
             if(rows.any { !it.card.eligible(safety,true) }) conflict("RESTRICTIONS_CHANGED")
             if(PinChecks(sources).check(caller,state,rows).values.any { !it }) conflict("RECIPE_REVOKED")
             for(row in rows) {

@@ -1,5 +1,7 @@
 # Meal Planner service
 
+> Изменения в части владения целями, подтверждения и источника данных для потребителей описаны в [ADR 0031](0031-health-goals.md).
+
 Status: Accepted
 
 Meal Planner owns seven consecutive calendar dates per week. Identity owns accounts, User owns

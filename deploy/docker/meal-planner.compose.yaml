@@ -38,6 +38,8 @@ x-planner-app: &app
   COOKIE_MEALPLANNER_WORKLOADJWKSPATH: /public/workers.json
   COOKIE_MEALPLANNER_PLANNINGISSUER: https://planning.fixture.test
   COOKIE_MEALPLANNER_PLANNINGJWKSPATH: /public/grants.json
+  COOKIE_MEALPLANNER_HEALTHORIGIN: https://planning-tls:8448
+  COOKIE_MEALPLANNER_HEALTHWORKLOADPATH: /tokens/health
   COOKIE_MEALPLANNER_USERORIGIN: https://planning-tls:8444
   COOKIE_MEALPLANNER_RECIPEORIGIN: https://planning-tls:8445
   COOKIE_MEALPLANNER_USERWORKLOADPATH: /tokens/user
@@ -121,17 +123,25 @@ services:
     env_file: [{path: ../../.cache/meal-planner/health.env, required: false}]
     volumes:
       - ../../.cache/meal-planner/public:/public:ro
+      - ../../.cache/meal-planner/health-tokens:/tokens:ro
       - ../../.cache/meal-planner/receipts.jwk:/receipts.jwk:ro
       - ../../.cache/meal-planner/health-assessment.jwks:/health-assessment.jwks:ro
     environment:
       <<: *local
       COOKIE_HEALTH_DATABASE_URL: jdbc:postgresql://planning-health-db:5432/health_data
       COOKIE_HEALTH_DATABASE_USER: health_app
+      COOKIE_HEALTH_WORKLOADISSUER: https://workloads.fixture.test
+      COOKIE_HEALTH_WORKLOADJWKSPATH: /public/workers.json
+      COOKIE_HEALTH_PLANNINGISSUER: https://planning.fixture.test
+      COOKIE_HEALTH_PLANNINGJWKSPATH: /public/grants.json
+      COOKIE_HEALTH_USER_ORIGIN: https://planning-tls:8444
+      COOKIE_HEALTH_USER_TOKEN_PATH: /tokens/user
       COOKIE_HEALTH_RECEIPT_KEY_PATH: /receipts.jwk
       COOKIE_HEALTH_RECEIPT_VERIFICATION_KEYS: /public/receipts.json
       COOKIE_HEALTH_ASSESSMENT_DECRYPTION_KEYS: /health-assessment.jwks
     depends_on:
       planning-health-migrate: {condition: service_completed_successfully}
+      planning-workloads: {condition: service_started}
       planning-tls: {condition: service_started}
       nats: {condition: service_started}
 
@@ -186,8 +196,6 @@ services:
       <<: *local
       COOKIE_USER_DATABASE_URL: jdbc:postgresql://planning-user-db:5432/user_data
       COOKIE_USER_DATABASE_USER: user_app
-      COOKIE_HEALTH_RECEIPT_VERIFICATION_KEYS: /public/receipts.json
-      COOKIE_HEALTH_ASSESSMENT_ENCRYPTION_KEYS: /public/health-assessment.json
       COOKIE_WORKLOAD_ISSUER: https://workloads.fixture.test
       COOKIE_WORKLOAD_JWKS_PATH: /public/workers.json
       COOKIE_PLANNING_ISSUER: https://planning.fixture.test
@@ -263,6 +271,7 @@ services:
       - ../../.cache/meal-planner/workers.jwk:/workers.jwk:ro
       - ../../.cache/meal-planner/planner-tokens:/tokens/meal_planner
       - ../../.cache/meal-planner/recipe-tokens:/tokens/recipe
+      - ../../.cache/meal-planner/health-tokens:/tokens/health
     environment:
       SPRING_PROFILES_ACTIVE: dev
       FIXTURE_MODE: workloads

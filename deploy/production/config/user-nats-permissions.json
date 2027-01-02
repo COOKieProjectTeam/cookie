@@ -1,7 +1,6 @@
 {
   "publish": {
     "allow": [
-      "cookie.events.user.initial_weight.requested.v1",
       "cookie.events.user.profile.updated.v1",
       "cookie.events.user.goal.changed.v2",
       "cookie.events.user.goal_override.changed.v2",

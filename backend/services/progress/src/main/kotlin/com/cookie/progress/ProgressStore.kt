@@ -92,8 +92,21 @@ internal class ProgressStore(
             "INSERT INTO source_cuts VALUES (?,?,?,?,?,?::pg_lsn) ON CONFLICT DO NOTHING",
             user, cut.owner, cut.boundary.sqlTime(), cut.before, cut.through, cut.endLsn,
         )
-        if (inserted == 0 && cut != cut(user, cut.owner, cut.boundary)) throw InvalidProgressEvent("conflicting_source_cut")
+        if (inserted == 0 && cut.copy(marker = null) != cut(user, cut.owner, cut.boundary)) {
+            throw InvalidProgressEvent("conflicting_source_cut")
+        }
+        // Old cuts can be replayed with the additional fence. Neither proof may be replaced.
+        if (cut.marker != null) {
+            val saved = jdbc.update("INSERT INTO diary_fences VALUES (?,?,?) ON CONFLICT DO NOTHING",
+                user, cut.boundary.sqlTime(), cut.marker)
+            if (saved == 0 && marker(user, cut.boundary) != cut.marker) throw InvalidProgressEvent("conflicting_diary_fence")
+        }
     }
+
+    fun marker(user: UUID, boundary: Instant): Long? = jdbc.query(
+        "SELECT marker_seq FROM diary_fences WHERE user_id=? AND boundary=?",
+        { row, _ -> row.getLong(1) }, user, boundary.sqlTime(),
+    ).singleOrNull()
 
     fun cut(user: UUID, owner: String, boundary: Instant): SourceCut? = jdbc.query(
         "SELECT * FROM source_cuts WHERE user_id=? AND owner=? AND boundary=?",
@@ -127,8 +140,9 @@ internal class ProgressStore(
     fun highEvidence(user: UUID, owner: String): Long = jdbc.queryForObject(
         """SELECT GREATEST(
                 (SELECT max(last_seq) FROM source_groups WHERE user_id=? AND owner=?),
-                (SELECT max(source_seq) FROM source_facts WHERE user_id=? AND owner=?),0)""",
-        Long::class.java, user, owner, user, owner,
+                (SELECT max(source_seq) FROM source_facts WHERE user_id=? AND owner=?),
+                CASE WHEN ?='nutrition' THEN (SELECT max(marker_seq) FROM diary_fences WHERE user_id=?) END,0)""",
+        Long::class.java, user, owner, user, owner, owner, user,
     )!!
 
     fun latest(user: UUID, kind: String, key: String, through: Long? = null): SourceFact? = jdbc.query(

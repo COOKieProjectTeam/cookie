@@ -54,6 +54,7 @@ class FixtureTest {
             assertEquals(duty[field].toString(), claims.getStringClaim(field))
         }
         assertEquals(listOf("recipe"), issue(duty + ("scope" to "recipe.planning.resolve")).audience)
+        assertEquals(listOf("health"), issue(duty + ("scope" to "health.planning.scheduled")).audience)
         assertEquals(listOf("meal_planner"), issue(duty + ("scope" to "meal_planner.publish")).audience)
     }
 

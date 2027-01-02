@@ -10,6 +10,13 @@ internal_openapi:
   source: contracts/openapi/internal/user.yaml
 access:
   http:
+  - id: user-health-profile
+    contract: internal
+    operations: [getHealthProfile]
+    permission: user.health.profile
+    exposure: internal
+    authentication: {workload_identity: required, user_context: forbidden, planning_grant: forbidden}
+    callers: [{service: health}]
   - id: user-planning-context
     contract: internal
     operations: [getUserPlanningContext]
@@ -40,8 +47,6 @@ access:
     callers: [{service: recipe}]
 messaging:
   publishes:
-    - type: user.initial_weight.requested
-      version: 1
     - type: user.profile.updated
       version: 1
     - type: user.goal.changed
@@ -59,6 +64,8 @@ messaging:
     - type: user.progress_fact.replayed
       version: 1
   consumes:
+    - type: health.goal.changed
+      version: 1
     - type: account.activated
       version: 1
     - type: account.deletion.requested

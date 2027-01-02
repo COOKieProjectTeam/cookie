@@ -55,7 +55,7 @@ internal class PlanChangesController(
 
     private fun inputs(a: Access,s: CurrentPlan,budget: AttemptBudget): Inputs {
         val ctx=sources.context(a.period,s.job.duty,a.jwt)
-        val week=ctx.week().forEdit(s)
+        val week=ctx.week(requireGoals = false).forEdit(s)
         val catalog=EditCatalog { id -> sources.candidates(a.period,s.job.duty,week,budget,a.jwt,id) }
         return Inputs(ctx,week,catalog)
     }
@@ -138,7 +138,7 @@ internal class PlanChangesController(
             if (clock.instant()>=input.closes)
                 conflict("INPUT_CHANGED")
         }
-        return ok(AlternativePage(personal=found.filter { it.personal() && it.card.domain().eligible(input.week) }.take(20).map { it.option },
+        return ok(AlternativePage(personal=found.filter { !day.manualOnly && it.personal() && it.card.domain().eligible(input.week) }.take(20).map { it.option },
             search=found.map { it.option },truncated=page.nextCursor!=null,revision=state.revision,nextCursor=page.nextCursor))
     }
 
@@ -193,6 +193,7 @@ internal class PlanChangesController(
                             rows[row.id]=next.copy(position=row.position)
                         } else {
                             require(op.servingCount==null)
+                            if (input.week.days[row.day].manualOnly) conflict("NO_CALORIE_GOAL")
                             val staged=s.copy(items=rows.values.toList())
                             // choices reads each neighbouring serving's nutrition before final batch validation.
                             if (staged.items.any { it.day==row.day && !it.card.permits(it.halves) }) conflict("RECIPE_UNAVAILABLE")

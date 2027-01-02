@@ -2,7 +2,7 @@ package com.cookie.progress.domain
 
 import java.math.BigDecimal
 
-enum class DayOutcome { MACROS_MET, CHEAT_DAY_CREDIT, OUT_OF_TARGET, INSUFFICIENT_DATA, NOT_APPLICABLE }
+enum class DayOutcome { MACROS_MET, CHEAT_DAY_FROZEN, CHEAT_DAY_CREDIT, OUT_OF_TARGET, INSUFFICIENT_DATA, NOT_APPLICABLE }
 
 data class FoodFacts(
     val mealCount: Long,
@@ -19,7 +19,7 @@ data class FoodFacts(
     }
 }
 
-enum class GoalKind { RANGE, UPPER_LIMIT, AT_LEAST }
+enum class GoalKind { RANGE, UPPER_LIMIT, AT_LEAST, POINT }
 
 data class GoalBand(
     val kind: GoalKind,
@@ -29,13 +29,18 @@ data class GoalBand(
 ) {
     init {
         when (kind) {
+            GoalKind.POINT -> require(center != null && low == null && high == null)
             GoalKind.RANGE -> require(low != null && high != null && low <= high)
             GoalKind.UPPER_LIMIT -> require(high != null)
             GoalKind.AT_LEAST -> require(low != null)
         }
     }
 
-    internal fun contains(value: BigDecimal): Boolean = when (kind) {
+    fun difference(value: BigDecimal?): BigDecimal? =
+        if (kind == GoalKind.POINT) value?.subtract(requireNotNull(center)) else null
+
+    fun withinBounds(value: BigDecimal?): Boolean? = if (value == null) null else when (kind) {
+        GoalKind.POINT -> null
         GoalKind.RANGE -> value >= requireNotNull(low) && value <= requireNotNull(high)
         GoalKind.UPPER_LIMIT -> value <= requireNotNull(high)
         GoalKind.AT_LEAST -> value >= requireNotNull(low)
@@ -48,46 +53,46 @@ data class NutritionGoal(
     val fat: GoalBand,
     val carbs: GoalBand,
     val fiber: GoalBand? = null,
-)
+    val personalOnly: Boolean = false,
+) {
+    val gradable = !personalOnly && listOf(calories, protein, fat, carbs).none { it.kind == GoalKind.POINT }
+}
 
 data class Achievement(val outcome: DayOutcome, val credit: Int, val macrosMet: Boolean?) {
     init {
-        val earnsCredit = outcome == DayOutcome.MACROS_MET || outcome == DayOutcome.CHEAT_DAY_CREDIT
-        require(credit == if (earnsCredit) 1 else 0)
+        require(credit in 0..1)
+        if (outcome == DayOutcome.CHEAT_DAY_FROZEN) require(credit == 0)
     }
 }
 
-fun assessDay(food: FoodFacts, goal: NutritionGoal?, cheatDay: Boolean): Achievement {
-    if (goal == null) return Achievement(DayOutcome.NOT_APPLICABLE, 0, null)
+fun diaryCredit(food: FoodFacts, cheatDay: Boolean) = if (food.hasFoodEntries && !cheatDay) 1 else 0
 
-    val macrosMet = if (food.hasFoodEntries && food.calories != null && food.protein != null &&
-        food.fat != null && food.carbs != null
+fun assessDay(food: FoodFacts, goal: NutritionGoal?, cheatDay: Boolean): Achievement {
+    val macrosMet = if (goal != null && goal.gradable && food.hasFoodEntries && food.calories != null &&
+        food.protein != null && food.fat != null && food.carbs != null
     ) {
-        goal.calories.contains(food.calories) && goal.protein.contains(food.protein) &&
-            goal.fat.contains(food.fat) && goal.carbs.contains(food.carbs)
-    } else {
-        null
+        goal.calories.withinBounds(food.calories) == true && goal.protein.withinBounds(food.protein) == true &&
+            goal.fat.withinBounds(food.fat) == true && goal.carbs.withinBounds(food.carbs) == true
+    } else null
+    val outcome = when {
+        cheatDay -> DayOutcome.CHEAT_DAY_FROZEN
+        goal == null || !goal.gradable -> DayOutcome.NOT_APPLICABLE
+        macrosMet == true -> DayOutcome.MACROS_MET
+        macrosMet == false -> DayOutcome.OUT_OF_TARGET
+        else -> DayOutcome.INSUFFICIENT_DATA
     }
-    return when {
-        macrosMet == true -> Achievement(DayOutcome.MACROS_MET, 1, true)
-        cheatDay -> Achievement(DayOutcome.CHEAT_DAY_CREDIT, 1, macrosMet)
-        macrosMet == false -> Achievement(DayOutcome.OUT_OF_TARGET, 0, false)
-        else -> Achievement(DayOutcome.INSUFFICIENT_DATA, 0, null)
-    }
+    return Achievement(outcome, diaryCredit(food, cheatDay), macrosMet)
 }
 
 data class Streak(val confirmed: Long? = null, val best: Long = 0) {
-    fun provisional(assessment: Achievement): Long? = when (assessment.outcome) {
-        DayOutcome.NOT_APPLICABLE -> null
-        else -> (confirmed ?: 0L) + assessment.credit
-    }
+    fun provisional(assessment: Achievement): Long = (confirmed ?: 0L) + assessment.credit
 
     fun close(assessment: Achievement): Streak {
-        val length = when (assessment.outcome) {
-            DayOutcome.NOT_APPLICABLE -> null
-            DayOutcome.INSUFFICIENT_DATA, DayOutcome.OUT_OF_TARGET -> 0L
-            DayOutcome.CHEAT_DAY_CREDIT, DayOutcome.MACROS_MET -> (confirmed ?: 0L) + 1
+        val length = when {
+            assessment.outcome == DayOutcome.CHEAT_DAY_FROZEN -> confirmed ?: 0L
+            assessment.credit == 1 -> provisional(assessment)
+            else -> 0L
         }
-        return Streak(length, maxOf(best, length ?: 0L))
+        return Streak(length, maxOf(best, length))
     }
 }

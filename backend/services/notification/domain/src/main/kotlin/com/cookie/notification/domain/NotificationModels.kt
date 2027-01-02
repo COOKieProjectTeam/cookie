@@ -16,7 +16,7 @@ class NotificationDeviceNotFound : RuntimeException("Device not found")
 
 data class NotificationSettings(
     val userId: UUID,
-    val waterEnabled: Boolean = true,
+    val waterEnabled: Boolean = false,
     val foodEnabled: Boolean = true,
     val foodInactiveMinutes: Int = 240,
     val weighEnabled: Boolean = true,

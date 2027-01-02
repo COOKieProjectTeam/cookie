@@ -14,14 +14,24 @@ Table profiles as Profiles {
   onboarding_completed boolean [not null, default: false]
   created_at timestamptz [not null]
   updated_at timestamptz [not null]
-  profile_version bigint [not null, default: 1, note: 'Profile.version advances on PATCH and completed assessments']
+  profile_version bigint [not null, default: 1, note: 'Profile.version advances on profile edits, independent of Health goals']
   aggregate_version bigint [not null, default: 1, note: 'Account-wide User event sequence']
+  health_goal_seq bigint [not null, default: 0, note: 'Last consecutive Health command']
   goal_revision bigint [not null, default: 0]
   hydration_revision bigint [not null, default: 0]
 
   Note: 'Service: User'
 }
 
+Table pending_health_changes {
+  user_id uuid [not null, ref: > Profiles.user_id]
+  seq bigint [not null]
+  payload jsonb [not null]
+  indexes { (user_id, seq) [pk] }
+  Note: 'Transient, erased on profile deletion. Wait for preceding Health revisions before relaying to Progress.'
+}
+
+// Frozen pre-cutover history, read-only for user_app.
 Table nutrition_goal_versions as NutritionGoalVersions {
   id uuid [pk]
   user_id uuid [not null, ref: > Profiles.user_id]
@@ -128,6 +138,21 @@ Table cheat_month_slots as CheatMonthSlots {
 }
 
 Ref: CheatMonthSlots.(user_id,pending_change_id) > OverrideChanges.(user_id,change_id)
+
+Table travel_skipped_overrides as TravelSkippedOverrides {
+  user_id uuid [not null, ref: > Profiles.user_id]
+  local_date date [not null]
+  override_id uuid [not null]
+  revision bigint [not null]
+  slot_no smallint [not null]
+  before_seq bigint [not null]
+  after_seq bigint [not null]
+  opened_at timestamptz [not null]
+  indexes {
+    (user_id, local_date) [pk]
+    (user_id, override_id) [unique]
+  }
+}
 
 Table daily_goal_overrides as DailyGoalOverrides {
   slot_no smallint [not null, default: 1, note: '1..user_cheat_day_limit() (currently 3)']

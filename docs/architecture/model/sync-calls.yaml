@@ -31,7 +31,7 @@ calls:
 
   - caller: mobile_bff
     callee: user
-    purpose: profile and current goal for /today
+    purpose: profile for /today
   - caller: mobile_bff
     callee: progress
     implementation: provider_ready
@@ -45,6 +45,16 @@ calls:
     callee: nutrition
     purpose: daily diary for /today
 
+  - caller: health
+    callee: user
+    implementation: implemented
+    operations: [getHealthProfile]
+    purpose: read authoritative calculation parameters and profile version
+  - caller: meal_planner
+    callee: health
+    implementation: implemented
+    operations: [getHealthPlanningGoals, getScheduledHealthPlanningGoals]
+    purpose: retrieve effective nutrition goals by date before generation and publication
   - caller: meal_planner
     callee: shopping
     implementation: planned

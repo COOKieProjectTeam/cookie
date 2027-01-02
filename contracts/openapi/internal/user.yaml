@@ -8,6 +8,68 @@ tags:
 - name: userPlanning
   description: Account-scoped planning inputs
 paths:
+  /internal/v1/health/profile:
+    post:
+      operationId: getHealthProfile
+      summary: Read versioned profile and optional frozen goal history for Health
+      tags: [userPlanning]
+      security: [{workloadIdentity: []}]
+      x-cookie-permission: user.health.profile
+      x-cookie-user-context: forbidden
+      x-cookie-planning-grant: forbidden
+      parameters:
+      - name: traceparent
+        in: header
+        schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/HealthProfileQuery'}
+      responses:
+        '200':
+          description: Current account snapshot
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/HealthProfile'}
+        '400':
+          description: Malformed request
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UserError'}
+        '401':
+          description: Invalid access token
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UserError'}
+        '403':
+          description: Denied
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UserError'}
+        '404':
+          description: Missing profile
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UserError'}
+        '409':
+          description: Version conflict
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UserError'}
+        '413':
+          description: Request exceeds 16 KiB
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UserError'}
+        '503':
+          description: Unavailable
+          headers:
+            Retry-After:
+              schema: {type: integer, minimum: 1}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UserError'}
   /internal/v1/planning/context:
     post:
       operationId: getUserPlanningContext
@@ -272,6 +334,49 @@ components:
     workloadIdentity: {type: http, scheme: bearer, bearerFormat: JWT}
   schemas:
     UserError: {$ref: '../public/user.yaml#/components/schemas/UserError'}
+    HealthNutritionTarget:
+      type: object
+      required: [kind]
+      properties:
+        kind: {type: string, enum: [RANGE, UPPER_LIMIT, AT_LEAST, LEGACY_POINT, POINT]}
+        low: {type: number}
+        center: {type: number}
+        high: {type: number}
+
+    HealthProfileQuery:
+      type: object
+      additionalProperties: false
+      required: [accountId]
+      properties:
+        accountId: {type: string, format: uuid}
+        includeHistory: {type: boolean, default: false}
+        afterRevision: {type: integer, format: int64, minimum: 0, default: 0}
+    HealthProfile:
+      type: object
+      required: [accountId, profileVersion, timezone, onboardingCompleted, legacyGoals, legacyHydration]
+      properties:
+        accountId: {type: string, format: uuid}
+        profileVersion: {type: integer, format: int64}
+        timezone: {type: string}
+        sex: {type: string}
+        birthDate: {type: string, format: date}
+        heightCm: {type: number, format: double}
+        activity: {type: string}
+        onboardingCompleted: {type: boolean}
+        openDay: {type: string, format: date, description: Open or upcoming accounting day when certified.}
+        nextDay: {type: string, format: date, description: Date at next opening after openDay.}
+        legacyGoals:
+          type: array
+          description: Frozen User NutritionGoal JSON records in ascending revision order when requested.
+          items: {type: string}
+        nextRevision:
+          type: integer
+          format: int64
+          description: Supply as afterRevision to continue both frozen histories. Omitted on the last page.
+        legacyHydration:
+          type: array
+          description: Frozen HydrationGoal JSON records with source in ascending revision order when requested.
+          items: {type: string}
     PlanningWindow:
       type: object
       additionalProperties: false
@@ -324,9 +429,7 @@ components:
     PlanningDay:
       type: object
       description: >-
-        For OPEN and FUTURE dates, targets override PlanningContext.goal only
-        on this date. If neither is present the date has no goal. CLOSED and
-        TRAVEL_SKIPPED dates do not use a goal. A cheat day follows the same rules.
+        User provides the calendar and overrides. Targets are retained for old snapshots only.
       required: [localDate, cheatDay, overrideRevision, calendarState]
       properties:
         localDate: {type: string, format: date}
@@ -341,18 +444,17 @@ components:
         id: {type: string, format: uuid}
         revision: {type: integer, format: int64}
         effectiveFrom: {type: string, format: date}
-        outcome: {type: string, enum: [CALCULATED, NO_CALORIE_GOAL, LEGACY_POINT]}
-        calories: {$ref: '../public/user.yaml#/components/schemas/HealthNutritionTarget'}
-        proteinG: {$ref: '../public/user.yaml#/components/schemas/HealthNutritionTarget'}
-        fatG: {$ref: '../public/user.yaml#/components/schemas/HealthNutritionTarget'}
-        carbsG: {$ref: '../public/user.yaml#/components/schemas/HealthNutritionTarget'}
-        fiberG: {$ref: '../public/user.yaml#/components/schemas/HealthNutritionTarget'}
+        outcome: {type: string, enum: [CALCULATED, NO_CALORIE_GOAL, LEGACY_POINT, PAUSED]}
+        calories: {$ref: '#/components/schemas/HealthNutritionTarget'}
+        proteinG: {$ref: '#/components/schemas/HealthNutritionTarget'}
+        fatG: {$ref: '#/components/schemas/HealthNutritionTarget'}
+        carbsG: {$ref: '#/components/schemas/HealthNutritionTarget'}
+        fiberG: {$ref: '#/components/schemas/HealthNutritionTarget'}
     PlanningContext:
       type: object
       description: >-
-        The goal for the last eligible date in this window applies to all OPEN
-        and FUTURE dates without their own targets. When an eligible date has
-        no goal, the shared goal is omitted to avoid filling a gap.
+        Goal fields are retained for old snapshots. New contexts return goalRevision 0.
+        Planner obtains effective goals directly from Health.
       required: [accountId, profileVersion, planningRevision, goalRevision, overrideRevision, contextDigest, onboardingCompleted, calendar, safety, days, dietPreferences]
       properties:
         accountId: {type: string, format: uuid}

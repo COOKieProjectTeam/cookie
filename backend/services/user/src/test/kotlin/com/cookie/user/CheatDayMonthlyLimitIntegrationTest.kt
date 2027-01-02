@@ -46,6 +46,7 @@ class CheatDayMonthlyLimitIntegrationTest {
         owner = JdbcTemplate(source)
         owner.execute("CREATE ROLE user_app LOGIN PASSWORD 'runtime-test'")
         Flyway.configure().dataSource(source).load().migrate()
+        calendarTime()
         val runtime = DriverManagerDataSource(postgres.jdbcUrl, "user_app", "runtime-test")
         store = JdbcUserStore(JdbcTemplate(runtime), TransactionTemplate(DataSourceTransactionManager(runtime)), mapper, clock)
         service = UserService(store)
@@ -61,15 +62,14 @@ class CheatDayMonthlyLimitIntegrationTest {
 
     @Test fun `hydration and cheat day writes preserve profile version`() {
         val user=activate(); val profile=service.profile(user)
-        val first=service.setHydration(user,UUID.randomUUID(),2000)
+        assertThatThrownBy { service.setHydration(user,UUID.randomUUID(),2000) }.hasMessage("GOAL_MOVED_TO_HEALTH")
         val original = create(user)
         service.deleteCheatDay(user, UUID.randomUUID(), original.id, original.revision, Instant.MAX)
-        val second=service.setHydration(user,UUID.randomUUID(),2100)
+        assertThatThrownBy { service.setHydration(user,UUID.randomUUID(),2100) }.hasMessage("GOAL_MOVED_TO_HEALTH")
         val updated=service.update(user,UUID.randomUUID(),ProfileChange(profile.version,locale="en"))
         assertThat(updated.version).isEqualTo(profile.version+1)
-        assertThat(listOf(first.revision,second.revision)).containsExactly(1L,2L)
         assertThat(owner.queryForList("SELECT aggregate_version FROM outbox_events WHERE user_id=? AND event_type NOT LIKE 'user.progress_%' ORDER BY aggregate_version",Long::class.java,user))
-            .containsExactly(1L,2L,3L,4L,5L,6L)
+            .containsExactly(1L,2L,3L,4L)
     }
     @Test fun onlyOneConcurrentCreateCanClaimTheThirdSlotAndDeletionAllowsOneReplacement() {
         val user = activate()
@@ -151,6 +151,262 @@ class CheatDayMonthlyLimitIntegrationTest {
         assertThat(owner.queryForObject("""SELECT count(*) FROM progress_source_commits
             WHERE user_id=? AND last_seq=first_seq+1""", Int::class.java, user)).isOne()
         create(user)
+    }
+
+    // Only the isolated migration owner can change the SQL proof clock. Keep
+    // real WAL commit times for the original booking and replacement commands.
+    private fun calendarTime(at: Instant = future.plusMonths(2).atStartOfDay(ZoneOffset.UTC).toInstant()) {
+        owner.execute("""CREATE OR REPLACE FUNCTION user_calendar_time() RETURNS timestamptz
+            LANGUAGE sql VOLATILE AS $$ SELECT TIMESTAMPTZ '$at' $$""")
+    }
+
+    private fun serviceAt(instant: Instant): UserService {
+        val fixed = Clock.fixed(instant, ZoneOffset.UTC)
+        return UserService(JdbcUserStore(store.jdbc, store.transactions, mapper, fixed, fixed::instant))
+    }
+
+    private val west = ZoneId.of("Pacific/Honolulu")
+    private val east = ZoneId.of("Pacific/Kiritimati")
+
+    private fun inZone(zone: ZoneId): UUID = activate().also {
+        service.update(it, UUID.randomUUID(), ProfileChange(1, timezone = zone.id))
+    }
+
+    // Only the owner moves the time of this real, WAL-certified profile PATCH.
+    // The calendar and all quota operations still run under user_app.
+    private fun changeZone(user: UUID, zone: ZoneId, at: Instant): UUID {
+        val key = UUID.randomUUID()
+        service.update(user, key, ProfileChange(2, timezone = zone.id))
+        org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(10)).until {
+            owner.queryForObject("""SELECT captured_seq=latest_seq AND NOT evidence_fault
+                FROM progress_source_accounts WHERE user_id=?""", Boolean::class.java, user) == true
+        }
+        assertThat(owner.update("""UPDATE progress_source_commits c SET committed_at=?
+            FROM progress_source_accounts a, progress_source_facts f
+            WHERE c.user_id=? AND c.user_id=a.user_id AND c.last_seq=a.latest_seq
+              AND f.user_id=c.user_id AND f.source_seq=c.last_seq
+              AND f.envelope->>'event_type'='user.profile.updated'
+              AND f.envelope->'payload'->>'timezone'=?""", at.atOffset(ZoneOffset.UTC), user, zone.id)).isOne()
+        return key
+    }
+
+    @Test fun travelSkippedReadReturnsOneSlotOnceAndReplayCannotInvalidateReplacement() {
+        val user = inZone(west)
+        val month = YearMonth.from(future)
+        val opened = create(user, future)
+        val key = UUID.randomUUID()
+        val skipped = create(user, future.plusDays(1), key)
+        val retained = create(user, future.plusDays(3))
+        val close = skipped.localDate.atStartOfDay(west).toInstant()
+        val zoneKey = changeZone(user, east, close.minusSeconds(3600))
+        // In the new zone tomorrow has begun, but the original date is still open.
+        assertThat(serviceAt(close.minusSeconds(1)).cheatDays(user, month, Instant.MAX).days)
+            .containsExactly(opened, skipped, retained)
+
+        val after = serviceAt(close)
+        repeat(2) {
+            val result = after.cheatDays(user, month, Instant.MAX)
+            assertThat(result.limit).isEqualTo(3)
+            assertThat(result.remaining).isOne()
+            assertThat(result.days).containsExactly(opened, retained)
+        }
+        val replacement = after.createCheatDay(user, UUID.randomUUID(), future.plusDays(4), Instant.MAX)
+        after.update(user, zoneKey, ProfileChange(2, timezone = east.id))
+        assertThat(after.createCheatDay(user, key, skipped.localDate, Instant.MAX)).isEqualTo(skipped)
+        val full = after.cheatDays(user, month, Instant.MAX)
+        assertThat(full.remaining).isZero()
+        assertThat(full.days).containsExactly(opened, retained, replacement)
+        assertThatThrownBy { after.createCheatDay(user, UUID.randomUUID(), future.plusDays(5), Instant.MAX) }
+            .hasMessage("CHEAT_DAY_LIMIT_REACHED")
+        assertThat(owner.queryForObject("""SELECT count(*) FROM override_changes WHERE user_id=? AND
+            command_key=? AND decision='APPLIED' AND override_id=?""", Int::class.java, user, key, skipped.id)).isOne()
+    }
+
+    @Test fun travelSkippedCanBeReusedWithoutReadingButOnlyByOneConcurrentWriter() {
+        val user = inZone(west)
+        val opened = create(user)
+        val skipped = create(user, future.plusDays(1))
+        val retained = create(user, future.plusDays(3))
+        val close = skipped.localDate.atStartOfDay(west).toInstant()
+        changeZone(user, east, close.minusSeconds(1))
+        val after = serviceAt(close.plusSeconds(60))
+        val barrier = CyclicBarrier(2)
+        val calls = Executors.newFixedThreadPool(2).use { pool ->
+            listOf(4L, 5L).map { offset ->
+                CompletableFuture.supplyAsync({
+                    barrier.await(5, TimeUnit.SECONDS)
+                    runCatching { after.createCheatDay(user, UUID.randomUUID(), future.plusDays(offset), Instant.MAX) }
+                }, pool)
+            }.map { it.get(10, TimeUnit.SECONDS) }
+        }
+        assertThat(calls.mapNotNull { it.exceptionOrNull()?.message }).containsExactly("CHEAT_DAY_LIMIT_REACHED")
+        val winner = calls.single { it.isSuccess }.getOrThrow()
+        val full = after.cheatDays(user, YearMonth.from(future), Instant.MAX)
+        assertThat(full.remaining).isZero()
+        assertThat(full.days).containsExactly(opened, retained, winner)
+        assertThatThrownBy {
+            after.deleteCheatDay(user, UUID.randomUUID(), skipped.id, skipped.revision, Instant.MAX)
+        }.isInstanceOf(UserFailure::class.java)
+        assertThat(after.cheatDays(user, YearMonth.from(future), Instant.MAX)).isEqualTo(full)
+    }
+
+    @Test fun travelSkippedRepairsOnlySkippedLegacySpentSlotAndRejectsForgedProofs() {
+        val user = inZone(west)
+        val opened = create(user)
+        val skipped = create(user, future.plusDays(1))
+        val retained = create(user, future.plusDays(3))
+        val close = skipped.localDate.atStartOfDay(west).toInstant()
+        changeZone(user, east, close.minusSeconds(1))
+        // Recreate the old unconditional SPENT transition for both elapsed dates.
+        assertThat(owner.update("""UPDATE cheat_month_slots SET state='SPENT',consumed_at=?,version=version+1
+            WHERE user_id=? AND override_date<=?""", close.atOffset(ZoneOffset.UTC), user, skipped.localDate)).isEqualTo(2)
+
+        val seq = owner.queryForList("""SELECT source_seq FROM progress_source_facts
+            WHERE user_id=? AND envelope->>'event_type'='user.profile.updated' ORDER BY source_seq""",
+            Long::class.java, user).requireNoNulls()
+        assertThat(seq).hasSize(3)
+        val before = seq[1]
+        val after = seq[2]
+        fun release(date: LocalDate, previous: Long = before, next: Long = after, at: Instant = close) =
+            store.transactions.execute {
+                store.lock(user)
+                store.jdbc.queryForObject("SELECT user_release_skipped_day(?,?,?,?,?)", Boolean::class.java,
+                    user, date, previous, next, at.atOffset(ZoneOffset.UTC))
+            }
+
+        assertThat(store.jdbc.queryForObject("SELECT has_function_privilege('user_calendar_time()', 'EXECUTE')",
+            Boolean::class.java)).isFalse()
+        try {
+            calendarTime(close.minusSeconds(1))
+            assertThat(release(skipped.localDate)).isFalse()
+        } finally {
+            calendarTime()
+        }
+        assertThat(release(opened.localDate)).isFalse()
+        assertThat(release(retained.localDate)).isFalse()
+        assertThat(release(skipped.localDate, previous = before + 1)).isFalse()
+        assertThat(release(skipped.localDate, next = after - 1)).isFalse()
+        assertThat(release(skipped.localDate, at = close.minusSeconds(1))).isFalse()
+        assertThat(owner.queryForObject("SELECT count(*) FROM cheat_month_slots WHERE user_id=? AND state='SPENT'",
+            Int::class.java, user)).isEqualTo(2)
+
+        val runtime = serviceAt(close.plusSeconds(1))
+        val month = YearMonth.from(future)
+        val refund = runtime.cheatDays(user, month, Instant.MAX)
+        assertThat(refund.days).containsExactly(opened, retained)
+        assertThat(refund.remaining).isOne()
+        val replacement = runtime.createCheatDay(user, UUID.randomUUID(), future.plusDays(4), Instant.MAX)
+        assertThat(release(skipped.localDate)).isFalse()
+        assertThat(release(replacement.localDate)).isFalse()
+        assertThat(owner.queryForObject("""SELECT count(*) FROM travel_skipped_overrides WHERE user_id=?
+            AND override_id=? AND local_date=? AND revision=? AND before_seq=? AND after_seq=? AND opened_at=?""",
+            Int::class.java, user, skipped.id, skipped.localDate, skipped.revision, before, after, close.atOffset(ZoneOffset.UTC))).isOne()
+        assertThatThrownBy { store.jdbc.update("DELETE FROM travel_skipped_overrides WHERE user_id=?", user) }
+            .isInstanceOf(org.springframework.dao.DataAccessException::class.java)
+        val full = runtime.cheatDays(user, month, Instant.MAX)
+        assertThat(full.days).containsExactly(opened, retained, replacement)
+        assertThat(full.remaining).isZero()
+    }
+
+    @Test fun laterZonePatchCannotProveThatAnAlreadyOpenedDayWasSkipped() {
+        val user = inZone(west)
+        val booked = create(user)
+        val opened = future.atStartOfDay(west).toInstant()
+        val patchAt = opened.plusSeconds(3600)
+        changeZone(user, east, patchAt)
+        val seq = owner.queryForList("""SELECT source_seq FROM progress_source_facts
+            WHERE user_id=? AND envelope->>'event_type'='user.profile.updated' ORDER BY source_seq""",
+            Long::class.java, user).requireNoNulls()
+        // The new wall clock shows tomorrow. The PATCH is not a new opening.
+        val released = store.transactions.execute {
+            store.lock(user)
+            store.jdbc.queryForObject("SELECT user_release_skipped_day(?,?,?,?,?)", Boolean::class.java,
+                user, future, seq[1], seq[2], patchAt.atOffset(ZoneOffset.UTC))
+        }
+        assertThat(released).isFalse()
+        val later = serviceAt(opened.plus(Duration.ofDays(2)))
+        assertThat(later.cheatDays(user, YearMonth.from(future), Instant.MAX).days).containsExactly(booked)
+    }
+
+    @Test fun transientZoneCannotReplaceTheZoneThatOpenedTheDay() {
+        val user = activate()
+        val booked = create(user, future.plusDays(1))
+        service.update(user, UUID.randomUUID(), ProfileChange(1, timezone = west.id))
+        changeZone(user, east, future.atTime(15, 0).toInstant(ZoneOffset.UTC))
+        val seq = owner.queryForList("""SELECT source_seq FROM progress_source_facts
+            WHERE user_id=? AND envelope->>'event_type'='user.profile.updated' ORDER BY source_seq""",
+            Long::class.java, user).requireNoNulls()
+        assertThat(owner.update("""UPDATE progress_source_commits SET committed_at=?
+            WHERE user_id=? AND first_seq=?""", future.atTime(13, 0).atOffset(ZoneOffset.UTC), user, seq[1])).isOne()
+
+        // UTC opened today. Honolulu was superseded before midnight and never
+        // opened a date. Its later midnight would incorrectly skip tomorrow.
+        val fakeOpening = booked.localDate.atStartOfDay(west)
+        val released = store.transactions.execute {
+            store.lock(user)
+            store.jdbc.queryForObject("SELECT user_release_skipped_day(?,?,?,?,?)", Boolean::class.java,
+                user, booked.localDate, seq[1], seq[2], fakeOpening.toOffsetDateTime())
+        }
+        assertThat(released).isFalse()
+        val later = serviceAt(fakeOpening.toInstant().plusSeconds(1))
+        assertThat(later.cheatDays(user, YearMonth.from(future), Instant.MAX).days).containsExactly(booked)
+    }
+
+    @Test fun travelSkippedAtMonthEndDoesNotIncreaseNextMonthLimit() {
+        val user = inZone(west)
+        val month = YearMonth.from(future)
+        val last = month.atEndOfMonth()
+        val first = create(user, last.minusDays(2))
+        val second = create(user, last.minusDays(1))
+        create(user, last)
+        val nextMonth = (2L..4L).map { create(user, last.plusDays(it)) }
+        val close = last.atStartOfDay(west).toInstant()
+        changeZone(user, east, close.minusSeconds(1))
+        val after = serviceAt(close.plusSeconds(1))
+        val previous = after.cheatDays(user, month, Instant.MAX)
+        assertThat(previous.days).containsExactly(first, second)
+        assertThat(previous.remaining).isOne()
+        val current = after.cheatDays(user, month.plusMonths(1), Instant.MAX)
+        assertThat(current.days).isEqualTo(nextMonth)
+        assertThat(current.remaining).isZero()
+        assertThatThrownBy { after.createCheatDay(user, UUID.randomUUID(), last.plusDays(5), Instant.MAX) }
+            .hasMessage("CHEAT_DAY_LIMIT_REACHED")
+        assertThatThrownBy { after.createCheatDay(user, UUID.randomUUID(), last, Instant.MAX) }
+            .hasMessage("DAY_CLOSED")
+    }
+
+    @Test fun ordinaryZoneChangeAndDaysWithoutVisitsDoNotRefundOpenedDates() {
+        val user = inZone(west)
+        val booked = (0L..2L).map { create(user, future.plusDays(it)) }
+        val close = future.plusDays(1).atStartOfDay(west).toInstant()
+        changeZone(user, ZoneId.of("Europe/Paris"), close.minusSeconds(3600))
+        val after = serviceAt(close.plus(Duration.ofDays(4)))
+        val calendar = after.cheatDays(user, YearMonth.from(future), Instant.MAX)
+        assertThat(calendar.days).isEqualTo(booked)
+        assertThat(calendar.remaining).isZero()
+        assertThatThrownBy { after.createCheatDay(user, UUID.randomUUID(), future.plusDays(7), Instant.MAX) }
+            .hasMessage("CHEAT_DAY_LIMIT_REACHED")
+    }
+
+    @Test fun shortAndLongDstDaysBothConsumeSlots() {
+        val zone = ZoneId.of("America/New_York")
+        val year = future.year + 1
+        val sunday = java.time.temporal.TemporalAdjusters.nextOrSame(DayOfWeek.SUNDAY)
+        for ((day, hours) in listOf(
+            LocalDate.of(year, 3, 8).with(sunday) to 23L,
+            LocalDate.of(year, 11, 1).with(sunday) to 25L,
+        )) {
+            val user = inZone(zone)
+            val booked = (0L..2L).map { create(user, day.plusDays(it)) }
+            val close = day.plusDays(1).atStartOfDay(zone).toInstant()
+            assertThat(Duration.between(day.atStartOfDay(zone).toInstant(), close).toHours()).isEqualTo(hours)
+            val after = serviceAt(close)
+            val calendar = after.cheatDays(user, YearMonth.from(day), Instant.MAX)
+            assertThat(calendar.days).isEqualTo(booked)
+            assertThat(calendar.remaining).isZero()
+            assertThatThrownBy { after.createCheatDay(user, UUID.randomUUID(), day.plusDays(3), Instant.MAX) }
+                .hasMessage("CHEAT_DAY_LIMIT_REACHED")
+        }
     }
 
     @Test fun closedCheatDayCannotReleaseThisMonth() {

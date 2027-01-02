@@ -56,6 +56,7 @@ class UserPlanningController(
         } catch (_: WorkloadKeysUnavailable) { unavailable() }
         val method = (request.getAttribute(HandlerMapping.BEST_MATCHING_HANDLER_ATTRIBUTE) as HandlerMethod).method.name
         val expected = when (method) {
+            "getHealthProfile" -> "health"
             "getCookingRestrictions" -> "recipe"
             "getUserPlanningContext", "getScheduledUserPlanningContext", "getPlanningCalendarContext" -> "meal_planner"
             else -> denied()
@@ -64,7 +65,9 @@ class UserPlanningController(
         val scheduled = method == "getScheduledUserPlanningContext" || method == "getPlanningCalendarContext"
         val delegated = request.getHeaders("X-Cookie-User-Token").toList()
         val background = request.getHeaders("X-Cookie-Planning-Grant").toList()
-        if (scheduled) {
+        if (method == "getHealthProfile") {
+            if (delegated.isNotEmpty() || background.isNotEmpty()) denied()
+        } else if (scheduled) {
             if (delegated.isNotEmpty() || background.singleOrNull().isNullOrBlank()) denied()
         } else if (background.isNotEmpty() || delegated.singleOrNull().isNullOrBlank()) denied()
         verifyTrustDomains(scheduled)
@@ -97,6 +100,10 @@ class UserPlanningController(
 
     private inline fun <reified T : Any> response(value: Any): ResponseEntity<T> =
         ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(mapper.convertValue(value, T::class.java))
+
+    override fun getHealthProfile(healthProfileQuery: HealthProfileQuery, traceparent: String?): ResponseEntity<HealthProfile> =
+        response(repository.healthProfile(healthProfileQuery.accountId, healthProfileQuery.includeHistory == true, limit,
+            healthProfileQuery.afterRevision ?: 0L))
 
     override fun getCookingRestrictions(xCookieUserToken: String, traceparent: String?): ResponseEntity<CookingRestrictions> {
         val user = delegated(xCookieUserToken)

@@ -31,7 +31,7 @@ class PlanningGrantVerifier(
     init {
         require(issuer.scheme == "https" && issuer.host != null && issuer.rawUserInfo == null &&
             issuer.rawQuery == null && issuer.rawFragment == null)
-        require(audience in setOf("meal_planner", "user", "recipe"))
+        require(audience in setOf("meal_planner", "user", "recipe", "health"))
     }
 
     private fun keys(): List<ECKey> = try {

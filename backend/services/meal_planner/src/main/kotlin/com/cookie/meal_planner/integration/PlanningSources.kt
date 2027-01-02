@@ -9,6 +9,9 @@ import com.cookie.meal_planner.application.*
 import com.cookie.meal_planner.config.MealPlannerProperties
 import com.cookie.meal_planner.domain.*
 import com.cookie.meal_planner.domain.Target
+import com.cookie.health.client.HealthPlanningClient
+import com.cookie.health.client.generated.model.GoalWindow
+import com.cookie.health.client.generated.model.ScheduledGoalWindow
 import com.cookie.user.client.UserPlanningClient
 import com.cookie.user.client.UserPlanningFailure
 import com.cookie.user.client.generated.model.*
@@ -55,20 +58,24 @@ internal val PlanningDay.closed get()=calendarState==PlanningDay.CalendarState.C
 internal fun PlannerContext.targetsFor(day: PlanningDay): PlanningTargets? =
     if (day.travelSkipped || day.closed) null else day.targets ?: user.goal
 
-fun PlannerContext.week(): WeekInput = with(user) {
+fun PlannerContext.week(requireGoals: Boolean = true): WeekInput = with(user) {
     if (!onboardingCompleted) throw MealPlannerFailure("PROFILE_INCOMPLETE",409)
     fun bound(target: HealthNutritionTarget?): Target = when (target?.kind?.value) {
+        "POINT" -> Target(null, null, target.center ?: noGoal())
         "RANGE" -> Target(target.low ?: noGoal(),target.high ?: noGoal(),target.center)
         "UPPER_LIMIT" -> Target(null,target.high ?: noGoal())
         "AT_LEAST" -> Target(target.low ?: noGoal(),null)
         else -> noGoal()
     }
     val goals = days.map { day ->
-        // User supplies ordinary targets even when this date carries a cheat-day flag.
+        // A cheat day does not change planning targets or mandatory exclusions.
         if (day.closed && day.localDate >= calendar.openDay) unavailable()
         if (day.travelSkipped || day.closed) GoalDay(day.localDate,emptyList(),skip=true) else {
-            val t = targetsFor(day)?.takeIf { it.outcome.value=="CALCULATED" } ?: noGoal()
-            GoalDay(day.localDate,listOf(t.calories,t.proteinG,t.fatG,t.carbsG).map(::bound),t.fiberG?.low)
+            val t = targetsFor(day)?.takeIf { it.outcome.value=="CALCULATED" }
+            if (t == null) {
+                if (requireGoals) noGoal()
+                GoalDay(day.localDate, emptyList(), manualOnly = true)
+            } else GoalDay(day.localDate,listOf(t.calories,t.proteinG,t.fatG,t.carbsG).map(::bound),t.fiberG?.low)
         }
     }
     WeekInput(ZoneId.of(calendar.nextTimezone),goals,preferences.mealTemplate.map { Meal.valueOf(it.value) },
@@ -115,12 +122,14 @@ class AttemptBudget {
 @Component
 class PlanningSources(
     private val preferences: PlannerPreferences,
+    private val mapper: tools.jackson.databind.ObjectMapper,
     private val settings: MealPlannerProperties, private val grants: PlanningGrantProvider,
     private val jobs: com.cookie.meal_planner.persistence.GenerationJobs,
     private val provider: PlanningEntitlementProvider, private val clock: Clock, environment: Environment,
 ) {
     private val local = environment.activeProfiles.isNotEmpty() && environment.activeProfiles.all { it in setOf("dev","test") }
     private val users = settings.userOrigin.takeIf { it.isNotBlank() }?.let { UserPlanningClient(URI.create(it),local) }
+    private val health = settings.healthOrigin.takeIf { it.isNotBlank() }?.let { HealthPlanningClient(URI.create(it),local) }
     private val recipes = settings.recipeOrigin.takeIf { it.isNotBlank() }?.let { RecipePlanningClient(URI.create(it),local) }
     private val verifier = settings.planningIssuer.takeIf { it.isNotBlank() }?.let {
         require(it != settings.issuer && settings.planningJwksPath.isNotEmpty())
@@ -164,7 +173,15 @@ class PlanningSources(
             require(value.accountId==account && value.safety.accountId==account && value.calendar.accountId==account)
             require(value.planningRevision==value.safety.planningRevision)
             require(value.days.size==7 && value.days.indices.all { value.days[it].localDate==duty.weekStart.plusDays(it.toLong()) })
-        }.let { PlannerContext(it,preferences.snapshot(account)) }
+        }.let { profile ->
+            val authorization = jwt ?: grants.grant(period, duty, "health.planning.scheduled")
+            val goals = (health ?: unavailable()).call(workload(settings.healthWorkloadPath)) {
+                if (jwt != null) it.getHealthPlanningGoals(authorization, GoalWindow(account,duty.weekStart,duty.weekEnd),trace)
+                else it.getScheduledHealthPlanningGoals(authorization,
+                    ScheduledGoalWindow(account,duty.jobId,duty.cycleId,duty.weekStart,duty.weekEnd),trace)
+            }
+            PlannerContext(profile.withHealthGoals(goals, mapper),preferences.snapshot(account))
+        }
     }
 
     fun scope(period: PlanningPeriod,duty: Duty) = RecipePlanningScope(period.accountId,duty.jobId,duty.cycleId,

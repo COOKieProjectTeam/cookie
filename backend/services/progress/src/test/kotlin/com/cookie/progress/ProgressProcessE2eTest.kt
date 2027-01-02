@@ -26,14 +26,17 @@ class ProgressProcessE2eTest : ServiceProcesses() {
         eventually("User applies the registration language before the version-bound preview") {
             assertThat(json(call("user", "/v1/me/profile", token)).path("locale").stringValue()).isEqualTo("en")
         }
-        val profile = json(call("user", "/v1/me/profile", token))
+        val initial = json(call("user", "/v1/me/profile", token))
+        val profile = json(call("user", "/v1/me/profile", token, "PATCH", mapOf(
+            "version" to initial.path("version").longValue(), "timezone" to "UTC",
+            "sex" to "MALE", "birthDate" to "1996-01-01", "heightCm" to 170, "activityLevel" to "ACTIVE",
+            "dietPreferences" to listOf("BALANCED", "GLUTEN_FREE"), "allergies" to listOf("MILK"),
+        ), keyed = true))
+        assertThat(profile.path("nextStep").asString()).isEqualTo("HEALTH_GOAL")
         val input = mapOf(
             "purpose" to "INITIAL", "profileVersion" to profile.path("version").longValue(), "goalRevision" to 0,
-            "timezone" to "UTC", "sex" to "MALE", "birthDate" to "1996-01-01", "heightCm" to 170,
-            "currentWeightKg" to 70, "weeklyChangeKg" to 0, "activity" to "ACTIVE", "macroProfile" to "BALANCED",
-            "standardAdultPolicyApplies" to true, "measuredAt" to now.minusSeconds(1).toString(),
-            "measurementOffsetMinutes" to 0, "foodRestrictions" to emptyList<String>(),
-            "dietStyles" to emptyList<String>(), "allergies" to emptyList<String>(),
+            "currentWeightKg" to 70, "weeklyChangeKg" to 0, "waterMl" to 1500, "individualApproach" to false,
+            "measuredAt" to now.minusSeconds(1).toString(), "measurementOffsetMinutes" to 0,
         )
         val preview = json(call("health", "/v1/health/nutrition-assessments", token, "POST", input))
         assertThat(preview.path("outcome").stringValue()).isEqualTo("CALCULATED")
@@ -42,13 +45,20 @@ class ProgressProcessE2eTest : ServiceProcesses() {
         postMeal(token, day, mapOf("calories" to kcal, "proteinG" to center("proteinG"), "fatG" to center("fatG"),
             "totalCarbohydrateG" to center("carbsG") + BigDecimal.ONE, "fiberG" to BigDecimal.ONE))
 
-        val accepted = json(call("user", "/v1/me/onboarding", token, "POST",
-            mapOf("input" to input, "receipt" to preview.path("receipt").stringValue()), keyed = true))
+        val accepted = json(call("health", "/v1/health/goals/acceptances", token, "POST",
+            mapOf("input" to input, "receipt" to preview.path("receipt").stringValue(),
+                "acceptWithoutNumbers" to false), keyed = true))
         assertThat(accepted.path("onboardingCompleted").booleanValue()).isTrue()
-        assertThat(accepted.path("outcome").stringValue()).isEqualTo("CALCULATED")
+        assertThat(accepted.path("latest").path("outcome").stringValue()).isEqualTo("CALCULATED")
         assertThat(accepted.path("goalRevision").longValue()).isEqualTo(1)
         assertThat(accepted.path("hydrationRevision").longValue()).isEqualTo(1)
-        assertThat(json(call("user", "/v1/me/profile", token)).path("onboardingCompleted").booleanValue()).isTrue()
+        assertThat(accepted.path("nextStep").asString()).isEqualTo("DONE")
+        eventually("User marks onboarding complete without replacing restrictions") {
+            val result = json(call("user", "/v1/me/profile", token))
+            assertThat(result.path("onboardingCompleted").booleanValue()).isTrue()
+            assertThat(result.path("dietPreferences").toList().map { it.asString() }).contains("GLUTEN_FREE")
+            assertThat(result.path("allergies").toList().map { it.asString() }).containsExactly("MILK")
+        }
         val dayPath = "/v1/progress/days/$day"
         eventually("Progress applies the first accepted goal to the existing meal") {
             val row = json(call("progress", dayPath, token))
@@ -84,17 +94,19 @@ class ProgressProcessE2eTest : ServiceProcesses() {
         eventually("Notification consumes the protected over-target v2 snapshot") {
             val row = json(call("progress", dayPath, token))
             assertThat(row.path("projectionState").known().stringValue()).isEqualTo("READY")
-            assertThat(row.path("achievement").path("outcome").asString("")).isEqualTo("CHEAT_DAY_CREDIT")
-            assertThat(row.path("streak").path("current").known().longValue()).isEqualTo(1)
+            assertThat(row.path("achievement").path("outcome").asString("")).isEqualTo("CHEAT_DAY_FROZEN")
+            assertThat(row.path("achievement").path("macrosMet").known().booleanValue()).isFalse()
+            assertThat(row.path("achievement").path("credit").known().intValue()).isZero()
+            assertThat(row.path("streak").path("current").known().longValue()).isZero()
             val snapshot = notificationSnapshot(account, day)
             assertThat(snapshot.path("wireVersion").intValue()).isEqualTo(2)
             // Progress may already be READY while Notification still holds an earlier
             // snapshot. Jackson's strict numeric accessors throw for a JSON null,
             // bypassing the assertion retry. Wait for typed values before comparing.
-            val hydration = json(call("user", "/v1/me/goals/hydration", token)).path("targetMl")
+            val hydration = json(call("health", "/v1/health/goals", token)).path("hydration").path("targetMl")
             val progressTarget = row.path("goal").path("waterTargetMl")
             val notificationTarget = snapshot.path("water").path("targetMl")
-            assertThat(hydration.isIntegralNumber).describedAs("User hydration target").isTrue()
+            assertThat(hydration.isIntegralNumber).describedAs("Health hydration target").isTrue()
             assertThat(progressTarget.isIntegralNumber).describedAs("Progress hydration target").isTrue()
             assertThat(notificationTarget.isIntegralNumber).describedAs("Notification hydration target").isTrue()
             val waterGoal = hydration.intValue()
@@ -129,7 +141,7 @@ class ProgressProcessE2eTest : ServiceProcesses() {
             val row = json(call("progress", dayPath, token))
             assertThat(row.path("projectionState").known().stringValue()).isEqualTo("READY")
             assertThat(row.path("achievement").path("outcome").asString("")).isEqualTo("OUT_OF_TARGET")
-            assertThat(row.path("streak").path("current").known().longValue()).isZero()
+            assertThat(row.path("streak").path("current").known().longValue()).isEqualTo(1)
             assertThat(notificationSnapshot(account, day).path("calories").path("unlimitedCalories").known().booleanValue()).isFalse()
             assertThat(warnings(account)).isOne()
             assertThat(notificationCount("""SELECT count(*) FROM delivery_jobs j JOIN reminder_occurrences o
@@ -156,6 +168,46 @@ class ProgressProcessE2eTest : ServiceProcesses() {
         expect(call("nutrition", "/v1/water/$entryId", token, "PATCH",
             mapOf("version" to 1, "consumedAt" to morning)), 200)
         checkWater(morning)
+
+        val recalc = mapOf("purpose" to "RECALC", "weeklyChangeKg" to 0, "individualApproach" to true,
+            "profileVersion" to profile.path("version").longValue(), "goalRevision" to 1)
+        val unsupported = json(call("health", "/v1/health/nutrition-assessments", token, "POST", recalc))
+        assertThat(unsupported.path("outcome").asString()).isEqualTo("NO_CALORIE_GOAL")
+        val consent = mapOf("input" to recalc, "receipt" to unsupported.path("receipt").stringValue(),
+            "acceptWithoutNumbers" to true)
+        val accept = call("health", "/v1/health/goals/acceptances", token, "POST", consent, keyed = true)
+        val result = json(accept)
+        assertThat(result.path("goalRevision").longValue()).isEqualTo(2)
+        assertThat(result.path("hydrationRevision").longValue()).isEqualTo(1)
+        val cleared = json(call("health", "/v1/health/goals/water", token, "PUT",
+            mapOf("hydrationRevision" to 1), keyed = true))
+        assertThat(cleared.path("hydrationRevision").longValue()).isEqualTo(2)
+        assertThat(json(http.send(accept.request(), java.net.http.HttpResponse.BodyHandlers.ofString()))).isEqualTo(result)
+        eventually("Direct Health decisions and one initial weight reach the Progress inbox") {
+            db("progress") { connection ->
+                connection.prepareStatement("""SELECT kind, count(*) FROM source_facts
+                    WHERE user_id=? AND kind IN ('health.goal.changed', 'health.weight.changed') GROUP BY kind""").use { query ->
+                    query.setObject(1, account)
+                    val counts = query.executeQuery().use { rows ->
+                        buildMap { while (rows.next()) put(rows.getString(1), rows.getLong(2)) }
+                    }
+                    assertThat(counts).containsEntry("health.goal.changed", 3L).containsEntry("health.weight.changed", 1L)
+                }
+            }
+        }
+        eventually("Withdrawing a goal preserves facts and clears thresholds in Notification") {
+            val row = json(call("progress", dayPath, token))
+            assertThat(row.path("goal").path("state").asString()).isEqualTo("NO_CALORIE_GOAL")
+            assertThat(row.path("achievement").path("outcome").asString()).isEqualTo("NOT_APPLICABLE")
+            assertThat(row.path("streak").path("current").known().longValue()).isEqualTo(1)
+            assertThat(row.path("streak").path("best").known().longValue()).isEqualTo(1)
+            assertThat(row.path("facts").path("caloriesKcal").asString().toBigDecimal()).isEqualByComparingTo(kcal + extra)
+            assertThat(row.path("facts").path("waterMl").intValue()).isEqualTo(target)
+            val snapshot = notificationSnapshot(account, day)
+            assertThat(snapshot.path("calories").path("goalState").asString()).isEqualTo("NO_CALORIE_GOAL")
+            assertThat(snapshot.path("calories").path("low").isNull).isTrue()
+            assertThat(snapshot.path("water").path("targetMl").isNull).isTrue()
+        }
     }
 
     // A previous asynchronous projection can contain unknown facts or goals. Awaitility
@@ -170,7 +222,7 @@ class ProgressProcessE2eTest : ServiceProcesses() {
             "amount" to mapOf("value" to 100, "unit" to "G"), "nutritionPer100" to nutrition)
         expect(call("nutrition", "/v1/diary/meals", token, "POST", mapOf(
             "clientGeneratedId" to UUID.randomUUID(), "localDate" to day.toString(),
-            "eatenAt" to day.atStartOfDay().toInstant(ZoneOffset.UTC).toString(), "timezone" to "UTC",
+            "eatenAt" to Instant.now().truncatedTo(ChronoUnit.MICROS).toString(), "timezone" to "UTC",
             "dishes" to listOf(mapOf("name" to "Test meal", "items" to listOf(item))),
         )), 201)
     }

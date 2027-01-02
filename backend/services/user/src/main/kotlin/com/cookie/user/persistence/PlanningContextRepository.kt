@@ -47,6 +47,29 @@ class PlanningContextRepository(private val store: JdbcUserStore) {
             read()
         })
 
+    fun healthProfile(user: UUID, includeHistory: Boolean, until: Instant, after: Long = 0L) = snapshot(user, until) {
+        val profile = store.loadProfile(user)
+        // Exclude diet, allergies, locale and all command evidence. Profile reads
+        // stay available while the calendar capture worker catches up.
+        val day = try {
+            store.verifiedDay(user)
+        } catch (failure: UserFailure) {
+            if (failure.code != "CALENDAR_PENDING") throw failure
+            null
+        }
+        val next = day?.let {
+            maxOf(it.closesAt, it.date.plusDays(1).atStartOfDay(it.nextZone).toInstant()).atZone(it.nextZone).toLocalDate()
+        }
+        val history = if (includeHistory) AcceptedGoalHistory(store).frozenPage(user, after)
+            else mapOf("legacyGoals" to emptyList<String>(), "legacyHydration" to emptyList<String>())
+        mapOf(
+            "accountId" to user, "profileVersion" to profile.version, "timezone" to profile.timezone,
+            "sex" to profile.sex?.name, "birthDate" to profile.birthDate, "heightCm" to profile.heightCm,
+            "activity" to profile.activityLevel?.name, "onboardingCompleted" to profile.onboardingCompleted,
+            "openDay" to day?.date, "nextDay" to next,
+        ).filterValues { it != null } + history
+    }
+
     private fun calendar(user: UUID, revision: Long, day: OpenDay = store.verifiedDay(user)): Map<String, Any> {
         return mapOf("accountId" to user, "calendarRevision" to revision, "timezone" to day.zone.id,
             "openDay" to day.date, "openedAt" to day.openedAt, "closesAt" to day.closesAt, "nextTimezone" to day.nextZone.id,
@@ -69,7 +92,7 @@ class PlanningContextRepository(private val store: JdbcUserStore) {
 
     fun restrictions(user: UUID, until: Instant) = snapshot(user, until) {
         val profile = store.loadProfile(user)
-        if (!profile.onboardingCompleted) throw UserFailure("PROFILE_INCOMPLETE", 409)
+        if (!profile.onboardingCompleted && profile.nextStep() == "PROFILE") throw UserFailure("PROFILE_INCOMPLETE", 409)
         safety(profile, loadExclusions(user))
     }
 
@@ -77,32 +100,19 @@ class PlanningContextRepository(private val store: JdbcUserStore) {
         ensure(start.year in 1..9999 && start.plusDays(6).year <= 9999)
         val profile = store.loadProfile(user)
         val ingredients = loadExclusions(user)
-        val revisions = db.queryForMap("""SELECT goal_revision,override_revision,calendar_revision FROM profiles
+        val revisions = db.queryForMap("""SELECT override_revision,calendar_revision FROM profiles
             JOIN planning_constraints USING(user_id) WHERE user_id=?""", user)
         val zones = store.verifiedZones(user)
         val day = CalendarPolicy.current(zones, store.calendarNow()) ?: throw UserFailure("CALENDAR_PENDING", 503)
         val calendar = calendar(user, revisions.getValue("calendar_revision") as Long, day)
-        val goals = db.query("""SELECT f.source_seq,c.committed_at,f.envelope->'payload'->'nutritionGoalVersion'
-            FROM progress_source_facts f JOIN progress_source_commits c ON c.user_id=f.user_id
-            AND f.source_seq BETWEEN c.first_seq AND c.last_seq WHERE f.user_id=?
-            AND f.envelope->>'event_type'='user.goal.changed' ORDER BY f.source_seq""", { row, _ ->
-            val seq = row.getLong(1)
-            val commit = row.getObject(2, OffsetDateTime::class.java).toInstant()
-            val goal = mapper.readTree(row.getString(3))
-            val local = zones.lastOrNull { it.seq <= seq }?.let { commit.atZone(it.zone).toLocalDate() }
-            val minimal = goal.properties().filter { it.key in setOf("id","revision","effectiveFrom","outcome",
-                "calories","proteinG","fatG","carbsG","fiberG") }.associate { it.key to it.value }
-            CertifiedGoal(minimal, goal.path("revision").longValue(), LocalDate.parse(goal.path("effectiveFrom").asString()),
-                goal.path("outcome").asString() == "CALCULATED", commit, local)
-        }, user)
-        val calendarDays = GoalPolicy.week(zones, goals, start)
+        val calendarDays = GoalPolicy.week(zones, emptyList<CertifiedGoal<Unit>>(), start)
         val exclusions = db.query("""SELECT local_date,revision FROM daily_goal_overrides
             WHERE user_id=? AND local_date BETWEEN ? AND ?""", { row, _ ->
             row.getObject(1, LocalDate::class.java) to row.getLong(2)
         }, user, start, start.plusDays(6)).toMap()
         val values = linkedMapOf<String, Any?>(
             "accountId" to user, "profileVersion" to profile.version, "planningRevision" to ingredients.planningRevision,
-            "goalRevision" to revisions["goal_revision"], "overrideRevision" to revisions["override_revision"],
+            "goalRevision" to 0L, "overrideRevision" to revisions["override_revision"],
             "calendar" to calendar, "onboardingCompleted" to profile.onboardingCompleted,
             "safety" to safety(profile, ingredients), "dietPreferences" to profile.dietPreferences.map { it.name }.sorted(),
         )
@@ -117,11 +127,6 @@ internal fun <T : Any> planningDates(
     start: LocalDate, day: OpenDay, calendarDays: Map<LocalDate, ProjectedDate<T>>, overrides: Map<LocalDate, Long>,
 ): Map<String, Any> {
     val dates = List(7) { start.plusDays(it.toLong()) }
-    // The last eligible date normally carries the newly accepted goal. An earlier
-    // date may still use the previous one. Never fill a gap with another day's goal.
-    val eligible = dates.filter { it >= day.date && calendarDays[it]?.skipped != true }
-    val goals = eligible.map { calendarDays[it]?.goal }
-    val shared = goals.takeIf { null !in it }?.lastOrNull()
     val days = dates.map { date ->
         val effective = calendarDays[date]
         val state = when {
@@ -133,14 +138,10 @@ internal fun <T : Any> planningDates(
         buildMap<String, Any> {
             put("localDate", date)
             put("calendarState", state)
-            put("cheatDay", date in overrides)
-            put("overrideRevision", overrides[date] ?: 0L)
-            val goal = effective?.goal
-            if (date in eligible && goal != null && goal != shared) put("targets", goal)
+            val applied = overrides[date]?.takeUnless { state == "TRAVEL_SKIPPED" }
+            put("cheatDay", applied != null)
+            put("overrideRevision", applied ?: 0L)
         }
     }
-    return buildMap {
-        if (shared != null) put("goal", shared)
-        put("days", days)
-    }
+    return mapOf("days" to days)
 }

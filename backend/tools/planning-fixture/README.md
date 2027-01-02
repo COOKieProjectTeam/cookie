@@ -3,7 +3,7 @@
 Run the planning-fixture application only in a separate dev or test JVM. It binds to loopback
 on PORT (default 8099). Set SPRING_PROFILES_ACTIVE exactly to dev or test. Mount a private
 ES256 JWK with a key ID at FIXTURE_SIGNING_JWK and a random 32+ character bearer credential
-at FIXTURE_CREDENTIAL. Mount only the public JWKS in Planner, User and Recipe.
+at FIXTURE_CREDENTIAL. Mount only the public JWKS in Planner, User, Health and Recipe.
 Use https://planning.fixture.test as the grant issuer. Never commit signing material.
 
 ## Synthetic Pro changes
@@ -30,7 +30,11 @@ POST /grant accepts accountId, subscriptionPeriodId, revision and scope. The iss
 active status, the exact period, its revision and the half-open validity interval for every call.
 Only user.planning.calendar omits job details. For each other scope Planner supplies jobId,
 cycleId, grantId (UUIDs), weekStart and weekEnd (inclusive ISO dates). Tokens apply to one
-audience and scope for at most 240 seconds, capped at validUntil.
+audience and scope for at most 240 seconds, capped at validUntil. A job that
+reads a User calendar and Health targets requests separate grants for
+user.planning.scheduled and health.planning.scheduled. The workload fixture
+rotates separate identity tokens for each caller and audience, including
+meal_planner to health and health to user.
 
 The synthetic authorizer allows seven days starting tomorrow through three days ahead
 (the next week is prepared on day five), accounting for UTC−12 through UTC+14. The first

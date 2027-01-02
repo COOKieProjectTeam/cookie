@@ -17,11 +17,17 @@ object GoalPolicy {
         val atOpen = goals.asSequence().filter {
             it.committedAt < before && it.committedAt <= opened && it.effectiveFrom <= date
         }.maxByOrNull { it.revision }
-        if (hadGoal || atOpen?.calculated == true) return atOpen
-        return goals.firstOrNull {
+        // Health can withdraw a recommendation during the day. The highest
+        // applicable stop also supersedes any lower, future-dated revision.
+        val stop = goals.asSequence().filter {
+            !it.calculated && it.committedAt < before &&
+                (it.effectiveFrom <= date || it.profileDateAtCommit?.let { local -> it.effectiveFrom <= local } == true)
+        }.maxByOrNull { it.revision }
+        val selected = if (hadGoal || atOpen?.calculated == true) atOpen else goals.firstOrNull {
             it.calculated && it.committedAt >= opened && it.committedAt < before &&
                 (it.effectiveFrom <= date || it.profileDateAtCommit?.let { local -> it.effectiveFrom <= local } == true)
         } ?: atOpen
+        return if (stop != null && (selected == null || stop.revision > selected.revision)) stop else selected
     }
 
     /** Reconstruct the same openings as Progress. Jump over constant-zone spans without new decisions. */

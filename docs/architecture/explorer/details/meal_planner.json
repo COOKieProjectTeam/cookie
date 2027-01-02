@@ -1,6 +1,27 @@
 {
   "serviceId": "meal_planner",
-  "facts": [],
+  "facts": [
+    {
+      "id": "planner-health-http",
+      "label": "Вызов Health из Planner",
+      "value": "2 с на подключение · 5 с на вызов · 512 КиБ",
+      "description": "Один запрос на неделю по HTTPS без перенаправлений. Клиент ограничивает размер тела и отменяет запрос по истечении времени. Сбой не означает отсутствие цели.",
+      "source": {
+        "path": "backend/clients/health/src/main/kotlin/com/cookie/health/client/HealthPlanningClient.kt",
+        "line": 28
+      }
+    },
+    {
+      "id": "planner-health-grant",
+      "label": "Доступ к целям Health",
+      "value": "Один аккаунт · семь дат",
+      "description": "JWT сервиса meal_planner с аудиторией health. Для задания нужен отдельный подписанный допуск health.planning.scheduled с идентификаторами задания и цикла. Для ручного запроса нужен токен пользователя.",
+      "source": {
+        "path": "backend/services/health/src/main/kotlin/com/cookie/health/internalapi/HealthPlanningController.kt",
+        "line": 57
+      }
+    }
+  ],
   "flows": [
     {
       "id": "planner-calendar",
@@ -202,7 +223,7 @@
           "detail": "Отдельно запросить подписанное разрешение на рассчитанное Planner задание. Сверить привязку к аккаунту, периоду, неделе и ревизии.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/integration/PlanningSources.kt",
-            "line": 282
+            "line": 302
           }
         }
       ]
@@ -216,7 +237,9 @@
       "title": "Подготовить или заменить неделю",
       "description": "Первая неделя создаётся автоматически. Для замены будущего меню нужны его ревизия и согласие на потерю ручных правок.",
       "operationIds": [
-        "regenerateMealPlan"
+        "regenerateMealPlan",
+        "health:getHealthPlanningGoals",
+        "health:getScheduledHealthPlanningGoals"
       ],
       "steps": [
         {
@@ -249,19 +272,46 @@
         {
           "node": "user",
           "label": "Прочитать контекст",
-          "detail": "Передать поручение или токен пользователя в User. Проверить владельца и ревизии ограничений и настроек. Считать traceparent до перехода в поток клиента.",
+          "detail": "Из User получить календарь, обязательные исключения, аллергии и читдеи. Проверить владельца и ревизии ограничений. Передать traceparent до перехода в поток клиента.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/integration/PlanningSources.kt",
-            "line": 156
+            "line": 169
+          }
+        },
+        {
+          "node": "health",
+          "label": "Проверить доступ к целям",
+          "detail": "Проверить сервис, единственный вид полномочий, владельца или привязку поручения к заданию, циклу и семи датам.",
+          "source": {
+            "path": "backend/services/health/src/main/kotlin/com/cookie/health/internalapi/HealthPlanningController.kt",
+            "line": 57
+          }
+        },
+        {
+          "node": "health_db",
+          "label": "Прочитать цели по датам",
+          "detail": "Под блокировкой аккаунта проверить удаление и применимость рекомендаций. Вернуть только параметры питания. При паузе, личном ориентире или отсутствии чисел не передавать норму.",
+          "source": {
+            "path": "backend/services/health/src/main/kotlin/com/cookie/health/persistence/HealthGoals.kt",
+            "line": 244
+          }
+        },
+        {
+          "node": "meal_planner",
+          "label": "Сопоставить даты",
+          "detail": "Проверить аккаунт и порядок семи дней. Игнорировать старые цели из User. Включить ответ Health в отпечаток входных данных.",
+          "source": {
+            "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/integration/HealthPlanning.kt",
+            "line": 23
           }
         },
         {
           "node": "meal_planner",
           "label": "Применить цель",
-          "detail": "Для открытых и будущих дат брать цель из поля targets конкретного дня, а если её там нет, из общего поля goal. Сохранить границы КБЖУ и минимум клетчатки. При отсутствии рассчитанной цели остановить генерацию.",
+          "detail": "Для открытых и будущих дат сохранить границы КБЖУ и ориентир клетчатки. Без цели хотя бы на одну такую дату не запускать автоматический подбор. Ручная правка прежнего меню остаётся доступной с актуальными ограничениями User.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/integration/PlanningSources.kt",
-            "line": 55
+            "line": 61
           }
         },
         {
@@ -290,7 +340,7 @@
           "detail": "User публикует user.profile.updated.v1 через outbox после фиксации профиля.",
           "source": {
             "path": "backend/services/user/src/main/kotlin/com/cookie/user/persistence/JdbcUserStore.kt",
-            "line": 134
+            "line": 152
           }
         },
         {
@@ -357,7 +407,7 @@
           "detail": "Обойти страницы одной ревизии в пределах бюджета.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/integration/PlanningSources.kt",
-            "line": 204
+            "line": 221
           }
         },
         {
@@ -366,7 +416,7 @@
           "detail": "Сопоставить порции, цели и ограничения по всей неделе.",
           "source": {
             "path": "backend/services/meal_planner/domain/src/main/kotlin/com/cookie/meal_planner/domain/WeeklySolver.kt",
-            "line": 93
+            "line": 78
           }
         },
         {
@@ -375,13 +425,13 @@
           "detail": "Проверить до десяти готовок за запрос. При SNAPSHOT_TOO_LARGE делить пакет пополам до одной готовки, сохраняя ревизию и общий бюджет вызовов.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/integration/PlanningSources.kt",
-            "line": 232
+            "line": 253
           }
         },
         {
           "node": "planner_worker",
           "label": "Перепроверить вход",
-          "detail": "Повторить чтение условий и подтвердить право публикации.",
+          "detail": "Повторно запросить User и Health. Сравнить отпечаток снимка с учётом дат и ревизий целей. При изменении данных вернуть INPUT_CHANGED. Перед записью перепроверить Recipe и право публикации.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/worker/GenerationWorker.kt",
             "line": 130
@@ -517,7 +567,7 @@
           "detail": "Сверить версию, исходные данные и состав изменений.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/transport/PlanChangesController.kt",
-            "line": 347
+            "line": 352
           }
         }
       ]
@@ -769,7 +819,7 @@
         {
           "node": "planner_worker",
           "label": "Проверить окно",
-          "detail": "Сначала календарь и подтверждённое поручение, затем принятая цель.",
+          "detail": "При отсутствии цели Health отложить генерацию. При временной недоступности поставщика повторить проверку без подстановки целей из прошлых снимков.",
           "source": {
             "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/worker/PlanningScheduler.kt",
             "line": 71
@@ -813,10 +863,10 @@
         {
           "node": "meal_planner",
           "label": "Выбрать вариант",
-          "detail": "Новый ключ задаёт новый выбор. При нехватке вариантов доступна недавняя история.",
+          "detail": "Без действующей цели для этой даты остановить автоматическую замену. Среди допустимых блюд выбрать вариант с учётом недавних замен.",
           "source": {
-            "path": "backend/services/meal_planner/domain/src/main/kotlin/com/cookie/meal_planner/domain/PlanChanges.kt",
-            "line": 33
+            "path": "backend/services/meal_planner/src/main/kotlin/com/cookie/meal_planner/transport/PlanChangesController.kt",
+            "line": 196
           }
         },
         {
@@ -916,7 +966,10 @@
     },
     "regenerateMealPlan": {
       "flowId": "planner-activation",
-      "factIds": []
+      "factIds": [
+        "planner-health-http",
+        "planner-health-grant"
+      ]
     },
     "getMealPlanGenerationStatus": {
       "flowId": "planner-publication",
@@ -985,6 +1038,26 @@
     "updatePlanningPreferences": {
       "flowId": "planner-preferences",
       "factIds": []
+    },
+    "health:getHealthPlanningGoals": {
+      "flowId": "planner-activation",
+      "factIds": [
+        "planner-health-http",
+        "planner-health-grant"
+      ],
+      "notes": [
+        "Отсутствующее значение на дату нельзя заменять целью соседнего дня."
+      ]
+    },
+    "health:getScheduledHealthPlanningGoals": {
+      "flowId": "planner-activation",
+      "factIds": [
+        "planner-health-http",
+        "planner-health-grant"
+      ],
+      "notes": [
+        "Отсутствующее значение на дату нельзя заменять целью соседнего дня."
+      ]
     }
   }
 }

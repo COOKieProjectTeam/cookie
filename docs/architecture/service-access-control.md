@@ -352,7 +352,9 @@ planned. The same distinction applies to Mobile BFF and Progress.
 ## Делегированное планирование
 
 [ADR 0024](../adr/0024-delegated-planning-access.md) разделяет пользовательский контекст
-и подписанное поручение. Все четыре операции User требуют workload JWT для аудитории user.
+и подписанное поручение. Planner обращается к User и Health с разными workload JWT
+для соответствующей аудитории. Отдельная операция User `getHealthProfile` принимает
+только workload Health с аудиторией user и запрещает оба заголовка делегирования.
 Пользовательские операции принимают ровно один X-Cookie-User-Token, фоновые — ровно один
 X-Cookie-Planning-Grant. Одновременная передача запрещена. Проверку полномочий после ожидания
 блокировки ограничивает самый ранний срок истечения. Статус provider_ready разрешает

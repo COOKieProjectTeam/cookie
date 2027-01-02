@@ -30,11 +30,11 @@ class AchievementsTest {
     @Test
     fun onlyClosingChangesTheConfirmedStreakAndRecord() {
         val yesterday = Streak(7, 7)
-        val changes = listOf(empty, food, missedDinner, food)
-        assertEquals(listOf(7L, 8L, 7L, 8L), changes.map { yesterday.provisional(assessDay(it, goal, false)) })
+        val changes = listOf(empty, food, food.copy(mealCount = 2), missedDinner, empty, food.copy(calories = BigDecimal.ZERO))
+        assertEquals(listOf(7L, 8L, 8L, 8L, 7L, 8L), changes.map { yesterday.provisional(assessDay(it, goal, false)) })
         assertEquals(7L, yesterday.best)
         assertEquals(Streak(8, 8), yesterday.close(assessDay(food, goal, false)))
-        assertEquals(Streak(0, 7), yesterday.close(assessDay(missedDinner, goal, false)))
+        assertEquals(Streak(8, 8), yesterday.close(assessDay(missedDinner, goal, false)))
         assertEquals(Streak(0, 7), yesterday.close(assessDay(empty, goal, false)))
     }
 
@@ -50,7 +50,7 @@ class AchievementsTest {
             food.copy(carbs = "100.0001".toBigDecimal()),
         )
         outside.forEach {
-            assertEquals(Achievement(DayOutcome.OUT_OF_TARGET, 0, false), assessDay(it, goal, false))
+            assertEquals(Achievement(DayOutcome.OUT_OF_TARGET, 1, false), assessDay(it, goal, false))
         }
     }
 
@@ -64,29 +64,66 @@ class AchievementsTest {
             food.copy(fat = null),
             food.copy(carbs = null),
         )
-        missing.forEach { assertEquals(insufficient, assessDay(it, goal, false)) }
+        missing.forEach { assertEquals(insufficient.copy(credit = if (it.hasFoodEntries) 1 else 0), assessDay(it, goal, false)) }
         assertEquals(DayOutcome.OUT_OF_TARGET, assessDay(food.copy(calories = BigDecimal.ZERO), goal, false).outcome)
     }
 
     @Test
-    fun cheatDayProtectsAMissButCountsOnceWhenMacrosAreMet() {
-        val streak = Streak(7, 10)
-        val protectedDay = assessDay(empty, goal, true)
-        assertEquals(Achievement(DayOutcome.CHEAT_DAY_CREDIT, 1, null), protectedDay)
-        assertEquals(Achievement(DayOutcome.CHEAT_DAY_CREDIT, 1, false), assessDay(missedDinner, goal, true))
-        assertEquals(8L, streak.provisional(protectedDay))
-        assertEquals(7L, streak.provisional(assessDay(empty, goal, false)))
-        val alreadyMet = assessDay(food, goal, true)
-        assertEquals(Achievement(DayOutcome.MACROS_MET, 1, true), alreadyMet)
-        assertEquals(Streak(8, 10), streak.close(alreadyMet))
+    fun cheatDayFreezesBothStreaksAndRetainsObservedMacros() {
+        val streak = Streak(7, 7)
+        for ((intake, met) in listOf(food to true, missedDinner to false, empty to null)) {
+            val frozen = assessDay(intake, goal, true)
+            assertEquals(7L, streak.provisional(frozen))
+            assertEquals(streak, streak.close(frozen))
+            assertEquals(0, frozen.credit)
+            assertEquals(met, frozen.macrosMet)
+            assertEquals("CHEAT_DAY_FROZEN", frozen.outcome.name)
+            assertEquals(Streak(8, 8), streak.close(frozen).close(assessDay(food, goal, false)))
+        }
     }
 
     @Test
-    fun absentGoalAndFirstApplicableDayRemainDistinct() {
+    fun firstCheatDayStartsAtZeroAndRemovingItRestoresOrdinaryScoring() {
+        val frozen = assessDay(food, goal, true)
+        assertEquals(0L, Streak().provisional(frozen))
+        assertEquals(Streak(0, 0), Streak().close(frozen))
+        val streak = Streak(7, 10)
+        assertEquals(streak, streak.close(frozen))
+        assertEquals(8L, streak.provisional(assessDay(food, goal, false)))
+        assertEquals(Streak(8, 10), streak.close(assessDay(food, goal, false)))
+        assertEquals(Streak(8, 10), streak.close(assessDay(missedDinner, goal, false)))
+    }
+
+    @Test
+    fun pointsAndPersonalReferencesDoNotAffectFoodCredits() {
+        val point = GoalBand(GoalKind.POINT, center = 2200.toBigDecimal())
+        assertEquals(43.toBigDecimal(), point.difference(2243.toBigDecimal()))
+        assertEquals((-12).toBigDecimal(), point.difference(2188.toBigDecimal()))
+        assertNull(point.difference(null))
+        assertNull(point.withinBounds(2200.toBigDecimal()))
+        assertNull(goal.protein.withinBounds(null))
+        assertEquals(true, goal.carbs.withinBounds(BigDecimal.ZERO))
+        assertEquals(false, goal.carbs.withinBounds(101.toBigDecimal()))
+        assertEquals(true, goal.fiber?.withinBounds(30.toBigDecimal()))
+        assertEquals(false, goal.fiber?.withinBounds(29.toBigDecimal()))
+        assertEquals(true, goal.calories.withinBounds(1800.toBigDecimal()))
+        assertNull(goal.calories.difference(food.calories))
+        for (reference in listOf(goal.copy(calories = point), goal.copy(personalOnly = true), goal.copy(fat = point))) {
+            for (day in listOf(food, empty, missedDinner)) for (cheat in listOf(true, false)) {
+                val outcome = if (cheat) DayOutcome.CHEAT_DAY_FROZEN else DayOutcome.NOT_APPLICABLE
+                assertEquals(Achievement(outcome, if (!cheat && day.hasFoodEntries) 1 else 0, null), assessDay(day, reference, cheat))
+            }
+        }
+    }
+
+    @Test
+    fun diaryStartsWithoutAGoalAndIgnoresWaterOrEmptyMeals() {
         val noGoal = assessDay(food, null, true)
-        assertEquals(Achievement(DayOutcome.NOT_APPLICABLE, 0, null), noGoal)
-        assertNull(Streak(7, 9).provisional(noGoal))
-        assertEquals(Streak(null, 9), Streak(7, 9).close(noGoal))
+        assertEquals(Achievement(DayOutcome.CHEAT_DAY_FROZEN, 0, null), noGoal)
+        assertEquals(7L, Streak(7, 9).provisional(noGoal))
+        assertEquals(Streak(8, 9), Streak(7, 9).close(assessDay(food.copy(calories = BigDecimal.ZERO), null, false)))
+        assertEquals(Streak(0, 9), Streak(7, 9).close(assessDay(empty.copy(mealCount = 1), null, false)))
+        assertEquals(Streak(7, 9), Streak(7, 9).close(noGoal))
         val first = Streak()
         assertEquals(0L, first.provisional(assessDay(empty, goal, false)))
         assertEquals(1L, first.provisional(assessDay(food, goal, false)))

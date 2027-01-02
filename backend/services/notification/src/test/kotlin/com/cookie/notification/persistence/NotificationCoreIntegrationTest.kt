@@ -478,9 +478,36 @@ class NotificationCoreIntegrationTest {
             assertThat(template.opsForZSet().zCard(RedisDeadlineIndex.KEY)).isEqualTo(2100)
         } finally { factory.destroy() }
     }
+    @Test fun `water opt in keeps existing preferences when upgrading from V010`() {
+        val schema = "notification_water_" + UUID.randomUUID().toString().replace("-", "")
+        jdbc.execute("CREATE SCHEMA $schema")
+        try {
+            fun migrations() = Flyway.configure().dataSource(source).schemas(schema).defaultSchema(schema)
+            migrations().target(MigrationVersion.fromVersion("10")).load().migrate()
+            val old = UUID.randomUUID()
+            val fresh = UUID.randomUUID()
+            jdbc.update("INSERT INTO $schema.settings(user_id) VALUES (?)", old)
+            migrations().load().migrate()
+            jdbc.update("INSERT INTO $schema.settings(user_id) VALUES (?)", fresh)
+            fun enabled(user: UUID) = jdbc.queryForObject(
+                "SELECT water_enabled FROM $schema.settings WHERE user_id=?", Boolean::class.java, user)
+            assertThat(enabled(old)).isTrue()
+            assertThat(enabled(fresh)).isFalse()
+        } finally {
+            jdbc.execute("DROP SCHEMA $schema CASCADE")
+        }
+    }
+
+    @Test fun `new profiles stay opted out of water reminders after setting a timezone`() {
+        val user = UUID.randomUUID()
+        assertThat(repository.settings(user).waterEnabled).isFalse()
+        assertThat(repository.updateSettings(user, SettingsPatch(timezone = "UTC")).waterEnabled).isFalse()
+        assertThat(repository.updateSettings(user, SettingsPatch(waterEnabled = true)).waterEnabled).isTrue()
+    }
+
     private fun readyUser():UUID {
         val user=UUID.randomUUID()
-        repository.updateSettings(user,SettingsPatch(timezone="UTC",quietStart=java.time.LocalTime.MIDNIGHT,quietEnd=java.time.LocalTime.MIDNIGHT))
+        repository.updateSettings(user,SettingsPatch(timezone="UTC",waterEnabled=true,quietStart=java.time.LocalTime.MIDNIGHT,quietEnd=java.time.LocalTime.MIDNIGHT))
         repository.registerDevice(user,RegisterDevice(DevicePlatform.IOS,"device","token-${UUID.randomUUID()}"))
         return user
     }
