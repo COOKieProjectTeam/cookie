@@ -66,6 +66,11 @@ calls:
     purpose: recheck current restrictions before starting a pinned cook
 
   - caller: nutrition
+    callee: user
+    implementation: implemented
+    operations: [getDiaryCalendar]
+    purpose: verified diary openings for food edits with delegated account authority
+  - caller: nutrition
     callee: recipe
     implementation: implemented
     operations: [resolveRecipeForNutrition]

@@ -5,6 +5,12 @@ info:
   description: Diary, saved snapshots and hydration with optional Media attachments.
     Invalid attachments return 400 INVALID_MEDIA. Unavailable Media returns 503 on
     attachment and degrades to missing links on read. Recipe meals use a pinned server snapshot.
+    Food creation, edits and deletion require one of the last two opened diary dates.
+    A move requires both dates. Successful retries take precedence over this check.
+    Food dates follow User calendar openings, independently of the reported IANA zone.
+    Reject future instants with 400 FOOD_IN_FUTURE, mismatched dates with 400 DIARY_DATE_MISMATCH,
+    closed dates with 409 DIARY_DAY_CLOSED and an expired snapshot with 409 DIARY_WINDOW_CHANGED.
+    A missing verified calendar yields 503 DIARY_CALENDAR_UNAVAILABLE on writes.
 servers:
 - url: https://api.cookie.app/v1
   description: Production
@@ -147,6 +153,7 @@ paths:
       - diary
       operationId: getDiaryDay
       summary: Получить дневник за день
+      description: Если календарь временно недоступен, foodEditing отсутствует. Показывайте дневник только для чтения до обновления.
       parameters:
       - $ref: '#/components/parameters/DatePath'
       responses:
@@ -1289,7 +1296,28 @@ components:
           format: date-time
         timezone:
           type: string
-          description: IANA zone; localDate must match the timestamp in this zone.
+          description: Actual IANA zone of the meal. localDate follows the diary opening for eatenAt.
+    DiaryFoodOpening:
+      type: object
+      required: [localDate, openedAt, timezone]
+      properties:
+        localDate: {$ref: '#/components/schemas/DiaryLocalDate'}
+        openedAt: {type: string, format: date-time}
+        timezone: {type: string, description: Frozen calendar zone at opening.}
+    DiaryFoodEditing:
+      type: object
+      required: [editable, days, serverNow, refreshAt, awaitingOpening]
+      properties:
+        editable: {type: boolean, description: Whether the requested day is editable.}
+        serverNow: {type: string, format: date-time}
+        refreshAt: {type: string, format: date-time, description: Refresh by this instant and on any zone change.}
+        awaitingOpening: {type: boolean}
+        days:
+          type: array
+          description: Oldest first. The last opening at or before eatenAt determines localDate.
+          minItems: 1
+          maxItems: 2
+          items: {$ref: '#/components/schemas/DiaryFoodOpening'}
     DiaryDay:
       type: object
       required:
@@ -1299,6 +1327,8 @@ components:
       properties:
         date:
           $ref: '#/components/schemas/DiaryLocalDate'
+        foodEditing:
+          $ref: '#/components/schemas/DiaryFoodEditing'
         meals:
           type: array
           items:
@@ -1648,7 +1678,7 @@ components:
           maxItems: 50
         timezone:
           type: string
-          description: IANA zone; localDate must match the timestamp in this zone.
+          description: Actual IANA zone of the meal. localDate follows the diary opening for eatenAt.
       description: Exact retry by clientGeneratedId returns the current live record;
         changed payload or a deleted key returns 409.
     MealPatch:

@@ -28,6 +28,7 @@ class DiaryProviderFixture : AutoCloseable {
     @Volatile var wrongBatch = false
     val version2 = com.cookie.recipe.client.generated.model.RecipeSnapshot::class.java.methods.any { it.name == "getPortionPolicy" }
     val calls = CopyOnWriteArrayList<Pair<String, JsonNode>>()
+    @Volatile var onRecipeRead: (() -> Unit)? = null
     @Volatile var failRead = false
     @Volatile var calories = "800"
     private val policy = s.mapper.readTree("""{"version":1,"primaryUnit":"PIECE","defaultAmount":"3",
@@ -70,6 +71,7 @@ class DiaryProviderFixture : AutoCloseable {
                 val path = it.requestURI.path
                 val recipe = path.endsWith("/recipes/resolve")
                 val body = if (recipe) s.mapper.readTree(it.requestBody) else s.obj()
+                if (recipe) onRecipeRead?.invoke()
                 calls.add(path to body)
                 val expected = if (recipe) "recipe" else "planner"
                 check(it.requestHeaders.getFirst("Authorization") == "Bearer $expected")

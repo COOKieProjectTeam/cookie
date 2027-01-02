@@ -49,7 +49,7 @@ messaging:
       version: 1
     - type: progress.nutrition_replay.requested
       version: 1
-synchronous_dependencies: [media, recipe]
+synchronous_dependencies: [media, recipe, user]
 infrastructure_dependencies: [postgresql, nats_jetstream, identity_public_jwks]
 probes:
   liveness: /healthz
@@ -63,6 +63,9 @@ ci: {
     "backend/platform/starter-messaging/**",
     "backend/clients/media/**",
     "backend/clients/recipe/**",
+    "backend/clients/user/**",
+    "contracts/openapi/internal/user.yaml",
+    "contracts/openapi/public/user.yaml",
     "backend/clients/nutrition/**",
     "contracts/openapi/internal/nutrition.yaml",
     "backend/clients/meal_planner/**",

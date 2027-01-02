@@ -214,15 +214,17 @@ class MediaHttpTest {
         ) == true
         assertFalse(retained())
 
-        NutritionProcess(stack, origin, jwks(identity), workload(caller = "mobile_bff")).use { nutrition ->
+        NutritionProcess(stack, origin, jwks(identity), workload(caller = "mobile_bff"), workload(audience = "user")).use { nutrition ->
+            val eaten = java.time.Instant.now().minusSeconds(1)
+            val date = eaten.atOffset(java.time.ZoneOffset.UTC).toLocalDate()
             val meal = """
-                {"clientGeneratedId":"${UUID.randomUUID()}","localDate":"2026-10-21","eatenAt":"2026-10-21T12:00:00Z",
+                {"clientGeneratedId":"${UUID.randomUUID()}","localDate":"$date","eatenAt":"$eaten",
                  "timezone":"Europe/Moscow","dishes":[{"name":"Lunch","mediaIds":["$mediaId"],"items":[
                  {"source":{"type":"MANUAL"},"name":"Food","baseUnit":"G","amount":{"value":150,"unit":"G"},
                   "nutritionPer100":{"calories":100,"proteinG":10}}]}]}
             """.trimIndent()
             fun create(token: String) = send("POST", "/v1/diary/meals", token, meal, base = nutrition.origin)
-            fun day() = send("GET", "/v1/diary/days/2026-10-21", owner, base = nutrition.origin)
+            fun day() = send("GET", "/v1/diary/days/$date", owner, base = nutrition.origin)
             assertEquals(401, create(workload()).statusCode())
             assertEquals(503, create(owner).statusCode())
             nutrition.setWorkload(workload())

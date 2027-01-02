@@ -31,6 +31,13 @@ access:
     exposure: internal
     authentication: {workload_identity: required, user_context: forbidden, planning_grant: required}
     callers: [{service: meal_planner}]
+  - id: user-diary-calendar
+    contract: internal
+    operations: [getDiaryCalendar]
+    permission: user.diary.calendar
+    exposure: internal
+    authentication: {workload_identity: required, user_context: required, planning_grant: forbidden}
+    callers: [{service: nutrition}]
   - id: user-cooking-restrictions
     contract: internal
     operations: [getCookingRestrictions]

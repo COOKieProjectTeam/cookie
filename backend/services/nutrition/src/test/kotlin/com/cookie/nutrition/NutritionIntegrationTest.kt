@@ -62,6 +62,13 @@ import java.util.concurrent.TimeUnit
     "cookie.nutrition.outbox-delay=3600000","cookie.nutrition.consumer-delay=3600000",
 ])
 class NutritionIntegrationTest {
+    @org.springframework.boot.test.context.TestConfiguration(proxyBeanMethods=false)
+    class ClockConfig {
+        @org.springframework.context.annotation.Bean
+        @org.springframework.context.annotation.Primary
+        fun calendar() = TestDiaryCalendar()
+    }
+    @Autowired lateinit var calendar: TestDiaryCalendar
     @Autowired lateinit var service: NutritionService
     @Autowired lateinit var mapper: ObjectMapper
     @Autowired lateinit var outbox: NutritionOutbox
@@ -69,7 +76,7 @@ class NutritionIntegrationTest {
     @Autowired lateinit var deletion: AccountDeletion
     @Autowired lateinit var consumer: DeletionConsumer
     @LocalServerPort var port: Int=0
-    @org.junit.jupiter.api.BeforeEach fun isolateOutbox() { service.jdbc.update("DELETE FROM outbox_events") }
+    @org.junit.jupiter.api.BeforeEach fun isolateOutbox() { calendar.reset(); service.jdbc.update("DELETE FROM outbox_events") }
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings = ["addFoodEntry", "createSavedDish"])
     fun keyedCreatesAreAtomic(operation: String) {
@@ -125,6 +132,7 @@ class NutritionIntegrationTest {
         val created = call(u,"createMeal",meal()).body!!.path("meal")
         val dish = "/v1/diary/dishes/" + created.at("/dishes/0/id").asString()
         val item = "/v1/diary/items/" + created.at("/dishes/0/items/0/id").asString()
+        calendar.set("2026-10-22T13:00:00Z")
         val move = json("""{"version":1,"eatenAt":"2026-10-22T12:00:00Z","localDate":"2026-10-22"}""")
         call(u,"updateMeal",move,"mealId" to created.path("id").asString())
         for (path in listOf(item,dish)) {
@@ -268,10 +276,28 @@ class NutritionIntegrationTest {
             fun consume() = ConsumeDish(shown,kotlinx.datetime.LocalDate.parse("2026-10-21"),
                 kotlin.time.Instant.parse("2026-10-21T12:00:00Z"),"UTC")
             val command = consume()
+            val future = ConsumeDish(shown,kotlinx.datetime.LocalDate.parse("2026-10-21"),
+                kotlin.time.Instant.parse("2026-10-21T20:01:00Z"),"UTC")
+            suspend fun denied(command: ConsumeDish, reason: FoodProblem) {
+                try {
+                    client.consume(command)
+                    fail("Unexpected successful meal")
+                } catch (e: FoodConfirmationFailure) {
+                    assertThat(e.problem).isEqualTo(reason)
+                }
+            }
+            denied(future,FoodProblem.FOOD_IN_FUTURE)
+            calendar.failed = true
+            denied(command,FoodProblem.CALENDAR_UNAVAILABLE)
+            calendar.failed = false
             val recorded = client.consume(command).body()
             val add = AddEntry(recorded.dishes.first().id,input.items.first())
             assertThat(client.addEntry(add).status).isEqualTo(201)
             assertThat(client.addEntry(add).status).isEqualTo(200)
+            calendar.set("2026-10-23T04:00:00Z")
+            denied(consume(),FoodProblem.DIARY_CLOSED)
+            assertThat(client.consume(command).status).isEqualTo(200)
+            calendar.reset()
             call(u,"updateSavedDish",json("""{"version":1,"name":"Other"}"""),"savedDishId" to shown.id)
             assertThat(client.consume(command).status).isEqualTo(200)
             try {
@@ -549,6 +575,225 @@ class NutritionIntegrationTest {
         assertThat(call(u,"getRecentFoods",null,"limit" to 1).body!!.path("items").size()).isOne()
     }
 
+    @Test fun foodTimeRejectsFutureAndClosedDateBeforeWriting() {
+        val u = user()
+        fun add(day: String) = http(u,"POST","/v1/diary/meals",(meal() as ObjectNode)
+            .put("localDate",day).put("timezone","UTC").put("eatenAt",day+"T12:00:00Z")).statusCode()
+        assertThat(listOf(add("2099-10-21"),add("2000-10-19"))).containsExactly(400,409)
+        assertThat(count(u,"meals")).isZero()
+        assertThat(count(u,"progress_source_facts")).isZero()
+        assertThat(events(u)).isEmpty()
+    }
+
+    @Test fun foodTimeChecksServerInstantAcrossSourcesAndMoves() {
+        val u = user()
+        val path = "/v1/diary/meals"
+        val late = (meal() as ObjectNode).put("eatenAt","2026-10-21T16:00:00.000001-04:00")
+        val dish = late.at("/dishes/0")
+        val saved = call(u,"createSavedDish",dish).body!!.path("id").asString()
+        val consume = late.deepCopy().also { it.remove("dishes") }
+        val source = providers.source(plan=true,completed=false)
+        val command = confirm(source,preview(u,source)).put("localDate","2026-10-21")
+            .put("eatenAt","2026-10-21T20:01:00Z")
+        val reads = providers.calls.size
+        assertThat(http(u,"POST",path,late).statusCode()).isEqualTo(400)
+        assertThat(http(u,"POST","/v1/saved-dishes/$saved/consume",consume).statusCode()).isEqualTo(400)
+        assertThat(addRecipe(u,command,400).path("code").asString()).isEqualTo("FOOD_IN_FUTURE")
+        assertThat(providers.calls).hasSize(reads)
+        assertThat(events(u)).isEmpty()
+        val now = late.put("eatenAt","2026-10-21T20:00:00Z")
+        val created = json(http(u,"POST",path,now).body()).path("meal")
+        val resource = path + "/" + created.path("id").asString()
+        fun move(day: String, at: String) = http(u,"PATCH",resource,
+            service.snapshots.obj("version" to 1,"localDate" to day,"eatenAt" to at)).statusCode()
+        assertThat(move("2026-10-21","2026-10-21T20:00:01Z")).isEqualTo(400)
+        assertThat(move("2026-10-19","2026-10-19T20:00:00Z")).isEqualTo(409)
+        assertThat(move("2026-10-20","2026-10-21T04:00:00Z")).isEqualTo(400)
+        assertThat(events(u)).hasSize(2)
+        assertThat(move("2026-10-20","2026-10-21T03:59:59Z")).isEqualTo(200)
+        val changed = events(u).filter { it.path("event_type").asString() == "nutrition.day.changed" }
+        assertThat(changed).hasSize(3)
+        assertThat(changed.all { it.path("event_version").asInt()==3 }).isTrue()
+        assertThat(changed.single { it.path("aggregate_version").asInt()==2 }.at("/payload/hasFoodEntries").asBoolean()).isFalse()
+        assertThat(changed.single { it.at("/payload/localDate").asString()=="2026-10-20" }.at("/payload/hasFoodEntries").asBoolean()).isTrue()
+    }
+
+    @Test fun foodTimeClosedParentRejectsChildrenAndMoveButReplaysWithoutCalendar() {
+        val u = user()
+        val path = "/v1/diary/meals"
+        val request = meal()
+        val created = json(http(u,"POST",path,request).body()).path("meal")
+        val parent = path + "/" + created.path("id").asString()
+        val dish = "/v1/diary/dishes/" + created.at("/dishes/0/id").asString()
+        val item = "/v1/diary/items/" + created.at("/dishes/0/items/0/id").asString()
+        val input = request.at("/dishes/0/items/0")
+        val key = UUID.randomUUID().toString()
+        assertThat(http(u,"POST","$dish/items",input,key=key).statusCode()).isEqualTo(201)
+        val before = events(u).toSet()
+        calendar.set("2026-10-23T04:00:00Z")
+        val change = json("""{"version":1,"name":"Edited"}""")
+        for (resource in listOf(dish,item)) {
+            assertThat(http(u,"PATCH",resource,change).statusCode()).isEqualTo(409)
+            assertThat(http(u,"DELETE",resource,version=1).statusCode()).isEqualTo(409)
+        }
+        val move = json("""{"version":2,"localDate":"2026-10-22","eatenAt":"2026-10-22T12:00:00Z"}""")
+        assertThat(http(u,"PATCH",parent,move).statusCode()).isEqualTo(409)
+        assertThat(http(u,"DELETE",parent,version=2).statusCode()).isEqualTo(409)
+        assertThat(http(u,"POST","$parent/dishes",confirmation(request.at("/dishes/0"))).statusCode()).isEqualTo(409)
+        assertThat(http(u,"POST","$dish/items",input,key=UUID.randomUUID().toString()).statusCode()).isEqualTo(409)
+        calendar.failed = true
+        val calls = calendar.calls.get()
+        assertThat(http(u,"POST",path,request).statusCode()).isEqualTo(200)
+        assertThat(http(u,"POST","$dish/items",input,key=key).statusCode()).isEqualTo(200)
+        assertThat(calendar.calls.get()).isEqualTo(calls)
+        assertThat(http(u,"POST",path,meal()).statusCode()).isEqualTo(503)
+        assertThat(events(u).toSet()).isEqualTo(before)
+        assertThat(count(u,"progress_source_facts")).isEqualTo(2)
+    }
+
+    @Test fun foodTimeRecipeClosedOnEmptyNextDay() {
+        val u = user()
+        val source = providers.source(plan=true,completed=false)
+        val request = confirm(source,preview(u,source))
+        val created = addRecipe(u,request)
+        val before = events(u).toSet()
+        val dish = "/v1/diary/dishes/" + created.path("dishId").asString()
+        val patch = json("""{"version":1,"consumedAmount":{"value":"2.5","unit":"PIECE"}}""")
+        calendar.set("2026-10-22T04:00:00Z")
+        assertThat(http(u,"PATCH","$dish/recipe-amount",patch).statusCode()).isEqualTo(409)
+        assertThat(http(u,"DELETE",dish,version=1).statusCode()).isEqualTo(409)
+        val reads = providers.calls.size
+        addRecipe(u,request.deepCopy().put("clientGeneratedId",UUID.randomUUID().toString()),409)
+        calendar.failed = true
+        addRecipe(u,request,200)
+        assertThat(providers.calls).hasSize(reads)
+        assertThat(events(u).toSet()).isEqualTo(before)
+    }
+
+    @Test fun foodTimeTravelShowsCalendarDatesAndKeepsActualZone() = kotlinx.coroutines.runBlocking<Unit> {
+        val u = user()
+        val engine = io.ktor.client.engine.cio.CIO.create()
+        try {
+            val client = FoodCommands("http://127.0.0.1:$port/v1",engine,token(u))
+            fun date(d: Int) = kotlinx.datetime.LocalDate.parse("2026-03-$d")
+            fun opening(d: Int, at: String, zone: String) = com.cookie.user.client.generated.model.DiaryOpening(
+                java.time.LocalDate.parse("2026-03-$d"), java.time.OffsetDateTime.parse(at), zone)
+            calendar.open("2026-03-15T12:00:00Z","2026-03-16T10:00:00Z",listOf(
+                opening(14,"2026-03-14T11:00:00Z","Pacific/Pago_Pago"),
+                opening(16,"2026-03-15T11:00:00Z","Pacific/Kiritimati")))
+            val screen = client.day(date(15))
+            assertThat(screen.editable).isFalse()
+            assertThat(screen.editableDates).containsExactly(date(14),date(16))
+            assertThat(screen.editingHint).contains("2026-03-14","2026-03-16")
+            assertThat(screen.dateFor(kotlin.time.Instant.parse("2026-03-15T10:59:59Z"))).isEqualTo(date(14))
+            assertThat(screen.dateFor(kotlin.time.Instant.parse("2026-03-15T11:00:00Z"))).isEqualTo(date(16))
+            assertThat(screen.dateFor(kotlin.time.Instant.parse("2026-03-15T13:00:00Z"))).isNull()
+            val request = (meal() as ObjectNode).put("eatenAt","2026-03-15T10:59:59Z")
+                .put("timezone","Pacific/Kiritimati").put("localDate","2026-03-16")
+            val path = "/v1/diary/meals"
+            assertThat(http(u,"POST",path,request).statusCode()).isEqualTo(400)
+            assertThat(http(u,"POST",path,request.put("localDate","2026-03-15")).statusCode()).isEqualTo(409)
+            assertThat(http(u,"POST",path,request.put("localDate","2026-03-14")).statusCode()).isEqualTo(201)
+            val shown = client.day(date(14))
+            assertThat(shown.editable).isTrue()
+            assertThat(shown.day.meals.single().timezone).isEqualTo("Pacific/Kiritimati")
+            calendar.open("2026-03-15T10:00:00Z","2026-03-15T11:00:00Z",listOf(
+                opening(13,"2026-03-12T10:00:00Z","Pacific/Kiritimati"),
+                opening(14,"2026-03-13T10:00:00Z","Pacific/Kiritimati")),pending=true)
+            val pending = client.day(date(14))
+            assertThat(pending.editableDates).containsExactly(date(13),date(14))
+            assertThat(pending.dateFor(kotlin.time.Instant.parse("2026-03-15T09:00:00Z"))).isEqualTo(date(14))
+            calendar.failed = true
+            assertThat(json(http(u,"GET","/v1/diary/days/2026-03-14").body()).has("foodEditing")).isFalse()
+            val degraded = client.day(date(14))
+            assertThat(degraded.day.meals).hasSize(1)
+            assertThat(degraded.needsRefresh).isTrue()
+            assertThat(degraded.editable).isFalse()
+        } finally { engine.close() }
+    }
+
+    @Test fun foodTimePhotoReplayWinsAcrossMidnight() {
+        val u = user()
+        val media = UUID.randomUUID()
+        val input = meal()
+        (input.at("/dishes/0") as ObjectNode).putArray("mediaIds").add(media.toString())
+        val photos = listOf(ResolvedMedia(media, "https://photo.test/full", "https://photo.test/thumb"))
+        fun submit(resolver: MediaResolver) = service.execute(u,"createMeal",emptyMap(),input,resolver=resolver)
+        val result = submit(MediaResolver {
+            assertThat(submit(MediaResolver { photos }).status).isEqualTo(201)
+            calendar.set("2026-10-23T04:00:00Z")
+            calendar.failed = true
+            photos
+        })
+        assertThat(result.status).isEqualTo(200)
+        assertThat(count(u,"meals")).isOne()
+        assertThat(count(u,"progress_source_facts")).isOne()
+        assertThat(events(u)).hasSize(3)
+    }
+
+    @Test fun foodTimeOpeningDuringRecipeLookupClosesPreviousDate() {
+        val u = user()
+        val source = providers.source(plan=false,completed=false)
+        val request = confirm(source,preview(u,source)).put("eatenAt","2026-10-20T01:00:00Z")
+        fun opening(day: Int, at: String) = com.cookie.user.client.generated.model.DiaryOpening(
+            java.time.LocalDate.parse("2026-10-$day"),java.time.OffsetDateTime.parse(at),"Pacific/Kiritimati")
+        calendar.open("2026-10-22T07:00:00Z","2026-10-22T11:00:00Z",listOf(
+            opening(20,"2026-10-19T10:00:00Z"),opening(21,"2026-10-20T10:00:00Z")),pending=true)
+        providers.onRecipeRead = { calendar.set("2026-10-22T08:00:00Z","UTC") }
+        try {
+            assertThat(addRecipe(u,request,409).path("code").asString()).isEqualTo("DIARY_DAY_CLOSED")
+        } finally { providers.onRecipeRead = null }
+        assertThat(events(u)).isEmpty()
+        assertThat(count(u,"meals")).isZero()
+        assertThat(count(u,"progress_source_facts")).isZero()
+    }
+
+    @Test fun foodTimeLegacyChildRemovalUsesStoredDay() {
+        val u = user()
+        calendar.set("2026-10-21T02:00:00Z","Asia/Tokyo")
+        val request = (meal() as ObjectNode).put("timezone","Asia/Tokyo").put("eatenAt","2026-10-21T00:30:00+09:00")
+        val id = call(u,"createMeal",request).body!!.at("/meal/dishes/0/items/0/id").asString()
+        // Simulate an existing pre-calendar record with a device-based date.
+        calendar.reset()
+        assertThat(http(u,"DELETE","/v1/diary/items/$id",version=1).statusCode()).isEqualTo(204)
+        val day = call(u,"getDiaryDay",null,"date" to "2026-10-21").body!!
+        assertThat(day.path("meals").size()).isZero()
+        assertThat(events(u).count { it.path("event_type").asString()=="nutrition.meal.deleted" }).isOne()
+    }
+
+    @Test fun foodTimeCutAfterCalendarReadRejectsLateMutationButNotReplay() {
+        val u = user()
+        fun opening(day: Int, at: String) = com.cookie.user.client.generated.model.DiaryOpening(
+            java.time.LocalDate.parse("2001-03-$day"),java.time.OffsetDateTime.parse(at),"Pacific/Kiritimati")
+        calendar.open("2001-03-15T07:00:00Z","2001-03-15T11:00:00Z",listOf(
+            opening(13,"2001-03-12T10:00:00Z"),opening(14,"2001-03-13T10:00:00Z")),pending=true)
+        val input = (meal() as ObjectNode).put("localDate","2001-03-13").put("eatenAt","2001-03-13T01:00:00Z")
+        val created = call(u,"createMeal",input).body!!.path("meal")
+        val id = created.at("/dishes/0/items/0/id").asString()
+        val before = events(u).toSet()
+        // The profile changed while Nutrition waited for the owner lock.
+        // The source cut now includes the last admitted edit to the 13th.
+        calendar.afterRead = {
+            calendar.afterRead = null
+            service.tx.executeWithoutResult {
+                service.lockActive(u)
+                service.progress.requestCut(u,Instant.parse("2001-03-15T08:00:00Z"))
+            }
+            calendar.set("2001-03-15T08:00:01Z","UTC")
+        }
+        fun delete() = call(u,"deleteFoodEntry",null,"itemId" to id,"ifMatchVersion" to 1)
+        assertThatThrownBy { delete() }.isInstanceOfSatisfying(NutritionFailure::class.java) {
+            assertThat(it.status).isEqualTo(409)
+            assertThat(it.code).isEqualTo("DIARY_WINDOW_CHANGED")
+        }
+        assertThatThrownBy { delete() }.hasMessage("DIARY_DAY_CLOSED")
+        assertThat(call(u,"createMeal",input).status).isEqualTo(200)
+        assertThat(events(u).toSet()).isEqualTo(before)
+        assertThat(count(u,"progress_source_facts")).isOne()
+        val current = (meal() as ObjectNode).put("localDate","2001-03-15").put("eatenAt","2001-03-15T08:00:00Z")
+        assertThat(call(u,"createMeal",current).status).isEqualTo(201)
+    }
+
     private fun user()=UUID.fromString("01900000-0000-7000-8000-${UUID.randomUUID().toString().takeLast(12)}")
     private fun json(s: String)=mapper.readTree(s)
     private fun meal(client: UUID=UUID.randomUUID())=json("""{"clientGeneratedId":"$client","localDate":"2026-10-21","eatenAt":"2026-10-21T12:00:00Z","timezone":"Europe/Moscow","dishes":[{"name":"Lunch","items":[{"source":{"type":"MANUAL"},"name":"Food","baseUnit":"G","amount":{"value":150,"unit":"G"},"nutritionPer100":{"calories":100,"proteinG":10}}]}]}""")
@@ -706,6 +951,7 @@ class NutritionIntegrationTest {
     }
     @Test fun `real producer publishes versioned Notification snapshots through PostgreSQL and JetStream`() {
         val u=user();val m=call(u,"createMeal",meal()).body!!.path("meal");val id=m.path("id").stringValue()
+        calendar.set("2026-10-22T13:00:00Z")
         call(u,"updateMeal",json("""{"version":1,"eatenAt":"2026-10-22T12:00:00Z","localDate":"2026-10-22"}"""),"mealId" to id)
         call(u,"deleteMeal",null,"mealId" to id,"ifMatchVersion" to 2)
         val w=call(u,"addWaterEntry",water()).body!!;val wid=w.path("id").stringValue()
@@ -1536,6 +1782,7 @@ class NutritionIntegrationTest {
         assertThat(count(user, "meals")).isZero()
         assertThat(count(user, "water_entries")).isZero()
         assertThat(count(user, "outbox_events")).isZero()
+        calendar.set("0001-01-01T14:00:00Z","UTC")
         val meal = http(user, "POST", "/v1/diary/meals", dated(meal(), "eatenAt", "0001-01-01"))
         val water = http(user, "POST", "/v1/water", dated(water(), "consumedAt", "9999-12-31"))
         assertThat(meal.statusCode()).withFailMessage(meal.body()).isEqualTo(201)
@@ -1548,6 +1795,7 @@ class NutritionIntegrationTest {
     }
     @Test fun `deletes and moves retract the original proleptic Gregorian date`() {
         val user = user()
+        calendar.set("1582-10-10T14:00:00Z","UTC")
         val originalDate = "1582-10-10"
         val newDate = "2026-10-21"
         val originalMeal = json(meal().toString().replace(newDate, originalDate))

@@ -18,6 +18,7 @@ import java.util.UUID
 
 @ConfigurationProperties("cookie.nutrition.diary")
 data class DiarySettings(
+    val userOrigin: String = "", val userTokenPath: String = "",
     val recipeOrigin: String = "", val recipeTokenPath: String = "",
     val plannerOrigin: String = "", val plannerTokenPath: String = "",
 )

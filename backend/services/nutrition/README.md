@@ -29,7 +29,8 @@ Recipe facts use an owned, immutable calculation basis.
    Raw JSON and JSONB reads use exact decimals; trailing zeros do not consume
    the six-place input limit. Totals round half-up to three places. Public
    nutrient values are decimal strings; unknown macros stay null. Source is immutable provenance, not authority.
-6. Local dates match timestamps in an explicit IANA timezone. Moving a record
+6. Food localDate follows the verified User calendar. The original instant and
+   IANA zone are stored separately. Water retains its local-date check. Moving a record
    emits fresh snapshots for both old and new days. Empty water days publish
    totalMl=0, an explicit null lastConsumedAt and two empty arrays.
    Versions survive empty days. The v1 snapshot adds the sorted distinct first and
@@ -82,6 +83,47 @@ Recipe facts use an owned, immutable calculation basis.
     entries and recipe facts without items. No second delete is required.
     Day reads and new day events ignore empty meals left by older writers.
     Replaying their creation conflicts. No historical events are rewritten.
+
+17. Food writes require the two most recent actual openings, or the first day
+    alone. Both dates of a move must be editable. An empty day counts, a skipped
+    date does not, and a repeated local date extends the last opened day.
+    A future instant is rejected. Replays precede this check. New writes fail
+    closed without User evidence and never hold the account lock over HTTP.
+
+## Food calendar
+
+Deploy the User calendar endpoint and its WAL capture first. Configure
+`COOKIE_NUTRITION_USER_ORIGIN` (internal HTTPS) and
+`COOKIE_NUTRITION_USER_TOKEN_PATH` (rotated workload JWT for User, subject
+nutrition). Only loopback HTTP in dev/test is supported. Without a trusted
+calendar the service keeps history readable, omits foodEditing and rejects
+new food writes with 503. Configure the external provider for standalone
+catalog environments too. In food-catalog.compose.yaml provide the HTTPS
+origin and rotate nutrition.jwt in the nutrition-user-token volume. A missing or unconfirmed profile cannot grant access.
+
+Read GET /v1/diary/days/{date} on entry, resume, profile changes and by
+foodEditing.refreshAt. FoodCommands.day exposes the actual dates, a read-only
+hint, nowSelection() for server time and dateFor(instant) for past meals.
+A pre-calendar client still submits its chosen date
+and sees 400 or 409 if it disagrees. Use the latest opening at or before the
+instant. The first opening begins at the confirmed profile timestamp. An
+opening delayed by a westward move extends the last real date. Missing dates
+cannot be selected. Keep the actual IANA zone on the record. Never silently
+move a meal or change a saved command while retrying.
+
+Every mutation reads User outside JDBC after checking for an existing receipt.
+The final local transaction checks replay first, then the source and destination,
+then the boundary again after writing the outbox. A Progress cut at or after
+the User observation (admission_boundary under the same owner lock) rolls
+back the mutation even before the WAL reader confirms the cut. This also
+covers a day opening earlier than predicted. After a Media lookup the
+calendar is read again. After a recipe lookup during a repeated date the
+calendar is also refreshed because a profile change can end the wait early.
+Authorization uses the last confirmed User observation. There is no distributed
+transaction with a subsequent profile change. History is never reclassified.
+Deleting a legacy child checks its stored parent date just like deleting the
+parent. Before adding to a mismatched legacy meal, correct its time/date.
+Template maintenance, previews and water keep their existing rules.
 
 ## Media attachments
 

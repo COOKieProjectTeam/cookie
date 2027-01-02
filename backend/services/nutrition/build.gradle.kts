@@ -13,6 +13,7 @@ val plannerRead = providers.fileContents(rootProject.layout.projectDirectory.fil
     "contracts/openapi/internal/meal_planner.yaml")).asText.get().contains("operationId: getDiaryAssignment")
 
 dependencies {
+    implementation(project(":backend:clients:user"))
     implementation(project(":backend:clients:media"))
     implementation(project(":backend:clients:recipe"))
     if (plannerRead) implementation(project(":backend:clients:meal_planner"))

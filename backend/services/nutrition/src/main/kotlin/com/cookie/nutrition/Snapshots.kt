@@ -50,10 +50,13 @@ class Snapshots(val mapper: ObjectMapper) {
     fun date(value: String): LocalDate = try {
         LocalDate.parse(value).also { if (it.year !in 1..9999) invalid() }
     } catch (_: java.time.DateTimeException) { invalid() }
-    fun validateTime(n: JsonNode, timeField: String) {
+    fun foodZone(n: JsonNode): ZoneId {
         val zone = try { ZoneId.of(text(n, "timezone", 100)) } catch (_: java.time.DateTimeException) { invalid() }
         if (zone.id !in ZoneId.getAvailableZoneIds()) invalid()
-        if (timestamp(n, timeField).atZoneSameInstant(zone).toLocalDate() != date(n)) invalid()
+        return zone
+    }
+    fun validateTime(n: JsonNode, timeField: String) {
+        if (timestamp(n, timeField).atZoneSameInstant(foodZone(n)).toLocalDate() != date(n)) invalid()
     }
     fun entry(input: JsonNode, id: String = UUID.randomUUID().toString(), version: Long = 1, storedSource: Boolean = false): ObjectNode {
         fields(input, setOf("source","name","brand","category","baseUnit","serving","amount","nutritionPer100"), setOf("source","name","baseUnit","amount","nutritionPer100"))

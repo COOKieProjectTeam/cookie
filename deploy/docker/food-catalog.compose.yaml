@@ -153,15 +153,19 @@ services:
       COOKIE_NUTRITION_DATABASE_URL: jdbc:postgresql://nutrition-db/nutrition
       SPRING_FLYWAY_ENABLED: "false"
       COOKIE_NUTRITION_DISH_CONFIRMATIONS_ENABLED: ${COOKIE_NUTRITION_DISH_CONFIRMATIONS_ENABLED:-true}
+      # Optional external User. Without verified openings the diary stays read-only.
+      COOKIE_NUTRITION_USER_ORIGIN: ${COOKIE_NUTRITION_USER_ORIGIN:-}
+      COOKIE_NUTRITION_USER_TOKEN_PATH: /user-credential/nutrition.jwt
       COOKIE_NUTRITION_DATABASE_USER: nutrition_runtime
       COOKIE_NUTRITION_DATABASE_PASSWORD: runtime-local
       COOKIE_NATS_URL: nats://nats:4222
       COOKIE_IDENTITY_JWKS_PATH: /keys/identity.json
-    volumes: [nutrition-jwks:/keys:ro]
+    volumes: [nutrition-jwks:/keys:ro, nutrition-user-token:/user-credential:ro]
     ports: ["127.0.0.1:8083:8082"]
 volumes:
   nutrition-db:
   nutrition-jwks:
+  nutrition-user-token:
   catalog-db:
   catalog-cache:
   catalog-ca:

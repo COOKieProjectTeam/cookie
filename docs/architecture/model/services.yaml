@@ -181,7 +181,7 @@ services:
       - nutrition.progress_cut.confirmed
       - nutrition.progress_fact.replayed
     consumes: [account.deletion.requested, progress.nutrition_cut.requested, progress.nutrition_replay.requested]
-    synchronous_dependencies: [media, recipe]
+    synchronous_dependencies: [media, recipe, user]
     planned_synchronous_dependencies: [meal_planner]
     implementation_note: Optional Media client for attachments. Diary reads tolerate unavailable URLs.
 

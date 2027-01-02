@@ -41,6 +41,8 @@ cookie:
     workload-issuer: ${COOKIE_NUTRITION_WORKLOAD_ISSUER:}
     workload-jwks-path: ${COOKIE_NUTRITION_WORKLOAD_JWKS_PATH:}
     diary:
+      user-origin: ${COOKIE_NUTRITION_USER_ORIGIN:}
+      user-token-path: ${COOKIE_NUTRITION_USER_TOKEN_PATH:}
       recipe-origin: ${COOKIE_NUTRITION_RECIPE_ORIGIN:}
       recipe-token-path: ${COOKIE_NUTRITION_RECIPE_TOKEN_PATH:}
       planner-origin: ${COOKIE_NUTRITION_PLANNER_ORIGIN:}

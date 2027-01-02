@@ -15,7 +15,9 @@ class DiaryController(private val service: NutritionService, private val request
     private fun execute(operation: String,args: Map<String,Any?>,input: JsonNode?=null) =
         service.execute(request.getAttribute("nutrition.user") as UUID,operation,args,input,
             UUID.fromString(request.getAttribute(com.cookie.platform.web.RequestIdFilter.REQUEST_ID_ATTRIBUTE) as String),
-            media.forUser(request.getAttribute("nutrition.token") as String, request.getHeader("traceparent")))
+            media.forUser(request.getAttribute("nutrition.token") as String, request.getHeader("traceparent")),
+            request.getAttribute("nutrition.token") as String,request.getHeader("traceparent"),
+            request.getAttribute("nutrition.validUntil") as java.time.Instant)
 
     private fun publicBody(node: JsonNode?): JsonNode? {
         if(node==null) return null

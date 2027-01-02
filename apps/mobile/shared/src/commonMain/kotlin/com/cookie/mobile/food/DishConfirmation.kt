@@ -94,6 +94,11 @@ class EatRecipe private constructor(val input: AddRecipeToDiaryInput) {
 class FoodCommands(baseUrl: String, engine: HttpClientEngine, token: String) {
     private val diary = DiaryApi(baseUrl=baseUrl, httpClientEngine=engine, jsonSerializer=foodCommandJson)
         .apply { setBearerToken(token) }
+    suspend fun day(date: LocalDate): DiaryScreen {
+        val started = kotlin.time.TimeSource.Monotonic.markNow()
+        return DiaryScreen(diary.getDiaryDay(date).checkedConfirmation().body(), started)
+    }
+
     private fun conflict(source: DiaryRecipeSource) = when {
         source.planItemId != null -> FoodProblem.PLAN_CONFLICT
         source.historyDishId != null -> FoodProblem.CONFLICT

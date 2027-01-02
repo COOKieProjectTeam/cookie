@@ -232,6 +232,19 @@ The account-wide `aggregate_version` orders User domain events independently of
 preserves existing profile versions and seeds counters from retained revisions
 and events; existing revision numbers are never rewritten.
 
+## Границы дня дневника
+
+GET /internal/v1/diary/calendar доступен только Nutrition с workload JWT
+для User и делегированным токеном владельца. Он не создаёт профиль.
+Под общей блокировкой аккаунта User проверяет удаление и срок токенов,
+читает подтверждённую историю часовых поясов через verifiedZones и вызывает
+CalendarPolicy.diaryWindow. До подтверждения истории запись еды недоступна.
+Нужны действующий захват подтверждений WAL, COOKIE_WORKLOAD_ISSUER и
+COOKIE_WORKLOAD_JWKS_PATH. Доступ к истории зон через этот метод не выдаётся.
+Ответ содержит до двух фактических открытий по порядку, время наблюдения
+и ближайшую границу обновления. Во время ожидания открытия следующей даты
+новая смена зоны может приблизить эту границу. Ответ не кешируется.
+
 ## Evidence
 
 `UserPersistenceIntegrationTest`: real PostgreSQL and actual user_app grants,

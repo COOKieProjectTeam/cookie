@@ -53,6 +53,17 @@ class PlanningContextRepository(private val store: JdbcUserStore) {
             "awaitingOpening" to day.awaitingOpening)
     }
 
+    fun diaryCalendar(user: UUID, until: Instant) = snapshot(user, until) {
+        val zones = store.verifiedZones(user)
+        val now = store.calendarNow()
+        val window = CalendarPolicy.diaryWindow(zones, now) ?: throw UserFailure("CALENDAR_PENDING", 503)
+        if (store.calendarNow() >= until) throw UserFailure("ACCESS_EXPIRED", 403)
+        mapOf("accountId" to user, "observedAt" to now, "refreshAt" to window.refreshAt,
+            "awaitingOpening" to window.awaitingOpening, "days" to window.days.map {
+                mapOf("localDate" to it.date, "openedAt" to it.openedAt, "timezone" to it.zone.id)
+            })
+    }
+
     fun calendar(user: UUID, until: Instant) = snapshot(user, until) {
         calendar(user, db.queryForObject("SELECT calendar_revision FROM planning_constraints WHERE user_id=?",
             Long::class.java, user)!!)

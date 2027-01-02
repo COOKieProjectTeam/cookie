@@ -120,7 +120,7 @@ class RecipeDiary(private val diary: NutritionService, private val providers: Di
         if (preview) s.fields(input, setOf("source","consumedAmount"), setOf("source"))
         else {
             s.fields(input, required, required)
-            s.validateTime(input, "eatenAt")
+            s.foodZone(input)
         }
         validateSource(source)
         val item = source.get("planItemId")?.let { s.uuid(source, "planItemId") }
@@ -136,13 +136,24 @@ class RecipeDiary(private val diary: NutritionService, private val providers: Di
         // A plan read is a point-in-time check, with no side effect at the provider.
         // Never hold the owner lock over HTTP. Re-check the winner on errors as well.
         diary.tx.execute { diary.lockActive(user); replay() }?.let { return it }
+        val access = FoodAccess(diary.calendar,user,token,trace,validUntil)
         val external = try {
+            if (!preview) {
+                access.load()
+                access.checkTime(s,input)
+            }
             val assignment = item?.let { (planner ?: unavailable()).read(user,it,token,trace) }
             if (assignment != null && (s.uuid(assignment,"accountId") != user ||
                 s.uuid(assignment,"planItemId") != item)) conflict()
             if (source.has("historyDishId")) null else resolve(source,assignment,token,trace)
         } catch (e: NutritionFailure) {
             return locked(user) { replay() ?: throw e }
+        }
+        // During a repeated date, a profile change can open the next day
+        // earlier than predicted while we wait for Planner or Recipe.
+        if (external != null && access.awaitingOpening) {
+            diary.tx.execute { diary.lockActive(user); replay() }?.let { return it }
+            access.load()
         }
         return locked(user) {
             replay()?.let { return@locked it }
@@ -157,7 +168,9 @@ class RecipeDiary(private val diary: NutritionService, private val providers: Di
             if (preview) NutritionService.Result(200,calculated.put("previewDigest",check))
             else {
                 if (check != s.text(input,"previewDigest",64)) conflict()
+                access.checkTime(s,input)
                 val fact = diary.createRecipe(user,requireNotNull(key),digest,input,basis,calculated,correlation)
+                access.finish(diary.jdbc)
                 NutritionService.Result(201,fact)
             }
         }

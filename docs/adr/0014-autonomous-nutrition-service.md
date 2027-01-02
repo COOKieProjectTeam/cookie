@@ -31,10 +31,12 @@ have a five-second bound and never perform network calls. JSON arrays are
 bounded to 50 dishes and 100 items per dish; HTTP bodies are capped at 256 KiB.
 
 An explicit IANA timezone is required on meal/water creation and saved-dish
-consumption. It stays fixed for that record. The supplied localDate must match
-its instant in that zone. A move changes localDate and timestamp together and
-publishes both days. This refines the previously inactive roadmap contract;
-there are no deployed Nutrition clients to migrate. Water updates/deletes now
+consumption. It stays fixed for that record. Water uses the date in this zone.
+For food the confirmed User calendar determines localDate at the actual instant.
+Only the two most recent real openings accept changes. Future food is rejected.
+A move checks and publishes both days. See the [calendar and deployment
+rules](../../backend/services/nutrition/README.md#food-calendar).
+Water updates/deletes now
 also require an optimistic version. Source remains provenance; Nutrition does
 not call Food Catalog or claim to verify externally supplied nutrient values.
 

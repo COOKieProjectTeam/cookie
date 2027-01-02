@@ -19,50 +19,66 @@ import java.util.UUID
 class NutritionService(val jdbc: JdbcTemplate, val tx: TransactionTemplate, val mapper: ObjectMapper,
     private val metrics: io.micrometer.core.instrument.MeterRegistry? = null,
     @org.springframework.beans.factory.annotation.Value("\${cookie.nutrition.dish-confirmations-enabled:false}")
-    private val confirmationsEnabled: Boolean = false) {
+    private val confirmationsEnabled: Boolean = false,
+    internal val calendar: DiaryCalendarSource? = null) {
     val snapshots = Snapshots(mapper)
     internal val progress = ProgressSourceJournal(jdbc, tx, ::lock, NutritionProgressEvents(jdbc, mapper)::evidence)
     data class Result(val status: Int, val body: JsonNode? = null)
     private data class Row(val id: UUID, val version: Long, val day: LocalDate?, val document: ObjectNode?)
 
     fun execute(user: UUID, operation: String, args: Map<String, Any?>, input: JsonNode? = null,
-                correlationId: UUID? = null, resolver: MediaResolver? = null): Result {
+                correlationId: UUID? = null, resolver: MediaResolver? = null, token: String = "",
+                trace: String? = null, validUntil: Instant = Instant.MAX): Result {
         val photos = DiaryPhotos(snapshots, resolver) { purpose, ids ->
             // Runs only in the committing mutation, never during the external check or a replay.
             event(user, "nutrition.media.attached", "media_attachment", UUID.randomUUID().toString(), 1L,
                 snapshots.obj("userId" to user, "purpose" to purpose.value, "mediaIds" to ids), correlationId)
         }
-        return photos.execute { executeLocal(user, operation, args, input, correlationId, photos) }
+        return photos.execute {
+            // Each pass after Media gets a fresh window, and checks replay first.
+            val access = FoodAccess(calendar,user,token,trace,validUntil)
+            fun attempt() = executeLocal(user, operation, args, input, correlationId, photos, access)
+            attempt() ?: run {
+                access.load()
+                requireNotNull(attempt())
+            }
+        }
     }
 
     private fun executeLocal(user: UUID, operation: String, args: Map<String, Any?>, input: JsonNode?,
-                             correlationId: UUID?, photos: DiaryPhotos): Result =
-        requireNotNull(tx.execute {
+                             correlationId: UUID?, photos: DiaryPhotos, access: FoodAccess): Result? =
+        tx.execute {
             lockActive(user)
             val p=input ?: snapshots.obj()
             fun arg(name: String): String = args[name]?.toString() ?: invalid()
             fun id(name: String): UUID = try { UUID.fromString(arg(name)) } catch (_: IllegalArgumentException) { invalid() }
             fun expected(): Long = expectedVersion(args)
-            when(operation) {
-                "getDiaryDay" -> Result(200,day(user,snapshots.date(arg("date"))))
-                "createMeal" -> createMeal(user,p,photos,correlationId=correlationId)
+            try { when(operation) {
+                "getDiaryDay" -> {
+                    val date = snapshots.date(arg("date"))
+                    val editing = access.describe(snapshots,date)
+                    Result(200,day(user,date).also { if (editing != null) it.set("foodEditing",editing) })
+                }
+                "createMeal" -> createMeal(user,p,photos,access,correlationId=correlationId)
                 "updateMeal" -> {
                     val old=editableMeal(user,id("mealId"))
                     val changed=snapshots.merge(old.document!!,p,setOf("eatenAt","localDate"))
-                    snapshots.validateTime(changed,"eatenAt")
+                    access.checkDate(old.day!!)
+                    access.checkTime(snapshots,changed)
                     if (old.day != snapshots.date(changed)) snapshots.advanceChildVersions(changed)
                     saveMeal(user,old,changed,correlationId); Result(200,changed)
                 }
                 "deleteMeal" -> {
                     val old=row("meals",user,id("mealId")); checkVersion(old,expected())
+                    access.checkDate(old.day!!)
                     deleteMeal(user,old,correlationId)
                 }
-                "addDishToMeal" -> confirmDish(user,id("mealId"),p,correlationId,photos)
+                "addDishToMeal" -> confirmDish(user,id("mealId"),p,correlationId,photos,access)
                 "addFoodEntry" -> confirmCreation(user, operation, args, p, id("dishId")) {
-                    mutateChild(user,operation,args,p,correlationId,photos)
+                    mutateChild(user,operation,args,p,correlationId,photos,access)
                 }
                 "updateDish","deleteDish","updateFoodEntry","deleteFoodEntry","updateDiaryRecipeAmount" ->
-                    mutateChild(user,operation,args,p,correlationId,photos)
+                    mutateChild(user,operation,args,p,correlationId,photos,access)
                 "getRecentFoods" -> Result(200, recentFoods(jdbc, snapshots, user, limit(args)))
                 "createSavedDish" -> confirmCreation(user, operation, args, p) {
                     snapshots.fields(p,setOf("name","items","mediaId"),setOf("name","items"))
@@ -126,7 +142,7 @@ class NutritionService(val jdbc: JdbcTemplate, val tx: TransactionTemplate, val 
                     val meal=(p.deepCopy() as ObjectNode)
                     meal.remove(listOf("expectedSavedDishVersion","multiplier"))
                     meal.set("dishes",mapper.valueToTree(listOf(snapshots.obj("name" to saved.path("name"),"items" to snapshots.scaledItems(saved,p.get("multiplier"))))))
-                    val created=createMeal(user,meal,photos,hash,correlationId, fromSavedDish = true)
+                    val created=createMeal(user,meal,photos,access,hash,correlationId, fromSavedDish = true)
                     Result(201,created.body!!.path("meal"))
                 }
                 "listWaterEntries" -> Result(200,snapshots.obj("items" to documents("water_entries",user,snapshots.date(arg("date")))))
@@ -156,8 +172,12 @@ class NutritionService(val jdbc: JdbcTemplate, val tx: TransactionTemplate, val 
                     waterEvent(user,old.day!!,correlationId);Result(204)
                 }
                 else -> error("Unimplemented operation $operation")
+            }.also { access.finish(jdbc) }
+            } catch (_: NeedCalendar) {
+                // All access checks precede the first write or Media attachment.
+                null
             }
-        })
+        }
 
     internal fun lockActive(user: UUID) {
         lock(user)
@@ -203,12 +223,13 @@ class NutritionService(val jdbc: JdbcTemplate, val tx: TransactionTemplate, val 
     private fun update(table: String,user: UUID,id: UUID,value: ObjectNode) {
         jdbc.update("UPDATE $table SET local_date=?,version=?,document=?::jsonb WHERE id=? AND user_id=?",snapshots.date(value),snapshots.version(value),value.toString(),id,user)
     }
-    private fun createMeal(user: UUID,p: JsonNode,photos: DiaryPhotos,requestHash: String = hash(p),correlationId: UUID? = null, fromSavedDish: Boolean = false): Result {
+    private fun createMeal(user: UUID,p: JsonNode,photos: DiaryPhotos,access: FoodAccess,requestHash: String = hash(p),correlationId: UUID? = null, fromSavedDish: Boolean = false): Result {
         snapshots.fields(p,setOf("clientGeneratedId","localDate","eatenAt","timezone","dishes"),setOf("clientGeneratedId","localDate","eatenAt","timezone","dishes"))
-        snapshots.validateTime(p,"eatenAt")
+        snapshots.foodZone(p)
         val clientId=snapshots.uuid(p,"clientGeneratedId")
         val previous=replay("meals",user,clientId,requestHash)
         if(previous!=null) return Result(200,snapshots.obj("meal" to previous,"dayTotals" to day(user,snapshots.date(previous)).path("total")))
+        access.checkTime(snapshots,p)
         val inputDishes=p.path("dishes");if(!inputDishes.isArray || inputDishes.size() !in 1..50) invalid()
         val id=UUID.randomUUID()
         val dishes=inputDishes.toList().map { snapshots.dish(it,id.toString(), storedSource = fromSavedDish) }
@@ -221,7 +242,7 @@ class NutritionService(val jdbc: JdbcTemplate, val tx: TransactionTemplate, val 
         return Result(201,snapshots.obj("meal" to value,"dayTotals" to totals))
     }
     // Called only inside execute's account-locked transaction, before the 50-dish check.
-    private fun confirmDish(user: UUID, meal: UUID, input: JsonNode, correlationId: UUID?, photos: DiaryPhotos): Result {
+    private fun confirmDish(user: UUID, meal: UUID, input: JsonNode, correlationId: UUID?, photos: DiaryPhotos, access: FoodAccess): Result {
         if (!confirmationsEnabled) throw NutritionFailure(503, "TEMPORARILY_UNAVAILABLE")
         snapshots.fields(input, setOf("clientGeneratedId", "name", "items", "mediaIds"), setOf("clientGeneratedId", "items"))
         val key = snapshots.uuid(input, "clientGeneratedId")
@@ -246,7 +267,7 @@ class NutritionService(val jdbc: JdbcTemplate, val tx: TransactionTemplate, val 
             return Result(200, prior)
         }
 
-        val result = mutateChild(user, "addDishToMeal", mapOf("mealId" to meal), dish, correlationId, photos)
+        val result = mutateChild(user, "addDishToMeal", mapOf("mealId" to meal), dish, correlationId, photos, access)
         jdbc.update("""INSERT INTO meal_dish_confirmations
             (user_id,meal_id,client_generated_id,request_hash,dish_id) VALUES (?,?,?,?,?)""",
             user, meal, key, digest, snapshots.uuid(requireNotNull(result.body),"id"))
@@ -308,12 +329,16 @@ class NutritionService(val jdbc: JdbcTemplate, val tx: TransactionTemplate, val 
     private fun editableMeal(user: UUID, id: UUID) =
         row("meals",user,id).takeIf { hasFoodInMeal(it.document!!) } ?: missing()
 
-    private fun mutateChild(user: UUID,op: String,args: Map<String,Any?>,p: JsonNode,correlationId: UUID?,photos: DiaryPhotos): Result {
+    private fun mutateChild(user: UUID,op: String,args: Map<String,Any?>,p: JsonNode,correlationId: UUID?,photos: DiaryPhotos,access: FoodAccess): Result {
         val childId=args["dishId"]?.toString() ?: args["itemId"]?.toString()
         val mealId=if(op=="addDishToMeal") UUID.fromString(args["mealId"].toString()) else {
             mealForChild(user, childId ?: invalid(), args.containsKey("dishId")) ?: missing()
         }
         val old=editableMeal(user,mealId);val meal=old.document!!.deepCopy()
+        // Removing a legacy item does not record a new instant. Its parent
+        // may predate calendar-based attribution, just like deleteMeal.
+        if (op == "deleteDish" || op == "deleteFoodEntry") access.checkDate(old.day!!)
+        else access.checkTime(snapshots,meal)
         val dishes=meal.path("dishes").toList().map { (it.deepCopy() as ObjectNode) }.toMutableList()
         var result: JsonNode?=null
         if(op=="addDishToMeal") { if(dishes.size>=50) invalid(); result=snapshots.dish(p,mealId.toString());dishes.add(result) }

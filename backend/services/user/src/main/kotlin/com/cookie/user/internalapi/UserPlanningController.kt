@@ -58,6 +58,7 @@ class UserPlanningController(
         val expected = when (method) {
             "getCookingRestrictions" -> "recipe"
             "getUserPlanningContext", "getScheduledUserPlanningContext", "getPlanningCalendarContext" -> "meal_planner"
+            "getDiaryCalendar" -> "nutrition"
             else -> denied()
         }
         if (caller.subject != expected) denied()
@@ -101,6 +102,11 @@ class UserPlanningController(
     override fun getCookingRestrictions(xCookieUserToken: String, traceparent: String?): ResponseEntity<CookingRestrictions> {
         val user = delegated(xCookieUserToken)
         return response(repository.restrictions(user.accountId, minOf(limit, user.validUntil)))
+    }
+
+    override fun getDiaryCalendar(xCookieUserToken: String, traceparent: String?): ResponseEntity<DiaryCalendar> {
+        val user = delegated(xCookieUserToken)
+        return response(repository.diaryCalendar(user.accountId, minOf(limit, user.validUntil)))
     }
 
     override fun getUserPlanningContext(xCookieUserToken: String, planningWindow: PlanningWindow,
