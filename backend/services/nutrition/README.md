@@ -75,6 +75,13 @@ Recipe facts use an owned, immutable calculation basis.
 15. A planning read authenticates both Meal Planner and the account. The same
     lock covers all food on the actual date, revision, digest and requested
     live links across dates. Missing nutrients never become zero.
+16. Deleting the last item removes its ordinary dish. Deleting the last dish,
+    directly or through that item, tombstones the meal just like deleteMeal.
+    One transaction emits meal.deleted, the resulting day and any plan retraction.
+    Otherwise meal.updated preserves the remaining food, including zero-calorie
+    entries and recipe facts without items. No second delete is required.
+    Day reads and new day events ignore empty meals left by older writers.
+    Replaying their creation conflicts. No historical events are rewritten.
 
 ## Media attachments
 

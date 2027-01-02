@@ -224,7 +224,10 @@ events:
     consumers: [progress]
     local_date_range: 0001-01-01 through 9999-12-31 inclusive
     payload: [userId, localDate, nutritionTotals, mealCount, hasFoodEntries, zoneProvenance, sourceSeq]
-    implementation_note: mealCount includes empty meals. hasFoodEntries is true if any dish contains a food entry, including a zero-calorie entry. zoneProvenance covers only meals with food entries.
+    implementation_note: >-
+      mealCount and zoneProvenance cover meals with food entries or recipe facts, including zero-calorie food.
+      Removing the last dish deletes the meal. An empty day has mealCount=0, hasFoodEntries=false and EMPTY provenance.
+      Consumers must still accept older snapshots that counted empty meals.
     aggregate_version: positive monotonic version scoped to userId and localDate, survives empty days
 
   - type: nutrition.water.changed

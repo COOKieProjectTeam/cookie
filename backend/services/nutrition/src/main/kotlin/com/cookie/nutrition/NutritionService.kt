@@ -47,7 +47,7 @@ class NutritionService(val jdbc: JdbcTemplate, val tx: TransactionTemplate, val 
                 "getDiaryDay" -> Result(200,day(user,snapshots.date(arg("date"))))
                 "createMeal" -> createMeal(user,p,photos,correlationId=correlationId)
                 "updateMeal" -> {
-                    val old=row("meals",user,id("mealId"))
+                    val old=editableMeal(user,id("mealId"))
                     val changed=snapshots.merge(old.document!!,p,setOf("eatenAt","localDate"))
                     snapshots.validateTime(changed,"eatenAt")
                     if (old.day != snapshots.date(changed)) snapshots.advanceChildVersions(changed)
@@ -55,11 +55,7 @@ class NutritionService(val jdbc: JdbcTemplate, val tx: TransactionTemplate, val 
                 }
                 "deleteMeal" -> {
                     val old=row("meals",user,id("mealId")); checkVersion(old,expected())
-                    jdbc.update("UPDATE meals SET document=NULL,version=version+1 WHERE id=? AND user_id=?",old.id,user)
-                    event(user,"nutrition.meal.deleted","meal",old.id.toString(),old.version+1,snapshots.obj("mealId" to old.id,"userId" to user),correlationId)
-                    dayEvent(user,old.day!!,correlationId)
-                    changedFacts(user,old.document!!,null,correlationId)
-                    Result(204)
+                    deleteMeal(user,old,correlationId)
                 }
                 "addDishToMeal" -> confirmDish(user,id("mealId"),p,correlationId,photos)
                 "addFoodEntry" -> confirmCreation(user, operation, args, p, id("dishId")) {
@@ -180,7 +176,7 @@ class NutritionService(val jdbc: JdbcTemplate, val tx: TransactionTemplate, val 
     private fun row(table: String,user: UUID,id: UUID): Row = jdbc.query(
         "SELECT id,version,${if(table=="saved_dishes") "NULL::date" else "local_date"} AS local_date,document::text FROM $table WHERE id=? AND user_id=? AND document IS NOT NULL",
         { rs,_ -> Row(rs.getObject("id",UUID::class.java),rs.getLong("version"),rs.getObject("local_date",LocalDate::class.java),snapshots.document(rs.getString("document"))) },id,user).singleOrNull() ?: missing()
-    internal fun documents(table: String,user: UUID,date: LocalDate? = null): List<JsonNode> = jdbc.query(
+    private fun documents(table: String,user: UUID,date: LocalDate? = null): List<JsonNode> = jdbc.query(
         "SELECT document::text FROM $table WHERE user_id=? AND document IS NOT NULL" + if(date==null) " ORDER BY id" else " AND local_date=? ORDER BY id",
         { rs,_ -> snapshots.document(rs.getString(1)) },*if(date==null) arrayOf<Any>(user) else arrayOf<Any>(user,date))
     internal fun hash(n: JsonNode): String {
@@ -197,7 +193,9 @@ class NutritionService(val jdbc: JdbcTemplate, val tx: TransactionTemplate, val 
     internal fun replay(table: String,user: UUID,clientId: UUID,hash: String): ObjectNode? = jdbc.query(
         "SELECT request_hash,document::text FROM $table WHERE user_id=? AND client_generated_id=?", { rs,_ ->
             if(rs.getString(1)!=hash || rs.getString(2)==null) conflict()
-            snapshots.document(rs.getString(2))
+            snapshots.document(rs.getString(2)).also {
+                if (table == "meals" && !hasFoodInMeal(it)) conflict()
+            }
         },user,clientId).singleOrNull()
     private fun insert(table: String,user: UUID,id: UUID,clientId: UUID,hash: String,value: ObjectNode) {
         jdbc.update("INSERT INTO $table(id,user_id,client_generated_id,request_hash,local_date,version,document) VALUES (?,?,?,?,?,1,?::jsonb)",id,user,clientId,hash,snapshots.date(value),value.toString())
@@ -241,7 +239,7 @@ class NutritionService(val jdbc: JdbcTemplate, val tx: TransactionTemplate, val 
             if (rs.getString(1) != digest) conflicting()
             val document = rs.getString(3) ?: conflicting()
             snapshots.document(document).path("dishes").firstOrNull { it.path("id").asString() == rs.getString(2) }
-                ?: conflicting()
+                ?.takeIf(::hasFood) ?: conflicting()
         }, user, meal, key).singleOrNull()
         if (prior != null) {
             metrics?.counter("cookie.nutrition.dish.replay")?.increment()
@@ -294,17 +292,34 @@ class NutritionService(val jdbc: JdbcTemplate, val tx: TransactionTemplate, val 
         return created
     }
 
+    // Called after checking the version of the requested meal, dish or item under the account lock.
+    private fun deleteMeal(user: UUID, old: Row, correlationId: UUID?): Result {
+        jdbc.update("UPDATE meals SET document=NULL,version=version+1 WHERE id=? AND user_id=?",old.id,user)
+        event(user,"nutrition.meal.deleted","meal",old.id.toString(),old.version+1,
+            snapshots.obj("mealId" to old.id,"userId" to user),correlationId)
+        dayEvent(user,old.day!!,correlationId)
+        changedFacts(user,old.document!!,null,correlationId)
+        return Result(204)
+    }
+
+    private fun hasFood(dish: JsonNode) = dish.hasNonNull("recipeFact") || !dish.path("items").isEmpty
+
+    // Older writers could leave a live document with no food. Only explicit deletion can retire it.
+    private fun editableMeal(user: UUID, id: UUID) =
+        row("meals",user,id).takeIf { hasFoodInMeal(it.document!!) } ?: missing()
+
     private fun mutateChild(user: UUID,op: String,args: Map<String,Any?>,p: JsonNode,correlationId: UUID?,photos: DiaryPhotos): Result {
         val childId=args["dishId"]?.toString() ?: args["itemId"]?.toString()
         val mealId=if(op=="addDishToMeal") UUID.fromString(args["mealId"].toString()) else {
             mealForChild(user, childId ?: invalid(), args.containsKey("dishId")) ?: missing()
         }
-        val old=row("meals",user,mealId);val meal=old.document!!.deepCopy()
+        val old=editableMeal(user,mealId);val meal=old.document!!.deepCopy()
         val dishes=meal.path("dishes").toList().map { (it.deepCopy() as ObjectNode) }.toMutableList()
         var result: JsonNode?=null
         if(op=="addDishToMeal") { if(dishes.size>=50) invalid(); result=snapshots.dish(p,mealId.toString());dishes.add(result) }
         else {
             val dish=dishes.firstOrNull { it.path("id").stringValue()==childId || it.path("items").any { item -> item.path("id").stringValue()==childId } } ?: missing()
+            if (op != "deleteDish" && !hasFood(dish)) missing()
             val items=dish.path("items").toList().map { (it.deepCopy() as ObjectNode) }.toMutableList()
             if (dish.has("recipeFact") && op == "addFoodEntry") conflict()
             when(op) {
@@ -338,9 +353,15 @@ class NutritionService(val jdbc: JdbcTemplate, val tx: TransactionTemplate, val 
                     if(expectedVersion(args)!=snapshots.version(item)) conflict();items.remove(item)
                 }
             }
-            if(op in setOf("addFoodEntry","updateFoodEntry","deleteFoodEntry")) {
+            if (op == "deleteFoodEntry" && items.isEmpty() && !dish.hasNonNull("recipeFact")) {
+                dishes.remove(dish)
+            } else if(op in setOf("addFoodEntry","updateFoodEntry","deleteFoodEntry")) {
                 dish.set("items",mapper.valueToTree(items));dish.set("nutrition",snapshots.total(items));dish.put("version",snapshots.version(dish)+1)
             }
+        }
+        // Old snapshots can still contain an empty ordinary dish. A recipe needs no items.
+        if ((op == "deleteDish" || op == "deleteFoodEntry") && dishes.none(::hasFood)) {
+            return deleteMeal(user,old,correlationId)
         }
         meal.set("dishes",mapper.valueToTree(dishes));meal.set("nutrition",snapshots.total(dishes));meal.put("version",old.version+1)
         if (op == "addDishToMeal" || (op == "updateDish" && p.has("mediaIds"))) {
@@ -451,8 +472,13 @@ class NutritionService(val jdbc: JdbcTemplate, val tx: TransactionTemplate, val 
         if(!amount.isIntegralNumber) invalid()
         snapshots.number(amount,true,java.math.BigDecimal(100000));snapshots.validateTime(value,"consumedAt")
     }
+    private fun hasFoodInMeal(meal: JsonNode) = meal.path("dishes").any(::hasFood)
+
+    internal fun mealsOnDay(user: UUID, date: LocalDate) =
+        documents("meals",user,date).filter(::hasFoodInMeal)
+
     private fun day(user: UUID,date: LocalDate): ObjectNode {
-        val meals=documents("meals",user,date).sortedBy { snapshots.timestamp(it,"eatenAt").toInstant() }
+        val meals=mealsOnDay(user,date).sortedBy { snapshots.timestamp(it,"eatenAt").toInstant() }
         return snapshots.obj("date" to date,"meals" to meals,"total" to snapshots.total(meals))
     }
     private fun nextDayVersion(user: UUID,date: LocalDate,kind: String): Long = jdbc.queryForObject(
@@ -460,13 +486,12 @@ class NutritionService(val jdbc: JdbcTemplate, val tx: TransactionTemplate, val 
     private fun mealEvent(user: UUID,value: ObjectNode,action: String,correlationId: UUID?) = event(user,"nutrition.meal.$action","meal",value.path("id").stringValue(),snapshots.version(value),
         snapshots.obj("mealId" to value.path("id"),"userId" to user,"eatenAt" to value.path("eatenAt")),correlationId)
     private fun dayEvent(user: UUID,date: LocalDate,correlationId: UUID?): JsonNode {
-        val meals = documents("meals", user, date)
+        val meals = mealsOnDay(user,date)
         val totals = snapshots.total(meals)
-        val mealsWithFood = meals.filter { meal -> meal.path("dishes").any { dish -> dish.has("recipeFact") || !dish.path("items").isEmpty } }
         event(user,"nutrition.day.changed","nutrition_day","$user:$date",nextDayVersion(user,date,"day"),
             snapshots.obj("userId" to user,"localDate" to date,"nutritionTotals" to totals,
-                "mealCount" to meals.size, "hasFoodEntries" to mealsWithFood.isNotEmpty(),
-                "zoneProvenance" to zoneProvenance(mealsWithFood)),correlationId, wireVersion = 3)
+                "mealCount" to meals.size, "hasFoodEntries" to meals.isNotEmpty(),
+                "zoneProvenance" to zoneProvenance(meals)),correlationId, wireVersion = 3)
         return totals
     }
     private fun waterEvent(user: UUID,date: LocalDate,correlationId: UUID?) {

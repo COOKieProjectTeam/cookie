@@ -53,7 +53,7 @@ class PlanningDayController(private val diary: NutritionService, private val req
             diary.lockActive(user)
             if (Instant.now() >= until) throw NutritionFailure(401,"UNAUTHORIZED")
             val revision = diary.dayVersion(user,date)
-            val sums = diary.snapshots.total(diary.documents("meals",user,date))
+            val sums = diary.snapshots.total(diary.mealsOnDay(user,date))
             fun nutrient(key: String) = sums.path(key).takeIf { it.isNumber }?.decimalValue()?.toPlainString()
             val total = Nutrition(requireNotNull(nutrient("calories")),nutrient("proteinG"),nutrient("fatG"),
                 nutrient("carbsG"),nutrient("fiberG"))

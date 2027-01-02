@@ -828,12 +828,13 @@ class NutritionIntegrationTest {
 
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings = ["deleteDish", "deleteFoodEntry"])
-    fun `day snapshot distinguishes zero calorie food from an empty meal`(operation: String) {
+    fun lastChildDeletionClearsZeroCalorieMeal(operation: String) {
         val u = user()
         val input = meal() as ObjectNode
         val nutrition = input.path("dishes")[0].path("items")[0].path("nutritionPer100") as ObjectNode
         nutrition.put("calories", 0)
-        val dish = call(u, "createMeal", input).body!!.path("meal").path("dishes")[0]
+        val created = call(u, "createMeal", input).body!!.path("meal")
+        val dish = created.path("dishes")[0]
         fun latest() = events(u).filter { it.path("event_type").asString() == "nutrition.day.changed" }
             .maxBy { it.path("aggregate_version").longValue() }.path("payload")
 
@@ -843,7 +844,18 @@ class NutritionIntegrationTest {
             else "itemId" to dish.path("items")[0].path("id").asString()
         assertThat(call(u, operation, null, target, "ifMatchVersion" to 1).status).isEqualTo(204)
         val empty = latest()
-        assertThat(empty.path("mealCount").longValue()).isEqualTo(1)
+        assertThat(empty.path("mealCount").longValue()).isZero()
+        assertThat(empty.at("/nutritionTotals/calories").decimalValue()).isEqualByComparingTo("0")
+        assertThat(empty.path("sourceSeq").longValue()).isEqualTo(2L)
+        assertThat(call(u,"getDiaryDay",null,"date" to "2026-10-21").body!!.path("meals").size()).isZero()
+        failure(404) { call(u,operation,null,target,"ifMatchVersion" to 1) }
+        failure(409) { call(u,"createMeal",input) }
+        val published = events(u)
+        assertThat(published.map { it.path("event_type").asString() }).containsExactlyInAnyOrder(
+            "nutrition.meal.created","nutrition.day.changed","nutrition.meal.deleted","nutrition.day.changed")
+        val deleted = published.single { it.path("event_type").asString()=="nutrition.meal.deleted" }
+        assertThat(deleted.at("/payload/mealId")).isEqualTo(created.path("id"))
+        assertThat(deleted.path("aggregate_version").asLong()).isEqualTo(2L)
         assertThat(empty.path("hasFoodEntries")).isEqualTo(json("false"))
         assertThat(empty.path("zoneProvenance").path("state").asString()).isEqualTo("EMPTY")
 
@@ -851,8 +863,141 @@ class NutritionIntegrationTest {
         next.put("timezone", "UTC")
         call(u, "createMeal", next)
         val logged = latest()
-        assertThat(logged.path("mealCount").longValue()).isEqualTo(2)
+        assertThat(logged.path("mealCount").longValue()).isEqualTo(1)
         assertThat(logged.path("zoneProvenance").path("timezone").asString()).isEqualTo("UTC")
+    }
+
+    @Test fun lastChildDeletionPreservesOtherDishesAndMeals() {
+        val u = user()
+        val input = meal() as ObjectNode
+        (input.at("/dishes/0/items/0/nutritionPer100") as ObjectNode).put("calories",0)
+        val keep = call(u,"createMeal",input).body!!.path("meal")
+        val mealId = keep.path("id").asString()
+        val add = confirmation(meal().at("/dishes/0"))
+        val dish = call(u,"addDishToMeal",add,"mealId" to mealId).body!!
+        val other = call(u,"createMeal",(meal() as ObjectNode).put("timezone","UTC")).body!!.path("meal")
+        val item = dish.at("/items/0/id").asString()
+        assertThat(http(u,"DELETE","/v1/diary/items/$item",version=1).statusCode()).isEqualTo(204)
+        failure(409) { call(u,"addDishToMeal",add,"mealId" to mealId) }
+        val current = call(u,"getDiaryDay",null,"date" to "2026-10-21").body!!.path("meals")
+            .single { it.path("id").asString()==mealId }
+        assertThat(service.hash(current.path("dishes"))).isEqualTo(service.hash(keep.path("dishes")))
+        assertThat(current.path("version").asLong()).isEqualTo(3L)
+        fun latest() = events(u).filter { it.path("event_type").asString()=="nutrition.day.changed" }
+            .maxBy { it.path("aggregate_version").asLong() }.path("payload")
+        assertThat(latest().at("/zoneProvenance/state").asString()).isEqualTo("MIXED")
+        assertThat(latest().at("/nutritionTotals/calories").decimalValue()).isEqualByComparingTo("150")
+        assertThat(events(u).count { it.path("event_type").asString()=="nutrition.meal.updated" }).isEqualTo(2)
+        call(u,"deleteDish",null,"dishId" to other.at("/dishes/0/id").asString(),"ifMatchVersion" to 1)
+        val left = latest()
+        assertThat(left.path("mealCount").asInt()).isOne()
+        assertThat(left.path("hasFoodEntries").asBoolean()).isTrue()
+        assertThat(left.at("/nutritionTotals/calories").decimalValue()).isEqualByComparingTo("0")
+        assertThat(left.at("/zoneProvenance/timezone").asString()).isEqualTo("Europe/Moscow")
+    }
+
+    @Test fun lastChildDeletionIgnoresLegacyEmptyMeals() {
+        val u = user()
+        val legacy = meal()
+        val old = call(u,"createMeal",legacy).body!!.path("meal")
+        // Recreate the document left by an older writer after removing its only dish.
+        val doc = old.deepCopy() as ObjectNode
+        doc.set("dishes",mapper.createArrayNode())
+        doc.set("nutrition",service.snapshots.total(emptyList()))
+        service.jdbc.update("UPDATE meals SET document=?::jsonb WHERE user_id=? AND id=?",
+            doc.toString(),u,UUID.fromString(old.path("id").asString()))
+        assertThat(call(u,"getDiaryDay",null,"date" to "2026-10-21").body!!.path("meals").size()).isZero()
+        failure(409) { call(u,"createMeal",legacy) }
+        val real = call(u,"createMeal",meal()).body!!.path("meal")
+        call(u,"deleteDish",null,"dishId" to real.at("/dishes/0/id").asString(),"ifMatchVersion" to 1)
+        val day = events(u).single { it.path("event_type").asString()=="nutrition.day.changed" &&
+            it.path("aggregate_version").asLong()==3L }.path("payload")
+        assertThat(day.path("mealCount").asInt()).isZero()
+        assertThat(day.path("hasFoodEntries").asBoolean()).isFalse()
+        assertThat(day.at("/zoneProvenance/state").asString()).isEqualTo("EMPTY")
+        assertThat(planningDay(u,"2026-10-21").total.calories.toBigDecimal()).isEqualByComparingTo("0")
+    }
+
+    @Test fun lastChildDeletionCannotReviveLegacyEmptyDish() {
+        val u = user()
+        val created = call(u,"createMeal",meal()).body!!.path("meal")
+        val id = created.path("id").asString()
+        val command = confirmation(meal().at("/dishes/0"))
+        val dish = call(u,"addDishToMeal",command,"mealId" to id).body!!.deepCopy() as ObjectNode
+        dish.set("items",mapper.createArrayNode())
+        dish.set("nutrition",service.snapshots.total(emptyList()))
+        val doc = created.deepCopy() as ObjectNode
+        doc.set("dishes",mapper.createArrayNode().add(dish))
+        doc.set("nutrition",service.snapshots.total(emptyList()))
+        doc.put("version",2)
+        service.jdbc.update("UPDATE meals SET document=?::jsonb WHERE user_id=? AND id=?",
+            doc.toString(),u,UUID.fromString(id))
+        failure(409) { call(u,"addDishToMeal",command,"mealId" to id) }
+        failure(404) { call(u,"updateMeal",json("""{"version":2,"eatenAt":"2026-10-21T14:00:00Z"}"""),"mealId" to id) }
+        failure(404) { call(u,"addFoodEntry",meal().at("/dishes/0/items/0"),"dishId" to dish.path("id").asString()) }
+        assertThat(events(u)).hasSize(4)
+        assertThat(call(u,"deleteMeal",null,"mealId" to id,"ifMatchVersion" to 2).status).isEqualTo(204)
+        assertThat(events(u).count { it.path("event_type").asString()=="nutrition.meal.deleted" }).isOne()
+    }
+
+    @Test fun lastChildDeletionRacesWithEdit() {
+        val u = user()
+        val created = call(u,"createMeal",meal()).body!!.path("meal")
+        val path = "/v1/diary/items/" + created.at("/dishes/0/items/0/id").asString()
+        val patch = json("""{"version":1,"amount":{"value":200,"unit":"G"}}""")
+        val barrier = CyclicBarrier(2)
+        val (delete,edit) = Executors.newFixedThreadPool(2).use { pool ->
+            val deleting = pool.submit<Int> { barrier.await(); http(u,"DELETE",path,version=1).statusCode() }
+            val editing = pool.submit<Int> { barrier.await(); http(u,"PATCH",path,patch).statusCode() }
+            deleting.get(10,TimeUnit.SECONDS) to editing.get(10,TimeUnit.SECONDS)
+        }
+        val day = call(u,"getDiaryDay",null,"date" to "2026-10-21").body!!
+        if (delete==204) {
+            assertThat(edit).isEqualTo(404)
+            assertThat(day.path("meals").size()).isZero()
+        } else {
+            assertThat(delete).isEqualTo(409)
+            assertThat(edit).isEqualTo(200)
+            assertThat(day.at("/total/calories").decimalValue()).isEqualByComparingTo("200")
+        }
+        assertThat(count(u,"progress_source_facts")).isEqualTo(2)
+        assertThat(events(u)).hasSize(4)
+    }
+
+    @Test fun recipeSurvivesLastChildDeletionUntilExplicitRemoval() {
+        val u = user()
+        val source = providers.source(plan=true,completed=false)
+        val command = confirm(source,preview(u,source,"3"))
+        val fact = addRecipe(u,command)
+        val mealId = fact.path("mealId").asString()
+        val dish = call(u,"addDishToMeal",confirmation(meal().at("/dishes/0")),"mealId" to mealId).body!!
+        val target = "itemId" to dish.at("/items/0/id").asString()
+        call(u,"deleteFoodEntry",null,target,"ifMatchVersion" to 1)
+        val retained = call(u,"getDiaryDay",null,"date" to "2026-10-20").body!!.at("/meals/0/dishes")
+        assertThat(retained.size()).isOne()
+        assertThat(retained[0].at("/recipeFact/dishId")).isEqualTo(fact.path("dishId"))
+        assertThat(planningDay(u,"2026-10-20").total.calories.toBigDecimal()).isEqualByComparingTo("300")
+        val id = "dishId" to fact.path("dishId").asString()
+        fun remove() = call(u,"deleteDish",null,id,"ifMatchVersion" to 1)
+        assertThatThrownBy {
+            service.tx.executeWithoutResult { remove(); error("rollback") }
+        }.isInstanceOf(IllegalStateException::class.java)
+        assertThat(events(u)).hasSize(7)
+        assertThat(planningDay(u,"2026-10-20").linkedCounts[providers.item.toString()]).isOne()
+        assertThat(remove().status).isEqualTo(204)
+        failure(404) { remove() }
+        addRecipe(u,command,409)
+        val all = events(u)
+        assertThat(all).hasSize(10)
+        val deleted = all.single { it.path("event_type").asString()=="nutrition.meal.deleted" }
+        assertThat(deleted.path("aggregate_version").asLong()).isEqualTo(4L)
+        val links = all.filter { it.path("event_type").asString()=="nutrition.plan_item_fact.changed" }
+        assertThat(links).hasSize(2)
+        val revoked = links.single { !it.at("/payload/active").asBoolean() }
+        assertThat(revoked.at("/payload/dishId")).isEqualTo(fact.path("dishId"))
+        assertThat(revoked.at("/payload/factVersion").asLong()).isEqualTo(2L)
+        assertThat(revoked.at("/payload/dayVersion").asLong()).isEqualTo(4L)
+        assertThat(planningDay(u,"2026-10-20").linkedCounts).isEmpty()
     }
 
     private fun assertNotificationContract(e: JsonNode) {
@@ -1431,7 +1576,7 @@ class NutritionIntegrationTest {
         }
         assertThat(count(u,"outbox_events")).isEqualTo(2)
         assertThat(http(u,"DELETE","/v1/diary/items/${item.path("id").stringValue()}",version=1).statusCode()).isEqualTo(204)
-        assertThat(http(u,"DELETE","/v1/diary/dishes/${dish.path("id").stringValue()}",version=2).statusCode()).isEqualTo(204)
+        assertThat(http(u,"DELETE","/v1/diary/dishes/${dish.path("id").stringValue()}",version=2).statusCode()).isEqualTo(404)
     }
 
     // Independent build against the old Planner contract. In the combined build only

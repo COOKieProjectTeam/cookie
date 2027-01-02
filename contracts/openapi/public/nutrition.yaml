@@ -414,6 +414,9 @@ paths:
       - diary
       operationId: deleteDish
       summary: Удалить блюдо
+      description: >
+        Удаление последнего блюда удаляет и приём за один запрос.
+        Связь удалённого блюда с планом отзывается. Повтор удаления возвращает 404.
       parameters:
       - $ref: '#/components/parameters/IfMatchVersion'
       responses:
@@ -557,6 +560,10 @@ paths:
       - diary
       operationId: deleteFoodEntry
       summary: Удалить запись о еде
+      description: >
+        Удаление последнего продукта удаляет обычное блюдо, а если другой еды
+        не осталось, то и приём. Блюда из рецепта без списка продуктов и продукты
+        с нулевой калорийностью считаются едой. Повтор удаления возвращает 404.
       parameters:
       - $ref: '#/components/parameters/IfMatchVersion'
       responses:
